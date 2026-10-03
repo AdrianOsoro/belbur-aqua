@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Customer extends Model
 {
@@ -13,4 +14,9 @@ class Customer extends Model
         'status',
         'legacy_customer_id',
     ];
+
+    public function connections(): HasMany
+    {
+        return $this->hasMany(Connection::class);
+    }
 }
