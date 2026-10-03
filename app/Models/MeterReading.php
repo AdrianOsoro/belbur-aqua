@@ -1,0 +1,37 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class MeterReading extends Model
+{
+    protected $fillable = [
+        'meter_installation_id',
+        'billing_period',
+        'reading_date',
+        'reading_value',
+        'recorded_by',
+        'notes',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'billing_period' => 'date',
+            'reading_date' => 'date',
+            'reading_value' => 'decimal:4',
+        ];
+    }
+
+    public function meterInstallation(): BelongsTo
+    {
+        return $this->belongsTo(MeterInstallation::class);
+    }
+
+    public function recordedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'recorded_by');
+    }
+}
