@@ -3,21 +3,34 @@
 namespace Database\Seeders;
 
 use App\Models\TariffSchedule;
+use App\Models\User;
 use Illuminate\Database\Seeder;
 
 class TariffSeeder extends Seeder
 {
     public function run(): void
     {
-        $tariff = TariffSchedule::create([
-            'name' => 'Belbur Aqua Current Tariff',
-            'effective_from' => '2026-01-01',
-            'standing_fee' => 200,
-            'due_days' => 15,
-            'created_by' => 1,
-        ]);
+        // Find the active Belbur administrator.
+        // We use the real user ID rather than assuming the admin has ID 1.
+        $admin = User::where('role', 'ADMIN')
+            ->where('active', true)
+            ->firstOrFail();
 
-        $tariff->brackets()->createMany([
+        // Create the tariff schedule if it does not already exist.
+        $tariff = TariffSchedule::firstOrCreate(
+            [
+                'effective_from' => '2026-01-01',
+            ],
+            [
+                'name' => 'Belbur Aqua Current Tariff',
+                'standing_fee' => 200,
+                'due_days' => 15,
+                'created_by' => $admin->id,
+            ]
+        );
+
+        // Create each tariff bracket only if it does not already exist.
+        $brackets = [
             [
                 'min_consumption' => 0,
                 'max_consumption' => 3.9999,
@@ -48,6 +61,18 @@ class TariffSeeder extends Seeder
                 'max_consumption' => null,
                 'rate_per_m3' => 225,
             ],
-        ]);
+        ];
+
+        foreach ($brackets as $bracket) {
+            $tariff->brackets()->firstOrCreate(
+                [
+                    'min_consumption' => $bracket['min_consumption'],
+                    'max_consumption' => $bracket['max_consumption'],
+                ],
+                [
+                    'rate_per_m3' => $bracket['rate_per_m3'],
+                ]
+            );
+        }
     }
 }
