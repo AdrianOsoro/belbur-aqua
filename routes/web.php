@@ -49,6 +49,11 @@ Route::middleware([
         'admin.payments.record-payment'
     )->name('payments.record');
 
+    Route::livewire(
+        '/customers',
+        'admin.customers.manage-customers'
+    )->name('customers.index');
+
 });
 
 require __DIR__.'/settings.php';
