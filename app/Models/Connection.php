@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Connection extends Model
 {
@@ -36,6 +37,18 @@ class Connection extends Model
     {
         return $this->hasMany(
             AccountAdjustment::class
+        );
+    }
+
+    public function serviceFee(): HasOne
+    {
+        return $this->hasOne(ServiceFee::class);
+    }
+
+    public function statusEvents(): HasMany
+    {
+        return $this->hasMany(
+            ConnectionStatusEvent::class
         );
     }
 }

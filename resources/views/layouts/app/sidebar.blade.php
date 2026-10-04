@@ -108,23 +108,18 @@
                     </flux:sidebar.group>
 
 
-                    {{-- Connections --}}
+                    {{-- Service Management --}}
                     <flux:sidebar.group
-                        :heading="__('Connections')"
+                        :heading="__('Service Management')"
                         class="grid"
                     >
-                        {{--
-                            These pages are coming next.
-
-                            We will enable them when their routes exist.
-
                         <flux:sidebar.item
                             icon="credit-card"
-                            :href="route('admin.connection-fees.index')"
-                            :current="request()->routeIs('admin.connection-fees.*')"
+                            :href="route('admin.service-fees.index')"
+                            :current="request()->routeIs('admin.service-fees.*')"
                             wire:navigate
                         >
-                            {{ __('Connection Fees') }}
+                            {{ __('New Service Fees') }}
                         </flux:sidebar.item>
 
                         <flux:sidebar.item
@@ -135,13 +130,15 @@
                         >
                             {{ __('Disconnections') }}
                         </flux:sidebar.item>
-                        --}}
 
-                        <div
-                            class="px-3 py-2 text-xs text-zinc-400 dark:text-zinc-500"
+                        <flux:sidebar.item
+                            icon="arrow-path"
+                            :href="route('admin.reconnections.index')"
+                            :current="request()->routeIs('admin.reconnections.*')"
+                            wire:navigate
                         >
-                            Connection management coming next
-                        </div>
+                            {{ __('Reconnections') }}
+                        </flux:sidebar.item>
                     </flux:sidebar.group>
 
 

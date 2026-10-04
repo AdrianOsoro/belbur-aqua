@@ -64,6 +64,20 @@ Route::middleware([
         'admin.readings.correct-reading'
     )->name('readings.corrections');
 
+    Route::livewire(
+        '/service-management/new-service-fees',
+        'admin.service-management.new-service-fees'
+    )->name('service-fees.index');
+    Route::livewire(
+        '/service-management/disconnections',
+        'admin.service-management.disconnections'
+    )->name('disconnections.index');
+    
+    Route::livewire(
+        '/service-management/reconnections',
+        'admin.service-management.reconnections'
+    )->name('reconnections.index');
+
 });
 
 require __DIR__.'/settings.php';
