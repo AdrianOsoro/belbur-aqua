@@ -3,9 +3,12 @@
 namespace App\Services;
 
 use App\Models\Bill;
-use App\Models\Payment;
-use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use App\Models\Customer;
+use App\Models\Payment;
+use App\Models\User;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 
 class PaymentService
 {
@@ -66,6 +69,59 @@ class PaymentService
                     ? 'PAID'
                     : 'PARTIALLY_PAID',
             ]);
+        });
+    }
+
+    public function recordAndAllocate(
+        Customer $customer,
+        Bill $bill,
+        string $amount,
+        string $method,
+        CarbonInterface $paidAt,
+        User $recordedBy,
+        ?string $transactionReference = null,
+        ?string $notes = null,
+    ): Payment {
+        return DB::transaction(function () use (
+            $customer,
+            $bill,
+            $amount,
+            $method,
+            $paidAt,
+            $recordedBy,
+            $transactionReference,
+            $notes
+        ) {
+            $bill->loadMissing('connection');
+    
+            if ($bill->connection->customer_id !== $customer->id) {
+                throw new RuntimeException(
+                    'The selected bill does not belong to this customer.'
+                );
+            }
+    
+            $payment = Payment::create([
+                'payment_number' =>
+                    'PAY-'.now()->format('YmdHis').'-'.
+                    strtoupper(substr(uniqid(), -5)),
+    
+                'customer_id' => $customer->id,
+                'connection_id' => $bill->connection_id,
+                'amount' => $amount,
+                'method' => $method,
+                'transaction_reference' => $transactionReference,
+                'paid_at' => $paidAt,
+                'recorded_by' => $recordedBy->id,
+                'notes' => $notes,
+            ]);
+    
+            $this->allocate(
+                $payment,
+                $bill,
+                $amount
+            );
+    
+            return $payment;
         });
     }
 }

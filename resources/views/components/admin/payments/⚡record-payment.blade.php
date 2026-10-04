@@ -1,0 +1,441 @@
+<?php
+
+use App\Models\Bill;
+use App\Models\Customer;
+use App\Services\PaymentService;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Component;
+use Carbon\Carbon;
+
+new class extends Component
+{
+    public string $search = '';
+
+    public ?int $selectedCustomerId = null;
+    public ?int $selectedBillId = null;
+
+    public string $amount = '';
+    public string $method = 'MPESA';
+    public string $transactionReference = '';
+    public string $paidAt = '';
+
+    public ?string $successMessage = null;
+
+    public function mount(): void
+    {
+        $this->paidAt = now()->format('Y-m-d\TH:i');
+    }
+
+    public function selectCustomer(int $customerId): void
+    {
+        $this->selectedCustomerId = $customerId;
+        $this->selectedBillId = null;
+        $this->successMessage = null;
+    }
+
+    public function selectBill(int $billId): void
+    {
+        $this->selectedBillId = $billId;
+
+        $bill = Bill::findOrFail($billId);
+
+        $allocated = $bill->paymentAllocations()->sum('amount');
+
+        $outstanding =
+            (float) $bill->total_charges - (float) $allocated;
+
+        $this->amount = number_format(
+            max(0, $outstanding),
+            2,
+            '.',
+            ''
+        );
+    }
+
+    public function clearSelection(): void
+    {
+        $this->selectedCustomerId = null;
+        $this->selectedBillId = null;
+        $this->amount = '';
+        $this->successMessage = null;
+    }
+
+    public function recordPayment(PaymentService $paymentService): void
+    {
+        $this->validate([
+            'selectedCustomerId' => ['required', 'integer'],
+            'selectedBillId' => ['required', 'integer'],
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'method' => ['required', 'in:MPESA,CASH,BANK,OTHER'],
+            'transactionReference' => ['nullable', 'string', 'max:100'],
+            'paidAt' => ['required', 'date'],
+        ]);
+
+        $customer = Customer::findOrFail(
+            $this->selectedCustomerId
+        );
+
+        $bill = Bill::query()
+            ->with('connection')
+            ->findOrFail($this->selectedBillId);
+
+        /*
+         * Never trust the bill ID coming from the browser.
+         * Verify that this bill really belongs to the selected customer.
+         */
+        if ($bill->connection->customer_id !== $customer->id) {
+            $this->addError(
+                'selectedBillId',
+                'The selected bill does not belong to this customer.'
+            );
+
+            return;
+        }
+
+        try {
+            $paymentService->recordAndAllocate(
+                $customer,
+                $bill,
+                $this->amount,
+                $this->method,
+                Carbon::parse($this->paidAt),
+                Auth::user(),
+                $this->transactionReference ?: null,
+            );
+        
+            $this->successMessage =
+                'Payment of KES '.
+                number_format((float) $this->amount, 2).
+                ' recorded successfully.';
+        
+            $this->selectedBillId = null;
+            $this->amount = '';
+            $this->transactionReference = '';
+        
+        } catch (\Throwable $e) {
+            $this->addError('amount', $e->getMessage());
+        }
+    }
+
+    public function with(): array
+    {
+        $customers = collect();
+
+        if (strlen(trim($this->search)) >= 2) {
+            $search = trim($this->search);
+
+            $customers = Customer::query()
+                ->where(function ($query) use ($search) {
+                    $query
+                        ->where('name', 'ilike', "%{$search}%")
+                        ->orWhere(
+                            'customer_number',
+                            'ilike',
+                            "%{$search}%"
+                        )
+                        ->orWhere(
+                            'phone',
+                            'ilike',
+                            "%{$search}%"
+                        )
+                        ->orWhereHas(
+                            'connections',
+                            function ($query) use ($search) {
+                                $query->where(
+                                    'connection_number',
+                                    'ilike',
+                                    "%{$search}%"
+                                );
+                            }
+                        );
+                })
+                ->limit(10)
+                ->get();
+        }
+
+        $selectedCustomer = null;
+        $outstandingBills = collect();
+
+        if ($this->selectedCustomerId) {
+            $selectedCustomer = Customer::query()
+                ->with('connections')
+                ->find($this->selectedCustomerId);
+
+            if ($selectedCustomer) {
+                $outstandingBills = Bill::query()
+                    ->with('connection')
+                    ->whereHas(
+                        'connection',
+                        fn ($query) =>
+                            $query->where(
+                                'customer_id',
+                                $selectedCustomer->id
+                            )
+                    )
+                    ->whereIn(
+                        'status',
+                        ['UNPAID', 'PARTIALLY_PAID']
+                    )
+                    ->orderBy('billing_period')
+                    ->get()
+                    ->map(function (Bill $bill) {
+                        $allocated = $bill
+                            ->paymentAllocations()
+                            ->sum('amount');
+
+                        $bill->outstanding_amount =
+                            max(
+                                0,
+                                (float) $bill->total_charges -
+                                (float) $allocated
+                            );
+
+                        return $bill;
+                    });
+            }
+        }
+
+        return [
+            'customers' => $customers,
+            'selectedCustomer' => $selectedCustomer,
+            'outstandingBills' => $outstandingBills,
+        ];
+    }
+};
+?>
+
+<div class="space-y-6">
+
+    <div>
+        <flux:heading size="xl">
+            Record Payment
+        </flux:heading>
+
+        <flux:text class="mt-2">
+            Search for a customer and allocate a payment
+            to an outstanding water bill.
+        </flux:text>
+    </div>
+
+    @if ($successMessage)
+        <div class="rounded-lg border p-4">
+            {{ $successMessage }}
+        </div>
+    @endif
+
+    {{-- Customer search --}}
+    <div class="space-y-3">
+
+        <flux:input
+            wire:model.live.debounce.300ms="search"
+            label="Search customer"
+            placeholder="Name, customer number, phone or connection"
+        />
+
+        @if (
+            strlen(trim($search)) >= 2 &&
+            ! $selectedCustomerId
+        )
+            <div class="space-y-2">
+
+                @forelse ($customers as $customer)
+
+                    <button
+                        type="button"
+                        wire:click="selectCustomer({{ $customer->id }})"
+                        class="w-full rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                    >
+                        <div class="font-semibold">
+                            {{ $customer->name }}
+                        </div>
+
+                        <div class="text-sm text-zinc-500">
+                            {{ $customer->customer_number }}
+
+                            @if ($customer->phone)
+                                · {{ $customer->phone }}
+                            @endif
+                        </div>
+                    </button>
+
+                @empty
+
+                    <div class="text-sm text-zinc-500">
+                        No customers found.
+                    </div>
+
+                @endforelse
+
+            </div>
+        @endif
+
+    </div>
+
+    {{-- Selected customer --}}
+    @if ($selectedCustomer)
+
+        <div class="rounded-lg border p-4">
+
+            <div class="flex items-start justify-between">
+
+                <div>
+                    <div class="font-semibold">
+                        {{ $selectedCustomer->name }}
+                    </div>
+
+                    <div class="text-sm text-zinc-500">
+                        {{ $selectedCustomer->customer_number }}
+                    </div>
+                </div>
+
+                <flux:button
+                    size="sm"
+                    variant="ghost"
+                    wire:click="clearSelection"
+                >
+                    Change
+                </flux:button>
+
+            </div>
+
+        </div>
+
+        {{-- Outstanding bills --}}
+        <div class="space-y-3">
+
+            <flux:heading size="lg">
+                Outstanding Bills
+            </flux:heading>
+
+            @forelse ($outstandingBills as $bill)
+
+                <button
+                    type="button"
+                    wire:click="selectBill({{ $bill->id }})"
+                    class="w-full rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                >
+
+                    <div class="flex justify-between gap-4">
+
+                        <div>
+                            <div class="font-semibold">
+                                {{ $bill->bill_number }}
+                            </div>
+
+                            <div class="text-sm text-zinc-500">
+                                {{ $bill->billing_period->format('F Y') }}
+                                ·
+                                {{ $bill->connection->connection_number }}
+                            </div>
+                        </div>
+
+                        <div class="text-right">
+
+                            <div class="font-semibold">
+                                KES
+                                {{ number_format(
+                                    $bill->outstanding_amount,
+                                    2
+                                ) }}
+                            </div>
+
+                            <div class="text-sm text-zinc-500">
+                                {{ $bill->status }}
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </button>
+
+            @empty
+
+                <div class="rounded-lg border p-4">
+                    No outstanding bills for this customer.
+                </div>
+
+            @endforelse
+
+        </div>
+
+    @endif
+
+    {{-- Payment form --}}
+    @if ($selectedBillId)
+
+        <form
+            wire:submit="recordPayment"
+            class="space-y-4 rounded-lg border p-5"
+        >
+
+            <flux:heading size="lg">
+                Payment Details
+            </flux:heading>
+
+            <flux:input
+                wire:model="amount"
+                label="Amount (KES)"
+                type="number"
+                step="0.01"
+                min="0.01"
+            />
+
+            <flux:select
+                wire:model="method"
+                label="Payment Method"
+            >
+                <flux:select.option value="MPESA">
+                    M-Pesa
+                </flux:select.option>
+
+                <flux:select.option value="CASH">
+                    Cash
+                </flux:select.option>
+
+                <flux:select.option value="BANK">
+                    Bank
+                </flux:select.option>
+
+                <flux:select.option value="OTHER">
+                    Other
+                </flux:select.option>
+            </flux:select>
+
+            <flux:input
+                wire:model="transactionReference"
+                label="Transaction Reference"
+                placeholder="e.g. M-Pesa reference"
+            />
+
+            <flux:input
+                wire:model="paidAt"
+                label="Payment Date / Time"
+                type="datetime-local"
+            />
+
+            @error('amount')
+                <div class="text-sm text-red-600">
+                    {{ $message }}
+                </div>
+            @enderror
+
+            @error('selectedBillId')
+                <div class="text-sm text-red-600">
+                    {{ $message }}
+                </div>
+            @enderror
+
+            <flux:button
+                type="submit"
+                variant="primary"
+                wire:loading.attr="disabled"
+            >
+                Record Payment
+            </flux:button>
+
+        </form>
+
+    @endif
+
+</div>
