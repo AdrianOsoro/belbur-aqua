@@ -77,6 +77,10 @@ Route::middleware([
         '/service-management/reconnections',
         'admin.service-management.reconnections'
     )->name('reconnections.index');
+    Route::livewire(
+        '/billing/tariffs',
+        'admin.billing.tariffs'
+    )->name('billing.tariffs');
 
 });
 

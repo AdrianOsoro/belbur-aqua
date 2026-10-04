@@ -1,0 +1,245 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\TariffBracket;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class TariffService
+{
+    public function create(
+        string $name,
+        CarbonInterface $effectiveFrom,
+        ?CarbonInterface $effectiveTo,
+        string $standingFee,
+        int $dueDays,
+        array $brackets,
+        User $createdBy,
+    ): TariffSchedule {
+        return DB::transaction(function () use (
+            $name,
+            $effectiveFrom,
+            $effectiveTo,
+            $standingFee,
+            $dueDays,
+            $brackets,
+            $createdBy
+        ) {
+            $name = trim($name);
+
+            if ($name === '') {
+                throw ValidationException::withMessages([
+                    'name' => 'The tariff name is required.',
+                ]);
+            }
+
+            if (bccomp($standingFee, '0.00', 2) < 0) {
+                throw ValidationException::withMessages([
+                    'standingFee' =>
+                        'The standing fee cannot be negative.',
+                ]);
+            }
+
+            if ($dueDays < 0) {
+                throw ValidationException::withMessages([
+                    'dueDays' =>
+                        'Due days cannot be negative.',
+                ]);
+            }
+
+            if (
+                $effectiveTo !== null &&
+                $effectiveTo->lt($effectiveFrom)
+            ) {
+                throw ValidationException::withMessages([
+                    'effectiveTo' =>
+                        'The end date cannot be before the start date.',
+                ]);
+            }
+
+            if (count($brackets) === 0) {
+                throw ValidationException::withMessages([
+                    'brackets' =>
+                        'At least one tariff bracket is required.',
+                ]);
+            }
+
+            $this->validateBrackets($brackets);
+
+            /*
+             * Do not allow two tariff schedules whose effective
+             * periods overlap.
+             */
+            $overlapExists = TariffSchedule::query()
+                ->where(function ($query) use (
+                    $effectiveFrom,
+                    $effectiveTo
+                ) {
+                    $query
+                        ->whereNull('effective_to')
+                        ->orWhereDate(
+                            'effective_to',
+                            '>=',
+                            $effectiveFrom->toDateString()
+                        );
+                })
+                ->where(function ($query) use (
+                    $effectiveTo
+                ) {
+                    if ($effectiveTo === null) {
+                        return $query;
+                    }
+
+                    return $query->whereDate(
+                        'effective_from',
+                        '<=',
+                        $effectiveTo->toDateString()
+                    );
+                })
+                ->exists();
+
+            if ($overlapExists) {
+                throw ValidationException::withMessages([
+                    'effectiveFrom' =>
+                        'This tariff period overlaps an existing tariff schedule.',
+                ]);
+            }
+
+            $tariff = TariffSchedule::create([
+                'name' => $name,
+                'effective_from' =>
+                    $effectiveFrom->toDateString(),
+                'effective_to' =>
+                    $effectiveTo?->toDateString(),
+                'standing_fee' => $standingFee,
+                'due_days' => $dueDays,
+                'created_by' => $createdBy->id,
+            ]);
+
+            foreach ($brackets as $bracket) {
+                TariffBracket::create([
+                    'tariff_schedule_id' =>
+                        $tariff->id,
+
+                    'min_consumption' =>
+                        $bracket['min_consumption'],
+
+                    'max_consumption' =>
+                        $bracket['max_consumption'],
+
+                    'rate_per_m3' =>
+                        $bracket['rate_per_m3'],
+                ]);
+            }
+
+            return $tariff->load('brackets');
+        });
+    }
+
+
+    private function validateBrackets(
+        array $brackets
+    ): void {
+        $previousMaximum = null;
+
+        foreach ($brackets as $index => $bracket) {
+
+            $row = $index + 1;
+
+            $minimum =
+                (string) ($bracket['min_consumption'] ?? '');
+
+            $maximum =
+                $bracket['max_consumption'] ?? null;
+
+            $rate =
+                (string) ($bracket['rate_per_m3'] ?? '');
+
+
+            if (
+                $minimum === '' ||
+                ! is_numeric($minimum) ||
+                bccomp($minimum, '0', 4) < 0
+            ) {
+                throw ValidationException::withMessages([
+                    "brackets.{$index}.min_consumption" =>
+                        "Bracket {$row} has an invalid minimum consumption.",
+                ]);
+            }
+
+
+            if (
+                $rate === '' ||
+                ! is_numeric($rate) ||
+                bccomp($rate, '0', 2) < 0
+            ) {
+                throw ValidationException::withMessages([
+                    "brackets.{$index}.rate_per_m3" =>
+                        "Bracket {$row} has an invalid rate.",
+                ]);
+            }
+
+
+            if ($maximum !== null && $maximum !== '') {
+
+                $maximum = (string) $maximum;
+
+                if (
+                    ! is_numeric($maximum) ||
+                    bccomp(
+                        $maximum,
+                        $minimum,
+                        4
+                    ) < 0
+                ) {
+                    throw ValidationException::withMessages([
+                        "brackets.{$index}.max_consumption" =>
+                            "Bracket {$row} has an invalid maximum consumption.",
+                    ]);
+                }
+            } else {
+                $maximum = null;
+            }
+
+
+            /*
+             * Every bracket after the first must start above the
+             * previous bracket's maximum.
+             */
+            if (
+                $previousMaximum !== null &&
+                bccomp(
+                    $minimum,
+                    $previousMaximum,
+                    4
+                ) <= 0
+            ) {
+                throw ValidationException::withMessages([
+                    "brackets.{$index}.min_consumption" =>
+                        "Tariff brackets cannot overlap.",
+                ]);
+            }
+
+
+            /*
+             * An unlimited bracket must be the final bracket.
+             */
+            if (
+                $maximum === null &&
+                $index !== array_key_last($brackets)
+            ) {
+                throw ValidationException::withMessages([
+                    "brackets.{$index}.max_consumption" =>
+                        'Only the final tariff bracket may have no upper limit.',
+                ]);
+            }
+
+
+            $previousMaximum = $maximum;
+        }
+    }
+}
