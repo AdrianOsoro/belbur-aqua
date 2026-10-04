@@ -31,4 +31,11 @@ class Connection extends Model
     {
         return $this->hasMany(MeterInstallation::class);
     }
+
+    public function accountAdjustments(): HasMany
+    {
+        return $this->hasMany(
+            AccountAdjustment::class
+        );
+    }
 }

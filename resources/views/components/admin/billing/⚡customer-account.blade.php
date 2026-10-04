@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\Customer;
-use App\Services\AccountService;
 use Livewire\Component;
 
 new class extends Component
@@ -25,22 +24,21 @@ new class extends Component
     }
 
 
-    public function with(
-        AccountService $accountService
-    ): array {
+    public function with(): array
+    {
         $query = Customer::query()
             ->withCount('connections')
             ->orderBy('name');
-    
-    
+
+
         if (filled(trim($this->search))) {
-    
+
             $search =
                 trim($this->search);
-    
+
             $query->where(
                 function ($query) use ($search) {
-    
+
                     $query
                         ->where(
                             'name',
@@ -60,33 +58,19 @@ new class extends Component
                 }
             );
         }
-    
-    
+
+
         $customers =
             $query
                 ->limit(50)
                 ->get();
-    
-    
+
+
         $selectedCustomer = null;
-    
-        $bills = collect();
-    
-        $payments = collect();
-    
-        $totalBilled = 0.0;
-    
-        $totalPaid = 0.0;
-    
-        $totalAllocated = 0.0;
-    
-        $unallocatedCredit = 0.0;
-    
-        $totalOutstanding = 0.0;
-    
-    
+
+
         if ($this->selectedCustomerId) {
-    
+
             $selectedCustomer =
                 Customer::query()
                     ->with([
@@ -98,78 +82,20 @@ new class extends Component
                     ->find(
                         $this->selectedCustomerId
                     );
-    
-    
-            if ($selectedCustomer) {
-    
-                $account =
-                    $accountService->summary(
-                        $selectedCustomer
-                    );
-    
-    
-                $bills =
-                    $account['bills'];
-    
-                $payments =
-                    $account['payments'];
-    
-                $totalBilled =
-                    $account['total_billed'];
-    
-                $totalPaid =
-                    $account[
-                        'total_payments_received'
-                    ];
-    
-                $totalAllocated =
-                    $account['total_allocated'];
-    
-                $unallocatedCredit =
-                    $account['unallocated_credit'];
-    
-                $totalOutstanding =
-                    $account['total_outstanding'];
-            }
         }
-    
-    
+
+
         return [
             'customers' =>
                 $customers,
-    
+
             'selectedCustomer' =>
                 $selectedCustomer,
-    
-            'bills' =>
-                $bills,
-    
-            'payments' =>
-                $payments,
-    
-            'totalBilled' =>
-                $totalBilled,
-    
-            'totalPaid' =>
-                $totalPaid,
-    
-            'totalAllocated' =>
-                $totalAllocated,
-    
-            'unallocatedCredit' =>
-                $unallocatedCredit,
-    
-            'totalOutstanding' =>
-                $totalOutstanding,
-    
-            'accountService' =>
-                $accountService,
         ];
     }
 };
 
 ?>
-
 
 <div class="space-y-6">
 
@@ -295,83 +221,11 @@ new class extends Component
 
             </div>
 
-
             {{-- Account summary --}}
-            <div
-                class="
-                    grid
-                    gap-4
-                    md:grid-cols-4
-                "
-            >
-
-                <div class="rounded-lg border p-4">
-
-                    <div class="text-sm text-zinc-500">
-                        Total Billed
-                    </div>
-
-                    <div class="mt-1 text-xl font-semibold">
-                        KES
-                        {{ number_format(
-                            $totalBilled,
-                            2
-                        ) }}
-                    </div>
-
-                </div>
-
-
-                <div class="rounded-lg border p-4">
-
-                    <div class="text-sm text-zinc-500">
-                        Total Payments Received
-                    </div>
-
-                    <div class="mt-1 text-xl font-semibold">
-                        KES
-                        {{ number_format(
-                            $totalPaid,
-                            2
-                        ) }}
-                    </div>
-
-                </div>
-
-
-                <div class="rounded-lg border p-4">
-
-                    <div class="text-sm text-zinc-500">
-                        Outstanding Bills
-                    </div>
-
-                    <div class="mt-1 text-xl font-semibold">
-                        KES
-                        {{ number_format(
-                            $totalOutstanding,
-                            2
-                        ) }}
-                    </div>
-
-                </div>
-
-                <div class="rounded-lg border p-4">
-
-                    <div class="text-sm text-zinc-500">
-                        Unallocated Credit
-                    </div>
-
-                    <div class="mt-1 text-xl font-semibold">
-                        KES
-                        {{ number_format(
-                            $unallocatedCredit,
-                            2
-                        ) }}
-                    </div>
-                 </div>
-                
-
-            </div>
+            <livewire:admin.billing.account-summary
+                :customer-id="$selectedCustomer->id"
+                :key="'account-summary-'.$selectedCustomer->id"
+            />
 
 
             {{-- Connections --}}
@@ -437,313 +291,29 @@ new class extends Component
 
             </div>
 
+            {{-- Account adjustment --}}
+            <livewire:admin.billing.record-account-adjustment
+                :customer-id="$selectedCustomer->id"
+                :key="'account-adjustment-'.$selectedCustomer->id"
+            />
+
+            {{-- Account statement --}}
+            <livewire:admin.billing.account-statement
+                :customer-id="$selectedCustomer->id"
+                :key="'account-statement-'.$selectedCustomer->id"
+            />
 
             {{-- Bills --}}
-            <div>
-
-                <flux:heading size="sm">
-                    Bills
-                </flux:heading>
-
-
-                <div
-                    class="
-                        mt-3
-                        overflow-x-auto
-                        rounded-lg
-                        border
-                    "
-                >
-
-                    <table class="w-full text-sm">
-
-                        <thead
-                            class="
-                                border-b
-                                text-left
-                            "
-                        >
-
-                            <tr>
-
-                                <th class="p-3">
-                                    Period
-                                </th>
-
-                                <th class="p-3">
-                                    Connection
-                                </th>
-
-                                <th class="p-3 text-right">
-                                    Consumption
-                                </th>
-
-                                <th class="p-3 text-right">
-                                    Bill
-                                </th>
-
-                                <th class="p-3 text-right">
-                                    Paid
-                                </th>
-
-                                <th class="p-3 text-right">
-                                    Outstanding
-                                </th>
-
-                                <th class="p-3">
-                                    Status
-                                </th>
-
-                            </tr>
-
-                        </thead>
-
-
-                        <tbody>
-
-                            @forelse ($bills as $bill)
-
-                             
-                            @php
-                                $allocated =
-                                    $accountService->billPaid($bill);
-
-                                $outstanding =
-                                    $accountService
-                                        ->billOutstanding($bill);
-                            @endphp
-
-                                <tr class="border-b last:border-b-0">
-
-                                    <td class="p-3">
-
-                                        {{ $bill
-                                            ->billing_period
-                                            ->format('M Y') }}
-
-                                    </td>
-
-
-                                    <td class="p-3">
-
-                                        {{ $bill
-                                            ->connection
-                                            ->connection_number }}
-
-                                    </td>
-
-
-                                    <td class="p-3 text-right">
-
-                                        {{ number_format(
-                                            (float) $bill
-                                                ->consumption,
-                                            4
-                                        ) }}
-                                        m³
-
-                                    </td>
-
-
-                                    <td class="p-3 text-right">
-
-                                        KES
-                                        {{ number_format(
-                                            (float) $bill
-                                                ->$bill->total_charges,
-                                            2
-                                        ) }}
-
-                                    </td>
-
-
-                                    <td class="p-3 text-right">
-
-                                        KES
-                                        {{ number_format(
-                                            $allocated,
-                                            2
-                                        ) }}
-
-                                    </td>
-
-
-                                    <td class="p-3 text-right">
-
-                                        KES
-                                        {{ number_format(
-                                            $outstanding,
-                                            2
-                                        ) }}
-
-                                    </td>
-
-
-                                    <td class="p-3">
-                                        {{ $bill->status }}
-                                    </td>
-
-                                </tr>
-
-                            @empty
-
-                                <tr>
-
-                                    <td
-                                        colspan="7"
-                                        class="
-                                            p-6
-                                            text-center
-                                            text-zinc-500
-                                        "
-                                    >
-                                        No bills recorded.
-                                    </td>
-
-                                </tr>
-
-                            @endforelse
-
-                        </tbody>
-
-                    </table>
-
-                </div>
-
-            </div>
-
+            <livewire:admin.billing.account-bills
+                :customer-id="$selectedCustomer->id"
+                :key="'account-bills-'.$selectedCustomer->id"
+            />
 
             {{-- Payments --}}
-            <div>
-
-                <flux:heading size="sm">
-                    Payments
-                </flux:heading>
-
-
-                <div
-                    class="
-                        mt-3
-                        overflow-x-auto
-                        rounded-lg
-                        border
-                    "
-                >
-
-                    <table class="w-full text-sm">
-
-                        <thead class="border-b text-left">
-
-                            <tr>
-
-                                <th class="p-3">
-                                    Date
-                                </th>
-
-                                <th class="p-3">
-                                    Method
-                                </th>
-
-                                <th class="p-3">
-                                    Reference
-                                </th>
-
-                                <th class="p-3">
-                                    Connection
-                                </th>
-
-                                <th class="p-3 text-right">
-                                    Amount
-                                </th>
-
-                            </tr>
-
-                        </thead>
-
-
-                        <tbody>
-
-                            @forelse ($payments as $payment)
-
-                                <tr class="border-b last:border-b-0">
-
-                                    <td class="p-3">
-
-                                        {{ $payment
-                                            ->paid_at
-                                            ->format(
-                                                'd M Y H:i'
-                                            ) }}
-
-                                    </td>
-
-
-                                    <td class="p-3">
-                                        {{ $payment->method }}
-                                    </td>
-
-
-                                    <td class="p-3">
-
-                                        {{ $payment
-                                            ->transaction_reference
-                                            ?? '—'
-                                        }}
-
-                                    </td>
-
-
-                                    <td class="p-3">
-
-                                        {{ $payment->connection
-                                            ? $payment
-                                                ->connection
-                                                ->connection_number
-                                            : '—'
-                                        }}
-
-                                    </td>
-
-
-                                    <td class="p-3 text-right">
-
-                                        KES
-                                        {{ number_format(
-                                            (float) $payment
-                                                ->amount,
-                                            2
-                                        ) }}
-
-                                    </td>
-
-                                </tr>
-
-                            @empty
-
-                                <tr>
-
-                                    <td
-                                        colspan="5"
-                                        class="
-                                            p-6
-                                            text-center
-                                            text-zinc-500
-                                        "
-                                    >
-                                        No payments recorded.
-                                    </td>
-
-                                </tr>
-
-                            @endforelse
-
-                        </tbody>
-
-                    </table>
-
-                </div>
-
-            </div>
+            <livewire:admin.billing.account-payments
+                :customer-id="$selectedCustomer->id"
+                :key="'account-payments-'.$selectedCustomer->id"
+            />
 
         </div>
 

@@ -422,3 +422,89 @@ test(
             ->toBe(1000.0);
     }
 );
+
+test(
+    'ledger combines bills and payments in chronological order',
+    function () {
+        $billOne = createAccountTestBill(
+            $this,
+            '2026-07-01',
+            '1440.00'
+        );
+
+        $paymentOne = createAccountTestPayment(
+            $this,
+            'PAY-LEDGER-001',
+            '500.00'
+        );
+
+        $paymentOne->update([
+            'paid_at' =>
+                '2026-07-08 10:00:00',
+        ]);
+
+
+        $billTwo = createAccountTestBill(
+            $this,
+            '2026-08-01',
+            '1130.00'
+        );
+
+        $paymentTwo = createAccountTestPayment(
+            $this,
+            'PAY-LEDGER-002',
+            '1500.00'
+        );
+
+        $paymentTwo->update([
+            'paid_at' =>
+                '2026-08-14 10:00:00',
+        ]);
+
+
+        $ledger =
+            $this->service->ledger(
+                $this->customer
+            );
+
+
+        expect($ledger)
+            ->toHaveCount(4);
+
+
+        expect($ledger[0]['type'])
+            ->toBe('BILL')
+            ->and($ledger[0]['debit'])
+            ->toBe(1440.0)
+            ->and($ledger[0]['credit'])
+            ->toBe(0.0)
+            ->and($ledger[0]['balance'])
+            ->toBe(1440.0);
+
+
+        expect($ledger[1]['type'])
+            ->toBe('PAYMENT')
+            ->and($ledger[1]['debit'])
+            ->toBe(0.0)
+            ->and($ledger[1]['credit'])
+            ->toBe(500.0)
+            ->and($ledger[1]['balance'])
+            ->toBe(940.0);
+
+
+        expect($ledger[2]['type'])
+            ->toBe('BILL')
+            ->and($ledger[2]['debit'])
+            ->toBe(1130.0)
+            ->and($ledger[2]['balance'])
+            ->toBe(2070.0);
+
+
+        expect($ledger[3]['type'])
+            ->toBe('PAYMENT')
+            ->and($ledger[3]['credit'])
+            ->toBe(1500.0)
+            ->and($ledger[3]['balance'])
+            ->toBe(570.0);
+    }
+);

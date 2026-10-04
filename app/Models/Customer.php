@@ -19,4 +19,11 @@ class Customer extends Model
     {
         return $this->hasMany(Connection::class);
     }
+
+    public function accountAdjustments(): HasMany
+    {
+        return $this->hasMany(
+            AccountAdjustment::class
+        );
+    }
 }
