@@ -59,6 +59,11 @@ Route::middleware([
         'admin.billing.customer-account'
     )->name('billing.accounts');
 
+    Route::livewire(
+        '/readings/corrections',
+        'admin.readings.correct-reading'
+    )->name('readings.corrections');
+
 });
 
 require __DIR__.'/settings.php';

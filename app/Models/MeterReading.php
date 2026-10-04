@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MeterReading extends Model
 {
@@ -40,4 +41,11 @@ class MeterReading extends Model
     {
     return $this->hasOne(Bill::class);
     }
+
+    public function corrections(): HasMany
+    {
+        return $this->hasMany(
+            MeterReadingCorrection::class
+        );
+    }   
 }
