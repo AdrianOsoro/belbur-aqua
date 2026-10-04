@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Bill;
 use App\Models\MeterReading;
 use App\Models\MeterReadingCorrection;
+use App\Models\PaymentAllocationAdjustment;
 use App\Models\TariffBracket;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -12,13 +13,6 @@ use RuntimeException;
 
 class MeterReadingCorrectionService
 {
-    /**
-     * Correct an existing meter reading and
-     * recalculate its unpaid bill.
-     *
-     * V1 deliberately blocks corrections where
-     * the bill already has payment allocations.
-     */
     public function correct(
         MeterReading $reading,
         string $correctedValue,
@@ -33,16 +27,11 @@ class MeterReadingCorrectionService
         ) {
             /*
              * Reload and lock the reading.
-             *
-             * This prevents two admins from
-             * correcting the same reading at
-             * exactly the same time.
              */
             $reading = MeterReading::query()
                 ->whereKey($reading->id)
                 ->lockForUpdate()
                 ->firstOrFail();
-
 
             $newValue =
                 (float) $correctedValue;
@@ -74,75 +63,54 @@ class MeterReadingCorrectionService
 
 
             /*
-             * Find the previous monthly reading
-             * for this meter installation.
+             * Find the previous monthly reading.
              */
-            $previousReading =
-                MeterReading::query()
-                    ->where(
-                        'meter_installation_id',
-                        $reading
-                            ->meter_installation_id
-                    )
-                    ->where(
-                        'billing_period',
-                        '<',
-                        $reading->billing_period
-                    )
-                    ->orderByDesc(
-                        'billing_period'
-                    )
-                    ->first();
+            $previousReading = MeterReading::query()
+                ->where(
+                    'meter_installation_id',
+                    $reading->meter_installation_id
+                )
+                ->where(
+                    'billing_period',
+                    '<',
+                    $reading->billing_period
+                )
+                ->orderByDesc('billing_period')
+                ->first();
 
 
             /*
              * Find the next monthly reading.
-             *
-             * The corrected value cannot exceed
-             * this reading, otherwise the meter
-             * history becomes inconsistent.
              */
-            $nextReading =
-                MeterReading::query()
-                    ->where(
-                        'meter_installation_id',
-                        $reading
-                            ->meter_installation_id
-                    )
-                    ->where(
-                        'billing_period',
-                        '>',
-                        $reading->billing_period
-                    )
-                    ->orderBy(
-                        'billing_period'
-                    )
-                    ->first();
+            $nextReading = MeterReading::query()
+                ->where(
+                    'meter_installation_id',
+                    $reading->meter_installation_id
+                )
+                ->where(
+                    'billing_period',
+                    '>',
+                    $reading->billing_period
+                )
+                ->orderBy('billing_period')
+                ->first();
 
 
             /*
-             * If this is the first monthly reading,
-             * the installation's initial reading is
-             * the previous value.
+             * For the first monthly reading,
+             * use the installation initial reading.
              */
-            $reading->load(
-                'meterInstallation'
-            );
+            $reading->load('meterInstallation');
 
-            $previousValue =
-                $previousReading
-                    ? (float)
-                        $previousReading
-                            ->reading_value
-                    : (float)
-                        $reading
-                            ->meterInstallation
-                            ->initial_reading;
+            $previousValue = $previousReading
+                ? (float) $previousReading->reading_value
+                : (float) $reading
+                    ->meterInstallation
+                    ->initial_reading;
 
 
             /*
-             * Meter readings must remain
-             * monotonically increasing.
+             * Preserve a valid meter sequence.
              */
             if ($newValue < $previousValue) {
                 throw new RuntimeException(
@@ -153,8 +121,7 @@ class MeterReadingCorrectionService
             if (
                 $nextReading !== null
                 && $newValue >
-                    (float)
-                    $nextReading->reading_value
+                    (float) $nextReading->reading_value
             ) {
                 throw new RuntimeException(
                     'Corrected reading cannot be higher than the next reading.'
@@ -163,90 +130,63 @@ class MeterReadingCorrectionService
 
 
             /*
-             * Find and lock the bill generated
-             * from this reading.
-             */
-            $bill =
-                Bill::query()
-                    ->where(
-                        'meter_reading_id',
-                        $reading->id
-                    )
-                    ->with(
-                        'paymentAllocations'
-                    )
-                    ->lockForUpdate()
-                    ->firstOrFail();
-
-
-            /*
-             * V1 SAFETY RULE
+             * Find and lock the generated bill.
              *
-             * Do not rewrite a bill that already
-             * has payment allocations.
-             *
-             * Paid-bill corrections require a
-             * separate financial reversal /
-             * reallocation workflow.
+             * Payment allocations are deliberately
+             * loaded because paid bills are now
+             * supported.
              */
-            if (
-                $bill
-                    ->paymentAllocations
-                    ->isNotEmpty()
-            ) {
-                throw new RuntimeException(
-                    'This reading cannot be corrected because its bill already has payment allocations.'
-                );
-            }
+            $bill = Bill::query()
+                ->where(
+                    'meter_reading_id',
+                    $reading->id
+                )
+                ->with([
+                    'paymentAllocations.payment',
+                ])
+                ->lockForUpdate()
+                ->firstOrFail();
 
 
             /*
              * Recalculate consumption.
              */
             $consumption =
-                $newValue
-                - $previousValue;
+                $newValue - $previousValue;
 
 
             /*
-             * Find the tariff bracket from the
-             * SAME tariff schedule originally
-             * used for this bill.
-             *
-             * Belbur uses full-consumption
-             * bracket pricing.
+             * Find the correct full-consumption
+             * tariff bracket using the SAME tariff
+             * schedule originally used by the bill.
              */
-            $bracket =
-                TariffBracket::query()
-                    ->where(
-                        'tariff_schedule_id',
-                        $bill
-                            ->tariff_schedule_id
-                    )
-                    ->where(
-                        'min_consumption',
-                        '<=',
+            $bracket = TariffBracket::query()
+                ->where(
+                    'tariff_schedule_id',
+                    $bill->tariff_schedule_id
+                )
+                ->where(
+                    'min_consumption',
+                    '<=',
+                    $consumption
+                )
+                ->where(
+                    function ($query) use (
                         $consumption
-                    )
-                    ->where(
-                        function ($query) use (
-                            $consumption
-                        ) {
-                            $query
-                                ->whereNull(
-                                    'max_consumption'
-                                )
-                                ->orWhere(
-                                    'max_consumption',
-                                    '>=',
-                                    $consumption
-                                );
-                        }
-                    )
-                    ->orderBy(
-                        'min_consumption'
-                    )
-                    ->first();
+                    ) {
+                        $query
+                            ->whereNull(
+                                'max_consumption'
+                            )
+                            ->orWhere(
+                                'max_consumption',
+                                '>=',
+                                $consumption
+                            );
+                    }
+                )
+                ->orderBy('min_consumption')
+                ->first();
 
 
             if ($bracket === null) {
@@ -256,48 +196,28 @@ class MeterReadingCorrectionService
             }
 
 
-            /*
-             * Belbur full-consumption tariff:
-             *
-             * consumption × selected bracket rate.
-             */
             $rate =
-                (float)
-                $bracket->rate_per_m3;
+                (float) $bracket->rate_per_m3;
 
-            $consumptionCharge =
-                round(
-                    $consumption
-                        * $rate,
-                    2
-                );
+            $consumptionCharge = round(
+                $consumption * $rate,
+                2
+            );
 
-
-            /*
-             * Preserve the standing fee that was
-             * already attached to this bill.
-             */
             $standingFee =
-                (float)
-                $bill->standing_fee;
+                (float) $bill->standing_fee;
 
-            $totalCharges =
-                round(
-                    $consumptionCharge
-                        + $standingFee,
-                    2
-                );
+            $totalCharges = round(
+                $consumptionCharge
+                    + $standingFee,
+                2
+            );
 
 
             /*
-             * Record the correction history BEFORE
-             * replacing the effective reading.
-             *
-             * Example:
-             *
-             * 180 -> 108
-             *
-             * remains permanently recorded here.
+             * Record the meter-reading correction
+             * history BEFORE changing the effective
+             * reading.
              */
             $correction =
                 MeterReadingCorrection::create([
@@ -319,7 +239,7 @@ class MeterReadingCorrectionService
 
 
             /*
-             * Update the current effective reading.
+             * Update the effective meter reading.
              */
             $reading->update([
                 'reading_value' =>
@@ -330,17 +250,8 @@ class MeterReadingCorrectionService
             /*
              * Recalculate the existing bill.
              *
-             * We deliberately preserve:
-             *
-             * - bill ID
-             * - bill number
-             * - billing period
-             * - tariff schedule
-             * - standing fee
-             * - due date
-             *
-             * This is a correction to the existing
-             * bill, not creation of a second bill.
+             * The bill ID and bill number remain
+             * unchanged.
              */
             $bill->update([
                 'previous_reading' =>
@@ -360,9 +271,190 @@ class MeterReadingCorrectionService
 
                 'total_charges' =>
                     $totalCharges,
+            ]);
 
-                'status' =>
-                    'UNPAID',
+
+            /*
+             * ------------------------------------------------
+             * PAYMENT ALLOCATION RECONCILIATION
+             * ------------------------------------------------
+             *
+             * Payments themselves are NEVER reduced.
+             *
+             * If the corrected bill becomes smaller
+             * than the amount allocated to it, release
+             * the excess allocation.
+             *
+             * That released money automatically becomes
+             * unallocated customer credit.
+             */
+
+
+            /*
+             * Reload and lock allocations.
+             *
+             * Newest allocations are released first.
+             */
+            $allocations = $bill
+                ->paymentAllocations()
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->get();
+
+
+            $totalAllocated = round(
+                (float) $allocations->sum('amount'),
+                2
+            );
+
+
+            /*
+             * Example:
+             *
+             * corrected bill = 1440
+             * allocated      = 5375
+             *
+             * excess         = 3935
+             *
+             * We release 3935 from allocations.
+             */
+            $excessAllocation = round(
+                max(
+                    0,
+                    $totalAllocated
+                        - $totalCharges
+                ),
+                2
+            );
+
+
+            if ($excessAllocation > 0) {
+                $remainingToRelease =
+                    $excessAllocation;
+
+
+                foreach ($allocations as $allocation) {
+                    if ($remainingToRelease <= 0) {
+                        break;
+                    }
+
+
+                    $oldAllocationAmount =
+                        (float) $allocation->amount;
+
+
+                    /*
+                     * Release either the entire
+                     * allocation or only the amount
+                     * still required.
+                     */
+                    $releaseAmount = min(
+                        $oldAllocationAmount,
+                        $remainingToRelease
+                    );
+
+
+                    $newAllocationAmount = round(
+                        $oldAllocationAmount
+                            - $releaseAmount,
+                        2
+                    );
+
+
+                    /*
+                     * Preserve allocation-change
+                     * history before changing it.
+                     */
+                    PaymentAllocationAdjustment::create([
+                        'payment_allocation_id' =>
+                            $allocation->id,
+
+                        'previous_amount' =>
+                            $oldAllocationAmount,
+
+                        'new_amount' =>
+                            $newAllocationAmount,
+
+                        'reason' =>
+                            sprintf(
+                                'Payment allocation reduced because meter reading was corrected from %.4f to %.4f. %s',
+                                $oldValue,
+                                $newValue,
+                                trim($reason)
+                            ),
+
+                        'adjusted_by' =>
+                            $correctedBy->id,
+                    ]);
+
+
+                    /*
+                     * Keep the allocation row even if
+                     * its amount becomes zero.
+                     *
+                     * This preserves its identity and
+                     * allows its adjustment history to
+                     * remain attached to it.
+                     */
+                    $allocation->update([
+                        'amount' =>
+                            $newAllocationAmount,
+                    ]);
+
+
+                    $remainingToRelease = round(
+                        $remainingToRelease
+                            - $releaseAmount,
+                        2
+                    );
+                }
+
+
+                /*
+                 * Defensive safeguard.
+                 *
+                 * We should always be able to release
+                 * the calculated excess from the
+                 * existing allocations.
+                 */
+                if ($remainingToRelease > 0) {
+                    throw new RuntimeException(
+                        'Unable to reconcile payment allocations with the corrected bill.'
+                    );
+                }
+            }
+
+
+            /*
+             * ------------------------------------------------
+             * BILL STATUS
+             * ------------------------------------------------
+             *
+             * Recalculate status AFTER allocation
+             * reconciliation.
+             */
+            $finalAllocated = round(
+                (float) $bill
+                    ->paymentAllocations()
+                    ->sum('amount'),
+                2
+            );
+
+
+            if ($finalAllocated <= 0) {
+                $status = 'UNPAID';
+            } elseif (
+                $finalAllocated >= $totalCharges
+            ) {
+                $status = 'PAID';
+            } else {
+                $status = 'PARTIALLY_PAID';
+            }
+
+
+            $bill->update([
+                'status' => $status,
             ]);
 
 

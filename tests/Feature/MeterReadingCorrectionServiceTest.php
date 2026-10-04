@@ -2,6 +2,7 @@
 
 use App\Models\Bill;
 use App\Models\Connection;
+use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
@@ -23,7 +24,7 @@ beforeEach(function () {
         'role' => 'ADMIN',
     ]);
 
-    $this->customer = \App\Models\Customer::create([
+    $this->customer = Customer::create([
         'customer_number' => 'CORR-CUST-001',
         'name' => 'Correction Test Customer',
         'phone' => '0700000001',
@@ -102,15 +103,17 @@ beforeEach(function () {
     ]);
 
     /*
-     * Agent incorrectly recorded 120.
+     * Initial reading = 100.
      *
-     * Initial reading = 100
-     * Consumption = 20
-     * Rate = 195
+     * Agent records 120:
      *
-     * 20 × 195 = 3900
-     * + 200 standing fee
-     * = 4100
+     * consumption = 20
+     * rate        = 195
+     *
+     * 20 x 195 = 3900
+     * standing  = 200
+     *
+     * total = 4100
      */
     $this->reading = MeterReading::create([
         'meter_installation_id' =>
@@ -133,7 +136,8 @@ beforeEach(function () {
     ]);
 
     $this->bill = Bill::create([
-        'bill_number' => 'CORR-BILL-001',
+        'bill_number' =>
+            'CORR-BILL-001',
 
         'connection_id' =>
             $this->connection->id,
@@ -188,18 +192,10 @@ it('corrects a meter reading and recalculates its bill', function () {
     $this->reading->refresh();
     $this->bill->refresh();
 
-    /*
-     * Effective reading is now 108.
-     */
     expect(
         (float) $this->reading->reading_value
     )->toBe(108.0);
 
-    /*
-     * Correction history remembers:
-     *
-     * 120 -> 108
-     */
     expect(
         (float) $correction->previous_value
     )->toBe(120.0);
@@ -217,9 +213,7 @@ it('corrects a meter reading and recalculates its bill', function () {
         ->toBe($this->admin->id);
 
     /*
-     * Corrected consumption:
-     *
-     * 108 - 100 = 8
+     * 108 - 100 = 8 m3
      */
     expect(
         (float) $this->bill->previous_reading
@@ -234,22 +228,16 @@ it('corrects a meter reading and recalculates its bill', function () {
     )->toBe(8.0);
 
     /*
-     * 8 m3 uses KES 155/m3.
+     * 8 m3 = KES 155/m3.
      */
     expect(
         (float) $this->bill->rate_per_m3
     )->toBe(155.0);
 
-    /*
-     * 8 × 155 = 1240.
-     */
     expect(
         (float) $this->bill->consumption_charge
     )->toBe(1240.0);
 
-    /*
-     * 1240 + 200 = 1440.
-     */
     expect(
         (float) $this->bill->standing_fee
     )->toBe(200.0);
@@ -328,6 +316,10 @@ it('preserves multiple corrections in chronological history', function () {
         (float) $this->bill->rate_per_m3
     )->toBe(155.0);
 
+    /*
+     * 9 x 155 = 1395
+     * + 200 = 1595
+     */
     expect(
         (float) $this->bill->total_charges
     )->toBe(1595.0);
@@ -539,7 +531,7 @@ it('allows a corrected value equal to the next reading', function () {
 });
 
 
-it('blocks correction when the bill has a payment allocation', function () {
+it('turns excess payment allocation into customer credit when a paid bill is corrected downward', function () {
     $payment = Payment::create([
         'payment_number' =>
             'CORR-PAY-001',
@@ -551,7 +543,7 @@ it('blocks correction when the bill has a payment allocation', function () {
             $this->connection->id,
 
         'amount' =>
-            '500.00',
+            '4100.00',
 
         'method' =>
             'MPESA',
@@ -566,10 +558,10 @@ it('blocks correction when the bill has a payment allocation', function () {
             $this->admin->id,
 
         'notes' =>
-            'Correction payment test',
+            'Fully paid incorrect bill',
     ]);
 
-    PaymentAllocation::create([
+    $allocation = PaymentAllocation::create([
         'payment_id' =>
             $payment->id,
 
@@ -577,37 +569,688 @@ it('blocks correction when the bill has a payment allocation', function () {
             $this->bill->id,
 
         'amount' =>
-            '500.00',
+            '4100.00',
     ]);
 
-    expect(
-        fn () => $this->service->correct(
-            reading: $this->reading,
-            correctedValue: '108.0000',
-            correctedBy: $this->admin,
-            reason: 'Attempt to correct paid bill.',
-        )
-    )->toThrow(
-        RuntimeException::class,
-        'This reading cannot be corrected because its bill already has payment allocations.'
-    );
+    $this->bill->update([
+        'status' => 'PAID',
+    ]);
 
     /*
-     * Transaction must leave everything untouched.
+     * Before:
+     *
+     * Bill       = 4100
+     * Paid       = 4100
+     * Allocation = 4100
+     *
+     * Correct reading:
+     *
+     * 120 -> 108
+     *
+     * New bill = 1440
+     *
+     * Therefore:
+     *
+     * allocation = 1440
+     * credit     = 2660
      */
+    $this->service->correct(
+        reading: $this->reading,
+        correctedValue: '108.0000',
+        correctedBy: $this->admin,
+        reason: 'Correct paid bill downward.',
+    );
+
     $this->reading->refresh();
     $this->bill->refresh();
-
-    expect(
-        (float) $this->reading->reading_value
-    )->toBe(120.0);
+    $payment->refresh();
+    $allocation->refresh();
 
     expect(
         (float) $this->bill->total_charges
+    )->toBe(1440.0);
+
+    /*
+     * Payment must NEVER be changed.
+     */
+    expect(
+        (float) $payment->amount
     )->toBe(4100.0);
 
+    /*
+     * Only the allocation is reduced.
+     */
+    expect(
+        (float) $allocation->amount
+    )->toBe(1440.0);
+
+    /*
+     * 4100 - 1440 = 2660 customer credit.
+     */
+    expect(
+        (float) $payment->amount
+        - (float) $allocation->amount
+    )->toBe(2660.0);
+
+    expect($this->bill->status)
+        ->toBe('PAID');
+
+    /*
+     * Allocation change must be auditable.
+     */
+    $this->assertDatabaseHas(
+        'payment_allocation_adjustments',
+        [
+            'payment_allocation_id' =>
+                $allocation->id,
+
+            'previous_amount' =>
+                '4100.00',
+
+            'new_amount' =>
+                '1440.00',
+
+            'adjusted_by' =>
+                $this->admin->id,
+        ]
+    );
+});
+
+
+it('keeps a partial allocation unchanged when it remains below the corrected bill total', function () {
+    $payment = Payment::create([
+        'payment_number' =>
+            'CORR-PAY-002',
+
+        'customer_id' =>
+            $this->customer->id,
+
+        'connection_id' =>
+            $this->connection->id,
+
+        'amount' =>
+            '1000.00',
+
+        'method' =>
+            'MPESA',
+
+        'transaction_reference' =>
+            'TEST-MPESA-002',
+
+        'paid_at' =>
+            now(),
+
+        'recorded_by' =>
+            $this->admin->id,
+    ]);
+
+    $allocation = PaymentAllocation::create([
+        'payment_id' =>
+            $payment->id,
+
+        'bill_id' =>
+            $this->bill->id,
+
+        'amount' =>
+            '1000.00',
+    ]);
+
+    $this->bill->update([
+        'status' => 'PARTIALLY_PAID',
+    ]);
+
+    /*
+     * Corrected bill = 1440.
+     *
+     * Allocation = 1000.
+     *
+     * Since 1000 < 1440, nothing is released.
+     */
+    $this->service->correct(
+        reading: $this->reading,
+        correctedValue: '108.0000',
+        correctedBy: $this->admin,
+        reason: 'Correct partially paid bill.',
+    );
+
+    $this->bill->refresh();
+    $payment->refresh();
+    $allocation->refresh();
+
+    expect(
+        (float) $this->bill->total_charges
+    )->toBe(1440.0);
+
+    expect(
+        (float) $payment->amount
+    )->toBe(1000.0);
+
+    expect(
+        (float) $allocation->amount
+    )->toBe(1000.0);
+
+    expect($this->bill->status)
+        ->toBe('PARTIALLY_PAID');
+
     $this->assertDatabaseCount(
-        'meter_reading_corrections',
+        'payment_allocation_adjustments',
         0
+    );
+});
+
+
+it('releases only the excess from a partial payment when the corrected bill becomes smaller', function () {
+    $payment = Payment::create([
+        'payment_number' =>
+            'CORR-PAY-003',
+
+        'customer_id' =>
+            $this->customer->id,
+
+        'connection_id' =>
+            $this->connection->id,
+
+        'amount' =>
+            '2000.00',
+
+        'method' =>
+            'MPESA',
+
+        'transaction_reference' =>
+            'TEST-MPESA-003',
+
+        'paid_at' =>
+            now(),
+
+        'recorded_by' =>
+            $this->admin->id,
+    ]);
+
+    $allocation = PaymentAllocation::create([
+        'payment_id' =>
+            $payment->id,
+
+        'bill_id' =>
+            $this->bill->id,
+
+        'amount' =>
+            '2000.00',
+    ]);
+
+    $this->bill->update([
+        'status' => 'PARTIALLY_PAID',
+    ]);
+
+    /*
+     * New bill = 1440.
+     *
+     * Existing allocation = 2000.
+     *
+     * Release:
+     *
+     * 2000 - 1440 = 560
+     *
+     * The payment remains 2000.
+     */
+    $this->service->correct(
+        reading: $this->reading,
+        correctedValue: '108.0000',
+        correctedBy: $this->admin,
+        reason: 'Release excess partial payment.',
+    );
+
+    $this->bill->refresh();
+    $payment->refresh();
+    $allocation->refresh();
+
+    expect(
+        (float) $this->bill->total_charges
+    )->toBe(1440.0);
+
+    expect(
+        (float) $payment->amount
+    )->toBe(2000.0);
+
+    expect(
+        (float) $allocation->amount
+    )->toBe(1440.0);
+
+    expect(
+        (float) $payment->amount
+        - (float) $allocation->amount
+    )->toBe(560.0);
+
+    expect($this->bill->status)
+        ->toBe('PAID');
+
+    $this->assertDatabaseHas(
+        'payment_allocation_adjustments',
+        [
+            'payment_allocation_id' =>
+                $allocation->id,
+
+            'previous_amount' =>
+                '2000.00',
+
+            'new_amount' =>
+                '1440.00',
+
+            'adjusted_by' =>
+                $this->admin->id,
+        ]
+    );
+});
+
+
+it('keeps existing allocation when correction increases the bill', function () {
+    /*
+     * Change the starting state:
+     *
+     * reading = 108
+     * bill    = 1440
+     * paid    = 1440
+     */
+    $this->reading->update([
+        'reading_value' => '108.0000',
+    ]);
+
+    $this->bill->update([
+        'current_reading' =>
+            '108.0000',
+
+        'consumption' =>
+            '8.0000',
+
+        'rate_per_m3' =>
+            '155.00',
+
+        'consumption_charge' =>
+            '1240.00',
+
+        'total_charges' =>
+            '1440.00',
+
+        'status' =>
+            'PAID',
+    ]);
+
+    $payment = Payment::create([
+        'payment_number' =>
+            'CORR-PAY-004',
+
+        'customer_id' =>
+            $this->customer->id,
+
+        'connection_id' =>
+            $this->connection->id,
+
+        'amount' =>
+            '1440.00',
+
+        'method' =>
+            'MPESA',
+
+        'transaction_reference' =>
+            'TEST-MPESA-004',
+
+        'paid_at' =>
+            now(),
+
+        'recorded_by' =>
+            $this->admin->id,
+    ]);
+
+    $allocation = PaymentAllocation::create([
+        'payment_id' =>
+            $payment->id,
+
+        'bill_id' =>
+            $this->bill->id,
+
+        'amount' =>
+            '1440.00',
+    ]);
+
+    /*
+     * Correct:
+     *
+     * 108 -> 109
+     *
+     * New consumption = 9
+     *
+     * 9 x 155 = 1395
+     * + 200 = 1595
+     *
+     * Existing payment remains 1440.
+     *
+     * Outstanding = 155.
+     */
+    $this->service->correct(
+        reading: $this->reading,
+        correctedValue: '109.0000',
+        correctedBy: $this->admin,
+        reason: 'Correct paid bill upward.',
+    );
+
+    $this->bill->refresh();
+    $payment->refresh();
+    $allocation->refresh();
+
+    expect(
+        (float) $this->bill->total_charges
+    )->toBe(1595.0);
+
+    expect(
+        (float) $payment->amount
+    )->toBe(1440.0);
+
+    expect(
+        (float) $allocation->amount
+    )->toBe(1440.0);
+
+    expect(
+        (float) $this->bill->total_charges
+        - (float) $allocation->amount
+    )->toBe(155.0);
+
+    expect($this->bill->status)
+        ->toBe('PARTIALLY_PAID');
+
+    /*
+     * No allocation was reduced, so there should
+     * be no allocation adjustment record.
+     */
+    $this->assertDatabaseCount(
+        'payment_allocation_adjustments',
+        0
+    );
+});
+
+
+it('releases multiple allocations newest first when a corrected bill becomes smaller', function () {
+    /*
+     * Original bill = 4100.
+     *
+     * Three separate payments:
+     *
+     * Payment A = 1500
+     * Payment B = 1500
+     * Payment C = 1100
+     *
+     * Total = 4100.
+     *
+     * Corrected bill = 1440.
+     *
+     * Need to release:
+     *
+     * 4100 - 1440 = 2660.
+     *
+     * Newest-first:
+     *
+     * C: 1100 -> 0
+     * B: 1500 -> 0
+     * A: 1500 -> 1440
+     *
+     * Total allocated = 1440.
+     */
+
+    $paymentA = Payment::create([
+        'payment_number' =>
+            'CORR-MULTI-PAY-A',
+
+        'customer_id' =>
+            $this->customer->id,
+
+        'connection_id' =>
+            $this->connection->id,
+
+        'amount' =>
+            '1500.00',
+
+        'method' =>
+            'MPESA',
+
+        'transaction_reference' =>
+            'MULTI-A',
+
+        'paid_at' =>
+            Carbon::parse(
+                '2026-10-05 10:00:00'
+            ),
+
+        'recorded_by' =>
+            $this->admin->id,
+    ]);
+
+    $allocationA = PaymentAllocation::create([
+        'payment_id' =>
+            $paymentA->id,
+
+        'bill_id' =>
+            $this->bill->id,
+
+        'amount' =>
+            '1500.00',
+    ]);
+
+
+    $paymentB = Payment::create([
+        'payment_number' =>
+            'CORR-MULTI-PAY-B',
+
+        'customer_id' =>
+            $this->customer->id,
+
+        'connection_id' =>
+            $this->connection->id,
+
+        'amount' =>
+            '1500.00',
+
+        'method' =>
+            'MPESA',
+
+        'transaction_reference' =>
+            'MULTI-B',
+
+        'paid_at' =>
+            Carbon::parse(
+                '2026-10-06 10:00:00'
+            ),
+
+        'recorded_by' =>
+            $this->admin->id,
+    ]);
+
+    $allocationB = PaymentAllocation::create([
+        'payment_id' =>
+            $paymentB->id,
+
+        'bill_id' =>
+            $this->bill->id,
+
+        'amount' =>
+            '1500.00',
+    ]);
+
+
+    $paymentC = Payment::create([
+        'payment_number' =>
+            'CORR-MULTI-PAY-C',
+
+        'customer_id' =>
+            $this->customer->id,
+
+        'connection_id' =>
+            $this->connection->id,
+
+        'amount' =>
+            '1100.00',
+
+        'method' =>
+            'MPESA',
+
+        'transaction_reference' =>
+            'MULTI-C',
+
+        'paid_at' =>
+            Carbon::parse(
+                '2026-10-07 10:00:00'
+            ),
+
+        'recorded_by' =>
+            $this->admin->id,
+    ]);
+
+    $allocationC = PaymentAllocation::create([
+        'payment_id' =>
+            $paymentC->id,
+
+        'bill_id' =>
+            $this->bill->id,
+
+        'amount' =>
+            '1100.00',
+    ]);
+
+    $this->bill->update([
+        'status' => 'PAID',
+    ]);
+
+
+    $this->service->correct(
+        reading: $this->reading,
+        correctedValue: '108.0000',
+        correctedBy: $this->admin,
+        reason: 'Multiple payment correction test.',
+    );
+
+
+    $this->bill->refresh();
+
+    $allocationA->refresh();
+    $allocationB->refresh();
+    $allocationC->refresh();
+
+
+    expect(
+        (float) $this->bill->total_charges
+    )->toBe(1440.0);
+
+
+    /*
+     * Newest allocation C released first.
+     */
+    expect(
+        (float) $allocationC->amount
+    )->toBe(0.0);
+
+
+    /*
+     * Then B.
+     */
+    expect(
+        (float) $allocationB->amount
+    )->toBe(0.0);
+
+
+    /*
+     * Only 60 more needed to be released
+     * from A:
+     *
+     * 1500 -> 1440.
+     */
+    expect(
+        (float) $allocationA->amount
+    )->toBe(1440.0);
+
+
+    $finalAllocated =
+        (float) $allocationA->amount
+        + (float) $allocationB->amount
+        + (float) $allocationC->amount;
+
+
+    expect($finalAllocated)
+        ->toBe(1440.0);
+
+
+    /*
+     * Total payments remain 4100.
+     *
+     * Therefore:
+     *
+     * 4100 - 1440 = 2660 credit.
+     */
+    $totalPayments =
+        (float) $paymentA->amount
+        + (float) $paymentB->amount
+        + (float) $paymentC->amount;
+
+
+    expect(
+        $totalPayments - $finalAllocated
+    )->toBe(2660.0);
+
+
+    expect($this->bill->status)
+        ->toBe('PAID');
+
+
+    /*
+     * Three allocations were changed:
+     *
+     * C: 1100 -> 0
+     * B: 1500 -> 0
+     * A: 1500 -> 1440
+     */
+    $this->assertDatabaseCount(
+        'payment_allocation_adjustments',
+        3
+    );
+
+
+    $this->assertDatabaseHas(
+        'payment_allocation_adjustments',
+        [
+            'payment_allocation_id' =>
+                $allocationC->id,
+
+            'previous_amount' =>
+                '1100.00',
+
+            'new_amount' =>
+                '0.00',
+        ]
+    );
+
+
+    $this->assertDatabaseHas(
+        'payment_allocation_adjustments',
+        [
+            'payment_allocation_id' =>
+                $allocationB->id,
+
+            'previous_amount' =>
+                '1500.00',
+
+            'new_amount' =>
+                '0.00',
+        ]
+    );
+
+
+    $this->assertDatabaseHas(
+        'payment_allocation_adjustments',
+        [
+            'payment_allocation_id' =>
+                $allocationA->id,
+
+            'previous_amount' =>
+                '1500.00',
+
+            'new_amount' =>
+                '1440.00',
+        ]
     );
 });

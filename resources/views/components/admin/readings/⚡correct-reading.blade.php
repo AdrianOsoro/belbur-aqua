@@ -102,7 +102,7 @@ new class extends Component
             );
 
             $this->successMessage =
-                'Meter reading corrected successfully. The bill has been recalculated.';
+                'Meter reading corrected successfully. The bill and any affected payment allocations have been recalculated.';
 
             $this->reason = '';
 
@@ -195,6 +195,23 @@ new class extends Component
 
 
     @if ($selectedReading)
+
+        @php
+            $allocatedAmount =
+                $selectedReading->bill
+                    ? (float) $selectedReading
+                        ->bill
+                        ->paymentAllocations
+                        ->sum('amount')
+                    : 0;
+
+            $hasPaymentAllocations =
+                $selectedReading->bill
+                && $selectedReading
+                    ->bill
+                    ->paymentAllocations
+                    ->isNotEmpty();
+        @endphp
 
         <div
             class="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
@@ -300,7 +317,7 @@ new class extends Component
                     class="mt-6 rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800"
                 >
                     <div
-                        class="grid gap-4 md:grid-cols-3"
+                        class="grid gap-4 md:grid-cols-4"
                     >
                         <div>
                             <div
@@ -351,22 +368,64 @@ new class extends Component
                                     ->count() }}
                             </div>
                         </div>
+
+
+                        <div>
+                            <div
+                                class="text-xs font-medium uppercase tracking-wide text-zinc-500"
+                            >
+                                Amount Allocated
+                            </div>
+
+                            <div class="mt-1">
+                                KES
+                                {{ number_format(
+                                    $allocatedAmount,
+                                    2
+                                ) }}
+                            </div>
+                        </div>
                     </div>
 
 
-                    @if (
-                        $selectedReading
-                            ->bill
-                            ->paymentAllocations
-                            ->isNotEmpty()
-                    )
+                    @if ($hasPaymentAllocations)
                         <div
-                            class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
+                            class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
                         >
-                            This bill already has payment
-                            allocations. V1 blocks correction
-                            of this reading to protect the
-                            financial history.
+                            <div class="font-semibold">
+                                This bill has payment allocations.
+                            </div>
+
+                            <div class="mt-2">
+                                Currently allocated:
+                                <strong>
+                                    KES
+                                    {{ number_format(
+                                        $allocatedAmount,
+                                        2
+                                    ) }}
+                                </strong>
+                            </div>
+
+                            <div class="mt-2">
+                                You can still correct this reading.
+                                The bill will be recalculated
+                                automatically.
+                            </div>
+
+                            <div class="mt-2">
+                                If the corrected bill becomes lower
+                                than the amount already allocated,
+                                the excess payment will become
+                                unallocated customer credit.
+                            </div>
+
+                            <div class="mt-1">
+                                If the corrected bill becomes higher,
+                                existing allocations will remain
+                                unchanged and the difference will
+                                become outstanding.
+                            </div>
                         </div>
                     @endif
                 </div>
@@ -403,7 +462,6 @@ new class extends Component
                         variant="primary"
                         wire:loading.attr="disabled"
                         wire:target="correctReading"
-                        :disabled="$selectedReading->bill?->paymentAllocations->isNotEmpty()"
                     >
                         Correct Reading
                     </flux:button>
