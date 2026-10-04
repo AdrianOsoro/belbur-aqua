@@ -24,6 +24,11 @@ class Connection extends Model
 
     public function bills(): HasMany
     {
-    return $this->hasMany(Bill::class);
+        return $this->hasMany(Bill::class);
+    }
+
+    public function meterInstallations(): HasMany
+    {
+        return $this->hasMany(MeterInstallation::class);
     }
 }
