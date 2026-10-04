@@ -1,0 +1,424 @@
+<?php
+
+use App\Models\Bill;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\MeterReading;
+use App\Models\Payment;
+use App\Models\PaymentAllocation;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use App\Services\AccountService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->user = User::factory()->create([
+        'role' => 'ADMIN',
+    ]);
+
+    $this->customer = Customer::create([
+        'customer_number' => 'ACC-001',
+        'name' => 'Account Test Customer',
+        'phone' => '0712345678',
+        'status' => 'ACTIVE',
+    ]);
+
+    $this->connection = Connection::create([
+        'connection_number' => 'ACC-CON-001',
+        'customer_id' => $this->customer->id,
+        'zone' => 'Test Zone',
+        'address' => 'Test Address',
+        'connected_at' => '2026-01-01',
+        'status' => 'ACTIVE',
+    ]);
+
+    $this->meter = Meter::create([
+        'meter_number' => 'ACC-METER-001',
+        'status' => 'INSTALLED',
+    ]);
+
+    $this->installation = MeterInstallation::create([
+        'connection_id' => $this->connection->id,
+        'meter_id' => $this->meter->id,
+        'installed_at' => '2026-01-01',
+        'initial_reading' => '0.0000',
+        'created_by' => $this->user->id,
+    ]);
+
+    $this->tariff = TariffSchedule::create([
+        'name' => 'Account Test Tariff',
+        'effective_from' => '2026-01-01',
+        'standing_fee' => '200.00',
+        'due_days' => 15,
+        'created_by' => $this->user->id,
+    ]);
+
+    $this->service = app(AccountService::class);
+});
+
+
+function createAccountTestBill(
+    $test,
+    string $period,
+    string $total,
+    string $status = 'UNPAID'
+): Bill {
+    $reading = MeterReading::create([
+        'meter_installation_id' =>
+            $test->installation->id,
+
+        'billing_period' =>
+            $period,
+
+        'reading_date' =>
+            $period,
+
+        'reading_value' =>
+            '10.0000',
+
+        'recorded_by' =>
+            $test->user->id,
+    ]);
+
+    return Bill::create([
+        'bill_number' =>
+            'TEST-BILL-' .
+            str_replace('-', '', $period),
+
+        'connection_id' =>
+            $test->connection->id,
+
+        'meter_reading_id' =>
+            $reading->id,
+
+        'tariff_schedule_id' =>
+            $test->tariff->id,
+
+        'billing_period' =>
+            $period,
+
+        'previous_reading' =>
+            '0.0000',
+
+        'current_reading' =>
+            '10.0000',
+
+        'consumption' =>
+            '10.0000',
+
+        'rate_per_m3' =>
+            '100.00',
+
+        'consumption_charge' =>
+            '1000.00',
+
+        'standing_fee' =>
+            '200.00',
+
+        'total_charges' =>
+            $total,
+
+        'due_date' =>
+            '2026-12-31',
+
+        'status' =>
+            $status,
+    ]);
+}
+
+
+function createAccountTestPayment(
+    $test,
+    string $number,
+    string $amount
+): Payment {
+    return Payment::create([
+        'payment_number' =>
+            $number,
+
+        'customer_id' =>
+            $test->customer->id,
+
+        'connection_id' =>
+            $test->connection->id,
+
+        'amount' =>
+            $amount,
+
+        'method' =>
+            'MPESA',
+
+        'transaction_reference' =>
+            $number,
+
+        'paid_at' =>
+            now(),
+
+        'recorded_by' =>
+            $test->user->id,
+    ]);
+}
+
+
+test(
+    'customer with no bills or payments has zero account totals',
+    function () {
+        $summary =
+            $this->service->summary(
+                $this->customer
+            );
+
+        expect($summary['total_billed'])
+            ->toBe(0.0)
+            ->and(
+                $summary[
+                    'total_payments_received'
+                ]
+            )
+            ->toBe(0.0)
+            ->and($summary['total_allocated'])
+            ->toBe(0.0)
+            ->and($summary['unallocated_credit'])
+            ->toBe(0.0)
+            ->and($summary['total_outstanding'])
+            ->toBe(0.0);
+    }
+);
+
+
+test(
+    'unpaid bill is fully outstanding',
+    function () {
+        $bill = createAccountTestBill(
+            $this,
+            '2026-01-01',
+            '1200.00'
+        );
+
+        $bill->load('paymentAllocations');
+
+        expect(
+            $this->service->billPaid($bill)
+        )
+            ->toBe(0.0)
+            ->and(
+                $this->service
+                    ->billOutstanding($bill)
+            )
+            ->toBe(1200.0);
+    }
+);
+
+
+test(
+    'partial payment reduces bill outstanding',
+    function () {
+        $bill = createAccountTestBill(
+            $this,
+            '2026-02-01',
+            '1200.00',
+            'PARTIALLY_PAID'
+        );
+
+        $payment = createAccountTestPayment(
+            $this,
+            'PAY-PARTIAL',
+            '500.00'
+        );
+
+        PaymentAllocation::create([
+            'payment_id' =>
+                $payment->id,
+
+            'bill_id' =>
+                $bill->id,
+
+            'amount' =>
+                '500.00',
+        ]);
+
+        $bill->load('paymentAllocations');
+
+        expect(
+            $this->service->billPaid($bill)
+        )
+            ->toBe(500.0)
+            ->and(
+                $this->service
+                    ->billOutstanding($bill)
+            )
+            ->toBe(700.0);
+    }
+);
+
+
+test(
+    'fully allocated bill has zero outstanding',
+    function () {
+        $bill = createAccountTestBill(
+            $this,
+            '2026-03-01',
+            '1200.00',
+            'PAID'
+        );
+
+        $payment = createAccountTestPayment(
+            $this,
+            'PAY-FULL',
+            '1200.00'
+        );
+
+        PaymentAllocation::create([
+            'payment_id' =>
+                $payment->id,
+
+            'bill_id' =>
+                $bill->id,
+
+            'amount' =>
+                '1200.00',
+        ]);
+
+        $bill->load('paymentAllocations');
+
+        expect(
+            $this->service->billPaid($bill)
+        )
+            ->toBe(1200.0)
+            ->and(
+                $this->service
+                    ->billOutstanding($bill)
+            )
+            ->toBe(0.0);
+    }
+);
+
+
+test(
+    'overpayment remains as unallocated customer credit',
+    function () {
+        $bill = createAccountTestBill(
+            $this,
+            '2026-04-01',
+            '1500.00',
+            'PAID'
+        );
+
+        $payment = createAccountTestPayment(
+            $this,
+            'PAY-OVER',
+            '2000.00'
+        );
+
+        PaymentAllocation::create([
+            'payment_id' =>
+                $payment->id,
+
+            'bill_id' =>
+                $bill->id,
+
+            'amount' =>
+                '1500.00',
+        ]);
+
+        $summary =
+            $this->service->summary(
+                $this->customer
+            );
+
+        expect($summary['total_billed'])
+            ->toBe(1500.0)
+
+            ->and(
+                $summary[
+                    'total_payments_received'
+                ]
+            )
+            ->toBe(2000.0)
+
+            ->and($summary['total_allocated'])
+            ->toBe(1500.0)
+
+            ->and($summary['unallocated_credit'])
+            ->toBe(500.0)
+
+            ->and($summary['total_outstanding'])
+            ->toBe(0.0);
+    }
+);
+
+
+test(
+    'account summary handles multiple bills and unallocated credit',
+    function () {
+        $billOne = createAccountTestBill(
+            $this,
+            '2026-05-01',
+            '1500.00',
+            'PAID'
+        );
+
+        $billTwo = createAccountTestBill(
+            $this,
+            '2026-06-01',
+            '1500.00',
+            'PARTIALLY_PAID'
+        );
+
+        $payment = createAccountTestPayment(
+            $this,
+            'PAY-MULTI',
+            '2500.00'
+        );
+
+        PaymentAllocation::create([
+            'payment_id' =>
+                $payment->id,
+
+            'bill_id' =>
+                $billOne->id,
+
+            'amount' =>
+                '1500.00',
+        ]);
+
+        PaymentAllocation::create([
+            'payment_id' =>
+                $payment->id,
+
+            'bill_id' =>
+                $billTwo->id,
+
+            'amount' =>
+                '500.00',
+        ]);
+
+        $summary =
+            $this->service->summary(
+                $this->customer
+            );
+
+        expect($summary['total_billed'])
+            ->toBe(3000.0)
+
+            ->and(
+                $summary[
+                    'total_payments_received'
+                ]
+            )
+            ->toBe(2500.0)
+
+            ->and($summary['total_allocated'])
+            ->toBe(2000.0)
+
+            ->and($summary['unallocated_credit'])
+            ->toBe(500.0)
+
+            ->and($summary['total_outstanding'])
+            ->toBe(1000.0);
+    }
+);

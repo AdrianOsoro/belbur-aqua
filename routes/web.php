@@ -54,6 +54,11 @@ Route::middleware([
         'admin.customers.manage-customers'
     )->name('customers.index');
 
+    Route::livewire(
+        '/billing/accounts',
+        'admin.billing.customer-account'
+    )->name('billing.accounts');
+
 });
 
 require __DIR__.'/settings.php';
