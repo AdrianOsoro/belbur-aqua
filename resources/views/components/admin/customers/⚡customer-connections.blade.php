@@ -1,0 +1,542 @@
+<?php
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Livewire\Component;
+use Livewire\Attributes\On;
+
+new class extends Component
+{
+    public int $customerId;
+
+    public bool $showConnectionForm = false;
+
+    public string $connectionNumber = '';
+    public string $zone = '';
+    public string $address = '';
+    public string $connectedAt = '';
+
+    public string $meterNumber = '';
+    public string $initialReading = '0.0000';
+
+    public ?string $successMessage = null;
+
+    public function createConnection(): void
+    {
+        $this->resetConnectionForm();
+
+        $this->connectedAt = now()->toDateString();
+        $this->showConnectionForm = true;
+        $this->successMessage = null;
+    }
+
+    public function cancelConnectionForm(): void
+    {
+        $this->resetConnectionForm();
+    }
+
+    private function resetConnectionForm(): void
+    {
+        $this->showConnectionForm = false;
+
+        $this->connectionNumber = '';
+        $this->zone = '';
+        $this->address = '';
+        $this->connectedAt = '';
+
+        $this->meterNumber = '';
+        $this->initialReading = '0.0000';
+
+        $this->resetValidation();
+    }
+
+    public function saveConnection(): void
+    {
+        $validated = $this->validate([
+            'connectionNumber' => [
+                'required',
+                'string',
+                'max:30',
+                Rule::unique(
+                    'connections',
+                    'connection_number'
+                ),
+            ],
+
+            'zone' => [
+                'nullable',
+                'string',
+                'max:100',
+            ],
+
+            'address' => [
+                'nullable',
+                'string',
+            ],
+
+            'connectedAt' => [
+                'required',
+                'date',
+            ],
+
+            'meterNumber' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique(
+                    'meters',
+                    'meter_number'
+                ),
+            ],
+
+            'initialReading' => [
+                'required',
+                'numeric',
+                'min:0',
+            ],
+        ]);
+
+        $customer = Customer::findOrFail(
+            $this->customerId
+        );
+
+        DB::transaction(function () use (
+            $validated,
+            $customer
+        ) {
+            $connection = Connection::create([
+                'connection_number' =>
+                    trim($validated['connectionNumber']),
+
+                'customer_id' =>
+                    $customer->id,
+
+                'zone' =>
+                    filled($validated['zone'])
+                        ? trim($validated['zone'])
+                        : null,
+
+                'address' =>
+                    filled($validated['address'])
+                        ? trim($validated['address'])
+                        : null,
+
+                'connected_at' =>
+                    $validated['connectedAt'],
+
+                'status' => 'ACTIVE',
+            ]);
+
+            $meter = Meter::create([
+                'meter_number' =>
+                    trim($validated['meterNumber']),
+
+                'status' => 'INSTALLED',
+            ]);
+
+            MeterInstallation::create([
+                'connection_id' =>
+                    $connection->id,
+
+                'meter_id' =>
+                    $meter->id,
+
+                'installed_at' =>
+                    $validated['connectedAt'],
+
+                'initial_reading' =>
+                    $validated['initialReading'],
+
+                'created_by' =>
+                    Auth::id(),
+            ]);
+        });
+
+        $this->successMessage =
+            'Connection and meter installed successfully.';
+
+        $this->resetConnectionForm();
+    }
+
+    #[On('meter-replaced')]
+    public function refreshConnections(): void
+    {
+    }
+
+    public function with(): array
+    {
+        $customer = Customer::query()
+            ->with([
+                'connections' => fn ($query) =>
+                    $query
+                        ->with('meterInstallations.meter')
+                        ->orderBy('connection_number'),
+            ])
+            ->findOrFail($this->customerId);
+
+        return [
+            'customer' => $customer,
+        ];
+    }
+};
+?>
+
+<div class="space-y-5">
+
+    <div class="flex items-center justify-between">
+
+        <flux:heading size="sm">
+            Water Connections
+        </flux:heading>
+
+        <flux:button
+            size="sm"
+            variant="primary"
+            wire:click="createConnection"
+        >
+            Add Connection
+        </flux:button>
+
+    </div>
+
+    @if ($successMessage)
+
+        <div class="rounded-lg border p-4">
+            {{ $successMessage }}
+        </div>
+
+    @endif
+
+    @if ($showConnectionForm)
+
+        <form
+            wire:submit="saveConnection"
+            class="space-y-5 rounded-lg border p-5"
+        >
+
+            <flux:heading size="lg">
+                New Water Connection
+            </flux:heading>
+
+            <flux:text>
+                Create the customer's premises connection
+                and install its initial meter.
+            </flux:text>
+
+            <div class="grid gap-4 md:grid-cols-2">
+
+                <flux:input
+                    wire:model="connectionNumber"
+                    label="Connection Number"
+                    placeholder="e.g. CON-002"
+                />
+
+                <flux:input
+                    wire:model="connectedAt"
+                    type="date"
+                    label="Connection Date"
+                />
+
+                <flux:input
+                    wire:model="zone"
+                    label="Zone"
+                    placeholder="e.g. Zone A"
+                />
+
+                <flux:input
+                    wire:model="address"
+                    label="Premises / Address"
+                />
+
+            </div>
+
+            <div class="border-t pt-5">
+
+                <flux:heading size="sm">
+                    Meter Installation
+                </flux:heading>
+
+                <div class="mt-4 grid gap-4 md:grid-cols-2">
+
+                    <flux:input
+                        wire:model="meterNumber"
+                        label="Meter Number"
+                        placeholder="e.g. MTR-002"
+                    />
+
+                    <flux:input
+                        wire:model="initialReading"
+                        label="Initial Meter Reading"
+                        type="number"
+                        min="0"
+                        step="0.0001"
+                    />
+
+                </div>
+
+            </div>
+
+            @error('connectionNumber')
+                <div class="text-sm text-red-600">
+                    {{ $message }}
+                </div>
+            @enderror
+
+            @error('connectedAt')
+                <div class="text-sm text-red-600">
+                    {{ $message }}
+                </div>
+            @enderror
+
+            @error('meterNumber')
+                <div class="text-sm text-red-600">
+                    {{ $message }}
+                </div>
+            @enderror
+
+            @error('initialReading')
+                <div class="text-sm text-red-600">
+                    {{ $message }}
+                </div>
+            @enderror
+
+            <div class="flex gap-3">
+
+                <flux:button
+                    type="submit"
+                    variant="primary"
+                >
+                    Create Connection & Install Meter
+                </flux:button>
+
+                <flux:button
+                    type="button"
+                    variant="ghost"
+                    wire:click="cancelConnectionForm"
+                >
+                    Cancel
+                </flux:button>
+
+            </div>
+
+        </form>
+
+    @endif
+
+    @forelse ($customer->connections as $connection)
+
+@php
+    $activeInstallation = $connection
+        ->meterInstallations
+        ->firstWhere('removed_at', null);
+@endphp
+
+<div class="rounded-lg border p-4">
+
+    <div class="font-semibold">
+        {{ $connection->connection_number }}
+    </div>
+
+    <div class="mt-1 text-sm text-zinc-500">
+        {{ $connection->zone ?? 'No zone' }}
+        ·
+        {{ $connection->status }}
+    </div>
+
+    @if ($connection->address)
+
+        <div class="mt-2 text-sm">
+            {{ $connection->address }}
+        </div>
+
+    @endif
+
+
+    @if ($activeInstallation)
+
+        <div class="mt-3 border-t pt-3">
+
+            <div class="text-sm text-zinc-500">
+                Active Meter
+            </div>
+
+            <div class="font-medium">
+                {{ $activeInstallation
+                    ->meter
+                    ->meter_number }}
+            </div>
+
+            <div class="mt-1 text-sm text-zinc-500">
+                Initial reading:
+                {{ number_format(
+                    (float) $activeInstallation
+                        ->initial_reading,
+                    4
+                ) }}
+            </div>
+
+
+            {{-- Meter replacement component --}}
+            <div class="mt-3">
+
+                <livewire:admin.customers.replace-meter
+                    :connection-id="$connection->id"
+                    :installation-id="$activeInstallation->id"
+                    :key="'replace-meter-'.$activeInstallation->id"
+                />
+
+            </div>
+
+        </div>
+
+    @else
+
+        <div class="mt-3 text-sm text-red-600">
+            No active meter installed.
+        </div>
+
+    @endif
+
+    {{-- Meter installation history --}}
+@if ($connection->meterInstallations->isNotEmpty())
+
+    <div class="mt-4 border-t pt-4">
+
+        <flux:heading size="sm">
+            Meter History
+        </flux:heading>
+
+        <div class="mt-3 space-y-3">
+
+            @foreach (
+                $connection->meterInstallations
+                    ->sortByDesc('installed_at')
+                as $installation
+            )
+
+                <div class="rounded-lg border p-3">
+
+                    <div
+                        class="flex items-start justify-between gap-4"
+                    >
+
+                        <div>
+
+                            <div class="font-medium">
+                                {{ $installation
+                                    ->meter
+                                    ->meter_number }}
+                            </div>
+
+                            <div
+                                class="mt-1 text-sm text-zinc-500"
+                            >
+                                Installed:
+                                {{ $installation
+                                    ->installed_at
+                                    ->format('d M Y') }}
+                            </div>
+
+                        </div>
+
+
+                        <div class="text-sm font-medium">
+
+                            @if ($installation->removed_at)
+
+                                RETIRED
+
+                            @else
+
+                                ACTIVE
+
+                            @endif
+
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        class="mt-2 text-sm text-zinc-500"
+                    >
+                        Initial reading:
+                        {{ number_format(
+                            (float) $installation
+                                ->initial_reading,
+                            4
+                        ) }}
+                    </div>
+
+
+                    @if ($installation->removed_at)
+
+                        <div
+                            class="mt-1 text-sm text-zinc-500"
+                        >
+                            Removed:
+                            {{ $installation
+                                ->removed_at
+                                ->format('d M Y') }}
+                        </div>
+
+
+                        @if (
+                            $installation->final_reading
+                            !== null
+                        )
+
+                            <div
+                                class="mt-1 text-sm text-zinc-500"
+                            >
+                                Final reading:
+                                {{ number_format(
+                                    (float) $installation
+                                        ->final_reading,
+                                    4
+                                ) }}
+                            </div>
+
+                        @endif
+
+
+                        @if ($installation->removal_reason)
+
+                            <div
+                                class="mt-1 text-sm text-zinc-500"
+                            >
+                                Reason:
+                                {{ $installation
+                                    ->removal_reason }}
+                            </div>
+
+                        @endif
+
+                    @endif
+
+                </div>
+
+            @endforeach
+
+        </div>
+
+    </div>
+
+@endif
+
+</div>
+
+@empty
+
+<div class="text-sm text-zinc-500">
+    This customer has no water connections yet.
+</div>
+
+@endforelse
+
+</div>
