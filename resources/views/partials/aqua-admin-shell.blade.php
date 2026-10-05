@@ -52,120 +52,242 @@
             </span>
         </a>
 
-
-        {{-- NAVIGATION LABEL --}}
-        <div class="ba-navlabel">
-            WORKSPACE
-        </div>
-
-
         {{-- =====================================================
-            ADMIN NAVIGATION
+            CORE SYSTEM
         ====================================================== --}}
-        <nav aria-label="Administration">
 
-            @php
-                $items = [
-                    [
-                        'dashboard',
-                        'Overview',
-                        'layout-grid'
-                    ],
+        <details class="ba-nav-directory" open>
 
-                    [
-                        'admin.customers.index',
-                        'Customers',
-                        'users'
-                    ],
+            <summary class="ba-nav-directory-title">
+                <span>CORE SYSTEM</span>
 
-                    [
-                        'admin.billing.accounts',
-                        'Customer accounts',
-                        'banknotes'
-                    ],
-
-                    [
-                        'readings.record',
-                        'Meter readings',
-                        'clipboard-document-check'
-                    ],
-
-                    [
-                        'admin.readings.corrections',
-                        'Reading corrections',
-                        'pencil-square'
-                    ],
-
-                    [
-                        'admin.payments.record',
-                        'Payments',
-                        'currency-dollar'
-                    ],
-
-                    [
-                        'admin.billing.tariffs',
-                        'Tariffs',
-                        'calculator'
-                    ],
-
-                    [
-                        'admin.service-fees.index',
-                        'Service fees',
-                        'credit-card'
-                    ],
-
-                    [
-                        'admin.disconnections.index',
-                        'Disconnections',
-                        'no-symbol'
-                    ],
-
-                    [
-                        'admin.reconnections.index',
-                        'Reconnections',
-                        'arrow-path'
-                    ],
-                ];
-            @endphp
+                <flux:icon
+                    name="chevron-right"
+                    class="ba-directory-chevron size-4"
+                />
+            </summary>
 
 
-            @foreach ($items as [$routeName, $label, $icon])
+            <div class="ba-nav-directory-content">
 
-                <a
-                    href="{{ route($routeName) }}"
-                    wire:navigate
+                @php
+                    $coreItems = [
+                        [
+                            'dashboard',
+                            'Overview',
+                            'layout-grid'
+                        ],
 
-                    class="
-                        ba-navitem
-                        {{ request()->routeIs($routeName)
-                            ? 'is-active'
-                            : ''
-                        }}
-                    "
+                        [
+                            'admin.customers.index',
+                            'Customers',
+                            'users'
+                        ],
 
-                    title="{{ $label }}"
+                        [
+                            'admin.billing.accounts',
+                            'Customer accounts',
+                            'banknotes'
+                        ],
 
-                    @if(request()->routeIs($routeName))
-                        aria-current="page"
+                        [
+                            'readings.record',
+                            'Meter readings',
+                            'clipboard-document-check'
+                        ],
+
+                        [
+                            'admin.readings.corrections',
+                            'Reading corrections',
+                            'pencil-square'
+                        ],
+
+                        [
+                            'admin.payments.record',
+                            'Payments',
+                            'currency-dollar'
+                        ],
+
+                        [
+                            'admin.billing.tariffs',
+                            'Tariffs',
+                            'calculator'
+                        ],
+                    ];
+                @endphp
+
+
+                @foreach ($coreItems as [$routeName, $label, $icon])
+
+                    <a
+                        href="{{ route($routeName) }}"
+                        wire:navigate
+
+                        class="
+                            ba-navitem
+                            {{ request()->routeIs($routeName)
+                                ? 'is-active'
+                                : ''
+                            }}
+                        "
+
+                        title="{{ $label }}"
+
+                        @if(request()->routeIs($routeName))
+                            aria-current="page"
+                        @endif
+                    >
+
+                        <flux:icon
+                            :name="$icon"
+                            class="size-5"
+                        />
+
+                        <span>
+                            {{ $label }}
+                        </span>
+
+                    </a>
+
+                @endforeach
+
+
+                {{-- SERVICE MANAGEMENT SUBDIRECTORY --}}
+
+                <details
+                    class="ba-nav-directory ba-nav-subdirectory"
+                    @if(
+                        request()->routeIs('admin.service-fees.*') ||
+                        request()->routeIs('admin.disconnections.*') ||
+                        request()->routeIs('admin.reconnections.*')
+                    )
+                        open
                     @endif
                 >
 
-                    <flux:icon
-                        :name="$icon"
-                        class="size-5"
-                    />
+                    <summary class="ba-nav-directory-title">
+                        <span>Service Management</span>
 
-                    <span>
-                        {{ $label }}
-                    </span>
-
-                </a>
-
-            @endforeach
-
-        </nav>
+                        <flux:icon
+                            name="chevron-right"
+                            class="ba-directory-chevron size-4"
+                        />
+                    </summary>
 
 
+                    <div class="ba-nav-directory-content">
+
+                        <a
+                            href="{{ route('admin.service-fees.index') }}"
+                            wire:navigate
+                            class="
+                                ba-navitem
+                                {{
+                                    request()->routeIs(
+                                        'admin.service-fees.*'
+                                    )
+                                        ? 'is-active'
+                                        : ''
+                                }}
+                            "
+                        >
+                            <flux:icon
+                                name="credit-card"
+                                class="size-5"
+                            />
+
+                            <span>Service fees</span>
+                        </a>
+
+
+                        <a
+                            href="{{ route('admin.disconnections.index') }}"
+                            wire:navigate
+                            class="
+                                ba-navitem
+                                {{
+                                    request()->routeIs(
+                                        'admin.disconnections.*'
+                                    )
+                                        ? 'is-active'
+                                        : ''
+                                }}
+                            "
+                        >
+                            <flux:icon
+                                name="no-symbol"
+                                class="size-5"
+                            />
+
+                            <span>Disconnect service</span>
+                        </a>
+
+
+                        <a
+                            href="{{ route('admin.reconnections.index') }}"
+                            wire:navigate
+                            class="
+                                ba-navitem
+                                {{
+                                    request()->routeIs(
+                                        'admin.reconnections.*'
+                                    )
+                                        ? 'is-active'
+                                        : ''
+                                }}
+                            "
+                        >
+                            <flux:icon
+                                name="arrow-path"
+                                class="size-5"
+                            />
+
+                            <span>Reconnect service</span>
+                        </a>
+
+                    </div>
+
+                </details>
+
+            </div>
+
+        </details>
+
+
+        {{-- =====================================================
+            WATER OPERATIONS
+        ====================================================== --}}
+
+        <details class="ba-nav-directory ba-water-directory">
+
+            <summary class="ba-nav-directory-title">
+                <span>WATER OPERATIONS</span>
+
+                <flux:icon
+                    name="chevron-right"
+                    class="ba-directory-chevron size-4"
+                />
+            </summary>
+
+
+            <div class="ba-nav-directory-content">
+
+                <div class="ba-water-coming-soon">
+                    <span class="ba-water-symbol">≈</span>
+
+                    <div>
+                        <strong>Water operations</strong>
+
+                        <span>
+                            Source meters, water balance
+                            and reports coming soon.
+                        </span>
+                    </div>
+                </div>
+
+            </div>
+
+        </details>
         {{-- =====================================================
             SIDEBAR BOTTOM / USER
         ====================================================== --}}

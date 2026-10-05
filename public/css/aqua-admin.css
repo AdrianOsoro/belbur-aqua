@@ -1325,3 +1325,288 @@
             14px;
     }
 }
+
+/* =========================================================
+   ADMIN MODULE SEPARATION
+========================================================= */
+
+.ba-module-divider {
+    height: 1px;
+    margin: 20px 16px 16px;
+    background: #dfe8e4;
+}
+
+.ba-navlabel-water {
+    color: #16735f;
+}
+
+.ba-water-placeholder {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+
+    margin: 4px 16px 0;
+    padding: 12px;
+
+    border: 1px dashed #cbdad4;
+    border-radius: 10px;
+
+    background: #f7faf8;
+}
+
+.ba-water-placeholder-icon {
+    display: flex;
+    flex: 0 0 28px;
+
+    align-items: center;
+    justify-content: center;
+
+    width: 28px;
+    height: 28px;
+
+    border-radius: 7px;
+
+    background: #e4f0eb;
+    color: #14735f;
+
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.ba-water-placeholder strong {
+    display: block;
+
+    color: #173f3b;
+
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.ba-water-placeholder span {
+    display: block;
+
+    margin-top: 3px;
+
+    color: #6e8882;
+
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+/* =========================================================
+   SIDEBAR DIRECTORY NAVIGATION
+   Matches Belbur Aqua admin navigation
+========================================================= */
+
+.ba-nav-directory {
+    margin: 4px 8px;
+}
+
+
+/* Directory row */
+
+.ba-nav-directory-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    min-height: 42px;
+    padding: 0 12px;
+
+    border-radius: 10px;
+
+    color: #4f6963;
+
+    font-size: 13px;
+    font-weight: 650;
+    letter-spacing: 0;
+
+    cursor: pointer;
+    user-select: none;
+
+    list-style: none;
+
+    transition:
+        background 0.15s ease,
+        color 0.15s ease;
+}
+
+.ba-nav-directory-title::-webkit-details-marker {
+    display: none;
+}
+
+.ba-nav-directory-title::marker {
+    display: none;
+    content: "";
+}
+
+
+/* Hover should feel like normal sidebar navigation */
+
+.ba-nav-directory-title:hover {
+    background: rgba(20, 115, 95, 0.07);
+    color: #176b59;
+}
+
+
+/* Chevron */
+
+.ba-directory-chevron {
+    flex-shrink: 0;
+
+    width: 15px;
+    height: 15px;
+
+    color: #8aa099;
+
+    transition:
+        transform 0.18s ease,
+        color 0.15s ease;
+}
+
+.ba-nav-directory-title:hover
+.ba-directory-chevron {
+    color: #176b59;
+}
+
+.ba-nav-directory[open]
+> .ba-nav-directory-title
+.ba-directory-chevron {
+    transform: rotate(90deg);
+}
+
+
+/* Contents */
+
+.ba-nav-directory-content {
+    margin-top: 2px;
+    padding-left: 4px;
+}
+
+
+/* =========================================================
+   TOP-LEVEL MODULE DIRECTORIES
+========================================================= */
+
+.ba-nav-directory:not(.ba-nav-subdirectory)
+> .ba-nav-directory-title {
+    color: #284f47;
+
+    font-size: 12px;
+    font-weight: 750;
+    letter-spacing: 0.055em;
+}
+
+
+/* Open module gets a very subtle emphasis */
+
+.ba-nav-directory[open]:not(.ba-nav-subdirectory)
+> .ba-nav-directory-title {
+    color: #126653;
+}
+
+
+/* =========================================================
+   SERVICE MANAGEMENT SUBDIRECTORY
+========================================================= */
+
+.ba-nav-subdirectory {
+    position: relative;
+
+    margin: 5px 0 3px 12px;
+    padding-left: 8px;
+
+    border-left: 1px solid #dce8e3;
+}
+
+.ba-nav-subdirectory
+> .ba-nav-directory-title {
+    min-height: 38px;
+
+    padding: 0 10px;
+
+    color: #607770;
+
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.ba-nav-subdirectory[open]
+> .ba-nav-directory-title {
+    color: #176b59;
+}
+
+.ba-nav-subdirectory
+> .ba-nav-directory-content {
+    padding-left: 3px;
+}
+
+
+/* Indent actual Service Management pages */
+
+.ba-nav-subdirectory
+.ba-navitem {
+    margin-left: 3px;
+}
+
+
+/* =========================================================
+   WATER OPERATIONS
+========================================================= */
+
+.ba-water-directory {
+    margin-top: 10px;
+    padding-top: 10px;
+
+    border-top: 1px solid #e2ebe7;
+}
+
+.ba-water-directory
+> .ba-nav-directory-title {
+    color: #284f47;
+}
+
+
+/* Temporary coming-soon content */
+
+.ba-water-coming-soon {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+
+    margin: 4px 7px 7px 12px;
+    padding: 10px 11px;
+
+    border-radius: 9px;
+
+    background: rgba(20, 115, 95, 0.045);
+}
+
+.ba-water-symbol {
+    flex-shrink: 0;
+
+    color: #438173;
+
+    font-size: 17px;
+    line-height: 1.1;
+}
+
+.ba-water-coming-soon strong {
+    display: block;
+
+    color: #4c6962;
+
+    font-size: 11px;
+    font-weight: 650;
+}
+
+.ba-water-coming-soon div > span {
+    display: block;
+
+    margin-top: 2px;
+
+    color: #82948f;
+
+    font-size: 10.5px;
+    line-height: 1.4;
+}

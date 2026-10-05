@@ -36,139 +36,182 @@
                 ================================================== --}}
                 @if (auth()->user()?->role === 'ADMIN')
 
-                    {{-- OVERVIEW --}}
-                    <flux:sidebar.group
-                        :heading="__('Overview')"
-                        class="grid"
-                    >
-                        <flux:sidebar.item
-                            icon="home"
-                            :href="route('dashboard')"
-                            :current="request()->routeIs('dashboard')"
-                            wire:navigate
-                        >
-                            {{ __('Dashboard') }}
-                        </flux:sidebar.item>
-                    </flux:sidebar.group>
+                {{-- =================================================
+                            CORE SYSTEM
+                        ================================================== --}}
 
+                        <div class="px-3 pb-2 pt-4">
+                            <div
+                                class="text-[11px] font-bold uppercase tracking-[0.16em]
+                                    text-emerald-700 dark:text-emerald-400"
+                            >
+                                Core System
+                            </div>
 
-                    {{-- CUSTOMERS --}}
-                    <flux:sidebar.group
-                        :heading="__('Customers')"
-                        class="grid"
-                    >
-                        <flux:sidebar.item
-                            icon="users"
-                            :href="route('admin.customers.index')"
-                            :current="request()->routeIs('admin.customers.*')"
-                            wire:navigate
-                        >
-                            {{ __('Customers') }}
-                        </flux:sidebar.item>
-
-
-                        <flux:sidebar.item
-                            icon="banknotes"
-                            :href="route('admin.billing.accounts')"
-                            :current="request()->routeIs('admin.billing.accounts')"
-                            wire:navigate
-                        >
-                            {{ __('Customer Accounts') }}
-                        </flux:sidebar.item>
-                    </flux:sidebar.group>
-
-
-                    {{-- BILLING --}}
-                    <flux:sidebar.group
-                        :heading="__('Billing')"
-                        class="grid"
-                    >
-                        <flux:sidebar.item
-                            icon="clipboard-document-check"
-                            :href="route('readings.record')"
-                            :current="request()->routeIs('readings.record')"
-                            wire:navigate
-                        >
-                            {{ __('Record Reading') }}
-                        </flux:sidebar.item>
-
-
-                        <flux:sidebar.item
-                            icon="pencil-square"
-                            :href="route('admin.readings.corrections')"
-                            :current="request()->routeIs('admin.readings.corrections')"
-                            wire:navigate
-                        >
-                            {{ __('Reading Corrections') }}
-                        </flux:sidebar.item>
-
-
-                        <flux:sidebar.item
-                            icon="currency-dollar"
-                            :href="route('admin.payments.record')"
-                            :current="request()->routeIs('admin.payments.record')"
-                            wire:navigate
-                        >
-                            {{ __('Payments') }}
-                        </flux:sidebar.item>
-
-
-                        <flux:sidebar.item
-                            icon="calculator"
-                            :href="route('admin.billing.tariffs')"
-                            :current="request()->routeIs('admin.billing.tariffs')"
-                            wire:navigate
-                        >
-                            {{ __('Tariffs') }}
-                        </flux:sidebar.item>
-                    </flux:sidebar.group>
-
-
-                    {{-- SERVICE MANAGEMENT --}}
-                    <flux:sidebar.group
-                        :heading="__('Service Management')"
-                        class="grid"
-                    >
-                        <flux:sidebar.item
-                            icon="credit-card"
-                            :href="route('admin.service-fees.index')"
-                            :current="request()->routeIs('admin.service-fees.*')"
-                            wire:navigate
-                        >
-                            {{ __('New Service Fees') }}
-                        </flux:sidebar.item>
-
-
-                        <flux:sidebar.item
-                            icon="no-symbol"
-                            :href="route('admin.disconnections.index')"
-                            :current="request()->routeIs('admin.disconnections.*')"
-                            wire:navigate
-                        >
-                            {{ __('Disconnections') }}
-                        </flux:sidebar.item>
-
-
-                        <flux:sidebar.item
-                            icon="arrow-path"
-                            :href="route('admin.reconnections.index')"
-                            :current="request()->routeIs('admin.reconnections.*')"
-                            wire:navigate
-                        >
-                            {{ __('Reconnections') }}
-                        </flux:sidebar.item>
-                    </flux:sidebar.group>
-
-
-                    {{-- WATER OPERATIONS --}}
-                    <flux:sidebar.group
-                        :heading="__('Water Operations')"
-                        class="grid"
-                    >
-                        <div class="px-3 py-2 text-xs text-zinc-500 dark:text-zinc-400">
-                            Source meters and water balance coming soon.
+                            <div
+                                class="mt-1 text-xs text-zinc-500
+                                    dark:text-zinc-400"
+                            >
+                                Customers, billing and service operations
+                            </div>
                         </div>
-                    </flux:sidebar.group>
+
+
+                        {{-- OVERVIEW --}}
+                        <flux:sidebar.group
+                            :heading="__('Overview')"
+                            class="grid"
+                        >
+                            <flux:sidebar.item
+                                icon="home"
+                                :href="route('dashboard')"
+                                :current="request()->routeIs('dashboard')"
+                                wire:navigate
+                            >
+                                {{ __('Dashboard') }}
+                            </flux:sidebar.item>
+                        </flux:sidebar.group>
+
+
+                        {{-- CUSTOMERS --}}
+                        <flux:sidebar.group
+                            :heading="__('Customers')"
+                            class="grid"
+                        >
+                            <flux:sidebar.item
+                                icon="users"
+                                :href="route('admin.customers.index')"
+                                :current="request()->routeIs('admin.customers.*')"
+                                wire:navigate
+                            >
+                                {{ __('Customers') }}
+                            </flux:sidebar.item>
+
+                            <flux:sidebar.item
+                                icon="banknotes"
+                                :href="route('admin.billing.accounts')"
+                                :current="request()->routeIs('admin.billing.accounts')"
+                                wire:navigate
+                            >
+                                {{ __('Customer Accounts') }}
+                            </flux:sidebar.item>
+                        </flux:sidebar.group>
+
+
+                        {{-- BILLING --}}
+                        <flux:sidebar.group
+                            :heading="__('Billing')"
+                            class="grid"
+                        >
+                            <flux:sidebar.item
+                                icon="clipboard-document-check"
+                                :href="route('readings.record')"
+                                :current="request()->routeIs('readings.record')"
+                                wire:navigate
+                            >
+                                {{ __('Record Customer Reading') }}
+                            </flux:sidebar.item>
+
+                            <flux:sidebar.item
+                                icon="pencil-square"
+                                :href="route('admin.readings.corrections')"
+                                :current="request()->routeIs('admin.readings.corrections')"
+                                wire:navigate
+                            >
+                                {{ __('Reading Corrections') }}
+                            </flux:sidebar.item>
+
+                            <flux:sidebar.item
+                                icon="currency-dollar"
+                                :href="route('admin.payments.record')"
+                                :current="request()->routeIs('admin.payments.record')"
+                                wire:navigate
+                            >
+                                {{ __('Payments') }}
+                            </flux:sidebar.item>
+
+                            <flux:sidebar.item
+                                icon="calculator"
+                                :href="route('admin.billing.tariffs')"
+                                :current="request()->routeIs('admin.billing.tariffs')"
+                                wire:navigate
+                            >
+                                {{ __('Tariffs') }}
+                            </flux:sidebar.item>
+                        </flux:sidebar.group>
+
+
+                        {{-- SERVICE MANAGEMENT --}}
+                        <flux:sidebar.group
+                            :heading="__('Service Management')"
+                            class="grid"
+                        >
+                            <flux:sidebar.item
+                                icon="credit-card"
+                                :href="route('admin.service-fees.index')"
+                                :current="request()->routeIs('admin.service-fees.*')"
+                                wire:navigate
+                            >
+                                {{ __('Manage Service Fees') }}
+                            </flux:sidebar.item>
+
+                            <flux:sidebar.item
+                                icon="no-symbol"
+                                :href="route('admin.disconnections.index')"
+                                :current="request()->routeIs('admin.disconnections.*')"
+                                wire:navigate
+                            >
+                                {{ __('Disconnect Service') }}
+                            </flux:sidebar.item>
+
+                            <flux:sidebar.item
+                                icon="arrow-path"
+                                :href="route('admin.reconnections.index')"
+                                :current="request()->routeIs('admin.reconnections.*')"
+                                wire:navigate
+                            >
+                                {{ __('Reconnect Service') }}
+                            </flux:sidebar.item>
+                        </flux:sidebar.group>
+
+
+                        {{-- =================================================
+                            WATER OPERATIONS
+                        ================================================== --}}
+
+                        <div
+                            class="mx-3 my-4 border-t
+                                border-zinc-200 dark:border-zinc-700"
+                        ></div>
+
+                        <div class="px-3 pb-2">
+                            <div
+                                class="text-[11px] font-bold uppercase tracking-[0.16em]
+                                    text-emerald-700 dark:text-emerald-400"
+                            >
+                                Water Operations
+                            </div>
+
+                            <div
+                                class="mt-1 text-xs text-zinc-500
+                                    dark:text-zinc-400"
+                            >
+                                Production, distribution and water balance
+                            </div>
+                        </div>
+
+                        <flux:sidebar.group class="grid">
+                            <div
+                                class="mx-2 rounded-lg border border-dashed
+                                    border-zinc-300 px-3 py-3
+                                    text-xs text-zinc-500
+                                    dark:border-zinc-700
+                                    dark:text-zinc-400"
+                            >
+                                Source meters, water balance and
+                                operational reports coming soon.
+                            </div>
+                        </flux:sidebar.group>
 
 
                 {{-- =================================================
