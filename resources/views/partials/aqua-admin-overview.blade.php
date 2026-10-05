@@ -1,7 +1,10 @@
 @php
     $totalCustomers = \App\Models\Customer::count();
     $activeConnections = \App\Models\Connection::where('status', 'ACTIVE')->count();
-    $pendingConnections = \App\Models\Connection::where('status', 'PENDING')->count();
+    $disconnectedConnections = \App\Models\Connection::where(
+    'status',
+    'DISCONNECTED'
+    )->count();
     $monthPayments = \App\Models\Payment::whereBetween('paid_at', [now()->startOfMonth(), now()->endOfMonth()])->sum('amount');
     $recentConnections = \App\Models\Connection::with('customer')->latest()->limit(8)->get();
     $dailyCounts = collect(range(6, 0))->map(function ($offset) {
@@ -18,7 +21,20 @@
     <div class="ba-stat"><div class="ba-stat-label">Total customers <flux:icon.users class="size-4" /></div><strong>{{ number_format($totalCustomers) }}</strong><small>Customers in your workspace</small></div>
     <div class="ba-stat"><div class="ba-stat-label">Active connections <flux:icon.check-circle class="size-4" /></div><strong>{{ number_format($activeConnections) }}</strong><small>Connected water accounts</small></div>
     <div class="ba-stat"><div class="ba-stat-label">Payments this month <flux:icon.banknotes class="size-4" /></div><strong class="ba-money">KES {{ number_format((float) $monthPayments, 2) }}</strong><small>Recorded in {{ now()->format('F Y') }}</small></div>
-    <div class="ba-stat"><div class="ba-stat-label">Pending connections <flux:icon.clock class="size-4" /></div><strong>{{ number_format($pendingConnections) }}</strong><small>Awaiting service activation</small></div>
+    <div class="ba-stat">
+    <div class="ba-stat-label">
+        Disconnected connections
+        <flux:icon.no-symbol class="size-4" />
+    </div>
+
+    <strong>
+        {{ number_format($disconnectedConnections) }}
+    </strong>
+
+    <small>
+        Water services currently disconnected
+    </small>
+</div>
 </div>
 <div class="ba-middle">
     <section class="ba-card ba-activity">
@@ -36,11 +52,35 @@
     </section>
     <section class="ba-card ba-service-compact">
         <div class="ba-cardtop"><div><h2>Service management</h2><p class="ba-subtitle">Connection tasks and shortcuts</p></div><flux:icon.wrench-screwdriver class="size-5" /></div>
-        <div class="ba-service-status"><span class="ba-service-count">{{ $pendingConnections }}</span><div><strong>Pending connections</strong><p class="ba-subtitle">{{ $pendingConnections === 0 ? 'No connections awaiting activation.' : 'Review service fees before activation.' }}</p></div></div>
+        <div class="ba-service-status">
+    <span class="ba-service-count">
+        {{ $disconnectedConnections }}
+    </span>
+
+    <div>
+        <strong>
+            Disconnected connections
+        </strong>
+
+        <p class="ba-subtitle">
+            {{
+                $disconnectedConnections === 0
+                    ? 'No water services are currently disconnected.'
+                    : 'Review disconnected services and reconnection requests.'
+            }}
+        </p>
+    </div>
+</div>
         <div class="ba-service-actions"><a class="ba-quick-action" href="{{ route('admin.service-fees.index') }}" wire:navigate><flux:icon.credit-card class="size-4" /><span>Manage service fees</span><span aria-hidden="true">→</span></a><a class="ba-quick-action" href="{{ route('admin.reconnections.index') }}" wire:navigate><flux:icon.arrow-path class="size-4" /><span>Reconnections</span><span aria-hidden="true">→</span></a></div>
     </section>
 </div>
-<section class="ba-card"><div class="ba-cardtop"><div><h2>Recent connections</h2><p class="ba-subtitle">The latest customer water connections</p></div><a class="ba-link" href="{{ route('admin.customers.index') }}" wire:navigate>View customers →</a></div><div class="ba-tablewrap"><table class="ba-table"><thead><tr><th>Customer / connection</th><th>Zone</th><th>Created</th><th>Status</th><th>Action</th></tr></thead><tbody>@forelse ($recentConnections as $connection)<tr><td><strong>{{ $connection->customer?->name ?? 'Unavailable customer' }}</strong><small>{{ $connection->connection_number }}</small></td><td>{{ $connection->zone ?? '—' }}</td><td>{{ $connection->created_at?->format('j M Y') ?? '—' }}</td><td><span class="ba-badge {{ $connection->status === 'PENDING' ? 'pending' : ($connection->status === 'ACTIVE' ? '' : 'inactive') }}">{{ ucfirst(strtolower($connection->status)) }}</span></td><td><a class="ba-link" href="{{ route('admin.customers.index') }}" wire:navigate>Manage →</a></td></tr>@empty<tr><td colspan="5" style="text-align:center;padding:35px;color:var(--ba-muted)">No connections yet. Add a customer to get started.</td></tr>@endforelse</tbody></table></div></section>
-<footer class="ba-footer">Belbur Aqua · Live database records · All amounts in KES</footer>
-
+<section class="ba-card"><div class="ba-cardtop"><div><h2>Recent connections</h2><p class="ba-subtitle">The latest customer water connections</p></div><a class="ba-link" href="{{ route('admin.customers.index') }}" wire:navigate>View customers →</a></div><div class="ba-tablewrap"><table class="ba-table"><thead><tr><th>Customer / connection</th><th>Zone</th><th>Created</th><th>Status</th><th>Action</th></tr></thead><tbody>@forelse ($recentConnections as $connection)<tr><td><strong>{{ $connection->customer?->name ?? 'Unavailable customer' }}</strong><small>{{ $connection->connection_number }}</small></td><td>{{ $connection->zone ?? '—' }}</td><td>{{ $connection->created_at?->format('j M Y') ?? '—' }}</td><td><span class="ba-badge {{ $connection->status === 'PENDING' ? 'pending' : ($connection->status === 'ACTIVE' ? '' : 'inactive') }}">{{ ucfirst(strtolower($connection->status)) }}</span></td><td><a class="ba-link" href="{{ route('admin.customers.index') }}" wire:navigate>Manage →</a></td></tr>@empty<tr><td colspan="5" style="text-align:center;padding:35px;color:var(--ba-muted)">No connections yet. Add a customer to get started.</td></tr>@endforelse</tbody></table></div></section><span
+    class="ba-badge {{
+        $connection->status === 'ACTIVE'
+            ? ''
+            : 'inactive'
+    }}"
+>
+    {{ ucfirst(strtolower($connection->status)) }}
+</span>
 </div>
