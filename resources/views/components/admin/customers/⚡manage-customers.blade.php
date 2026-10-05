@@ -1,12 +1,20 @@
 <?php
 
 use App\Models\Customer;
+use App\Services\AccountService;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
+
 
 new class extends Component
 {
     public string $search = '';
+
+    public string $connectionFilter = 'ALL';
+
+    public string $balanceFilter = 'ALL';
+
+    public string $sort = 'NAME';
 
     public ?int $selectedCustomerId = null;
 
@@ -208,74 +216,264 @@ new class extends Component
 
     public function with(): array
     {
+        $accountService = app(AccountService::class);
+    
         /*
-         * Customer list.
+         * Start with customers and their connections.
          *
-         * We only ask PostgreSQL for the number
-         * of connections here.
-         *
-         * The CustomerConnections child component
-         * is responsible for loading the actual
-         * connection and meter records.
+         * Connections are eager loaded because the directory
+         * needs to display and filter service status.
          */
         $query = Customer::query()
-            ->withCount('connections')
-            ->orderBy('name');
-
-
+            ->with('connections')
+            ->withCount('connections');
+    
+    
+        /*
+         * Search.
+         *
+         * Search customer information as well as connection
+         * number, zone and address.
+         */
         if (filled(trim($this->search))) {
-
-            $search =
-                trim($this->search);
-
-
-            $query->where(
-                function ($query) use ($search) {
-
-                    $query
-                        ->where(
-                            'name',
-                            'ilike',
-                            "%{$search}%"
-                        )
-
-                        ->orWhere(
-                            'customer_number',
-                            'ilike',
-                            "%{$search}%"
-                        )
-
-                        ->orWhere(
-                            'phone',
-                            'ilike',
-                            "%{$search}%"
-                        );
-                }
+            $search = trim($this->search);
+    
+            $query->where(function ($query) use ($search) {
+                $query
+                    ->where(
+                        'name',
+                        'ilike',
+                        "%{$search}%"
+                    )
+                    ->orWhere(
+                        'customer_number',
+                        'ilike',
+                        "%{$search}%"
+                    )
+                    ->orWhere(
+                        'phone',
+                        'ilike',
+                        "%{$search}%"
+                    )
+                    ->orWhereHas(
+                        'connections',
+                        function ($query) use ($search) {
+                            $query
+                                ->where(
+                                    'connection_number',
+                                    'ilike',
+                                    "%{$search}%"
+                                )
+                                ->orWhere(
+                                    'zone',
+                                    'ilike',
+                                    "%{$search}%"
+                                )
+                                ->orWhere(
+                                    'address',
+                                    'ilike',
+                                    "%{$search}%"
+                                );
+                        }
+                    );
+            });
+        }
+    
+    
+        /*
+         * Connection/service filter.
+         *
+         * A customer may own more than one connection, so
+         * these mean "has at least one connection with
+         * this status".
+         */
+        if ($this->connectionFilter !== 'ALL') {
+            $status = $this->connectionFilter;
+    
+            $query->whereHas(
+                'connections',
+                fn ($query) =>
+                    $query->where('status', $status)
             );
         }
-
-
-        $customers = $query
-            ->limit(50)
+    
+    
+        /*
+         * Retrieve the current result set.
+         *
+         * Balance filtering/sorting happens below because
+         * AccountService is currently the authoritative
+         * account ledger implementation.
+         */
+        $customers = $query->get();
+    
+    
+        /*
+         * Attach calculated account information.
+         */
+        $customers->each(
+            function (Customer $customer) use ($accountService) {
+                $customer->account_balance =
+                    $accountService->accountBalance($customer);
+    
+                $customer->active_connections_count =
+                    $customer->connections
+                        ->where('status', 'ACTIVE')
+                        ->count();
+    
+                $customer->disconnected_connections_count =
+                    $customer->connections
+                        ->where('status', 'DISCONNECTED')
+                        ->count();
+    
+                $customer->pending_connections_count =
+                    $customer->connections
+                        ->where('status', 'PENDING')
+                        ->count();
+            }
+        );
+    
+    
+        /*
+         * Account-position filter.
+         *
+         * Positive = customer owes Belbur.
+         * Negative = customer has credit.
+         */
+        $customers = match ($this->balanceFilter) {
+            'OWING' =>
+                $customers
+                    ->filter(
+                        fn ($customer) =>
+                            $customer->account_balance > 0.009
+                    ),
+    
+            'HIGH_BALANCE' =>
+                $customers
+                    ->filter(
+                        fn ($customer) =>
+                            $customer->account_balance >= 10000
+                    ),
+    
+            'CREDIT' =>
+                $customers
+                    ->filter(
+                        fn ($customer) =>
+                            $customer->account_balance < -0.009
+                    ),
+    
+            'CLEAR' =>
+                $customers
+                    ->filter(
+                        fn ($customer) =>
+                            abs($customer->account_balance) <= 0.009
+                    ),
+    
+            default => $customers,
+        };
+    
+    
+        /*
+         * Sorting.
+         */
+        $customers = match ($this->sort) {
+            'BALANCE_HIGH' =>
+                $customers->sortByDesc('account_balance'),
+    
+            'BALANCE_LOW' =>
+                $customers->sortBy('account_balance'),
+    
+            'NEWEST' =>
+                $customers->sortByDesc('created_at'),
+    
+            default =>
+                $customers->sortBy(
+                    fn ($customer) =>
+                        strtolower($customer->name)
+                ),
+        };
+    
+    
+        $customers = $customers
+            ->take(50)
+            ->values();
+    
+    
+        /*
+         * Directory summary cards.
+         *
+         * These intentionally describe the entire customer
+         * database, not only the currently filtered list.
+         */
+        $allCustomers = Customer::query()
+            ->with('connections')
             ->get();
-
-
+    
+        $allCustomers->each(
+            function (Customer $customer) use ($accountService) {
+                $customer->directory_balance =
+                    $accountService->accountBalance($customer);
+            }
+        );
+    
+        $stats = [
+            'total' =>
+                $allCustomers->count(),
+    
+            'connected' =>
+                $allCustomers
+                    ->filter(
+                        fn ($customer) =>
+                            $customer->connections
+                                ->contains('status', 'ACTIVE')
+                    )
+                    ->count(),
+    
+            'disconnected' =>
+                $allCustomers
+                    ->filter(
+                        fn ($customer) =>
+                            $customer->connections
+                                ->contains(
+                                    'status',
+                                    'DISCONNECTED'
+                                )
+                    )
+                    ->count(),
+    
+            'owing' =>
+                $allCustomers
+                    ->filter(
+                        fn ($customer) =>
+                            $customer->directory_balance > 0.009
+                    )
+                    ->count(),
+    
+            'credit' =>
+                $allCustomers
+                    ->filter(
+                        fn ($customer) =>
+                            $customer->directory_balance < -0.009
+                    )
+                    ->count(),
+    
+            'total_outstanding' =>
+                $allCustomers->sum(
+                    fn ($customer) =>
+                        max(
+                            0,
+                            $customer->directory_balance
+                        )
+                ),
+        ];
+    
+    
         /*
          * Selected customer.
-         *
-         * Notice that we DO NOT load:
-         *
-         * connections
-         * meters
-         * meter installations
-         *
-         * here anymore.
          */
         $selectedCustomer = null;
-
-
+    
         if ($this->selectedCustomerId) {
-
             $selectedCustomer =
                 Customer::query()
                     ->withCount('connections')
@@ -283,14 +481,12 @@ new class extends Component
                         $this->selectedCustomerId
                     );
         }
-
-
+    
+    
         return [
-            'customers' =>
-                $customers,
-
-            'selectedCustomer' =>
-                $selectedCustomer,
+            'customers' => $customers,
+            'selectedCustomer' => $selectedCustomer,
+            'stats' => $stats,
         ];
     }
 };
@@ -617,18 +813,495 @@ new class extends Component
 
 
     {{-- =====================================================
-         Customer search/list
-         ===================================================== --}}
+     Customer directory
+     ===================================================== --}}
 
-    <section class="ba-card">
-        <div class="ba-cardtop"><div><h2>Customer directory</h2><p class="ba-subtitle">People at the heart of your business</p></div><span class="ba-pill">{{ count($customers) }} shown · Up to 50 results</span></div>
-        <div style="padding:0 24px 20px;max-width:420px"><flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, customer number or phone" /></div>
-        <div class="ba-tablewrap"><table class="ba-table"><thead><tr><th>Customer</th><th>Phone</th><th>Connections</th><th>Status</th><th>Action</th></tr></thead><tbody>
-            @forelse ($customers as $customer)
-                <tr wire:key="customer-row-{{ $customer->id }}"><td><strong>{{ $customer->name }}</strong><small>{{ $customer->customer_number }}</small></td><td>{{ $customer->phone ?: '—' }}</td><td>{{ $customer->connections_count }} connection(s)</td><td><span class="ba-badge {{ $customer->status === 'ACTIVE' ? '' : 'inactive' }}">{{ ucfirst(strtolower($customer->status)) }}</span></td><td><button type="button" class="ba-link" wire:click="selectCustomer({{ $customer->id }})">Manage →</button></td></tr>
-            @empty
-                <tr><td colspan="5" style="padding:35px;text-align:center;color:var(--ba-muted)">No customers found.</td></tr>
-            @endforelse
-        </tbody></table></div>
-    </section>
+<section class="ba-card">
+
+    <div class="ba-cardtop">
+        <div>
+            <h2>Customer directory</h2>
+
+            <p class="ba-subtitle">
+                Find customers by account, balance and
+                water-service status
+            </p>
+        </div>
+
+        <span class="ba-pill">
+            {{ count($customers) }} shown
+        </span>
+    </div>
+
+
+    {{-- Summary cards --}}
+
+    <div
+        class="grid gap-3 px-6 pb-5
+               sm:grid-cols-2 lg:grid-cols-5"
+    >
+
+        <button
+            type="button"
+            wire:click="
+                $set('balanceFilter', 'ALL');
+                $set('connectionFilter', 'ALL')
+            "
+            class="rounded-xl border p-4 text-left"
+        >
+            <div class="text-2xl font-semibold">
+                {{ $stats['total'] }}
+            </div>
+
+            <div class="text-sm text-zinc-500">
+                Total customers
+            </div>
+        </button>
+
+
+        <button
+            type="button"
+            wire:click="
+                $set('connectionFilter', 'ACTIVE')
+            "
+            class="rounded-xl border p-4 text-left"
+        >
+            <div class="text-2xl font-semibold">
+                {{ $stats['connected'] }}
+            </div>
+
+            <div class="text-sm text-zinc-500">
+                Connected
+            </div>
+        </button>
+
+
+        <button
+            type="button"
+            wire:click="
+                $set('connectionFilter', 'DISCONNECTED')
+            "
+            class="rounded-xl border p-4 text-left"
+        >
+            <div class="text-2xl font-semibold">
+                {{ $stats['disconnected'] }}
+            </div>
+
+            <div class="text-sm text-zinc-500">
+                Disconnected
+            </div>
+        </button>
+
+
+        <button
+            type="button"
+            wire:click="
+                $set('balanceFilter', 'OWING')
+            "
+            class="rounded-xl border p-4 text-left"
+        >
+            <div
+                class="text-2xl font-semibold text-red-600"
+            >
+                {{ $stats['owing'] }}
+            </div>
+
+            <div class="text-sm text-zinc-500">
+                Customers owing
+            </div>
+        </button>
+
+
+        <button
+            type="button"
+            wire:click="
+                $set('balanceFilter', 'CREDIT')
+            "
+            class="rounded-xl border p-4 text-left"
+        >
+            <div
+                class="text-2xl font-semibold text-emerald-600"
+            >
+                {{ $stats['credit'] }}
+            </div>
+
+            <div class="text-sm text-zinc-500">
+                In credit
+            </div>
+        </button>
+
+    </div>
+
+
+    {{-- Total outstanding --}}
+
+    <div class="px-6 pb-5">
+        <div
+            class="rounded-xl border border-red-200
+                   bg-red-50 p-4"
+        >
+            <div class="text-sm text-red-700">
+                Total customer balances outstanding
+            </div>
+
+            <div
+                class="mt-1 text-xl font-semibold
+                       text-red-700"
+            >
+                KES
+                {{ number_format(
+                    $stats['total_outstanding'],
+                    2
+                ) }}
+            </div>
+        </div>
+    </div>
+
+
+    {{-- Search --}}
+
+    <div class="px-6 pb-4">
+
+        <flux:input
+            wire:model.live.debounce.300ms="search"
+            label="Search customers"
+            placeholder="Name, customer no., phone, connection, zone or address"
+        />
+
+    </div>
+
+
+    {{-- Filters --}}
+
+    <div
+        class="grid gap-4 px-6 pb-6
+               md:grid-cols-3"
+    >
+
+        <flux:select
+            wire:model.live="connectionFilter"
+            label="Connection status"
+        >
+
+            <flux:select.option value="ALL">
+                All connections
+            </flux:select.option>
+
+            <flux:select.option value="ACTIVE">
+                Connected
+            </flux:select.option>
+
+            <flux:select.option value="DISCONNECTED">
+                Disconnected
+            </flux:select.option>
+
+            <flux:select.option value="PENDING">
+                Pending
+            </flux:select.option>
+
+        </flux:select>
+
+
+        <flux:select
+            wire:model.live="balanceFilter"
+            label="Account position"
+        >
+
+            <flux:select.option value="ALL">
+                All balances
+            </flux:select.option>
+
+            <flux:select.option value="OWING">
+                Owes money
+            </flux:select.option>
+
+            <flux:select.option value="HIGH_BALANCE">
+                High balance (KES 10,000+)
+            </flux:select.option>
+
+            <flux:select.option value="CREDIT">
+                In credit
+            </flux:select.option>
+
+            <flux:select.option value="CLEAR">
+                Clear balance
+            </flux:select.option>
+
+        </flux:select>
+
+
+        <flux:select
+            wire:model.live="sort"
+            label="Sort by"
+        >
+
+            <flux:select.option value="NAME">
+                Name A–Z
+            </flux:select.option>
+
+            <flux:select.option value="BALANCE_HIGH">
+                Highest outstanding
+            </flux:select.option>
+
+            <flux:select.option value="BALANCE_LOW">
+                Highest credit
+            </flux:select.option>
+
+            <flux:select.option value="NEWEST">
+                Newest customer
+            </flux:select.option>
+
+        </flux:select>
+
+    </div>
+
+
+    {{-- Table --}}
+
+    <div class="ba-tablewrap">
+
+        <table class="ba-table">
+
+            <thead>
+                <tr>
+                    <th>Customer</th>
+                    <th>Phone</th>
+                    <th>Service</th>
+                    <th>Account Balance</th>
+                    <th>Customer Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+
+
+            <tbody>
+
+                @forelse ($customers as $customer)
+
+                    <tr
+                        wire:key="
+                            customer-row-{{ $customer->id }}
+                        "
+                    >
+
+                        {{-- Customer --}}
+
+                        <td>
+                            <strong>
+                                {{ $customer->name }}
+                            </strong>
+
+                            <small>
+                                {{ $customer->customer_number }}
+                            </small>
+                        </td>
+
+
+                        {{-- Phone --}}
+
+                        <td>
+                            {{ $customer->phone ?: '—' }}
+                        </td>
+
+
+                        {{-- Connection/service --}}
+
+                        <td>
+
+                            @if (
+                                $customer
+                                    ->active_connections_count > 0
+                            )
+
+                                <span
+                                    class="inline-flex rounded-full
+                                           bg-emerald-50 px-2.5
+                                           py-1 text-xs font-medium
+                                           text-emerald-700"
+                                >
+                                    Connected
+                                </span>
+
+                            @elseif (
+                                $customer
+                                    ->disconnected_connections_count > 0
+                            )
+
+                                <span
+                                    class="inline-flex rounded-full
+                                           bg-red-50 px-2.5 py-1
+                                           text-xs font-medium
+                                           text-red-700"
+                                >
+                                    Disconnected
+                                </span>
+
+                            @elseif (
+                                $customer
+                                    ->pending_connections_count > 0
+                            )
+
+                                <span
+                                    class="inline-flex rounded-full
+                                           bg-amber-50 px-2.5 py-1
+                                           text-xs font-medium
+                                           text-amber-700"
+                                >
+                                    Pending
+                                </span>
+
+                            @else
+
+                                <span class="text-zinc-500">
+                                    No connection
+                                </span>
+
+                            @endif
+
+                            <small>
+                                {{ $customer->connections_count }}
+                                connection(s)
+                            </small>
+
+                        </td>
+
+
+                        {{-- Account balance --}}
+
+                        <td>
+
+                            @if (
+                                $customer->account_balance >= 10000
+                            )
+
+                                <span
+                                    class="inline-flex rounded-lg
+                                           bg-red-100 px-2.5 py-1.5
+                                           font-semibold text-red-700"
+                                >
+                                    KES
+                                    {{ number_format(
+                                        $customer->account_balance,
+                                        2
+                                    ) }}
+                                    owed
+                                </span>
+
+                            @elseif (
+                                $customer->account_balance > 0.009
+                            )
+
+                                <span
+                                    class="font-semibold text-red-600"
+                                >
+                                    KES
+                                    {{ number_format(
+                                        $customer->account_balance,
+                                        2
+                                    ) }}
+                                    owed
+                                </span>
+
+                            @elseif (
+                                $customer->account_balance < -0.009
+                            )
+
+                                <span
+                                    class="inline-flex rounded-lg
+                                           bg-emerald-50 px-2.5
+                                           py-1.5 font-semibold
+                                           text-emerald-700"
+                                >
+                                    KES
+                                    {{ number_format(
+                                        abs(
+                                            $customer
+                                                ->account_balance
+                                        ),
+                                        2
+                                    ) }}
+                                    credit
+                                </span>
+
+                            @else
+
+                                <span class="text-zinc-500">
+                                    KES 0.00
+                                </span>
+
+                            @endif
+
+                        </td>
+
+
+                        {{-- Customer status --}}
+
+                        <td>
+
+                            <span
+                                class="
+                                    ba-badge
+                                    {{
+                                        $customer->status === 'ACTIVE'
+                                            ? ''
+                                            : 'inactive'
+                                    }}
+                                "
+                            >
+                                {{
+                                    ucfirst(
+                                        strtolower(
+                                            $customer->status
+                                        )
+                                    )
+                                }}
+                            </span>
+
+                        </td>
+
+
+                        {{-- Action --}}
+
+                        <td>
+
+                            <button
+                                type="button"
+                                class="ba-link"
+                                wire:click="
+                                    selectCustomer(
+                                        {{ $customer->id }}
+                                    )
+                                "
+                            >
+                                Manage →
+                            </button>
+
+                        </td>
+
+                    </tr>
+
+                @empty
+
+                    <tr>
+                        <td
+                            colspan="6"
+                            style="
+                                padding:35px;
+                                text-align:center;
+                                color:var(--ba-muted)
+                            "
+                        >
+                            No customers match these filters.
+                        </td>
+                    </tr>
+
+                @endforelse
+
+            </tbody>
+
+        </table>
+
+    </div>
+
+</section>
 </div>

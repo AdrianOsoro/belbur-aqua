@@ -1,0 +1,44 @@
+/* Dashboard-only refinement. Leaves aqua-admin.css and Flux buttons intact. */
+.ba-admin .ba-main:has(.ba-overview){padding:28px 36px}
+.ba-admin [data-flux-main]:has(.ba-overview){padding:0!important;max-width:none;margin:0}
+.ba-overview{width:100%;min-width:0}
+.ba-overview .ba-titlebar{margin-bottom:22px;gap:18px}
+.ba-overview .ba-titlebar h1{font-size:27px;line-height:1.25;margin:0 0 7px}
+.ba-overview .ba-subtitle{font-size:12px;line-height:1.6;color:var(--ba-muted)}
+.ba-overview .ba-primary{background:#146b58;color:#fff;display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:10px 15px;font-size:12px;text-decoration:none;border-radius:7px;white-space:nowrap}
+.ba-overview .ba-primary:hover{background:#105744;color:#fff}
+.ba-overview .ba-stats{gap:16px;margin-bottom:20px}
+.ba-overview .ba-stat{padding:18px 20px;min-height:0}
+.ba-overview .ba-stat-label{font-size:12px;align-items:center}
+.ba-overview .ba-stat strong{font-size:29px;margin:14px 0 8px;line-height:1.25}
+.ba-overview .ba-stat strong.ba-money{font-size:clamp(18px,1.65vw,26px);overflow-wrap:anywhere}
+.ba-overview .ba-stat small{font-size:11px;line-height:1.5}
+.ba-overview .ba-middle{grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:20px;margin-bottom:20px;align-items:stretch}
+.ba-overview .ba-cardtop{padding:19px 22px;gap:12px}
+.ba-overview .ba-cardtop h2{font-size:15px;margin:0 0 5px}
+.ba-overview .ba-pill{font-size:10px;padding:6px 10px;white-space:nowrap}
+.ba-chart{display:grid;grid-template-columns:28px minmax(0,1fr);grid-template-rows:150px 25px;margin:4px 23px 0;gap:8px 10px}
+.ba-axis{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:10px;color:var(--ba-muted);line-height:1;transform:translateY(-5px)}
+.ba-plot{position:relative;min-width:0;height:150px}
+.ba-chart-grid{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
+.ba-chart-grid i{display:block;border-top:1px solid #edf1ed}
+.ba-chart-columns{position:absolute;inset:0;display:flex;justify-content:space-around;align-items:flex-end;gap:8px}
+.ba-chart-column{height:100%;flex:1;display:flex;align-items:flex-end;justify-content:center;min-width:0}
+.ba-chart-bar{position:relative;background:#c4dbcd;width:55%;max-width:40px;min-height:0;border-radius:4px 4px 0 0}
+.ba-chart-column:last-child .ba-chart-bar{background:#146b58}
+.ba-chart-bar span{position:absolute;bottom:100%;left:0;right:0;text-align:center;font-size:10px;color:var(--ba-ink);padding-bottom:4px}
+.ba-chart-labels{grid-column:2;display:flex;justify-content:space-around;color:var(--ba-muted);font-size:10px}
+.ba-chart-labels span{flex:1;text-align:center}
+.ba-chart-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 22px 18px;font-size:11px;color:var(--ba-muted)}
+.ba-chart-empty{font-size:11px;color:var(--ba-muted);text-align:center;margin:0 20px 8px}
+.ba-service-status{margin:0 22px 17px;padding:15px;background:#f0f5f0;border-radius:8px;display:flex;align-items:center;gap:14px}
+.ba-service-count{font-size:30px;font-weight:650;color:var(--ba-green);line-height:1.1}
+.ba-service-status strong{font-size:12px;display:block;margin-bottom:4px}
+.ba-service-actions{padding:0 22px 18px;display:grid;gap:9px}
+.ba-quick-action{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--ba-line);border-radius:7px;color:#146b58;background:#fff;font-size:12px;text-decoration:none}
+.ba-quick-action>span:last-child{margin-left:auto}.ba-quick-action:hover{background:#edf5ef}
+.ba-overview .ba-table th{padding:11px 22px}.ba-overview .ba-table td{padding:13px 22px}
+.ba-overview .ba-footer{margin-top:16px;font-size:10px}
+@media(max-width:1100px){.ba-admin .ba-main:has(.ba-overview){padding:24px}.ba-overview .ba-middle{grid-template-columns:minmax(0,1.5fr) minmax(250px,1fr)}.ba-overview .ba-stat{padding:16px}.ba-overview .ba-stat strong.ba-money{font-size:20px}}
+@media(max-width:900px){.ba-overview .ba-middle{grid-template-columns:1fr}.ba-overview .ba-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.ba-service-actions{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.ba-admin .ba-main:has(.ba-overview){padding:20px 16px}.ba-overview .ba-titlebar{flex-wrap:wrap}.ba-overview .ba-titlebar h1{font-size:24px}.ba-overview .ba-stats{gap:10px}.ba-overview .ba-stat-label{font-size:11px}.ba-overview .ba-stat strong{font-size:25px}.ba-overview .ba-stat strong.ba-money{font-size:17px}.ba-service-actions{grid-template-columns:1fr}.ba-chart{margin-left:15px;margin-right:15px}.ba-chart-foot{flex-wrap:wrap}.ba-overview .ba-cardtop{padding:17px}}
