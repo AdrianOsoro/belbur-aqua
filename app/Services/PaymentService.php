@@ -115,11 +115,21 @@ class PaymentService
                 'notes' => $notes,
             ]);
     
-            $this->allocate(
-                $payment,
-                $bill,
-                $amount
+            $billOutstanding = (float) $this->outstanding($bill);
+            $paymentAmount = round((float) $amount, 2);
+            
+            $allocationAmount = min(
+                $paymentAmount,
+                $billOutstanding
             );
+            
+            if ($allocationAmount > 0) {
+                $this->allocate(
+                    $payment,
+                    $bill,
+                    number_format($allocationAmount, 2, '.', '')
+                );
+            }
     
             return $payment;
         });
