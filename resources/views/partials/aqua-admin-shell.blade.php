@@ -131,21 +131,32 @@
                     <a
                         href="{{ route($routeName) }}"
                         wire:navigate
-
+                        
                         class="
                             ba-navitem
-                            {{ request()->routeIs($routeName)
-                                ? 'is-active'
-                                : ''
+                            {{
+                                request()->routeIs(
+                                    $routeName === 'admin.billing.accounts'
+                                        ? 'admin.billing.accounts*'
+                                        : $routeName
+                                )
+                                    ? 'is-active'
+                                    : ''
                             }}
                         "
 
                         title="{{ $label }}"
 
-                        @if(request()->routeIs($routeName))
+                        @if(
+                            request()->routeIs(
+                                $routeName === 'admin.billing.accounts'
+                                    ? 'admin.billing.accounts*'
+                                    : $routeName
+                            )
+                        )
                             aria-current="page"
                         @endif
-                    >
+                        >
 
                         <flux:icon
                             :name="$icon"

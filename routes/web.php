@@ -60,6 +60,11 @@ Route::middleware([
     )->name('billing.accounts');
 
     Route::livewire(
+        '/billing/accounts/{customer}',
+        'admin.billing.customer-account-detail'
+    )->name('billing.accounts.show');
+
+    Route::livewire(
         '/readings/corrections',
         'admin.readings.correct-reading'
     )->name('readings.corrections');
@@ -68,6 +73,7 @@ Route::middleware([
         '/service-management/new-service-fees',
         'admin.service-management.new-service-fees'
     )->name('service-fees.index');
+
     Route::livewire(
         '/service-management/disconnections',
         'admin.service-management.disconnections'
@@ -77,6 +83,7 @@ Route::middleware([
         '/service-management/reconnections',
         'admin.service-management.reconnections'
     )->name('reconnections.index');
+    
     Route::livewire(
         '/billing/tariffs',
         'admin.billing.tariffs'
