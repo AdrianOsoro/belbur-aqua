@@ -2120,14 +2120,15 @@ new class extends Component
         </section>
 
 
-    <script>
-        document.addEventListener(
-            'livewire:init',
-            () => {
-                Livewire.on(
-                    'customer-selected',
-                    () => {
-                        setTimeout(() => {
+        <script>
+    document.addEventListener(
+        'livewire:init',
+        () => {
+            Livewire.on(
+                'customer-selected',
+                () => {
+                    requestAnimationFrame(() => {
+                        requestAnimationFrame(() => {
                             const details =
                                 document.getElementById(
                                     'customer-details'
@@ -2139,11 +2140,12 @@ new class extends Component
                                     block: 'start'
                                 });
                             }
-                        }, 100);
-                    }
-                );
-            }
-        );
-    </script>
+                        });
+                    });
+                }
+            );
+        }
+    );
+</script>
 
 </div>
