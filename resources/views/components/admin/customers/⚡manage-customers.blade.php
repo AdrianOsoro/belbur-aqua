@@ -620,102 +620,15 @@ new class extends Component
          Customer search/list
          ===================================================== --}}
 
-    <div class="space-y-4">
-
-        <flux:input
-            wire:model.live.debounce.300ms="search"
-            label="Search customers"
-            placeholder="
-                Name, customer number or phone
-            "
-        />
-
-
-        <div
-            class="overflow-hidden rounded-lg border"
-        >
-
+    <section class="ba-card">
+        <div class="ba-cardtop"><div><h2>Customer directory</h2><p class="ba-subtitle">People at the heart of your business</p></div><span class="ba-pill">{{ count($customers) }} shown · Up to 50 results</span></div>
+        <div style="padding:0 24px 20px;max-width:420px"><flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, customer number or phone" /></div>
+        <div class="ba-tablewrap"><table class="ba-table"><thead><tr><th>Customer</th><th>Phone</th><th>Connections</th><th>Status</th><th>Action</th></tr></thead><tbody>
             @forelse ($customers as $customer)
-
-                <button
-                    type="button"
-                    wire:click="
-                        selectCustomer(
-                            {{ $customer->id }}
-                        )
-                    "
-                    class="
-                        flex
-                        w-full
-                        items-center
-                        justify-between
-                        border-b
-                        p-4
-                        text-left
-                        last:border-b-0
-                        hover:bg-zinc-50
-                        dark:hover:bg-zinc-800
-                    "
-                >
-
-                    <div>
-
-                        <div class="font-semibold">
-                            {{ $customer->name }}
-                        </div>
-
-                        <div
-                            class="text-sm text-zinc-500"
-                        >
-
-                            {{ $customer
-                                ->customer_number }}
-
-                            @if ($customer->phone)
-
-                                · {{ $customer->phone }}
-
-                            @endif
-
-                        </div>
-
-                    </div>
-
-
-                    <div class="text-right">
-
-                        <div class="text-sm">
-                            {{ $customer->status }}
-                        </div>
-
-                        <div
-                            class="text-sm text-zinc-500"
-                        >
-                            {{ $customer
-                                ->connections_count }}
-                            connection(s)
-                        </div>
-
-                    </div>
-
-                </button>
-
+                <tr wire:key="customer-row-{{ $customer->id }}"><td><strong>{{ $customer->name }}</strong><small>{{ $customer->customer_number }}</small></td><td>{{ $customer->phone ?: '—' }}</td><td>{{ $customer->connections_count }} connection(s)</td><td><span class="ba-badge {{ $customer->status === 'ACTIVE' ? '' : 'inactive' }}">{{ ucfirst(strtolower($customer->status)) }}</span></td><td><button type="button" class="ba-link" wire:click="selectCustomer({{ $customer->id }})">Manage →</button></td></tr>
             @empty
-
-                <div
-                    class="
-                        p-6
-                        text-center
-                        text-zinc-500
-                    "
-                >
-                    No customers found.
-                </div>
-
+                <tr><td colspan="5" style="padding:35px;text-align:center;color:var(--ba-muted)">No customers found.</td></tr>
             @endforelse
-
-        </div>
-
-    </div>
-
+        </tbody></table></div>
+    </section>
 </div>

@@ -248,9 +248,7 @@
                 </span>
 
 
-                <time datetime="{{ now()->toDateString() }}">
-                    {{ now()->format('j M Y') }}
-                </time>
+                <time id="ba-local-date"></time>
 
 
                 <span class="ba-avatar">
@@ -281,6 +279,30 @@
         </main>
 
     </div>
+
+    <script>
+    function updateBelburLocalDate() {
+        const element = document.getElementById('ba-local-date');
+
+        if (!element) {
+            return;
+        }
+
+        const now = new Date();
+
+        element.dateTime = now.toISOString();
+
+        element.textContent = new Intl.DateTimeFormat('en-GB', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+        }).format(now);
+    }
+
+        updateBelburLocalDate();
+
+        document.addEventListener('livewire:navigated', updateBelburLocalDate);
+    </script>
 
 
     @fluxScripts

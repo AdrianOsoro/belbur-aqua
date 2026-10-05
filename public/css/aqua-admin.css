@@ -1,4 +1,1327 @@
-/* Design adapted from the Belbur Aqua Sites dashboard. Scoped to admin pages. */
-.ba-admin{--ba-ink:#153c3b;--ba-muted:#78908c;--ba-green:#146b58;--ba-line:#e3ebe7;--ba-bg:#f5f7f4;--color-accent:#146b58;--color-accent-content:#146b58;--color-accent-foreground:#fff;margin:0;color:var(--ba-ink);background:var(--ba-bg);font-family:Inter,Arial,sans-serif;color-scheme:light}
-.ba-admin *{box-sizing:border-box}.ba-sidebar{width:232px;background:#fff;border-right:1px solid var(--ba-line);position:fixed;inset:0 auto 0 0;padding:34px 22px;display:flex;flex-direction:column;overflow-y:auto;z-index:20}.ba-brand{font-size:23px;font-weight:750;letter-spacing:-1px;display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ba-ink);white-space:nowrap}.ba-drop{background:var(--ba-green);color:white;border-radius:12px 12px 12px 3px;padding:9px 13px;font-size:25px;line-height:1.3}.ba-brand small{display:block;font-size:10px;letter-spacing:3px;color:var(--ba-muted);margin-top:5px}.ba-navlabel{font-size:10px;letter-spacing:1.5px;color:var(--ba-muted);margin:36px 12px 14px}.ba-navitem{display:flex;align-items:center;gap:13px;color:#71847e;padding:12px 14px;border-radius:8px;margin:4px 0;font-size:13px;text-decoration:none}.ba-navitem:hover{background:#f5f7f4}.ba-navitem.is-active{background:#e9f2ed;color:var(--ba-green);font-weight:650}.ba-navitem svg{width:18px;height:18px;flex:none}.ba-sidebottom{margin-top:auto;padding:20px 10px 0;border-top:1px solid var(--ba-line);font-size:12px;color:var(--ba-muted)}.ba-sidebottom p{margin:14px 0}.ba-sidebottom a{display:flex;align-items:center;gap:10px;color:var(--ba-ink);text-decoration:none}.ba-avatar{display:inline-grid;place-items:center;width:35px;height:35px;background:#e1ebe4;border-radius:50%;font-size:12px;font-weight:bold;color:var(--ba-green);flex:none}.ba-logout{font-size:11px;color:var(--ba-muted);padding:12px 0;cursor:pointer}.ba-workspace{margin-left:232px;min-width:0}.ba-header{height:83px;background:#fff;border-bottom:1px solid var(--ba-line);padding:0 40px;display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:15px}.ba-divider{color:#a7b4ad;margin:0 8px}.ba-header-right{display:flex;align-items:center;gap:18px;white-space:nowrap}.ba-pill{border:1px solid var(--ba-line);padding:7px 11px;border-radius:30px;color:var(--ba-muted);font-size:11px}.ba-admin [data-flux-main]{padding:34px 40px!important;max-width:1600px;margin:auto}.ba-titlebar{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:28px}.ba-titlebar h1{font-size:29px;font-weight:600;letter-spacing:-.8px;margin:0 0 9px}.ba-admin p.ba-subtitle{font-size:13px;color:var(--ba-muted);margin:0}.ba-primary{background:var(--ba-green);color:#fff;border-radius:7px;padding:12px 18px;font-size:12px;font-weight:600;display:inline-block;text-decoration:none}.ba-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-bottom:25px}.ba-stat,.ba-card{background:#fff;border:1px solid var(--ba-line);border-radius:10px}.ba-stat{padding:22px}.ba-stat-label{display:flex;justify-content:space-between;color:#72847d;font-size:12px}.ba-stat strong{display:block;font-size:29px;font-weight:600;margin:18px 0 12px;letter-spacing:-1px}.ba-stat small{font-size:10px;color:var(--ba-muted)}.ba-middle{display:grid;grid-template-columns:1.8fr 1fr;gap:22px;margin-bottom:24px}.ba-card{overflow:hidden}.ba-cardtop{padding:22px 24px;display:flex;justify-content:space-between;align-items:center;gap:15px}.ba-cardtop h2{font-size:15px;font-weight:600;margin:0 0 7px}.ba-bars{height:172px;display:flex;align-items:flex-end;justify-content:space-around;margin:8px 25px 0;border-bottom:1px solid var(--ba-line);background:repeating-linear-gradient(to top,transparent 0,transparent 42px,#eff3ef 43px)}.ba-bar{width:7%;border-radius:5px 5px 0 0;background:#c4dbcd;min-height:2px}.ba-bar:last-child{background:var(--ba-green)}.ba-barlabels{display:flex;justify-content:space-around;font-size:10px;color:var(--ba-muted);padding:13px 24px 21px}.ba-highlight{padding:18px 24px;background:#f0f5f0;margin:0 20px 18px;border-radius:8px}.ba-highlight strong{display:block;font-size:17px;margin:12px 0 7px}.ba-highlight p{font-size:12px;line-height:1.7;color:var(--ba-muted)}.ba-link{color:var(--ba-green);font-size:12px;text-decoration:none}.ba-tablewrap{overflow-x:auto}.ba-table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}.ba-table th{font-weight:500;color:var(--ba-muted);background:#f8faf7;padding:13px 24px;font-size:10px;text-transform:uppercase;letter-spacing:.5px}.ba-table td{padding:17px 24px;border-bottom:1px solid #edf1ed;white-space:nowrap}.ba-table small{display:block;color:var(--ba-muted);font-size:10px;margin-top:5px}.ba-badge{padding:5px 9px;border-radius:5px;background:#e9f3ee;color:var(--ba-green);font-size:10px}.ba-badge.pending{background:#faf1df;color:#a68437}.ba-badge.inactive{background:#edf0ef;color:#758580}.ba-footer{font-size:10px;color:var(--ba-muted);margin-top:22px}.ba-admin [data-flux-heading]{color:var(--ba-ink)}.ba-admin [data-flux-heading][class*=text-2xl]{font-size:29px;font-weight:600;letter-spacing:-.8px}.ba-admin [data-flux-text]{color:var(--ba-muted)}.ba-admin [data-flux-main] .rounded-lg.border,.ba-admin [data-flux-main] .rounded-xl.border{background:white;border-color:var(--ba-line);border-radius:10px}.ba-admin [data-flux-button]{border-radius:7px}.ba-admin [data-flux-input],.ba-admin [data-flux-select]{border-color:var(--ba-line)}.ba-admin a:focus-visible,.ba-admin button:focus-visible{outline:2px solid var(--ba-green);outline-offset:3px}
-@media(max-width:1100px){.ba-admin [data-flux-main]{padding:25px!important}.ba-stats{gap:10px}.ba-header{padding:0 25px}.ba-stat strong{font-size:24px}}@media(max-width:800px){.ba-sidebar{width:78px;padding:24px 12px}.ba-brand>span:last-child,.ba-navlabel,.ba-navitem>span,.ba-sidebottom{display:none}.ba-brand{justify-content:center}.ba-sidebar nav{margin-top:30px}.ba-navitem{justify-content:center;padding:14px 5px}.ba-workspace{margin-left:78px}.ba-header{padding:0 18px}.ba-header-right .ba-pill,.ba-header-right time{display:none}.ba-stats{grid-template-columns:repeat(2,1fr)}.ba-middle{grid-template-columns:1fr}.ba-titlebar h1{font-size:24px}.ba-titlebar{align-items:flex-start}.ba-admin [data-flux-main]{padding:22px 16px!important}.ba-table td,.ba-table th{padding:15px}.ba-primary{white-space:nowrap}}
+/* ============================================================
+   BELBUR AQUA ADMINISTRATION
+
+   Professional light water-utility administration interface.
+
+   Scoped under .ba-admin so the Admin design does not interfere
+   with the Meter Agent / legacy application UI.
+============================================================ */
+
+
+/* ============================================================
+   DESIGN TOKENS / GLOBAL ADMIN THEME
+============================================================ */
+
+.ba-admin {
+    --ba-ink: #153c3b;
+    --ba-muted: #78908c;
+    --ba-green: #146b58;
+    --ba-green-hover: #105747;
+    --ba-line: #e3ebe7;
+    --ba-bg: #f5f7f4;
+    --ba-card: #ffffff;
+    --ba-soft-green: #e9f2ed;
+    --ba-danger: #b42318;
+    --ba-warning: #a68437;
+
+    min-height: 100vh;
+
+    margin: 0;
+
+    color: var(--ba-ink);
+    background: var(--ba-bg);
+
+    font-family:
+        Inter,
+        Arial,
+        sans-serif;
+
+    color-scheme: light;
+}
+
+
+.ba-admin *,
+.ba-admin *::before,
+.ba-admin *::after {
+    box-sizing: border-box;
+}
+
+
+.ba-admin img,
+.ba-admin svg {
+    max-width: 100%;
+}
+
+
+/* ============================================================
+   SIDEBAR
+============================================================ */
+
+.ba-sidebar {
+    position: fixed;
+
+    top: 0;
+    bottom: 0;
+    left: 0;
+
+    z-index: 20;
+
+    width: 232px;
+
+    display: flex;
+    flex-direction: column;
+
+    padding:
+        34px
+        22px;
+
+    overflow-x: hidden;
+    overflow-y: auto;
+
+    background: #ffffff;
+
+    border-right:
+        1px solid
+        var(--ba-line);
+}
+
+
+/* ============================================================
+   BRAND
+============================================================ */
+
+.ba-brand {
+    display: flex;
+
+    align-items: center;
+
+    gap: 12px;
+
+    color: var(--ba-ink);
+
+    font-size: 23px;
+
+    font-weight: 750;
+
+    letter-spacing: -1px;
+
+    text-decoration: none;
+
+    white-space: nowrap;
+}
+
+
+.ba-brand:hover {
+    color: var(--ba-ink);
+}
+
+
+.ba-drop {
+    flex: none;
+
+    padding:
+        9px
+        13px;
+
+    color: #ffffff;
+
+    background:
+        var(--ba-green);
+
+    border-radius:
+        12px
+        12px
+        12px
+        3px;
+
+    font-size: 25px;
+
+    line-height: 1.3;
+}
+
+
+.ba-brand small {
+    display: block;
+
+    margin-top: 5px;
+
+    color:
+        var(--ba-muted);
+
+    font-size: 10px;
+
+    letter-spacing: 3px;
+}
+
+
+/* ============================================================
+   NAVIGATION
+============================================================ */
+
+.ba-navlabel {
+    margin:
+        36px
+        12px
+        14px;
+
+    color:
+        var(--ba-muted);
+
+    font-size: 10px;
+
+    letter-spacing: 1.5px;
+}
+
+
+.ba-navitem {
+    display: flex;
+
+    align-items: center;
+
+    gap: 13px;
+
+    margin:
+        4px
+        0;
+
+    padding:
+        12px
+        14px;
+
+    color: #71847e;
+
+    border-radius: 8px;
+
+    font-size: 13px;
+
+    text-decoration: none;
+
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
+}
+
+
+.ba-navitem:hover {
+    color:
+        var(--ba-green);
+
+    background: #f5f7f4;
+}
+
+
+.ba-navitem.is-active {
+    color:
+        var(--ba-green);
+
+    background:
+        var(--ba-soft-green);
+
+    font-weight: 650;
+}
+
+
+.ba-navitem svg {
+    width: 18px;
+
+    height: 18px;
+
+    flex: none;
+}
+
+
+/* ============================================================
+   SIDEBAR USER AREA
+============================================================ */
+
+.ba-sidebottom {
+    margin-top: auto;
+
+    padding:
+        20px
+        10px
+        0;
+
+    color:
+        var(--ba-muted);
+
+    border-top:
+        1px solid
+        var(--ba-line);
+
+    font-size: 12px;
+}
+
+
+.ba-sidebottom p {
+    margin:
+        14px
+        0;
+}
+
+
+.ba-sidebottom a {
+    display: flex;
+
+    align-items: center;
+
+    gap: 10px;
+
+    color:
+        var(--ba-ink);
+
+    text-decoration: none;
+}
+
+
+.ba-sidebottom a:hover {
+    color:
+        var(--ba-green);
+}
+
+
+.ba-avatar {
+    display: inline-grid;
+
+    place-items: center;
+
+    width: 35px;
+
+    height: 35px;
+
+    flex: none;
+
+    color:
+        var(--ba-green);
+
+    background: #e1ebe4;
+
+    border-radius: 50%;
+
+    font-size: 12px;
+
+    font-weight: bold;
+}
+
+
+.ba-logout {
+    padding:
+        12px
+        0;
+
+    color:
+        var(--ba-muted);
+
+    background:
+        transparent;
+
+    border: 0;
+
+    font: inherit;
+
+    font-size: 11px;
+
+    cursor: pointer;
+}
+
+
+.ba-logout:hover {
+    color:
+        var(--ba-green);
+}
+
+
+/* ============================================================
+   WORKSPACE
+
+   Desktop sidebar = 232px.
+
+   Workspace occupies all remaining browser width.
+============================================================ */
+
+.ba-workspace {
+    width:
+        calc(100% - 232px);
+
+    min-width: 0;
+
+    min-height: 100vh;
+
+    margin-left: 232px;
+
+    overflow-x: hidden;
+
+    background:
+        var(--ba-bg);
+}
+
+
+/* ============================================================
+   APPLICATION HEADER
+============================================================ */
+
+.ba-header {
+    width: 100%;
+
+    height: 83px;
+
+    display: flex;
+
+    align-items: center;
+
+    justify-content:
+        space-between;
+
+    gap: 15px;
+
+    padding:
+        0
+        40px;
+
+    background: #ffffff;
+
+    border-bottom:
+        1px solid
+        var(--ba-line);
+
+    font-size: 13px;
+}
+
+
+.ba-breadcrumb {
+    min-width: 0;
+
+    overflow: hidden;
+
+    color:
+        var(--ba-muted);
+
+    text-overflow:
+        ellipsis;
+
+    white-space: nowrap;
+}
+
+
+.ba-breadcrumb strong {
+    color:
+        var(--ba-ink);
+
+    font-weight: 600;
+}
+
+
+.ba-divider {
+    margin:
+        0
+        8px;
+
+    color: #a7b4ad;
+}
+
+
+.ba-header-right {
+    display: flex;
+
+    align-items: center;
+
+    gap: 18px;
+
+    flex: none;
+
+    white-space: nowrap;
+}
+
+
+.ba-header-right time {
+    color:
+        var(--ba-muted);
+
+    font-size: 11px;
+}
+
+
+.ba-pill {
+    display: inline-flex;
+
+    align-items: center;
+
+    gap: 7px;
+
+    padding:
+        7px
+        11px;
+
+    color:
+        var(--ba-muted);
+
+    background: #ffffff;
+
+    border:
+        1px solid
+        var(--ba-line);
+
+    border-radius: 30px;
+
+    font-size: 11px;
+}
+
+
+.ba-status-dot {
+    width: 6px;
+
+    height: 6px;
+
+    flex: none;
+
+    background:
+        var(--ba-green);
+
+    border-radius: 50%;
+}
+
+
+/* ============================================================
+   MAIN PAGE CONTENT
+
+   The page slot lives inside:
+
+       <main class="ba-main">
+           {{ $slot }}
+       </main>
+
+   This prevents the old centred/max-width workspace problem.
+============================================================ */
+
+.ba-main {
+    width: 100%;
+
+    max-width: none;
+
+    min-width: 0;
+
+    margin: 0;
+
+    padding:
+        34px
+        40px;
+
+    box-sizing:
+        border-box;
+}
+
+
+.ba-main > * {
+    min-width: 0;
+
+    max-width: 100%;
+}
+
+
+/* ============================================================
+   PAGE TITLE
+============================================================ */
+
+.ba-titlebar {
+    display: flex;
+
+    align-items: center;
+
+    justify-content:
+        space-between;
+
+    gap: 16px;
+
+    width: 100%;
+
+    margin-bottom: 28px;
+}
+
+
+.ba-titlebar > * {
+    min-width: 0;
+}
+
+
+.ba-titlebar h1 {
+    margin:
+        0
+        0
+        9px;
+
+    color:
+        var(--ba-ink);
+
+    font-size: 29px;
+
+    font-weight: 600;
+
+    letter-spacing: -0.8px;
+}
+
+
+.ba-admin p.ba-subtitle {
+    margin: 0;
+
+    color:
+        var(--ba-muted);
+
+    font-size: 13px;
+}
+
+
+/* ============================================================
+   BELBUR PRIMARY ACTION
+
+   Used by Belbur-specific non-Flux actions.
+============================================================ */
+
+.ba-primary {
+    display: inline-flex;
+
+    align-items: center;
+
+    justify-content: center;
+
+    gap: 8px;
+
+    padding:
+        12px
+        18px;
+
+    color: #ffffff;
+
+    background:
+        var(--ba-green);
+
+    border:
+        1px solid
+        var(--ba-green);
+
+    border-radius: 7px;
+
+    font-size: 12px;
+
+    font-weight: 600;
+
+    line-height: 1;
+
+    text-decoration: none;
+
+    cursor: pointer;
+}
+
+
+.ba-primary:hover {
+    color: #ffffff;
+
+    background:
+        var(--ba-green-hover);
+
+    border-color:
+        var(--ba-green-hover);
+}
+
+
+/* ============================================================
+   DASHBOARD STATISTICS
+============================================================ */
+
+.ba-stats {
+    display: grid;
+
+    grid-template-columns:
+        repeat(
+            4,
+            minmax(0, 1fr)
+        );
+
+    gap: 18px;
+
+    width: 100%;
+
+    margin-bottom: 25px;
+}
+
+
+.ba-stat,
+.ba-card {
+    min-width: 0;
+
+    background: #ffffff;
+
+    border:
+        1px solid
+        var(--ba-line);
+
+    border-radius: 10px;
+}
+
+
+.ba-stat {
+    padding: 22px;
+}
+
+
+.ba-stat-label {
+    display: flex;
+
+    align-items: center;
+
+    justify-content:
+        space-between;
+
+    gap: 10px;
+
+    color: #72847d;
+
+    font-size: 12px;
+}
+
+
+.ba-stat strong {
+    display: block;
+
+    margin:
+        18px
+        0
+        12px;
+
+    color:
+        var(--ba-ink);
+
+    font-size: 29px;
+
+    font-weight: 600;
+
+    letter-spacing: -1px;
+}
+
+
+.ba-stat small {
+    color:
+        var(--ba-muted);
+
+    font-size: 10px;
+}
+
+
+/* ============================================================
+   DASHBOARD MIDDLE GRID
+============================================================ */
+
+.ba-middle {
+    display: grid;
+
+    grid-template-columns:
+        minmax(0, 1.8fr)
+        minmax(280px, 1fr);
+
+    gap: 22px;
+
+    width: 100%;
+
+    margin-bottom: 24px;
+}
+
+
+.ba-card {
+    overflow: hidden;
+}
+
+
+.ba-cardtop {
+    display: flex;
+
+    align-items: center;
+
+    justify-content:
+        space-between;
+
+    gap: 15px;
+
+    padding:
+        22px
+        24px;
+}
+
+
+.ba-cardtop h2 {
+    margin:
+        0
+        0
+        7px;
+
+    color:
+        var(--ba-ink);
+
+    font-size: 15px;
+
+    font-weight: 600;
+}
+
+
+/* ============================================================
+   CHART
+============================================================ */
+
+.ba-bars {
+    height: 172px;
+
+    display: flex;
+
+    align-items: flex-end;
+
+    justify-content:
+        space-around;
+
+    margin:
+        8px
+        25px
+        0;
+
+    border-bottom:
+        1px solid
+        var(--ba-line);
+
+    background:
+        repeating-linear-gradient(
+            to top,
+            transparent 0,
+            transparent 42px,
+            #eff3ef 43px
+        );
+}
+
+
+.ba-bar {
+    width: 7%;
+
+    min-height: 2px;
+
+    background: #c4dbcd;
+
+    border-radius:
+        5px
+        5px
+        0
+        0;
+}
+
+
+.ba-bar:last-child {
+    background:
+        var(--ba-green);
+}
+
+
+.ba-barlabels {
+    display: flex;
+
+    justify-content:
+        space-around;
+
+    padding:
+        13px
+        24px
+        21px;
+
+    color:
+        var(--ba-muted);
+
+    font-size: 10px;
+}
+
+
+/* ============================================================
+   SERVICE MANAGEMENT HIGHLIGHT
+============================================================ */
+
+.ba-highlight {
+    margin:
+        0
+        20px
+        18px;
+
+    padding:
+        18px
+        24px;
+
+    background: #f0f5f0;
+
+    border-radius: 8px;
+}
+
+
+.ba-highlight strong {
+    display: block;
+
+    margin:
+        12px
+        0
+        7px;
+
+    color:
+        var(--ba-ink);
+
+    font-size: 17px;
+}
+
+
+.ba-highlight p {
+    color:
+        var(--ba-muted);
+
+    font-size: 12px;
+
+    line-height: 1.7;
+}
+
+
+.ba-link {
+    color:
+        var(--ba-green);
+
+    font-size: 12px;
+
+    text-decoration: none;
+}
+
+
+.ba-link:hover {
+    text-decoration: underline;
+}
+
+
+/* ============================================================
+   TABLES
+============================================================ */
+
+.ba-tablewrap {
+    width: 100%;
+
+    max-width: 100%;
+
+    overflow-x: auto;
+
+    -webkit-overflow-scrolling:
+        touch;
+}
+
+
+.ba-table {
+    width: 100%;
+
+    border-collapse:
+        collapse;
+
+    text-align: left;
+
+    font-size: 12px;
+}
+
+
+.ba-table th {
+    padding:
+        13px
+        24px;
+
+    color:
+        var(--ba-muted);
+
+    background: #f8faf7;
+
+    font-size: 10px;
+
+    font-weight: 500;
+
+    letter-spacing: 0.5px;
+
+    text-transform:
+        uppercase;
+}
+
+
+.ba-table td {
+    padding:
+        17px
+        24px;
+
+    border-bottom:
+        1px solid
+        #edf1ed;
+
+    white-space: nowrap;
+}
+
+
+.ba-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+
+.ba-table small {
+    display: block;
+
+    margin-top: 5px;
+
+    color:
+        var(--ba-muted);
+
+    font-size: 10px;
+}
+
+
+/* ============================================================
+   BADGES
+============================================================ */
+
+.ba-badge {
+    display: inline-flex;
+
+    align-items: center;
+
+    padding:
+        5px
+        9px;
+
+    color:
+        var(--ba-green);
+
+    background: #e9f3ee;
+
+    border-radius: 5px;
+
+    font-size: 10px;
+}
+
+
+.ba-badge.pending {
+    color:
+        var(--ba-warning);
+
+    background: #faf1df;
+}
+
+
+.ba-badge.inactive {
+    color: #758580;
+
+    background: #edf0ef;
+}
+
+
+/* ============================================================
+   FOOTER
+============================================================ */
+
+.ba-footer {
+    margin-top: 22px;
+
+    color:
+        var(--ba-muted);
+
+    font-size: 10px;
+}
+
+
+/* ============================================================
+   FLUX HEADINGS / TEXT
+
+   Only visual integration with the Belbur Admin theme.
+   Button colour logic remains controlled by Flux/app.css.
+============================================================ */
+
+.ba-admin [data-flux-heading] {
+    color:
+        var(--ba-ink);
+}
+
+
+.ba-admin [data-flux-heading][class*="text-2xl"] {
+    color:
+        var(--ba-ink);
+
+    font-size: 29px;
+
+    font-weight: 600;
+
+    letter-spacing: -0.8px;
+}
+
+
+.ba-admin [data-flux-text] {
+    color:
+        var(--ba-muted);
+}
+
+
+/* ============================================================
+   EXISTING OPERATIONAL CARDS
+============================================================ */
+
+.ba-main :is(div, section, form).rounded-lg.border,
+.ba-main :is(div, section, form).rounded-xl.border {
+    background: #ffffff;
+    border-color: var(--ba-line);
+    border-radius: 10px;
+}
+
+
+/* ============================================================
+   FLUX BUTTON SHAPE ONLY
+
+   IMPORTANT:
+   Do not set primary button foreground/background colours here.
+
+   Flux button colours are controlled by the accent theme in
+   resources/css/app.css.
+============================================================ */
+
+.ba-admin [data-flux-button] {
+    border-radius: 7px;
+}
+
+
+/* ============================================================
+   FLUX INPUTS / SELECTS / TEXTAREAS
+============================================================ */
+
+.ba-admin [data-flux-input],
+.ba-admin [data-flux-select],
+.ba-admin [data-flux-textarea] {
+    border-color:
+        var(--ba-line);
+}
+
+
+.ba-admin input,
+.ba-admin select,
+.ba-admin textarea {
+    color-scheme: light;
+}
+
+
+.ba-admin input::placeholder,
+.ba-admin textarea::placeholder {
+    color: #97a6a1;
+
+    opacity: 1;
+}
+
+
+/* ============================================================
+   LINKS INSIDE MAIN CONTENT
+============================================================ */
+
+.ba-main a:not([data-flux-button]):not(.ba-primary) {
+    text-underline-offset: 2px;
+}
+
+
+/* ============================================================
+   ACCESSIBILITY
+============================================================ */
+
+.ba-admin a:focus-visible,
+.ba-admin button:focus-visible,
+.ba-admin input:focus-visible,
+.ba-admin select:focus-visible,
+.ba-admin textarea:focus-visible {
+    outline:
+        2px solid
+        var(--ba-green);
+
+    outline-offset: 3px;
+}
+
+
+/* ============================================================
+   MEDIUM DESKTOP / SMALL LAPTOP
+============================================================ */
+
+@media (max-width: 1100px) {
+
+    .ba-main {
+        padding: 25px;
+    }
+
+
+    .ba-header {
+        padding:
+            0
+            25px;
+    }
+
+
+    .ba-stats {
+        gap: 10px;
+    }
+
+
+    .ba-stat strong {
+        font-size: 24px;
+    }
+
+
+    .ba-middle {
+        grid-template-columns:
+            minmax(0, 1.5fr)
+            minmax(250px, 1fr);
+    }
+}
+
+
+/* ============================================================
+   TABLET
+============================================================ */
+
+@media (max-width: 800px) {
+
+    .ba-sidebar {
+        width: 78px;
+
+        padding:
+            24px
+            12px;
+    }
+
+
+    .ba-brand > span:last-child,
+    .ba-navlabel,
+    .ba-navitem > span,
+    .ba-sidebottom {
+        display: none;
+    }
+
+
+    .ba-brand {
+        justify-content: center;
+    }
+
+
+    .ba-sidebar nav {
+        margin-top: 30px;
+    }
+
+
+    .ba-navitem {
+        justify-content: center;
+
+        padding:
+            14px
+            5px;
+    }
+
+
+    .ba-workspace {
+        width:
+            calc(100% - 78px);
+
+        margin-left: 78px;
+    }
+
+
+    .ba-header {
+        height: 74px;
+
+        padding:
+            0
+            18px;
+    }
+
+
+    .ba-header-right .ba-pill,
+    .ba-header-right time {
+        display: none;
+    }
+
+
+    .ba-main {
+        width: 100%;
+
+        max-width: none;
+
+        margin: 0;
+
+        padding:
+            22px
+            16px;
+    }
+
+
+    .ba-stats {
+        grid-template-columns:
+            repeat(
+                2,
+                minmax(0, 1fr)
+            );
+    }
+
+
+    .ba-middle {
+        grid-template-columns:
+            minmax(0, 1fr);
+    }
+
+
+    .ba-titlebar {
+        align-items:
+            flex-start;
+    }
+
+
+    .ba-titlebar h1 {
+        font-size: 24px;
+    }
+
+
+    .ba-table td,
+    .ba-table th {
+        padding: 15px;
+    }
+
+
+    .ba-primary {
+        white-space: nowrap;
+    }
+}
+
+
+/* ============================================================
+   MOBILE
+============================================================ */
+
+@media (max-width: 560px) {
+
+    .ba-stats {
+        grid-template-columns:
+            minmax(0, 1fr);
+    }
+
+
+    .ba-titlebar {
+        flex-direction:
+            column;
+
+        align-items:
+            stretch;
+    }
+
+
+    .ba-header {
+        height: 70px;
+    }
+
+
+    .ba-header-right {
+        gap: 8px;
+    }
+
+
+    .ba-main {
+        padding:
+            18px
+            14px;
+    }
+}
