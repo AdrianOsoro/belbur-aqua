@@ -58,14 +58,23 @@
 
         <details class="ba-nav-directory" open>
 
-            <summary class="ba-nav-directory-title">
-                <span>CORE SYSTEM</span>
+        <summary class="ba-nav-directory-title ba-module-title">
 
-                <flux:icon
-                    name="chevron-right"
-                    class="ba-directory-chevron size-4"
-                />
-            </summary>
+        <span class="ba-directory-name">
+            <flux:icon
+                name="squares-2x2"
+                class="size-4"
+            />
+
+            <span>CORE SYSTEM</span>
+        </span>
+
+        <flux:icon
+            name="chevron-right"
+            class="ba-directory-chevron size-4"
+        />
+
+        </summary>
 
 
             <div class="ba-nav-directory-content">
@@ -260,32 +269,28 @@
 
         <details class="ba-nav-directory ba-water-directory">
 
-            <summary class="ba-nav-directory-title">
-                <span>WATER OPERATIONS</span>
+        <summary class="ba-nav-directory-title ba-module-title">
 
-                <flux:icon
-                    name="chevron-right"
-                    class="ba-directory-chevron size-4"
-                />
-            </summary>
+        <span class="ba-directory-name">
+            <flux:icon
+                name="beaker"
+                class="size-4"
+            />
+
+            <span>WATER OPERATIONS</span>
+        </span>
+
+        <flux:icon
+            name="chevron-right"
+            class="ba-directory-chevron size-4"
+        />
+
+        </summary>
 
 
-            <div class="ba-nav-directory-content">
-
-                <div class="ba-water-coming-soon">
-                    <span class="ba-water-symbol">≈</span>
-
-                    <div>
-                        <strong>Water operations</strong>
-
-                        <span>
-                            Source meters, water balance
-                            and reports coming soon.
-                        </span>
-                    </div>
-                </div>
-
-            </div>
+        <div class="ba-module-empty">
+            Water operations workspace coming soon
+        </div>
 
         </details>
         {{-- =====================================================

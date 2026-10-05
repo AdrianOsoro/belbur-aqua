@@ -1610,3 +1610,177 @@
     font-size: 10.5px;
     line-height: 1.4;
 }
+
+/* =========================================================
+   FINAL SIDEBAR MODULE REFINEMENT
+========================================================= */
+
+
+/* Top-level module name + icon */
+
+.ba-directory-name {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+
+    min-width: 0;
+}
+
+.ba-directory-name > svg {
+    flex-shrink: 0;
+
+    color: #6c8981;
+}
+
+
+/* Top-level module rows */
+
+.ba-module-title {
+    min-height: 43px;
+
+    padding-left: 11px;
+    padding-right: 10px;
+
+    color: #345b52;
+}
+
+.ba-module-title .ba-directory-name > span {
+    font-size: 11.5px;
+    font-weight: 750;
+    letter-spacing: 0.055em;
+}
+
+
+/* Module hover */
+
+.ba-module-title:hover {
+    background: rgba(20, 115, 95, 0.06);
+}
+
+.ba-module-title:hover
+.ba-directory-name > svg {
+    color: #176b59;
+}
+
+
+/* Open module */
+
+.ba-nav-directory[open]
+> .ba-module-title {
+    color: #176b59;
+}
+
+.ba-nav-directory[open]
+> .ba-module-title
+.ba-directory-name > svg {
+    color: #176b59;
+}
+
+
+/* =========================================================
+   SERVICE MANAGEMENT
+========================================================= */
+
+.ba-nav-subdirectory {
+    margin-top: 7px;
+    margin-left: 13px;
+
+    padding-left: 7px;
+
+    border-left: 1px solid #dce7e3;
+}
+
+.ba-nav-subdirectory
+> .ba-nav-directory-title {
+    min-height: 36px;
+
+    padding-left: 9px;
+    padding-right: 9px;
+
+    color: #6a807a;
+
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0;
+}
+
+.ba-nav-subdirectory
+> .ba-nav-directory-title:hover {
+    color: #176b59;
+
+    background: rgba(20, 115, 95, 0.045);
+}
+
+.ba-nav-subdirectory[open]
+> .ba-nav-directory-title {
+    color: #176b59;
+}
+
+
+/* Child pages */
+
+.ba-nav-subdirectory
+> .ba-nav-directory-content {
+    margin-top: 2px;
+    padding-left: 2px;
+}
+
+.ba-nav-subdirectory
+.ba-navitem {
+    margin-left: 2px;
+}
+
+
+/* =========================================================
+   WATER OPERATIONS SEPARATION
+========================================================= */
+
+.ba-water-directory {
+    margin-top: 13px;
+
+    padding-top: 12px;
+
+    border-top: 1px solid #e3ebe8;
+}
+
+
+/* Don't use a large placeholder card */
+
+.ba-module-empty {
+    margin: 3px 12px 7px 32px;
+
+    color: #91a19c;
+
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+
+/* =========================================================
+   DIRECTORY CHEVRONS
+========================================================= */
+
+.ba-directory-chevron {
+    flex-shrink: 0;
+
+    width: 14px;
+    height: 14px;
+
+    color: #93a49f;
+
+    transition:
+        transform 0.18s ease,
+        color 0.15s ease;
+}
+
+.ba-nav-directory[open]
+> .ba-nav-directory-title
+> .ba-directory-chevron {
+    transform: rotate(90deg);
+}
+
+.ba-nav-directory-title:hover
+> .ba-directory-chevron {
+    color: #56766e;
+}
