@@ -486,7 +486,7 @@ new class extends Component
     @endif
 
 
-    <div class="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+    <div class="grid gap-6 {{ $selectedConnection ? 'lg:grid-cols-[340px_minmax(0,1fr)]' : 'lg:grid-cols-[260px_minmax(0,1fr)]' }}">
 
         {{-- ========================================================= --}}
         {{-- LEFT: CONNECTION SEARCH --}}
