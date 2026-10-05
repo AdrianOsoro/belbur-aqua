@@ -2,95 +2,57 @@
 
 use App\Models\Customer;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new class extends Component
 {
+    use WithPagination;
+
     public string $search = '';
 
-    public ?int $selectedCustomerId = null;
 
-
-    public function selectCustomer(
-        int $customerId
-    ): void {
-        $this->selectedCustomerId =
-            $customerId;
-    }
-
-
-    public function closeCustomer(): void
+    public function updatedSearch(): void
     {
-        $this->selectedCustomerId = null;
+        $this->resetPage();
     }
 
 
     public function with(): array
     {
-        $query = Customer::query()
+        $search = trim($this->search);
+
+        $customers = Customer::query()
             ->withCount('connections')
-            ->orderBy('name');
-
-
-        if (filled(trim($this->search))) {
-
-            $search =
-                trim($this->search);
-
-            $query->where(
+            ->when(
+                filled($search),
                 function ($query) use ($search) {
-
-                    $query
-                        ->where(
-                            'name',
-                            'ilike',
-                            "%{$search}%"
-                        )
-                        ->orWhere(
-                            'customer_number',
-                            'ilike',
-                            "%{$search}%"
-                        )
-                        ->orWhere(
-                            'phone',
-                            'ilike',
-                            "%{$search}%"
-                        );
-                }
-            );
-        }
-
-
-        $customers =
-            $query
-                ->limit(50)
-                ->get();
-
-
-        $selectedCustomer = null;
-
-
-        if ($this->selectedCustomerId) {
-
-            $selectedCustomer =
-                Customer::query()
-                    ->with([
-                        'connections' => fn ($query) =>
-                            $query->orderBy(
-                                'connection_number'
-                            ),
-                    ])
-                    ->find(
-                        $this->selectedCustomerId
+                    $query->where(
+                        function ($query) use ($search) {
+                            $query
+                                ->where(
+                                    'name',
+                                    'ilike',
+                                    "%{$search}%"
+                                )
+                                ->orWhere(
+                                    'customer_number',
+                                    'ilike',
+                                    "%{$search}%"
+                                )
+                                ->orWhere(
+                                    'phone',
+                                    'ilike',
+                                    "%{$search}%"
+                                );
+                        }
                     );
-        }
-
+                }
+            )
+            ->orderBy('name')
+            ->paginate(25);
 
         return [
-            'customers' =>
-                $customers,
-
-            'selectedCustomer' =>
-                $selectedCustomer,
+            'customers' => $customers,
         ];
     }
 };
@@ -99,86 +61,173 @@ new class extends Component
 
 <div class="space-y-6">
 
-    {{-- Page heading --}}
-    <div>
+    {{-- =====================================================
+        PAGE HEADING
+    ====================================================== --}}
 
+    <div>
         <flux:heading size="xl">
             Customer Accounts
         </flux:heading>
 
         <flux:text class="mt-2">
-            View customer bills, payments and outstanding balances.
+            Search and open a customer account to view
+            bills, payments and account history.
         </flux:text>
-
     </div>
 
 
-    {{-- Search --}}
+    {{-- =====================================================
+        SEARCH
+    ====================================================== --}}
+
     <flux:input
         wire:model.live.debounce.300ms="search"
-        label="Search customers"
+        label="Search customer accounts"
         placeholder="Name, customer number or phone"
     />
 
 
-    {{-- Customer search results --}}
-    <div class="overflow-hidden rounded-lg border">
+    {{-- =====================================================
+        ACCOUNT DIRECTORY
+    ====================================================== --}}
 
+    <div class="overflow-hidden rounded-xl border">
+
+        {{-- Table heading --}}
+        <div
+            class="
+                hidden
+                grid-cols-[minmax(0,2fr)_minmax(140px,1fr)_120px_44px]
+                gap-4
+                border-b
+                bg-zinc-50
+                px-4
+                py-3
+                text-xs
+                font-semibold
+                uppercase
+                tracking-wide
+                text-zinc-500
+                md:grid
+            "
+        >
+            <div>Customer</div>
+
+            <div>Customer number</div>
+
+            <div>Connections</div>
+
+            <div></div>
+        </div>
+
+
+        {{-- Accounts --}}
         @forelse ($customers as $customer)
 
-            <button
-                type="button"
-                wire:click="
-                    selectCustomer(
-                        {{ $customer->id }}
+            <a
+                href="{{
+                    route(
+                        'admin.billing.accounts.show',
+                        $customer
                     )
-                "
+                }}"
+                wire:navigate
                 class="
-                    flex
-                    w-full
+                    grid
+                    grid-cols-[minmax(0,1fr)_auto]
                     items-center
-                    justify-between
+                    gap-4
                     border-b
-                    p-4
-                    text-left
+                    px-4
+                    py-4
+                    transition
                     last:border-b-0
                     hover:bg-zinc-50
                     dark:hover:bg-zinc-800
+                    md:grid-cols-[minmax(0,2fr)_minmax(140px,1fr)_120px_44px]
                 "
             >
 
-                <div>
+                {{-- Customer --}}
+                <div class="min-w-0">
 
                     <div class="font-semibold">
                         {{ $customer->name }}
                     </div>
 
-                    <div class="text-sm text-zinc-500">
+                    @if ($customer->phone)
 
-                        {{ $customer->customer_number }}
+                        <div
+                            class="
+                                mt-1
+                                truncate
+                                text-sm
+                                text-zinc-500
+                            "
+                        >
+                            {{ $customer->phone }}
+                        </div>
 
-                        @if ($customer->phone)
-                            · {{ $customer->phone }}
-                        @endif
-
-                    </div>
+                    @endif
 
                 </div>
 
 
-                <div class="text-sm text-zinc-500">
+                {{-- Customer number --}}
+                <div
+                    class="
+                        hidden
+                        text-sm
+                        text-zinc-600
+                        md:block
+                    "
+                >
+                    {{ $customer->customer_number }}
+                </div>
 
+
+                {{-- Connections --}}
+                <div
+                    class="
+                        hidden
+                        text-sm
+                        text-zinc-500
+                        md:block
+                    "
+                >
                     {{ $customer->connections_count }}
-                    connection(s)
-
                 </div>
 
-            </button>
+
+                {{-- Arrow --}}
+                <div
+                    class="
+                        flex
+                        items-center
+                        justify-end
+                        text-zinc-400
+                    "
+                >
+                    <flux:icon
+                        name="chevron-right"
+                        class="size-5"
+                    />
+                </div>
+
+            </a>
 
         @empty
 
-            <div class="p-6 text-center text-zinc-500">
-                No customers found.
+            <div
+                class="
+                    p-8
+                    text-center
+                    text-sm
+                    text-zinc-500
+                "
+            >
+                No customer accounts found.
             </div>
 
         @endforelse
@@ -186,135 +235,14 @@ new class extends Component
     </div>
 
 
-    {{-- Selected customer account --}}
-    @if ($selectedCustomer)
+    {{-- =====================================================
+        PAGINATION
+    ====================================================== --}}
 
-        <div class="space-y-6 rounded-lg border p-5">
+    @if ($customers->hasPages())
 
-
-            {{-- Account heading --}}
-            <div
-                class="flex items-start justify-between gap-4"
-            >
-
-                <div>
-
-                    <flux:heading size="lg">
-                        {{ $selectedCustomer->name }}
-                    </flux:heading>
-
-                    <flux:text>
-                        {{ $selectedCustomer
-                            ->customer_number }}
-                    </flux:text>
-
-                </div>
-
-
-                <flux:button
-                    size="sm"
-                    variant="ghost"
-                    wire:click="closeCustomer"
-                >
-                    Close
-                </flux:button>
-
-            </div>
-
-            {{-- Account summary --}}
-            <livewire:admin.billing.account-summary
-                :customer-id="$selectedCustomer->id"
-                :key="'account-summary-'.$selectedCustomer->id"
-            />
-
-
-            {{-- Connections --}}
-            <div>
-
-                <flux:heading size="sm">
-                    Connections
-                </flux:heading>
-
-                <div class="mt-3 space-y-2">
-
-                    @forelse (
-                        $selectedCustomer->connections
-                        as $connection
-                    )
-
-                        <div
-                            class="
-                                flex
-                                items-center
-                                justify-between
-                                rounded-lg
-                                border
-                                p-3
-                            "
-                        >
-
-                            <div>
-
-                                <div class="font-medium">
-                                    {{ $connection
-                                        ->connection_number }}
-                                </div>
-
-                                <div
-                                    class="
-                                        text-sm
-                                        text-zinc-500
-                                    "
-                                >
-                                    {{ $connection->zone
-                                        ?? 'No zone'
-                                    }}
-                                </div>
-
-                            </div>
-
-                            <div class="text-sm">
-                                {{ $connection->status }}
-                            </div>
-
-                        </div>
-
-                    @empty
-
-                        <div class="text-sm text-zinc-500">
-                            No connections.
-                        </div>
-
-                    @endforelse
-
-                </div>
-
-            </div>
-
-            {{-- Account adjustment --}}
-            <livewire:admin.billing.record-account-adjustment
-                :customer-id="$selectedCustomer->id"
-                :key="'account-adjustment-'.$selectedCustomer->id"
-            />
-
-            {{-- Account statement --}}
-            <livewire:admin.billing.account-statement
-                :customer-id="$selectedCustomer->id"
-                :key="'account-statement-'.$selectedCustomer->id"
-            />
-
-            {{-- Bills --}}
-            <livewire:admin.billing.account-bills
-                :customer-id="$selectedCustomer->id"
-                :key="'account-bills-'.$selectedCustomer->id"
-            />
-
-            {{-- Payments --}}
-            <livewire:admin.billing.account-payments
-                :customer-id="$selectedCustomer->id"
-                :key="'account-payments-'.$selectedCustomer->id"
-            />
-
+        <div>
+            {{ $customers->links() }}
         </div>
 
     @endif
