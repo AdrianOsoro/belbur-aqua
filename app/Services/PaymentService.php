@@ -74,7 +74,7 @@ class PaymentService
 
     public function recordAndAllocate(
         Customer $customer,
-        Bill $bill,
+        ?Bill $bill,
         string $amount,
         string $method,
         CarbonInterface $paidAt,
@@ -92,12 +92,35 @@ class PaymentService
             $transactionReference,
             $notes
         ) {
-            $bill->loadMissing('connection');
+            /*
+             * A payment may be recorded without a bill.
+             * In that case the entire payment remains
+             * unallocated customer credit.
+             */
+            if ($bill) {
+                $bill->loadMissing('connection');
     
-            if ($bill->connection->customer_id !== $customer->id) {
-                throw new RuntimeException(
-                    'The selected bill does not belong to this customer.'
-                );
+                if ($bill->connection->customer_id !== $customer->id) {
+                    throw new RuntimeException(
+                        'The selected bill does not belong to this customer.'
+                    );
+                }
+            }
+    
+            /*
+             * If a bill exists, associate the payment with
+             * that bill's connection.
+             *
+             * If there is no bill, use the customer's active
+             * connection where possible.
+             */
+            $connectionId = $bill?->connection_id;
+    
+            if (! $connectionId) {
+                $connectionId = $customer
+                    ->connections()
+                    ->where('status', 'ACTIVE')
+                    ->value('id');
             }
     
             $payment = Payment::create([
@@ -106,7 +129,7 @@ class PaymentService
                     strtoupper(substr(uniqid(), -5)),
     
                 'customer_id' => $customer->id,
-                'connection_id' => $bill->connection_id,
+                'connection_id' => $connectionId,
                 'amount' => $amount,
                 'method' => $method,
                 'transaction_reference' => $transactionReference,
@@ -115,20 +138,36 @@ class PaymentService
                 'notes' => $notes,
             ]);
     
-            $billOutstanding = (float) $this->outstanding($bill);
-            $paymentAmount = round((float) $amount, 2);
-            
-            $allocationAmount = min(
-                $paymentAmount,
-                $billOutstanding
-            );
-            
-            if ($allocationAmount > 0) {
-                $this->allocate(
-                    $payment,
-                    $bill,
-                    number_format($allocationAmount, 2, '.', '')
+            /*
+             * Only create an allocation when a bill exists.
+             *
+             * Any amount above the bill outstanding remains
+             * unallocated customer credit.
+             */
+            if ($bill) {
+                $billOutstanding =
+                    (float) $this->outstanding($bill);
+    
+                $paymentAmount =
+                    round((float) $amount, 2);
+    
+                $allocationAmount = min(
+                    $paymentAmount,
+                    $billOutstanding
                 );
+    
+                if ($allocationAmount > 0) {
+                    $this->allocate(
+                        $payment,
+                        $bill,
+                        number_format(
+                            $allocationAmount,
+                            2,
+                            '.',
+                            ''
+                        )
+                    );
+                }
             }
     
             return $payment;

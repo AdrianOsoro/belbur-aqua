@@ -64,7 +64,7 @@ new class extends Component
     {
         $this->validate([
             'selectedCustomerId' => ['required', 'integer'],
-            'selectedBillId' => ['required', 'integer'],
+            'selectedBillId' => ['nullable', 'integer'],
             'amount' => ['required', 'numeric', 'gt:0'],
             'method' => ['required', 'in:MPESA,CASH,BANK,OTHER'],
             'transactionReference' => ['nullable', 'string', 'max:100'],
@@ -75,21 +75,25 @@ new class extends Component
             $this->selectedCustomerId
         );
 
-        $bill = Bill::query()
-            ->with('connection')
-            ->findOrFail($this->selectedBillId);
+        $bill = null;
 
-        /*
-         * Never trust the bill ID coming from the browser.
-         * Verify that this bill really belongs to the selected customer.
-         */
-        if ($bill->connection->customer_id !== $customer->id) {
-            $this->addError(
-                'selectedBillId',
-                'The selected bill does not belong to this customer.'
-            );
-
-            return;
+        if ($this->selectedBillId) {
+            $bill = Bill::query()
+                ->with('connection')
+                ->findOrFail($this->selectedBillId);
+        
+            /*
+             * Never trust the bill ID coming from the browser.
+             * Verify that this bill really belongs to the selected customer.
+             */
+            if ($bill->connection->customer_id !== $customer->id) {
+                $this->addError(
+                    'selectedBillId',
+                    'The selected bill does not belong to this customer.'
+                );
+        
+                return;
+            }
         }
 
         try {
@@ -349,11 +353,19 @@ new class extends Component
 
                 </button>
 
-            @empty
+                @empty
 
-                <div class="rounded-lg border p-4">
-                    No outstanding bills for this customer.
-                </div>
+                    <div class="rounded-lg border p-4">
+                        <div class="font-medium">
+                            No outstanding bills
+                        </div>
+
+                        <div class="mt-1 text-sm text-zinc-500">
+                            You can still record a payment.
+                            The full amount will be stored as
+                            unallocated customer credit.
+                        </div>
+                    </div>
 
             @endforelse
 
@@ -362,7 +374,7 @@ new class extends Component
     @endif
 
     {{-- Payment form --}}
-    @if ($selectedBillId)
+    @if ($selectedCustomer)
 
         <form
             wire:submit="recordPayment"
@@ -372,6 +384,15 @@ new class extends Component
             <flux:heading size="lg">
                 Payment Details
             </flux:heading>
+
+            @if (! $selectedBillId)
+
+                <div class="rounded-lg border p-3 text-sm">
+                    No bill selected. This payment will be recorded
+                    as unallocated customer credit.
+                </div>
+
+            @endif
 
             <flux:input
                 wire:model="amount"
