@@ -329,6 +329,60 @@ new class extends Component
         }
 
 
+        /*
+        |--------------------------------------------------------------------------
+        | Service fees requiring attention
+        |--------------------------------------------------------------------------
+        | When no connection is selected, the page becomes a lightweight worklist.
+        | Fully-paid fees are intentionally excluded.
+        */
+
+        $serviceFeeAttention = Connection::query()
+        ->whereHas('customer', function ($query) {
+            $query->where('status', 'ACTIVE');
+        })
+        ->with([
+            'customer',
+            'serviceFee' => function ($query) {
+                $query->withSum('payments', 'amount');
+            },
+        ])
+        ->orderBy('connection_number')
+        ->get()
+            ->map(function (Connection $connection) {
+                $fee = $connection->serviceFee;
+
+                if (! $fee) {
+                    $connection->fee_attention_status = 'UNALLOCATED';
+                    $connection->fee_required = null;
+                    $connection->fee_paid = null;
+                    $connection->fee_balance = null;
+
+                    return $connection;
+                }
+
+                $required = (float) $fee->standard_fee + (float) $fee->piping_fee;
+                $paid = (float) ($fee->payments_sum_amount ?? 0);
+                $balance = max(0, $required - $paid);
+
+                // A fully paid service fee needs no action, so remove it.
+                if ($balance <= 0) {
+                    return null;
+                }
+
+                $connection->fee_attention_status = $paid > 0
+                    ? 'PARTIALLY PAID'
+                    : 'UNPAID';
+                $connection->fee_required = $required;
+                $connection->fee_paid = $paid;
+                $connection->fee_balance = $balance;
+
+                return $connection;
+            })
+            ->filter()
+            ->values();
+
+
         $selectedConnection = null;
 
         $serviceFee = null;
@@ -384,6 +438,8 @@ new class extends Component
 
         return [
             'connections' => $connections,
+
+            'serviceFeeAttention' => $serviceFeeAttention,
 
             'selectedConnection' =>
                 $selectedConnection,
@@ -533,15 +589,100 @@ new class extends Component
 
             @if (! $selectedConnection)
 
-                <div class="rounded-xl border border-dashed p-10 text-center">
+                <div class="overflow-hidden rounded-xl border bg-white dark:bg-zinc-900">
 
-                    <flux:heading size="lg">
-                        Select a connection
-                    </flux:heading>
+                    <div class="border-b px-5 py-4">
+                        <flux:heading size="lg">
+                            Service fees requiring attention
+                        </flux:heading>
 
-                    <flux:text class="mt-2">
-                        Search for a customer or connection to manage its New Service Fee.
-                    </flux:text>
+                        <flux:text class="mt-1">
+                            Unallocated, unpaid and partially paid service fees.
+                        </flux:text>
+                    </div>
+
+                    @if ($serviceFeeAttention->isEmpty())
+
+                        <div class="px-5 py-10 text-center text-sm text-zinc-500">
+                            No service fees currently require attention.
+                        </div>
+
+                    @else
+
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left text-sm">
+                                <thead class="border-b bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500 dark:bg-zinc-800/50">
+                                    <tr>
+                                        <th class="px-5 py-3 font-medium">Customer</th>
+                                        <th class="px-5 py-3 font-medium">Connection</th>
+                                        <th class="px-5 py-3 font-medium">Required</th>
+                                        <th class="px-5 py-3 font-medium">Paid</th>
+                                        <th class="px-5 py-3 font-medium">Balance</th>
+                                        <th class="px-5 py-3 font-medium">Status</th>
+                                    </tr>
+                                </thead>
+
+                                <tbody class="divide-y">
+                                    @foreach ($serviceFeeAttention as $connection)
+                                        <tr
+                                            wire:key="service-fee-attention-{{ $connection->id }}"
+                                            wire:click="selectConnection({{ $connection->id }})"
+                                            class="cursor-pointer transition hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                                        >
+                                            <td class="px-5 py-4">
+                                                <div class="font-medium text-zinc-900 dark:text-zinc-100">
+                                                    {{ $connection->customer->name }}
+                                                </div>
+                                                <div class="mt-1 text-xs text-zinc-500">
+                                                    {{ $connection->customer->customer_number }}
+                                                </div>
+                                            </td>
+
+                                            <td class="px-5 py-4 text-zinc-600 dark:text-zinc-300">
+                                                {{ $connection->connection_number }}
+                                                @if ($connection->zone)
+                                                    <div class="mt-1 text-xs text-zinc-500">{{ $connection->zone }}</div>
+                                                @endif
+                                            </td>
+
+                                            @if ($connection->fee_attention_status === 'UNALLOCATED')
+                                                <td class="px-5 py-4 text-zinc-400">—</td>
+                                                <td class="px-5 py-4 text-zinc-400">—</td>
+                                                <td class="px-5 py-4 text-zinc-400">—</td>
+                                            @else
+                                                <td class="whitespace-nowrap px-5 py-4">
+                                                    KES {{ number_format($connection->fee_required, 2) }}
+                                                </td>
+                                                <td class="whitespace-nowrap px-5 py-4">
+                                                    KES {{ number_format($connection->fee_paid, 2) }}
+                                                </td>
+                                                <td class="whitespace-nowrap px-5 py-4 font-medium">
+                                                    KES {{ number_format($connection->fee_balance, 2) }}
+                                                </td>
+                                            @endif
+
+                                            <td class="px-5 py-4">
+                                                @if ($connection->fee_attention_status === 'PARTIALLY PAID')
+                                                    <span class="inline-flex whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-700">
+                                                        PARTIALLY PAID
+                                                    </span>
+                                                @elseif ($connection->fee_attention_status === 'UNPAID')
+                                                    <span class="inline-flex whitespace-nowrap rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700">
+                                                        UNPAID
+                                                    </span>
+                                                @else
+                                                    <span class="inline-flex whitespace-nowrap rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600">
+                                                        UNALLOCATED
+                                                    </span>
+                                                @endif
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+
+                    @endif
 
                 </div>
 
