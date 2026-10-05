@@ -125,16 +125,15 @@ new class extends Component
     public function with(): array
     {
         $readings = MeterReading::query()
-            ->with([
-                'meterInstallation.meter',
-                'meterInstallation.connection.customer',
-                'bill.paymentAllocations',
-                'corrections.correctedBy',
-            ])
-            ->orderByDesc('billing_period')
-            ->orderByDesc('reading_date')
-            ->limit(50)
-            ->get();
+        ->with([
+            'meterInstallation.meter',
+            'meterInstallation.connection.customer',
+            'bill.paymentAllocations',
+            'corrections.correctedBy',
+        ])
+        ->latest('created_at')
+        ->limit(50)
+        ->get();
 
         $selectedReading = null;
 
