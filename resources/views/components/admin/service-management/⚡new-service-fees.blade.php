@@ -611,16 +611,16 @@ new class extends Component
 
                         <div class="overflow-x-auto">
                             <table class="w-full text-left text-sm">
-                                <thead class="border-b bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500 dark:bg-zinc-800/50">
-                                    <tr>
-                                        <th class="px-5 py-3 font-medium">Customer</th>
-                                        <th class="px-5 py-3 font-medium">Connection</th>
-                                        <th class="px-5 py-3 font-medium">Required</th>
-                                        <th class="px-5 py-3 font-medium">Paid</th>
-                                        <th class="px-5 py-3 font-medium">Balance</th>
-                                        <th class="px-5 py-3 font-medium">Status</th>
-                                    </tr>
-                                </thead>
+                            <thead class="border-b bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500 dark:bg-zinc-800/50">
+                                <tr>
+                                    <th class="px-4 py-3 font-medium">Customer</th>
+                                    <th class="px-4 py-3 font-medium">Connection</th>
+                                    <th class="px-4 py-3 font-medium">Required</th>
+                                    <th class="px-4 py-3 font-medium">Paid</th>
+                                    <th class="px-4 py-3 font-medium">Balance</th>
+                                    <th class="px-4 py-3 font-medium">Status</th>
+                                </tr>
+                            </thead>
 
                                 <tbody class="divide-y">
                                     @foreach ($serviceFeeAttention as $connection)
