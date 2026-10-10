@@ -12,9 +12,7 @@ class CustomerFactory extends Factory
     public function definition(): array
     {
         return [
-            'customer_number' => fake()
-                ->unique()
-                ->numerify('DEMO-####'),
+            'customer_number' => fake()->unique()->uuid(),
 
             'name' => fake()->name(),
 

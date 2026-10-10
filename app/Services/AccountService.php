@@ -228,16 +228,78 @@ class AccountService
     public function accountBalance(
         Customer $customer
     ): float {
-        $ledger = $this->ledger(
-            $customer
+        /*
+         * Total charges raised through all of the
+         * customer's connections.
+         */
+        $totalBilled = (float) Bill::query()
+            ->whereHas(
+                'connection',
+                fn ($query) =>
+                    $query->where(
+                        'customer_id',
+                        $customer->id
+                    )
+            )
+            ->sum('total_charges');
+    
+    
+        /*
+         * All money received from the customer.
+         *
+         * A payment reduces the customer's overall
+         * account balance regardless of whether it has
+         * already been allocated to a specific bill.
+         */
+        $totalPayments = (float) Payment::query()
+            ->where(
+                'customer_id',
+                $customer->id
+            )
+            ->sum('amount');
+    
+    
+        /*
+         * Opening balances and debit adjustments
+         * increase the amount owed.
+         */
+        $totalDebits = (float) AccountAdjustment::query()
+            ->where(
+                'customer_id',
+                $customer->id
+            )
+            ->whereIn(
+                'type',
+                [
+                    'OPENING_BALANCE',
+                    'DEBIT_ADJUSTMENT',
+                ]
+            )
+            ->sum('amount');
+    
+    
+        /*
+         * Credit adjustments reduce the amount owed.
+         */
+        $totalCredits = (float) AccountAdjustment::query()
+            ->where(
+                'customer_id',
+                $customer->id
+            )
+            ->where(
+                'type',
+                'CREDIT_ADJUSTMENT'
+            )
+            ->sum('amount');
+    
+    
+        return round(
+            $totalBilled
+            + $totalDebits
+            - $totalPayments
+            - $totalCredits,
+            2
         );
-
-        if ($ledger->isEmpty()) {
-            return 0.0;
-        }
-
-        return (float) $ledger
-            ->last()['balance'];
     }
 
 

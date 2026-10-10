@@ -6,126 +6,111 @@ use App\Models\Connection;
 use App\Models\User;
 use App\Services\ServiceFeeService;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class DemoServiceFeeSeeder extends Seeder
 {
     public function run(): void
     {
-        $service = app(ServiceFeeService::class);
+        DB::transaction(function () {
 
-        /*
-         * We need an administrator for created_by / recorded_by.
-         */
-        $admin = User::query()->firstOrFail();
+            $admin = User::query()->firstOrFail();
+            $service = app(ServiceFeeService::class);
 
-        /*
-         * Only operate on DEMO connections.
-         *
-         * There should currently be exactly 98:
-         * 90 ACTIVE + 8 DISCONNECTED.
-         */
-        $connections = Connection::query()
-            ->where(
-                'connection_number',
-                'like',
-                'DEMO-CON-%'
-            )
-            ->orderBy('id')
-            ->get();
+            $connections = Connection::query()
+                ->where('connection_number', 'like', 'DEMO-CON-%')
+                ->orderBy('connection_number')
+                ->get();
 
-        if ($connections->count() !== 98) {
-            throw new \RuntimeException(
-                'Expected exactly 98 DEMO connections, found '
-                . $connections->count()
-                . '.'
-            );
-        }
+            if ($connections->count() !== 490) {
+                throw new \RuntimeException(
+                    'Expected exactly 490 DEMO connections.'
+                );
+            }
 
-        /*
-         * Distribution:
-         *
-         * First 92  -> fully paid
-         * Next 2    -> partially paid
-         * Last 4    -> no service fee allocated
-         */
-        $fullyPaid = $connections->take(92);
+            /*
+             * Don't accidentally seed these twice.
+             */
+            $alreadySeeded = \App\Models\ServiceFee::query()
+                ->whereIn('connection_id', $connections->pluck('id'))
+                ->exists();
 
-        $partiallyPaid = $connections
-            ->slice(92, 2);
+            if ($alreadySeeded) {
+                throw new \RuntimeException(
+                    'DEMO service fees already exist. Seeder cancelled.'
+                );
+            }
 
-        /*
-         * The remaining four deliberately receive
-         * NO ServiceFee record.
-         */
-        $unallocated = $connections
-            ->slice(94, 4);
+            foreach ($connections as $index => $connection) {
 
-        /*
-         * 92 fully-paid New Service Fees.
-         *
-         * Example:
-         * Standard fee = 5,000
-         * Piping fee   = 1,000
-         * Total        = 6,000
-         * Payment      = 6,000
-         */
-        foreach ($fullyPaid as $connection) {
-            $fee = $service->create(
-                connection: $connection,
-                standardFee: '5000.00',
-                pipingFee: '1000.00',
-                assessedAt: now()->subMonths(3),
-                createdBy: $admin,
-                notes: 'DEMO fully paid New Service Fee.',
-            );
+                /*
+                 * Connections 481-490:
+                 * No ServiceFee record.
+                 */
+                if ($index >= 480) {
+                    continue;
+                }
 
-            $service->recordPayment(
-                serviceFee: $fee,
-                amount: $service->required($fee),
-                paymentDate: now()->subMonths(2),
-                method: 'MPESA',
-                recordedBy: $admin,
-                transactionReference:
-                    'DEMO-SF-' . $connection->id,
-                notes: 'DEMO full service fee payment.',
-            );
-        }
+                $fee = $service->create(
+                    connection: $connection,
+                    standardFee: '5000.00',
+                    pipingFee: '1000.00',
+                    assessedAt: now()->subMonths(rand(6, 36)),
+                    createdBy: $admin,
+                    notes: 'Demo service fee'
+                );
 
-        /*
-         * 2 partially-paid New Service Fees.
-         *
-         * Required = 6,000
-         * Paid     = 2,500
-         * Balance  = 3,500
-         */
-        foreach ($partiallyPaid as $connection) {
-            $fee = $service->create(
-                connection: $connection,
-                standardFee: '5000.00',
-                pipingFee: '1000.00',
-                assessedAt: now()->subMonths(3),
-                createdBy: $admin,
-                notes: 'DEMO partially paid New Service Fee.',
-            );
+                /*
+                 * 1-450 = fully paid
+                 */
+                if ($index < 450) {
+                    $service->recordPayment(
+                        serviceFee: $fee,
+                        amount: '6000.00',
+                        paymentDate: now()->subMonths(rand(1, 5)),
+                        method: 'MPESA',
+                        recordedBy: $admin,
+                        transactionReference: sprintf(
+                            'DEMO-SF-%04d',
+                            $index + 1
+                        ),
+                        notes: 'Demo fully paid service fee'
+                    );
 
-            $service->recordPayment(
-                serviceFee: $fee,
-                amount: '2500.00',
-                paymentDate: now()->subMonth(),
-                method: 'MPESA',
-                recordedBy: $admin,
-                transactionReference:
-                    'DEMO-SF-PART-' . $connection->id,
-                notes: 'DEMO partial service fee payment.',
-            );
-        }
+                    continue;
+                }
 
-        /*
-         * Intentionally do nothing with these four.
-         * They are our UNALLOCATED service-fee cases.
-         */
-        foreach ($unallocated as $connection) {
-            // Intentionally unallocated.
-        }
+                /*
+                 * 451-465 = partially paid.
+                 *
+                 * Required = 6,000
+                 * Paid     = 2,500
+                 * Balance  = 3,500
+                 */
+                if ($index < 465) {
+                    $service->recordPayment(
+                        serviceFee: $fee,
+                        amount: '2500.00',
+                        paymentDate: now()->subMonths(rand(1, 5)),
+                        method: 'MPESA',
+                        recordedBy: $admin,
+                        transactionReference: sprintf(
+                            'DEMO-SF-%04d',
+                            $index + 1
+                        ),
+                        notes: 'Demo partial service fee payment'
+                    );
+                }
+
+                /*
+                 * 466-480 receive a ServiceFee but no payment.
+                 * Therefore they're UNPAID.
+                 */
+            }
+        });
+
+        $this->command->info(
+            'Created DEMO service-fee test data.'
+        );
     }
 }

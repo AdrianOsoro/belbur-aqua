@@ -5,48 +5,79 @@ namespace Database\Seeders;
 use App\Models\Connection;
 use App\Models\Customer;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class DemoCustomerSeeder extends Seeder
 {
     public function run(): void
     {
-        /*
-         * 90 active customers with active connections.
-         */
-        Customer::factory()
-            ->count(90)
-            ->create()
-            ->each(function (Customer $customer) {
+        DB::transaction(function () {
+
+            /*
+             * Safety check.
+             *
+             * This seeder expects no existing DEMO customers.
+             */
+            if (
+                Customer::where(
+                    'customer_number',
+                    'like',
+                    'DEMO-%'
+                )->exists()
+            ) {
+                throw new \RuntimeException(
+                    'DEMO customers already exist. Seeder cancelled.'
+                );
+            }
+
+            /*
+             * 500 customers:
+             *
+             * 001-450 = ACTIVE customer + ACTIVE connection
+             * 451-490 = ACTIVE customer + DISCONNECTED connection
+             * 491-500 = INACTIVE customer + no connection
+             */
+            for ($i = 1; $i <= 500; $i++) {
+
+                $isInactive = $i > 490;
+                $isDisconnected = $i > 450 && $i <= 490;
+
+                $customer = Customer::factory()->create([
+                    'customer_number' => sprintf(
+                        'DEMO-%04d',
+                        $i
+                    ),
+
+                    'status' => $isInactive
+                        ? 'INACTIVE'
+                        : 'ACTIVE',
+                ]);
+
+                /*
+                 * Inactive customers 491-500 deliberately
+                 * have no physical connection.
+                 */
+                if ($isInactive) {
+                    continue;
+                }
+
                 Connection::factory()
                     ->for($customer)
                     ->create([
-                        'status' => 'ACTIVE',
+                        'connection_number' => sprintf(
+                            'DEMO-CON-%04d',
+                            $i
+                        ),
+
+                        'status' => $isDisconnected
+                            ? 'DISCONNECTED'
+                            : 'ACTIVE',
                     ]);
-            });
+            }
+        });
 
-        /*
-         * 8 active customers whose water
-         * connections are disconnected.
-         */
-        Customer::factory()
-            ->count(8)
-            ->create()
-            ->each(function (Customer $customer) {
-                Connection::factory()
-                    ->for($customer)
-                    ->disconnected()
-                    ->create();
-            });
-
-        /*
-         * 2 inactive customers.
-         *
-         * We deliberately do not create connections
-         * for these customers.
-         */
-        Customer::factory()
-            ->inactive()
-            ->count(2)
-            ->create();
+        $this->command->info(
+            'Created 500 DEMO customers and 490 connections.'
+        );
     }
 }

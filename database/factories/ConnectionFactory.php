@@ -13,9 +13,7 @@ class ConnectionFactory extends Factory
     public function definition(): array
     {
         return [
-            'connection_number' => fake()
-                ->unique()
-                ->numerify('DEMO-CON-####'),
+            'connection_number' => fake()->unique()->uuid(),
 
             'customer_id' => Customer::factory(),
 

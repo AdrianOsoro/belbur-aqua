@@ -1784,3 +1784,40 @@
 > .ba-directory-chevron {
     color: #56766e;
 }
+
+/* ============================================================
+   ADMIN ICON SIZING
+
+   Flux icons normally use Tailwind's size-* utilities.
+   The custom admin shell does not inherit Tailwind's --spacing
+   variable consistently, so explicitly size admin SVG icons.
+============================================================ */
+
+/* Dashboard statistic icons */
+.ba-stat-label svg {
+    width: 16px;
+    height: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    flex: 0 0 16px;
+}
+
+
+/* Dashboard card header icons */
+.ba-cardtop > svg {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+    min-height: 20px;
+    flex: 0 0 20px;
+}
+
+
+/* Dashboard quick-action icons */
+.ba-quick-action > svg {
+    width: 16px;
+    height: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    flex: 0 0 16px;
+}
