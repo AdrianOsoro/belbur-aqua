@@ -418,29 +418,89 @@
 
     </div>
 
-    <script>
-    function updateBelburLocalDate() {
-        const element = document.getElementById('ba-local-date');
+            <script>
+            function updateBelburLocalDate() {
+                const element =
+                    document.getElementById('ba-local-date');
 
-        if (!element) {
-            return;
-        }
+                if (!element) {
+                    return;
+                }
 
-        const now = new Date();
+                const now = new Date();
 
-        element.dateTime = now.toISOString();
+                element.dateTime = now.toISOString();
 
-        element.textContent = new Intl.DateTimeFormat('en-GB', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-        }).format(now);
-    }
+                element.textContent =
+                    new Intl.DateTimeFormat('en-GB', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                    }).format(now);
+            }
 
-        updateBelburLocalDate();
 
-        document.addEventListener('livewire:navigated', updateBelburLocalDate);
-    </script>
+            function resetBelburScroll() {
+                /*
+                * Reset the browser document scroll.
+                */
+                window.scrollTo({
+                    top: 0,
+                    left: 0,
+                    behavior: 'instant',
+                });
+
+
+                /*
+                * Also reset the admin content container in case
+                * .ba-main is the element handling scrolling.
+                */
+                const main =
+                    document.querySelector('.ba-main');
+
+                if (main) {
+                    main.scrollTo({
+                        top: 0,
+                        left: 0,
+                        behavior: 'instant',
+                    });
+                }
+
+
+                /*
+                * Reset the workspace as well in case CSS makes
+                * this the scrolling container.
+                */
+                const workspace =
+                    document.querySelector('.ba-workspace');
+
+                if (workspace) {
+                    workspace.scrollTo({
+                        top: 0,
+                        left: 0,
+                        behavior: 'instant',
+                    });
+                }
+            }
+
+
+            /*
+            * Initial normal page load.
+            */
+            updateBelburLocalDate();
+
+
+            /*
+            * Runs after every Livewire wire:navigate navigation.
+            */
+            document.addEventListener(
+                'livewire:navigated',
+                () => {
+                    updateBelburLocalDate();
+                    resetBelburScroll();
+                }
+            );
+        </script>
 
 
     @fluxScripts

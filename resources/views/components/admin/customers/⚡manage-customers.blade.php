@@ -46,8 +46,6 @@ new class extends Component
 
     public ?int $editingCustomerId = null;
 
-    public string $customerNumber = '';
-
     public string $name = '';
 
     public string $phone = '';
@@ -99,9 +97,6 @@ new class extends Component
 
         $this->editingCustomerId = $customer->id;
 
-        $this->customerNumber =
-            $customer->customer_number;
-
         $this->name =
             $customer->name;
 
@@ -123,70 +118,61 @@ new class extends Component
     public function saveCustomer(): void
     {
         $validated = $this->validate([
-            'customerNumber' => [
-                'required',
-                'string',
-                'max:30',
-
-                Rule::unique(
-                    'customers',
-                    'customer_number'
-                )->ignore(
-                    $this->editingCustomerId
-                ),
-            ],
-
             'name' => [
                 'required',
                 'string',
                 'max:150',
             ],
-
+    
             'phone' => [
                 'nullable',
                 'string',
                 'max:30',
             ],
-
+    
             'status' => [
                 'required',
-
+    
                 Rule::in([
                     'ACTIVE',
                     'INACTIVE',
                 ]),
             ],
         ]);
-
-
+    
+    
         $customer = $this->editingCustomerId
             ? Customer::findOrFail(
                 $this->editingCustomerId
             )
             : new Customer();
-
-
-        $customer->customer_number =
-            trim(
-                $validated['customerNumber']
-            );
-
+    
+    
+        /*
+         * customer_number is intentionally not assigned here.
+         *
+         * New customers receive their number automatically
+         * from the Customer model.
+         *
+         * Existing customers retain their current number.
+         */
+    
+    
         $customer->name =
             trim(
                 $validated['name']
             );
-
+    
         $customer->phone =
             filled($validated['phone'])
                 ? trim($validated['phone'])
                 : null;
-
+    
         $customer->status =
             $validated['status'];
-
-
+    
+    
         $customer->save();
-
 
         $this->selectedCustomerId =
             $customer->id;
@@ -251,8 +237,6 @@ new class extends Component
         $this->showForm = false;
 
         $this->editingCustomerId = null;
-
-        $this->customerNumber = '';
 
         $this->name = '';
 
@@ -1197,28 +1181,18 @@ new class extends Component
                         : 'Add Customer'
                 }}
 
-            </flux:heading>
+                </flux:heading>
 
+                @if (! $editingCustomerId)
+                    <flux:text class="text-sm text-zinc-500">
+                        Customer number will be generated automatically.
+                    </flux:text>
+                @endif
 
-            <flux:input
-                wire:model="customerNumber"
-                label="Customer Number"
-                placeholder="e.g. CUST-001"
-            />
-
-            @error('customerNumber')
-
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-
-            @enderror
-
-
-            <flux:input
-                wire:model="name"
-                label="Customer Name"
-            />
+                <flux:input
+                    wire:model="name"
+                    label="Customer Name"
+                />
 
             @error('name')
 

@@ -15,8 +15,7 @@ new class extends Component
     public int $customerId;
 
     public bool $showConnectionForm = false;
-
-    public string $connectionNumber = '';
+    
     public string $zone = '';
     public string $address = '';
     public string $connectedAt = '';
@@ -44,7 +43,6 @@ new class extends Component
     {
         $this->showConnectionForm = false;
 
-        $this->connectionNumber = '';
         $this->zone = '';
         $this->address = '';
         $this->connectedAt = '';
@@ -58,17 +56,8 @@ new class extends Component
     public function saveConnection(): void
     {
         $validated = $this->validate([
-            'connectionNumber' => [
-                'required',
-                'string',
-                'max:30',
-                Rule::unique(
-                    'connections',
-                    'connection_number'
-                ),
-            ],
 
-            'zone' => [
+           'zone' => [
                 'nullable',
                 'string',
                 'max:100',
@@ -110,25 +99,27 @@ new class extends Component
             $customer
         ) {
             $connection = Connection::create([
-                'connection_number' =>
-                    trim($validated['connectionNumber']),
-
+                /*
+                 * connection_number is generated automatically
+                 * by the Connection model.
+                 */
+            
                 'customer_id' =>
                     $customer->id,
-
+            
                 'zone' =>
                     filled($validated['zone'])
                         ? trim($validated['zone'])
                         : null,
-
+            
                 'address' =>
                     filled($validated['address'])
                         ? trim($validated['address'])
                         : null,
-
+            
                 'connected_at' =>
                     $validated['connectedAt'],
-
+            
                 'status' => 'ACTIVE',
             ]);
 
@@ -228,13 +219,11 @@ new class extends Component
                 and install its initial meter.
             </flux:text>
 
-            <div class="grid gap-4 md:grid-cols-2">
+            <flux:text class="text-sm text-zinc-500">
+                Connection number will be generated automatically.
+            </flux:text>
 
-                <flux:input
-                    wire:model="connectionNumber"
-                    label="Connection Number"
-                    placeholder="e.g. CON-002"
-                />
+            <div class="grid gap-4 md:grid-cols-2">
 
                 <flux:input
                     wire:model="connectedAt"
@@ -280,12 +269,6 @@ new class extends Component
                 </div>
 
             </div>
-
-            @error('connectionNumber')
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-            @enderror
 
             @error('connectedAt')
                 <div class="text-sm text-red-600">

@@ -2,14 +2,15 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Support\Str;
 
 class Customer extends Model
 {
     use HasFactory;
-    
+
     protected $fillable = [
         'customer_number',
         'name',
@@ -18,10 +19,47 @@ class Customer extends Model
         'legacy_customer_id',
     ];
 
+
+    protected static function booted(): void
+    {
+        static::creating(function (Customer $customer) {
+
+            /*
+             * Preserve an explicitly supplied number.
+             *
+             * This is useful later when importing historical
+             * customer data from Excel.
+             */
+            if (filled($customer->customer_number)) {
+                return;
+            }
+
+
+            do {
+                $customerNumber =
+                    'CUS-' . Str::upper(
+                        Str::random(8)
+                    );
+
+            } while (
+                static::where(
+                    'customer_number',
+                    $customerNumber
+                )->exists()
+            );
+
+
+            $customer->customer_number =
+                $customerNumber;
+        });
+    }
+
+
     public function connections(): HasMany
     {
         return $this->hasMany(Connection::class);
     }
+
 
     public function accountAdjustments(): HasMany
     {
