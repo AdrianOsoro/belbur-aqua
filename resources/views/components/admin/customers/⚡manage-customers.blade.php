@@ -796,63 +796,63 @@ new class extends Component
 
 
         /*
-         * --------------------------------------------------------------
-         * Balance filtering
-         * --------------------------------------------------------------
-         *
-         * account_balance is a SELECT alias, so wrap the base query
-         * before filtering on it.
-         *
-         */
+        * --------------------------------------------------------------
+        * Balance filtering
+        * --------------------------------------------------------------
+        *
+        * account_balance is calculated by the inner query.
+        * Filter it from the outer customer_directory query.
+        *
+        */
 
         $directoryQuery =
-            DB::query()
-                ->fromSub(
-                    $query,
-                    'customer_directory'
-                );
+        DB::query()
+            ->fromSub(
+                $query,
+                'customer_directory'
+            );
 
 
         $directoryQuery =
-            match ($this->balanceFilter) {
+        match ($this->balanceFilter) {
 
-                'OWING' =>
-                    $directoryQuery
-                        ->where(
-                            'account_balance',
-                            '>',
-                            0.009
-                        ),
+            'OWING' =>
+                $directoryQuery
+                    ->where(
+                        'customer_directory.account_balance',
+                        '>',
+                        0.009
+                    ),
 
-                'HIGH_BALANCE' =>
-                    $directoryQuery
-                        ->where(
-                            'account_balance',
-                            '>=',
-                            10000
-                        ),
+            'HIGH_BALANCE' =>
+                $directoryQuery
+                    ->where(
+                        'customer_directory.account_balance',
+                        '>=',
+                        10000
+                    ),
 
-                'CREDIT' =>
-                    $directoryQuery
-                        ->where(
-                            'account_balance',
-                            '<',
-                            -0.009
-                        ),
+            'CREDIT' =>
+                $directoryQuery
+                    ->where(
+                        'customer_directory.account_balance',
+                        '<',
+                        -0.009
+                    ),
 
-                'CLEAR' =>
-                    $directoryQuery
-                        ->whereBetween(
-                            'account_balance',
-                            [
-                                -0.009,
-                                0.009,
-                            ]
-                        ),
+            'CLEAR' =>
+                $directoryQuery
+                    ->whereBetween(
+                        'customer_directory.account_balance',
+                        [
+                            -0.009,
+                            0.009,
+                        ]
+                    ),
 
-                default =>
-                    $directoryQuery,
-            };
+            default =>
+                $directoryQuery,
+        };
 
 
         /*
