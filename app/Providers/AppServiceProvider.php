@@ -24,6 +24,20 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+
+        /*
+         * Development-only SQL performance logging.
+         *
+         * Never enabled in production.
+         */
+        if (app()->isLocal()) {
+            DB::listen(function ($query) {
+                logger()->debug('SQL Query', [
+                    'sql' => $query->sql,
+                    'time_ms' => $query->time,
+                ]);
+            });
+        }
     }
 
     /**

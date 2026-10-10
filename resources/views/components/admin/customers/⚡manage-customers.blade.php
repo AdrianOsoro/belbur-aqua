@@ -4,9 +4,12 @@ use App\Models\Customer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new class extends Component
 {
+    use WithPagination;
+    
     /*
     |--------------------------------------------------------------------------
     | Directory filters
@@ -621,6 +624,44 @@ new class extends Component
             ");
     }
 
+        /*
+    |--------------------------------------------------------------------------
+    | Pagination reset hooks
+    |--------------------------------------------------------------------------
+    |
+    | Whenever directory criteria change, return to page 1.
+    |
+    */
+
+    public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+
+    public function updatedCustomerStatusFilter(): void
+    {
+        $this->resetPage();
+    }
+
+
+    public function updatedConnectionFilter(): void
+    {
+        $this->resetPage();
+    }
+
+
+    public function updatedBalanceFilter(): void
+    {
+        $this->resetPage();
+    }
+
+
+    public function updatedSort(): void
+    {
+        $this->resetPage();
+    }
+
 
     /*
     |--------------------------------------------------------------------------
@@ -864,9 +905,11 @@ new class extends Component
          * merely to display the first 50.
          */
         $customers =
-            $directoryQuery
-                ->limit(50)
-                ->get();
+        $directoryQuery
+            ->paginate(
+                perPage: 50,
+                pageName: 'customersPage'
+            );
 
 
         /*
@@ -1631,7 +1674,27 @@ new class extends Component
 
 
             <span class="ba-pill">
-                {{ count($customers) }} shown
+                @if ($customers->total() > 0)
+                    {{
+                        number_format(
+                            $customers->firstItem()
+                        )
+                    }}
+                    –
+                    {{
+                        number_format(
+                            $customers->lastItem()
+                        )
+                    }}
+                    of
+                    {{
+                        number_format(
+                            $customers->total()
+                        )
+                    }}
+                @else
+                    0 customers
+                @endif
             </span>
 
         </div>
@@ -2356,6 +2419,18 @@ new class extends Component
             </table>
 
         </div>
+
+        {{-- Pagination --}}
+
+        @if ($customers->hasPages())
+
+            <div
+                class="border-t px-6 py-5"
+            >
+                {{ $customers->links() }}
+            </div>
+
+        @endif
 
         </section>
 
