@@ -1,7 +1,7 @@
 <?php
 
 use App\Models\Customer;
-use App\Services\AccountService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 
@@ -212,14 +212,14 @@ new class extends Component
     ): void {
         $this->selectedCustomerId =
             $customerId;
-    
+
         $this->showForm = false;
-    
+
         $this->successMessage = null;
         $this->actionError = null;
-    
+
         $this->cancelDeactivateCustomer();
-    
+
         $this->dispatch('customer-selected');
     }
 
@@ -406,35 +406,256 @@ new class extends Component
 
     /*
     |--------------------------------------------------------------------------
+    | Reusable account aggregation queries
+    |--------------------------------------------------------------------------
+    |
+    | These queries calculate totals for ALL customers in batches.
+    |
+    | This replaces the old pattern where accountBalance() executed
+    | four separate SQL queries for every individual customer.
+    |
+    */
+
+    private function billedByCustomer()
+    {
+        return DB::table('connections')
+            ->join(
+                'bills',
+                'bills.connection_id',
+                '=',
+                'connections.id'
+            )
+            ->select(
+                'connections.customer_id'
+            )
+            ->selectRaw(
+                'SUM(bills.total_charges) AS total_billed'
+            )
+            ->groupBy(
+                'connections.customer_id'
+            );
+    }
+
+
+    private function paymentsByCustomer()
+    {
+        return DB::table('payments')
+            ->select(
+                'customer_id'
+            )
+            ->selectRaw(
+                'SUM(amount) AS total_payments'
+            )
+            ->groupBy(
+                'customer_id'
+            );
+    }
+
+
+    private function adjustmentsByCustomer()
+    {
+        return DB::table('account_adjustments')
+            ->select(
+                'customer_id'
+            )
+            ->selectRaw("
+                SUM(
+                    CASE
+                        WHEN type IN (
+                            'OPENING_BALANCE',
+                            'DEBIT_ADJUSTMENT'
+                        )
+                        THEN amount
+                        ELSE 0
+                    END
+                ) AS total_debits
+            ")
+            ->selectRaw("
+                SUM(
+                    CASE
+                        WHEN type = 'CREDIT_ADJUSTMENT'
+                        THEN amount
+                        ELSE 0
+                    END
+                ) AS total_credits
+            ")
+            ->groupBy(
+                'customer_id'
+            );
+    }
+
+
+    private function connectionStatsByCustomer()
+    {
+        return DB::table('connections')
+            ->select(
+                'customer_id'
+            )
+            ->selectRaw(
+                'COUNT(*) AS connections_count'
+            )
+            ->selectRaw("
+                COUNT(*) FILTER (
+                    WHERE status = 'ACTIVE'
+                ) AS active_connections_count
+            ")
+            ->selectRaw("
+                COUNT(*) FILTER (
+                    WHERE status = 'DISCONNECTED'
+                ) AS disconnected_connections_count
+            ")
+            ->selectRaw("
+                COUNT(*) FILTER (
+                    WHERE status = 'PENDING'
+                ) AS pending_connections_count
+            ")
+            ->groupBy(
+                'customer_id'
+            );
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Base customer account query
+    |--------------------------------------------------------------------------
+    |
+    | PostgreSQL calculates account balances and connection counts.
+    |
+    | One row is produced per customer.
+    |
+    */
+
+    private function customerAccountQuery()
+    {
+        return DB::table('customers')
+            ->leftJoinSub(
+                $this->billedByCustomer(),
+                'customer_bills',
+                fn ($join) =>
+                    $join->on(
+                        'customer_bills.customer_id',
+                        '=',
+                        'customers.id'
+                    )
+            )
+            ->leftJoinSub(
+                $this->paymentsByCustomer(),
+                'customer_payments',
+                fn ($join) =>
+                    $join->on(
+                        'customer_payments.customer_id',
+                        '=',
+                        'customers.id'
+                    )
+            )
+            ->leftJoinSub(
+                $this->adjustmentsByCustomer(),
+                'customer_adjustments',
+                fn ($join) =>
+                    $join->on(
+                        'customer_adjustments.customer_id',
+                        '=',
+                        'customers.id'
+                    )
+            )
+            ->leftJoinSub(
+                $this->connectionStatsByCustomer(),
+                'connection_stats',
+                fn ($join) =>
+                    $join->on(
+                        'connection_stats.customer_id',
+                        '=',
+                        'customers.id'
+                    )
+            )
+            ->select(
+                'customers.*'
+            )
+            ->selectRaw("
+                (
+                    COALESCE(
+                        customer_bills.total_billed,
+                        0
+                    )
+                    +
+                    COALESCE(
+                        customer_adjustments.total_debits,
+                        0
+                    )
+                    -
+                    COALESCE(
+                        customer_payments.total_payments,
+                        0
+                    )
+                    -
+                    COALESCE(
+                        customer_adjustments.total_credits,
+                        0
+                    )
+                ) AS account_balance
+            ")
+            ->selectRaw("
+                COALESCE(
+                    connection_stats.connections_count,
+                    0
+                ) AS connections_count
+            ")
+            ->selectRaw("
+                COALESCE(
+                    connection_stats.active_connections_count,
+                    0
+                ) AS active_connections_count
+            ")
+            ->selectRaw("
+                COALESCE(
+                    connection_stats.disconnected_connections_count,
+                    0
+                ) AS disconnected_connections_count
+            ")
+            ->selectRaw("
+                COALESCE(
+                    connection_stats.pending_connections_count,
+                    0
+                ) AS pending_connections_count
+            ");
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
     | Data supplied to the Blade template
     |--------------------------------------------------------------------------
     */
 
     public function with(): array
     {
-        $accountService =
-            app(AccountService::class);
-
-
         /*
-         * Customer directory query.
-         */
-        $query = Customer::query()
-            ->with('connections')
-            ->withCount('connections');
-
-
-        /*
-         * Customer status filter.
+         * --------------------------------------------------------------
+         * Customer directory
+         * --------------------------------------------------------------
          *
-         * The default is ACTIVE, so former customers do
-         * not clutter the normal operational directory.
+         * Filtering, account calculation and sorting now happen inside
+         * PostgreSQL BEFORE the result is returned to PHP.
+         *
+         * The old implementation loaded every customer, executed
+         * accountBalance() for every customer, sorted everything in PHP
+         * and only then discarded everything after the first 50 rows.
+         *
+         */
+
+        $query =
+            $this->customerAccountQuery();
+
+
+        /*
+         * Customer status.
          */
         if (
             $this->customerStatusFilter !== 'ALL'
         ) {
             $query->where(
-                'status',
+                'customers.status',
                 $this->customerStatusFilter
             );
         }
@@ -452,43 +673,48 @@ new class extends Component
                 function ($query) use ($search) {
                     $query
                         ->where(
-                            'name',
+                            'customers.name',
                             'ilike',
                             "%{$search}%"
                         )
-
                         ->orWhere(
-                            'customer_number',
+                            'customers.customer_number',
                             'ilike',
                             "%{$search}%"
                         )
-
                         ->orWhere(
-                            'phone',
+                            'customers.phone',
                             'ilike',
                             "%{$search}%"
                         )
-
-                        ->orWhereHas(
-                            'connections',
+                        ->orWhereExists(
                             function ($query) use ($search) {
                                 $query
+                                    ->selectRaw('1')
+                                    ->from('connections')
+                                    ->whereColumn(
+                                        'connections.customer_id',
+                                        'customers.id'
+                                    )
                                     ->where(
-                                        'connection_number',
-                                        'ilike',
-                                        "%{$search}%"
-                                    )
-
-                                    ->orWhere(
-                                        'zone',
-                                        'ilike',
-                                        "%{$search}%"
-                                    )
-
-                                    ->orWhere(
-                                        'address',
-                                        'ilike',
-                                        "%{$search}%"
+                                        function ($query) use ($search) {
+                                            $query
+                                                ->where(
+                                                    'connections.connection_number',
+                                                    'ilike',
+                                                    "%{$search}%"
+                                                )
+                                                ->orWhere(
+                                                    'connections.zone',
+                                                    'ilike',
+                                                    "%{$search}%"
+                                                )
+                                                ->orWhere(
+                                                    'connections.address',
+                                                    'ilike',
+                                                    "%{$search}%"
+                                                );
+                                        }
                                     );
                             }
                         );
@@ -498,11 +724,10 @@ new class extends Component
 
 
         /*
-         * Connection status filter.
+         * Connection status.
          *
-         * Customers may have multiple connections.
-         * Therefore this means "has at least one
-         * connection with this status".
+         * A customer matches when at least one connection has
+         * the selected status.
          */
         if (
             $this->connectionFilter !== 'ALL'
@@ -511,290 +736,307 @@ new class extends Component
                 $this->connectionFilter;
 
 
-            $query->whereHas(
-                'connections',
-                fn ($query) =>
-                    $query->where(
-                        'status',
-                        $connectionStatus
-                    )
+            $query->whereExists(
+                function ($query) use ($connectionStatus) {
+                    $query
+                        ->selectRaw('1')
+                        ->from('connections')
+                        ->whereColumn(
+                            'connections.customer_id',
+                            'customers.id'
+                        )
+                        ->where(
+                            'connections.status',
+                            $connectionStatus
+                        );
+                }
             );
         }
 
 
-        $customers =
-            $query->get();
-
-
         /*
-         * Attach account and connection information.
-         */
-        $customers->each(
-            function (
-                Customer $customer
-            ) use ($accountService) {
-
-                $customer->account_balance =
-                    $accountService
-                        ->accountBalance(
-                            $customer
-                        );
-
-
-                $customer
-                    ->active_connections_count =
-                    $customer
-                        ->connections
-                        ->where(
-                            'status',
-                            'ACTIVE'
-                        )
-                        ->count();
-
-
-                $customer
-                    ->disconnected_connections_count =
-                    $customer
-                        ->connections
-                        ->where(
-                            'status',
-                            'DISCONNECTED'
-                        )
-                        ->count();
-
-
-                $customer
-                    ->pending_connections_count =
-                    $customer
-                        ->connections
-                        ->where(
-                            'status',
-                            'PENDING'
-                        )
-                        ->count();
-            }
-        );
-
-
-        /*
-         * Account balance filter.
+         * --------------------------------------------------------------
+         * Balance filtering
+         * --------------------------------------------------------------
          *
-         * Positive = customer owes Belbur.
-         * Negative = Belbur holds customer credit.
+         * account_balance is a SELECT alias, so wrap the base query
+         * before filtering on it.
+         *
          */
-        $customers =
+
+        $directoryQuery =
+            DB::query()
+                ->fromSub(
+                    $query,
+                    'customer_directory'
+                );
+
+
+        $directoryQuery =
             match ($this->balanceFilter) {
 
                 'OWING' =>
-                    $customers->filter(
-                        fn ($customer) =>
-                            $customer
-                                ->account_balance
-                                > 0.009
-                    ),
+                    $directoryQuery
+                        ->where(
+                            'account_balance',
+                            '>',
+                            0.009
+                        ),
 
                 'HIGH_BALANCE' =>
-                    $customers->filter(
-                        fn ($customer) =>
-                            $customer
-                                ->account_balance
-                                >= 10000
-                    ),
+                    $directoryQuery
+                        ->where(
+                            'account_balance',
+                            '>=',
+                            10000
+                        ),
 
                 'CREDIT' =>
-                    $customers->filter(
-                        fn ($customer) =>
-                            $customer
-                                ->account_balance
-                                < -0.009
-                    ),
+                    $directoryQuery
+                        ->where(
+                            'account_balance',
+                            '<',
+                            -0.009
+                        ),
 
                 'CLEAR' =>
-                    $customers->filter(
-                        fn ($customer) =>
-                            abs(
-                                $customer
-                                    ->account_balance
-                            ) <= 0.009
+                    $directoryQuery
+                        ->whereBetween(
+                            'account_balance',
+                            [
+                                -0.009,
+                                0.009,
+                            ]
+                        ),
+
+                default =>
+                    $directoryQuery,
+            };
+
+
+        /*
+         * Sorting is now performed by PostgreSQL.
+         */
+        match ($this->sort) {
+
+            'BALANCE_HIGH' =>
+                $directoryQuery
+                    ->orderByDesc(
+                        'account_balance'
+                    )
+                    ->orderBy(
+                        'name'
                     ),
 
-                default =>
-                    $customers,
-            };
+            'BALANCE_LOW' =>
+                $directoryQuery
+                    ->orderBy(
+                        'account_balance'
+                    )
+                    ->orderBy(
+                        'name'
+                    ),
+
+            'NEWEST' =>
+                $directoryQuery
+                    ->orderByDesc(
+                        'created_at'
+                    )
+                    ->orderBy(
+                        'name'
+                    ),
+
+            default =>
+                $directoryQuery
+                    ->orderByRaw(
+                        'LOWER(name) ASC'
+                    ),
+        };
 
 
         /*
-         * Sorting.
+         * IMPORTANT:
+         *
+         * PostgreSQL applies the limit.
+         *
+         * Therefore if the database eventually contains 10,000
+         * customers, PHP does NOT create 10,000 customer records
+         * merely to display the first 50.
          */
         $customers =
-            match ($this->sort) {
-
-                'BALANCE_HIGH' =>
-                    $customers
-                        ->sortByDesc(
-                            'account_balance'
-                        ),
-
-                'BALANCE_LOW' =>
-                    $customers
-                        ->sortBy(
-                            'account_balance'
-                        ),
-
-                'NEWEST' =>
-                    $customers
-                        ->sortByDesc(
-                            'created_at'
-                        ),
-
-                default =>
-                    $customers
-                        ->sortBy(
-                            fn ($customer) =>
-                                strtolower(
-                                    $customer->name
-                                )
-                        ),
-            };
-
-
-        /*
-         * Temporary result limit.
-         *
-         * We can replace this with proper Livewire
-         * pagination after confirming the directory
-         * behaviour is correct.
-         */
-        $customers =
-            $customers
-                ->take(50)
-                ->values();
-
-
-        /*
-         * Global directory statistics.
-         *
-         * These describe all customer records rather
-         * than only the current filtered result.
-         */
-        $allCustomers =
-            Customer::query()
-                ->with('connections')
+            $directoryQuery
+                ->limit(50)
                 ->get();
 
 
-        $allCustomers->each(
-            function (
-                Customer $customer
-            ) use ($accountService) {
+        /*
+         * --------------------------------------------------------------
+         * Global directory statistics
+         * --------------------------------------------------------------
+         *
+         * These statistics describe the entire directory, not merely
+         * the 50 rows currently displayed.
+         *
+         * No Customer models are loaded here.
+         *
+         */
 
-                $customer->directory_balance =
-                    $accountService
-                        ->accountBalance(
-                            $customer
-                        );
-            }
-        );
+        $totalActive =
+            DB::table('customers')
+                ->where(
+                    'status',
+                    'ACTIVE'
+                )
+                ->count();
+
+
+        $totalInactive =
+            DB::table('customers')
+                ->where(
+                    'status',
+                    'INACTIVE'
+                )
+                ->count();
+
+
+        $totalConnected =
+            DB::table('customers')
+                ->where(
+                    'customers.status',
+                    'ACTIVE'
+                )
+                ->whereExists(
+                    function ($query) {
+                        $query
+                            ->selectRaw('1')
+                            ->from('connections')
+                            ->whereColumn(
+                                'connections.customer_id',
+                                'customers.id'
+                            )
+                            ->where(
+                                'connections.status',
+                                'ACTIVE'
+                            );
+                    }
+                )
+                ->count();
+
+
+        $totalDisconnected =
+            DB::table('customers')
+                ->where(
+                    'customers.status',
+                    'ACTIVE'
+                )
+                ->whereExists(
+                    function ($query) {
+                        $query
+                            ->selectRaw('1')
+                            ->from('connections')
+                            ->whereColumn(
+                                'connections.customer_id',
+                                'customers.id'
+                            )
+                            ->where(
+                                'connections.status',
+                                'DISCONNECTED'
+                            );
+                    }
+                )
+                ->count();
+
+
+        /*
+         * Build balances for active customers only.
+         *
+         * This is still a set-based SQL operation. There is no
+         * four-queries-per-customer loop.
+         */
+        $activeBalances =
+            $this->customerAccountQuery()
+                ->where(
+                    'customers.status',
+                    'ACTIVE'
+                );
+
+
+        $balanceStats =
+            DB::query()
+                ->fromSub(
+                    $activeBalances,
+                    'active_customer_balances'
+                )
+                ->selectRaw("
+                    COUNT(*) FILTER (
+                        WHERE account_balance > 0.009
+                    ) AS owing
+                ")
+                ->selectRaw("
+                    COUNT(*) FILTER (
+                        WHERE account_balance < -0.009
+                    ) AS credit
+                ")
+                ->selectRaw("
+                    COALESCE(
+                        SUM(
+                            CASE
+                                WHEN account_balance > 0
+                                THEN account_balance
+                                ELSE 0
+                            END
+                        ),
+                        0
+                    ) AS total_outstanding
+                ")
+                ->first();
 
 
         $stats = [
 
             'total' =>
-                $allCustomers
-                    ->where(
-                        'status',
-                        'ACTIVE'
-                    )
-                    ->count(),
-
+                $totalActive,
 
             'connected' =>
-                $allCustomers
-                    ->filter(
-                        fn ($customer) =>
-                            $customer->status === 'ACTIVE'
-                            &&
-                            $customer
-                                ->connections
-                                ->contains(
-                                    'status',
-                                    'ACTIVE'
-                                )
-                    )
-                    ->count(),
-
+                $totalConnected,
 
             'disconnected' =>
-                $allCustomers
-                    ->filter(
-                        fn ($customer) =>
-                            $customer->status === 'ACTIVE'
-                            &&
-                            $customer
-                                ->connections
-                                ->contains(
-                                    'status',
-                                    'DISCONNECTED'
-                                )
-                    )
-                    ->count(),
-
+                $totalDisconnected,
 
             'owing' =>
-                $allCustomers
-                    ->filter(
-                        fn ($customer) =>
-                            $customer->status === 'ACTIVE'
-                            &&
-                            $customer
-                                ->directory_balance
-                                > 0.009
-                    )
-                    ->count(),
-
+                (int) (
+                    $balanceStats->owing
+                    ?? 0
+                ),
 
             'credit' =>
-                $allCustomers
-                    ->filter(
-                        fn ($customer) =>
-                            $customer->status === 'ACTIVE'
-                            &&
-                            $customer
-                                ->directory_balance
-                                < -0.009
-                    )
-                    ->count(),
-
+                (int) (
+                    $balanceStats->credit
+                    ?? 0
+                ),
 
             'inactive' =>
-                $allCustomers
-                    ->where(
-                        'status',
-                        'INACTIVE'
-                    )
-                    ->count(),
-
+                $totalInactive,
 
             'total_outstanding' =>
-                $allCustomers
-                    ->filter(
-                        fn ($customer) =>
-                            $customer->status === 'ACTIVE'
-                    )
-                    ->sum(
-                        fn ($customer) =>
-                            max(
-                                0,
-                                $customer
-                                    ->directory_balance
-                            )
-                    ),
+                (float) (
+                    $balanceStats
+                        ->total_outstanding
+                    ?? 0
+                ),
         ];
 
 
         /*
-         * Selected customer.
+         * --------------------------------------------------------------
+         * Selected customer
+         * --------------------------------------------------------------
+         *
+         * Loading connections here is fine because this is ONE
+         * specifically selected customer.
+         *
          */
+
         $selectedCustomer = null;
 
 
@@ -808,8 +1050,7 @@ new class extends Component
                         'connections'
                     )
                     ->find(
-                        $this
-                            ->selectedCustomerId
+                        $this->selectedCustomerId
                     );
         }
 
@@ -828,7 +1069,6 @@ new class extends Component
 };
 
 ?>
-
 
 <div class="space-y-6">
 
