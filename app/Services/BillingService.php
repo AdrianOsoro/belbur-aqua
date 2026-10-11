@@ -143,9 +143,21 @@ class BillingService
                 throw new RuntimeException('Monitoring readings cannot generate bills.');
             }
 
+            if ($installation->readings()->where('reading_purpose', 'BILLING')
+                ->where('billing_period', '>', $reading->billing_period->toDateString())->exists()) {
+                throw new RuntimeException('A later billing reading exists. Use Reading Corrections instead of backdated billing.');
+            }
+            $baseline = $installation->readings()->where('reading_purpose', 'BILLING')
+                ->where('billing_period', '<', $reading->billing_period->toDateString())
+                ->orderByDesc('billing_period')->orderByDesc('id')->lockForUpdate()->first();
+            $persistedPrevious = (string) ($baseline?->reading_value ?? $installation->initial_reading);
+            if (Decimal::compare($this->nonNegativeDecimal($previousReading, 4), $persistedPrevious, 4) !== 0) {
+                throw new RuntimeException('Previous reading does not match the persisted billing baseline. Please retry.');
+            }
+
             $result = $this->calculate(
                 $reading->billing_period,
-                $previousReading,
+                $persistedPrevious,
                 $reading->reading_value
             );
 

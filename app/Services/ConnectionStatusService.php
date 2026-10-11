@@ -4,13 +4,15 @@ namespace App\Services;
 
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
+use App\Models\Customer;
 use App\Models\User;
 use Carbon\CarbonInterface;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class ConnectionStatusService
 {
+    public function __construct(private CustomerConnectionLifecycleService $lifecycle) {}
+
     public function disconnect(
         Connection $connection,
         CarbonInterface $effectiveDate,
@@ -18,49 +20,23 @@ class ConnectionStatusService
         User $createdBy,
         ?string $notes = null,
     ): ConnectionStatusEvent {
-        return DB::transaction(function () use (
-            $connection,
-            $effectiveDate,
-            $reason,
-            $createdBy,
-            $notes
-        ) {
-            /*
-             * Lock the connection while changing its status.
-             *
-             * This prevents two admins from disconnecting/reconnecting
-             * the same connection at exactly the same time.
-             */
-            $connection = Connection::query()
-                ->lockForUpdate()
-                ->findOrFail($connection->id);
-
+        return $this->lifecycle->withLockedConnection($connection, function (Connection $connection) use ($effectiveDate, $reason, $createdBy, $notes) {
             if ($connection->status !== 'ACTIVE') {
                 throw ValidationException::withMessages([
-                    'connection' =>
-                        'Only an active connection can be disconnected.',
+                    'connection' => 'Only an active connection can be disconnected.',
                 ]);
             }
 
             $reason = trim($reason);
-
             if ($reason === '') {
                 throw ValidationException::withMessages([
-                    'reason' =>
-                        'A disconnection reason is required.',
+                    'reason' => 'A disconnection reason is required.',
                 ]);
             }
 
-            /*
-             * Change the current state.
-             */
-            $connection->update([
-                'status' => 'DISCONNECTED',
-            ]);
+            $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
+            $connection->update(['status' => 'DISCONNECTED']);
 
-            /*
-             * Preserve the historical event.
-             */
             return ConnectionStatusEvent::create([
                 'connection_id' => $connection->id,
                 'event_type' => 'DISCONNECTION',
@@ -80,44 +56,25 @@ class ConnectionStatusService
         User $createdBy,
         ?string $notes = null,
     ): ConnectionStatusEvent {
-        return DB::transaction(function () use (
-            $connection,
-            $effectiveDate,
-            $reconnectionFee,
-            $createdBy,
-            $notes
-        ) {
-            $connection = Connection::query()
-                ->lockForUpdate()
-                ->findOrFail($connection->id);
-
+        return $this->lifecycle->withLockedConnection($connection, function (Connection $connection, Customer $customer) use ($effectiveDate, $reconnectionFee, $createdBy, $notes) {
             if ($connection->status !== 'DISCONNECTED') {
                 throw ValidationException::withMessages([
-                    'connection' =>
-                        'Only a disconnected connection can be reconnected.',
+                    'connection' => 'Only a disconnected connection can be reconnected.',
                 ]);
             }
+
+            $this->lifecycle->assertActiveCustomer($customer);
+            $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
 
             if (bccomp($reconnectionFee, '0.00', 2) < 0) {
                 throw ValidationException::withMessages([
-                    'reconnection_fee' =>
-                        'The reconnection fee cannot be negative.',
+                    'reconnection_fee' => 'The reconnection fee cannot be negative.',
                 ]);
             }
 
-            /*
-             * Change the current state.
-             */
-            $connection->update([
-                'status' => 'ACTIVE',
-            ]);
+            $connection->update(['status' => 'ACTIVE']);
 
-            /*
-             * Preserve the historical event.
-             *
-             * This records the fee CHARGED at reconnection.
-             * It does not claim that the fee was paid.
-             */
+            // The fee is charged here, not recorded as paid.
             return ConnectionStatusEvent::create([
                 'connection_id' => $connection->id,
                 'event_type' => 'RECONNECTION',

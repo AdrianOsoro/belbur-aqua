@@ -1,10 +1,15 @@
 <?php
 
+use App\Exceptions\MeterReplacementException;
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
 use App\Services\MeterService;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 
@@ -34,7 +39,7 @@ new class extends Component
         /*
          * Verify that the connection exists.
          */
-        $connection = Connection::findOrFail(
+        $connection = Connection::query()->findOrFail(
             $this->connectionId
         );
 
@@ -120,7 +125,7 @@ new class extends Component
         ]);
 
 
-        $connection = Connection::findOrFail(
+        $connection = Connection::query()->findOrFail(
             $this->connectionId
         );
 
@@ -138,41 +143,40 @@ new class extends Component
                 );
 
 
-        $meterService->replaceMeter(
-            $connection,
+        $this->successMessage = null;
+        $this->resetValidation();
 
-            $installation,
+        try {
+            $meterService->replaceMeter(
+                $connection,
+                $installation,
+                $validated['oldMeterFinalReading'],
+                $validated['newMeterNumber'],
+                $validated['newMeterInitialReading'],
+                Carbon::parse($validated['replacementDate']),
+                Auth::user(),
+                $validated['replacementReason'],
+            );
+        } catch (QueryException $exception) {
+            report($exception);
+            $this->addError('replacement', 'We could not replace the meter. Please try again, or contact support if this continues.');
 
-            $validated[
-                'oldMeterFinalReading'
-            ],
+            return;
+        } catch (MeterReplacementException $exception) {
+            $this->addError($exception->field, $exception->userMessage);
 
-            $validated[
-                'newMeterNumber'
-            ],
+            return;
+        } catch (\Throwable $exception) {
+            report($exception);
+            $this->addError('replacement', 'We could not replace the meter. Please try again, or contact support if this continues.');
 
-            $validated[
-                'newMeterInitialReading'
-            ],
-
-            Carbon::parse(
-                $validated[
-                    'replacementDate'
-                ]
-            ),
-
-            Auth::user(),
-
-            $validated[
-                'replacementReason'
-            ],
-        );
-
+            return;
+        }
 
         $this->showForm = false;
 
         $this->successMessage =
-            'Meter replaced successfully.';
+            'Meter replaced successfully. Any unpaid bills remain on the customer’s account.';
 
 
         /*
@@ -189,7 +193,7 @@ new class extends Component
     {
         $installation =
             MeterInstallation::query()
-                ->with('meter')
+                ->with(['meter', 'connection:id,customer_id'])
                 ->where(
                     'connection_id',
                     $this->connectionId
@@ -199,9 +203,31 @@ new class extends Component
                 );
 
 
+        $validDate = ! Validator::make(['date' => $this->replacementDate], ['date' => ['required', 'date_format:Y-m-d']])->fails();
+        $date = $validDate ? Carbon::parse($this->replacementDate) : now();
+        $period = $date->copy()->startOfMonth()->toDateString();
+        $existingBill = Bill::query()->where('connection_id', $this->connectionId)
+            ->where('billing_period', $period)->first(['meter_reading_id']);
+        $lastBillingReading = $installation
+            ? MeterReading::query()->where('meter_installation_id', $installation->id)
+                ->where('reading_purpose', 'BILLING')
+                ->orderByDesc('billing_period')->orderByDesc('id')->first(['id', 'reading_value'])
+            : null;
+
         return [
-            'installation' =>
-                $installation,
+            'installation' => $installation,
+            'lastBilledReading' => $lastBillingReading?->reading_value ?? $installation?->initial_reading,
+            'hasMonthlyBill' => $existingBill !== null,
+            'billingUrl' => route('readings.record', [
+                'connection' => $this->connectionId,
+                'readingDate' => $date->toDateString(),
+                'billingPeriod' => $period,
+                'currentReading' => $this->oldMeterFinalReading,
+            ]),
+            'correctionUrl' => route('admin.readings.corrections', [
+                'search' => $existingBill ? '#'.$existingBill->meter_reading_id : ($installation?->meter?->meter_number ?? ''),
+            ]),
+            'accountUrl' => $installation?->connection ? route('admin.billing.accounts.show', $installation->connection->customer_id) : null,
         ];
     }
 };
@@ -266,19 +292,44 @@ new class extends Component
             </div>
 
 
+            <div class="space-y-3 rounded-lg border bg-zinc-50 p-4 text-sm dark:bg-zinc-900">
+                <flux:heading size="sm">Before you replace this meter</flux:heading>
+                <flux:text>
+                    Bill the old meter’s final reading first. The customer can pay later—any unpaid amount stays on their account.
+                </flux:text>
+                @if ($lastBilledReading !== null)
+                    <flux:text>Last billed reading / starting value: <span class="font-medium">{{ $lastBilledReading }}</span></flux:text>
+                @endif
+                @if ($hasMonthlyBill)
+                    <flux:text>This month already has a bill. Use Reading Corrections to update its final reading.</flux:text>
+                @else
+                    <flux:text>Use Record Final Reading to generate the bill. If this month is already billed, use Reading Corrections instead.</flux:text>
+                @endif
+                <div class="flex flex-wrap gap-2">
+                    @if (! $hasMonthlyBill)
+                        <flux:button href="{{ $billingUrl }}" target="_blank" rel="noopener noreferrer" size="sm">Record Final Reading ↗</flux:button>
+                    @endif
+                    <flux:button href="{{ $correctionUrl }}" target="_blank" rel="noopener noreferrer" size="sm">Reading Corrections ↗</flux:button>
+                    @if ($accountUrl)
+                        <flux:button href="{{ $accountUrl }}" target="_blank" rel="noopener noreferrer" variant="ghost" size="sm">View Customer Account ↗</flux:button>
+                    @endif
+                </div>
+                <flux:text class="text-xs">Opens in a new tab so your replacement details stay here. Return after saving the bill or correction, then confirm replacement.</flux:text>
+            </div>
+
             <div
                 class="grid gap-4 md:grid-cols-2"
             >
 
                 <flux:input
-                    wire:model="replacementDate"
+                    wire:model.live="replacementDate"
                     type="date"
                     label="Replacement Date"
                 />
 
 
                 <flux:input
-                    wire:model="oldMeterFinalReading"
+                    wire:model.live.debounce.300ms="oldMeterFinalReading"
                     type="number"
                     min="0"
                     step="0.0001"
@@ -326,48 +377,10 @@ new class extends Component
             />
 
 
-            @error('replacementDate')
-
-                <div class="text-sm text-red-600">
+            @error('replacement')
+                <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
                     {{ $message }}
                 </div>
-
-            @enderror
-
-
-            @error('oldMeterFinalReading')
-
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-
-            @enderror
-
-
-            @error('newMeterNumber')
-
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-
-            @enderror
-
-
-            @error('newMeterInitialReading')
-
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-
-            @enderror
-
-
-            @error('replacementReason')
-
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-
             @enderror
 
 

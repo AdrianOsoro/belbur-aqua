@@ -47,10 +47,15 @@ class MeterReadingCorrectionService
             $storedReading = MeterReading::query()->findOrFail($reading->id);
             $storedInstallation = MeterInstallation::query()->findOrFail($storedReading->meter_installation_id);
             $storedConnection = Connection::query()->findOrFail($storedInstallation->connection_id);
-            Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
-            Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
+            $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
+            $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             $installation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
             $reading = MeterReading::query()->whereKey($storedReading->id)->lockForUpdate()->firstOrFail();
+            if ($connection->customer_id !== $customer->id
+                || $installation->connection_id !== $connection->id
+                || $reading->meter_installation_id !== $installation->id) {
+                throw new RuntimeException('Meter reading ownership changed while correcting the reading. Please retry.');
+            }
             $oldValue = (string) $reading->reading_value;
             if (Decimal::compare($newValue, $oldValue, 4) === 0) {
                 throw new RuntimeException('Corrected reading must be different from the current reading.');
@@ -95,6 +100,12 @@ class MeterReadingCorrectionService
             $nextBill = $nextReading ? $bills->get($nextReading->id) : null;
             if ($nextReading && ! $nextBill) {
                 throw new RuntimeException('The following billing reading has no bill. Resolve it before correcting this reading.');
+            }
+
+            foreach ($bills as $affectedBill) {
+                if ($affectedBill->connection_id !== $connection->id) {
+                    throw new RuntimeException('Bill ownership does not match the corrected reading.');
+                }
             }
 
             $correction = $this->recordCorrection($reading, $oldValue, $newValue, $correctedBy, $reason);

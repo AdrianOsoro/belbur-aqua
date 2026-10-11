@@ -241,6 +241,19 @@ class TariffService
                 ]);
             }
 
+            $expectedMinimum = $index === array_key_first($brackets)
+                ? '0.0000' : Decimal::add((string) $previousMaximum, '0.0001', 4);
+            if (Decimal::compare($minimum, $expectedMinimum, 4) !== 0) {
+                throw ValidationException::withMessages([
+                    "brackets.{$index}.min_consumption" => 'Tariff brackets must cover consumption contiguously from zero in increments of 0.0001.',
+                ]);
+            }
+            if ($index === array_key_last($brackets) && $maximum !== null) {
+                throw ValidationException::withMessages([
+                    "brackets.{$index}.max_consumption" => 'The final tariff bracket must have no upper limit.',
+                ]);
+            }
+
             $previousMaximum = $maximum;
         }
     }

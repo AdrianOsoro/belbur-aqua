@@ -122,70 +122,49 @@ beforeEach(function () {
      * total = 4100
      */
     $this->reading = MeterReading::create([
-        'meter_installation_id' =>
-            $this->installation->id,
+        'meter_installation_id' => $this->installation->id,
 
-        'billing_period' =>
-            Carbon::parse('2026-10-01'),
+        'billing_period' => Carbon::parse('2026-10-01'),
 
-        'reading_date' =>
-            Carbon::parse('2026-10-04'),
+        'reading_date' => Carbon::parse('2026-10-04'),
 
-        'reading_value' =>
-            '120.0000',
+        'reading_value' => '120.0000',
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
 
-        'notes' =>
-            'Incorrect test reading',
+        'notes' => 'Incorrect test reading',
     ]);
 
     $this->bill = Bill::create([
-        'bill_number' =>
-            'CORR-BILL-001',
+        'bill_number' => 'CORR-BILL-001',
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'meter_reading_id' =>
-            $this->reading->id,
+        'meter_reading_id' => $this->reading->id,
 
-        'tariff_schedule_id' =>
-            $this->tariff->id,
+        'tariff_schedule_id' => $this->tariff->id,
 
-        'billing_period' =>
-            Carbon::parse('2026-10-01'),
+        'billing_period' => Carbon::parse('2026-10-01'),
 
-        'previous_reading' =>
-            '100.0000',
+        'previous_reading' => '100.0000',
 
-        'current_reading' =>
-            '120.0000',
+        'current_reading' => '120.0000',
 
-        'consumption' =>
-            '20.0000',
+        'consumption' => '20.0000',
 
-        'rate_per_m3' =>
-            '195.00',
+        'rate_per_m3' => '195.00',
 
-        'consumption_charge' =>
-            '3900.00',
+        'consumption_charge' => '3900.00',
 
-        'standing_fee' =>
-            '200.00',
+        'standing_fee' => '200.00',
 
-        'total_charges' =>
-            '4100.00',
+        'total_charges' => '4100.00',
 
-        'due_date' =>
-            Carbon::parse('2026-10-16'),
+        'due_date' => Carbon::parse('2026-10-16'),
 
-        'status' =>
-            'UNPAID',
+        'status' => 'UNPAID',
     ]);
 });
-
 
 beforeEach(function () {
     $this->followingBill = function (string $value = '130.0000', string $period = '2026-11-01', string $previous = '120.0000'): Bill {
@@ -579,6 +558,49 @@ it('locks fresh stored customer connection installation and reading in order bef
         ->and($nextBill->fresh()->previous_reading)->toBe('108.0000');
 });
 
+it('rolls back correction when any persisted ownership link changes during discovery', function (string $parent) {
+    $otherCustomer = Customer::create(['customer_number' => 'CORR-OTHER', 'name' => 'Other owner', 'status' => 'ACTIVE']);
+    $otherConnection = $otherCustomer->connections()->create(['connection_number' => 'CORR-OTHER-CON', 'status' => 'ACTIVE']);
+    $otherMeter = Meter::create(['meter_number' => 'CORR-OTHER-METER', 'status' => 'INSTALLED']);
+    $otherInstallation = MeterInstallation::create([
+        'connection_id' => $otherConnection->id, 'meter_id' => $otherMeter->id,
+        'installed_at' => '2026-01-01', 'removed_at' => '2026-09-01', 'initial_reading' => '0', 'created_by' => $this->admin->id,
+    ]);
+    $beforeBill = $this->bill->fresh()->getAttributes();
+    $beforeReading = $this->reading->fresh()->getAttributes();
+    $changed = false;
+    DB::listen(function (QueryExecuted $query) use (&$changed, $parent, $otherCustomer, $otherConnection, $otherInstallation): void {
+        if (! $changed && str_contains($query->sql, '"customers"') && str_contains($query->sql, 'for update')) {
+            $changed = true;
+            if ($parent === 'customer') {
+                Connection::whereKey($this->connection->id)->update(['customer_id' => $otherCustomer->id]);
+            } elseif ($parent === 'connection') {
+                MeterInstallation::whereKey($this->installation->id)->update(['connection_id' => $otherConnection->id]);
+            } else {
+                MeterReading::whereKey($this->reading->id)->update(['meter_installation_id' => $otherInstallation->id]);
+            }
+        }
+    });
+    expect(fn () => $this->service->correct($this->reading, '118', $this->admin, 'Ownership race'))
+        ->toThrow(RuntimeException::class, 'Meter reading ownership changed while correcting the reading. Please retry.');
+    expect($changed)->toBeTrue()
+        ->and($this->reading->fresh()->getAttributes())->toBe($beforeReading)
+        ->and($this->bill->fresh()->getAttributes())->toBe($beforeBill);
+    $this->assertDatabaseCount('meter_reading_corrections', 0);
+    $this->assertDatabaseCount('bill_revisions', 0);
+    $this->assertDatabaseCount('payment_allocation_adjustments', 0);
+})->with(['customer', 'connection', 'installation']);
+
+it('rejects a bill linked to a different connection before correction writes', function () {
+    $other = $this->customer->connections()->create(['connection_number' => 'CORR-WRONG-CON', 'status' => 'ACTIVE']);
+    $this->bill->update(['connection_id' => $other->id]);
+    expect(fn () => $this->service->correct($this->reading, '118', $this->admin, 'Wrong bill owner'))
+        ->toThrow(RuntimeException::class, 'Bill ownership does not match the corrected reading.');
+    expect($this->reading->fresh()->reading_value)->toBe('120.0000');
+    $this->assertDatabaseCount('meter_reading_corrections', 0);
+    $this->assertDatabaseCount('bill_revisions', 0);
+});
+
 it('audits monitoring corrections without changing bills or payment allocations', function () {
     $monitoring = MeterReading::create([
         'meter_installation_id' => $this->installation->id,
@@ -780,15 +802,12 @@ it('corrects a meter reading and recalculates its bill', function () {
     $this->assertDatabaseHas(
         'meter_reading_corrections',
         [
-            'meter_reading_id' =>
-                $this->reading->id,
+            'meter_reading_id' => $this->reading->id,
 
-            'corrected_by' =>
-                $this->admin->id,
+            'corrected_by' => $this->admin->id,
         ]
     );
 });
-
 
 it('preserves multiple corrections in chronological history', function () {
     $first = $this->service->correct(
@@ -853,7 +872,6 @@ it('preserves multiple corrections in chronological history', function () {
     )->toBe(1595.0);
 });
 
-
 it('rejects a negative corrected reading', function () {
     expect(
         fn () => $this->service->correct(
@@ -884,7 +902,6 @@ it('rejects a negative corrected reading', function () {
     );
 });
 
-
 it('rejects a correction equal to the current reading', function () {
     expect(
         fn () => $this->service->correct(
@@ -904,7 +921,6 @@ it('rejects a correction equal to the current reading', function () {
     );
 });
 
-
 it('requires a correction reason', function () {
     expect(
         fn () => $this->service->correct(
@@ -923,7 +939,6 @@ it('requires a correction reason', function () {
         0
     );
 });
-
 
 it('rejects a corrected value below the previous reading', function () {
     expect(
@@ -955,23 +970,17 @@ it('rejects a corrected value below the previous reading', function () {
     );
 });
 
-
 it('rejects a corrected value above the next reading', function () {
     MeterReading::create([
-        'meter_installation_id' =>
-            $this->installation->id,
+        'meter_installation_id' => $this->installation->id,
 
-        'billing_period' =>
-            Carbon::parse('2026-11-01'),
+        'billing_period' => Carbon::parse('2026-11-01'),
 
-        'reading_date' =>
-            Carbon::parse('2026-11-04'),
+        'reading_date' => Carbon::parse('2026-11-04'),
 
-        'reading_value' =>
-            '130.0000',
+        'reading_value' => '130.0000',
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
     expect(
@@ -991,7 +1000,6 @@ it('rejects a corrected value above the next reading', function () {
         0
     );
 });
-
 
 it('allows a corrected value equal to the previous reading', function () {
     $this->service->correct(
@@ -1024,7 +1032,6 @@ it('allows a corrected value equal to the previous reading', function () {
         (float) $this->bill->total_charges
     )->toBe(200.0);
 });
-
 
 it('allows a corrected value equal to the next reading', function () {
     $nextReading = MeterReading::create([
@@ -1064,43 +1071,31 @@ it('allows a corrected value equal to the next reading', function () {
 
 it('turns excess payment allocation into customer credit when a paid bill is corrected downward', function () {
     $payment = Payment::create([
-        'payment_number' =>
-            'CORR-PAY-001',
+        'payment_number' => 'CORR-PAY-001',
 
-        'customer_id' =>
-            $this->customer->id,
+        'customer_id' => $this->customer->id,
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'amount' =>
-            '4100.00',
+        'amount' => '4100.00',
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            'TEST-MPESA-001',
+        'transaction_reference' => 'TEST-MPESA-001',
 
-        'paid_at' =>
-            now(),
+        'paid_at' => now(),
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
 
-        'notes' =>
-            'Fully paid incorrect bill',
+        'notes' => 'Fully paid incorrect bill',
     ]);
 
     $allocation = PaymentAllocation::create([
-        'payment_id' =>
-            $payment->id,
+        'payment_id' => $payment->id,
 
-        'bill_id' =>
-            $this->bill->id,
+        'bill_id' => $this->bill->id,
 
-        'amount' =>
-            '4100.00',
+        'amount' => '4100.00',
     ]);
 
     $this->bill->update([
@@ -1172,58 +1167,42 @@ it('turns excess payment allocation into customer credit when a paid bill is cor
     $this->assertDatabaseHas(
         'payment_allocation_adjustments',
         [
-            'payment_allocation_id' =>
-                $allocation->id,
+            'payment_allocation_id' => $allocation->id,
 
-            'previous_amount' =>
-                '4100.00',
+            'previous_amount' => '4100.00',
 
-            'new_amount' =>
-                '1440.00',
+            'new_amount' => '1440.00',
 
-            'adjusted_by' =>
-                $this->admin->id,
+            'adjusted_by' => $this->admin->id,
         ]
     );
 });
 
-
 it('keeps a partial allocation unchanged when it remains below the corrected bill total', function () {
     $payment = Payment::create([
-        'payment_number' =>
-            'CORR-PAY-002',
+        'payment_number' => 'CORR-PAY-002',
 
-        'customer_id' =>
-            $this->customer->id,
+        'customer_id' => $this->customer->id,
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'amount' =>
-            '1000.00',
+        'amount' => '1000.00',
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            'TEST-MPESA-002',
+        'transaction_reference' => 'TEST-MPESA-002',
 
-        'paid_at' =>
-            now(),
+        'paid_at' => now(),
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
     $allocation = PaymentAllocation::create([
-        'payment_id' =>
-            $payment->id,
+        'payment_id' => $payment->id,
 
-        'bill_id' =>
-            $this->bill->id,
+        'bill_id' => $this->bill->id,
 
-        'amount' =>
-            '1000.00',
+        'amount' => '1000.00',
     ]);
 
     $this->bill->update([
@@ -1269,43 +1248,31 @@ it('keeps a partial allocation unchanged when it remains below the corrected bil
     );
 });
 
-
 it('releases only the excess from a partial payment when the corrected bill becomes smaller', function () {
     $payment = Payment::create([
-        'payment_number' =>
-            'CORR-PAY-003',
+        'payment_number' => 'CORR-PAY-003',
 
-        'customer_id' =>
-            $this->customer->id,
+        'customer_id' => $this->customer->id,
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'amount' =>
-            '2000.00',
+        'amount' => '2000.00',
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            'TEST-MPESA-003',
+        'transaction_reference' => 'TEST-MPESA-003',
 
-        'paid_at' =>
-            now(),
+        'paid_at' => now(),
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
     $allocation = PaymentAllocation::create([
-        'payment_id' =>
-            $payment->id,
+        'payment_id' => $payment->id,
 
-        'bill_id' =>
-            $this->bill->id,
+        'bill_id' => $this->bill->id,
 
-        'amount' =>
-            '2000.00',
+        'amount' => '2000.00',
     ]);
 
     $this->bill->update([
@@ -1357,21 +1324,16 @@ it('releases only the excess from a partial payment when the corrected bill beco
     $this->assertDatabaseHas(
         'payment_allocation_adjustments',
         [
-            'payment_allocation_id' =>
-                $allocation->id,
+            'payment_allocation_id' => $allocation->id,
 
-            'previous_amount' =>
-                '2000.00',
+            'previous_amount' => '2000.00',
 
-            'new_amount' =>
-                '1440.00',
+            'new_amount' => '1440.00',
 
-            'adjusted_by' =>
-                $this->admin->id,
+            'adjusted_by' => $this->admin->id,
         ]
     );
 });
-
 
 it('keeps existing allocation when correction increases the bill', function () {
     /*
@@ -1386,60 +1348,43 @@ it('keeps existing allocation when correction increases the bill', function () {
     ]);
 
     $this->bill->update([
-        'current_reading' =>
-            '108.0000',
+        'current_reading' => '108.0000',
 
-        'consumption' =>
-            '8.0000',
+        'consumption' => '8.0000',
 
-        'rate_per_m3' =>
-            '155.00',
+        'rate_per_m3' => '155.00',
 
-        'consumption_charge' =>
-            '1240.00',
+        'consumption_charge' => '1240.00',
 
-        'total_charges' =>
-            '1440.00',
+        'total_charges' => '1440.00',
 
-        'status' =>
-            'PAID',
+        'status' => 'PAID',
     ]);
 
     $payment = Payment::create([
-        'payment_number' =>
-            'CORR-PAY-004',
+        'payment_number' => 'CORR-PAY-004',
 
-        'customer_id' =>
-            $this->customer->id,
+        'customer_id' => $this->customer->id,
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'amount' =>
-            '1440.00',
+        'amount' => '1440.00',
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            'TEST-MPESA-004',
+        'transaction_reference' => 'TEST-MPESA-004',
 
-        'paid_at' =>
-            now(),
+        'paid_at' => now(),
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
     $allocation = PaymentAllocation::create([
-        'payment_id' =>
-            $payment->id,
+        'payment_id' => $payment->id,
 
-        'bill_id' =>
-            $this->bill->id,
+        'bill_id' => $this->bill->id,
 
-        'amount' =>
-            '1440.00',
+        'amount' => '1440.00',
     ]);
 
     /*
@@ -1497,7 +1442,6 @@ it('keeps existing allocation when correction increases the bill', function () {
     );
 });
 
-
 it('releases multiple allocations newest first when a corrected bill becomes smaller', function () {
     /*
      * Original bill = 4100.
@@ -1526,128 +1470,92 @@ it('releases multiple allocations newest first when a corrected bill becomes sma
      */
 
     $paymentA = Payment::create([
-        'payment_number' =>
-            'CORR-MULTI-PAY-A',
+        'payment_number' => 'CORR-MULTI-PAY-A',
 
-        'customer_id' =>
-            $this->customer->id,
+        'customer_id' => $this->customer->id,
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'amount' =>
-            '1500.00',
+        'amount' => '1500.00',
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            'MULTI-A',
+        'transaction_reference' => 'MULTI-A',
 
-        'paid_at' =>
-            Carbon::parse(
-                '2026-10-05 10:00:00'
-            ),
+        'paid_at' => Carbon::parse(
+            '2026-10-05 10:00:00'
+        ),
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
     $allocationA = PaymentAllocation::create([
-        'payment_id' =>
-            $paymentA->id,
+        'payment_id' => $paymentA->id,
 
-        'bill_id' =>
-            $this->bill->id,
+        'bill_id' => $this->bill->id,
 
-        'amount' =>
-            '1500.00',
+        'amount' => '1500.00',
     ]);
 
-
     $paymentB = Payment::create([
-        'payment_number' =>
-            'CORR-MULTI-PAY-B',
+        'payment_number' => 'CORR-MULTI-PAY-B',
 
-        'customer_id' =>
-            $this->customer->id,
+        'customer_id' => $this->customer->id,
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'amount' =>
-            '1500.00',
+        'amount' => '1500.00',
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            'MULTI-B',
+        'transaction_reference' => 'MULTI-B',
 
-        'paid_at' =>
-            Carbon::parse(
-                '2026-10-06 10:00:00'
-            ),
+        'paid_at' => Carbon::parse(
+            '2026-10-06 10:00:00'
+        ),
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
     $allocationB = PaymentAllocation::create([
-        'payment_id' =>
-            $paymentB->id,
+        'payment_id' => $paymentB->id,
 
-        'bill_id' =>
-            $this->bill->id,
+        'bill_id' => $this->bill->id,
 
-        'amount' =>
-            '1500.00',
+        'amount' => '1500.00',
     ]);
 
-
     $paymentC = Payment::create([
-        'payment_number' =>
-            'CORR-MULTI-PAY-C',
+        'payment_number' => 'CORR-MULTI-PAY-C',
 
-        'customer_id' =>
-            $this->customer->id,
+        'customer_id' => $this->customer->id,
 
-        'connection_id' =>
-            $this->connection->id,
+        'connection_id' => $this->connection->id,
 
-        'amount' =>
-            '1100.00',
+        'amount' => '1100.00',
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            'MULTI-C',
+        'transaction_reference' => 'MULTI-C',
 
-        'paid_at' =>
-            Carbon::parse(
-                '2026-10-07 10:00:00'
-            ),
+        'paid_at' => Carbon::parse(
+            '2026-10-07 10:00:00'
+        ),
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
     $allocationC = PaymentAllocation::create([
-        'payment_id' =>
-            $paymentC->id,
+        'payment_id' => $paymentC->id,
 
-        'bill_id' =>
-            $this->bill->id,
+        'bill_id' => $this->bill->id,
 
-        'amount' =>
-            '1100.00',
+        'amount' => '1100.00',
     ]);
 
     $this->bill->update([
         'status' => 'PAID',
     ]);
-
 
     $this->service->correct(
         reading: $this->reading,
@@ -1656,18 +1564,15 @@ it('releases multiple allocations newest first when a corrected bill becomes sma
         reason: 'Multiple payment correction test.',
     );
 
-
     $this->bill->refresh();
 
     $allocationA->refresh();
     $allocationB->refresh();
     $allocationC->refresh();
 
-
     expect(
         (float) $this->bill->total_charges
     )->toBe(1440.0);
-
 
     /*
      * Newest allocation C released first.
@@ -1676,14 +1581,12 @@ it('releases multiple allocations newest first when a corrected bill becomes sma
         (float) $allocationC->amount
     )->toBe(0.0);
 
-
     /*
      * Then B.
      */
     expect(
         (float) $allocationB->amount
     )->toBe(0.0);
-
 
     /*
      * Only 60 more needed to be released
@@ -1695,16 +1598,13 @@ it('releases multiple allocations newest first when a corrected bill becomes sma
         (float) $allocationA->amount
     )->toBe(1440.0);
 
-
     $finalAllocated =
         (float) $allocationA->amount
         + (float) $allocationB->amount
         + (float) $allocationC->amount;
 
-
     expect($finalAllocated)
         ->toBe(1440.0);
-
 
     /*
      * Total payments remain 4100.
@@ -1718,15 +1618,12 @@ it('releases multiple allocations newest first when a corrected bill becomes sma
         + (float) $paymentB->amount
         + (float) $paymentC->amount;
 
-
     expect(
         $totalPayments - $finalAllocated
     )->toBe(2660.0);
 
-
     expect($this->bill->status)
         ->toBe('PAID');
-
 
     /*
      * Three allocations were changed:
@@ -1740,48 +1637,36 @@ it('releases multiple allocations newest first when a corrected bill becomes sma
         3
     );
 
-
     $this->assertDatabaseHas(
         'payment_allocation_adjustments',
         [
-            'payment_allocation_id' =>
-                $allocationC->id,
+            'payment_allocation_id' => $allocationC->id,
 
-            'previous_amount' =>
-                '1100.00',
+            'previous_amount' => '1100.00',
 
-            'new_amount' =>
-                '0.00',
+            'new_amount' => '0.00',
         ]
     );
 
-
     $this->assertDatabaseHas(
         'payment_allocation_adjustments',
         [
-            'payment_allocation_id' =>
-                $allocationB->id,
+            'payment_allocation_id' => $allocationB->id,
 
-            'previous_amount' =>
-                '1500.00',
+            'previous_amount' => '1500.00',
 
-            'new_amount' =>
-                '0.00',
+            'new_amount' => '0.00',
         ]
     );
 
-
     $this->assertDatabaseHas(
         'payment_allocation_adjustments',
         [
-            'payment_allocation_id' =>
-                $allocationA->id,
+            'payment_allocation_id' => $allocationA->id,
 
-            'previous_amount' =>
-                '1500.00',
+            'previous_amount' => '1500.00',
 
-            'new_amount' =>
-                '1440.00',
+            'new_amount' => '1440.00',
         ]
     );
 });

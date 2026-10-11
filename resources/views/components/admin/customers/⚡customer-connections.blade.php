@@ -1,11 +1,10 @@
 <?php
 
-use App\Models\Connection;
+
 use App\Models\Customer;
-use App\Models\Meter;
-use App\Models\MeterInstallation;
+use App\Services\CustomerConnectionLifecycleService;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
+
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 use Livewire\Attributes\On;
@@ -90,63 +89,11 @@ new class extends Component
             ],
         ]);
 
-        $customer = Customer::findOrFail(
-            $this->customerId
-        );
-
-        DB::transaction(function () use (
+        app(CustomerConnectionLifecycleService::class)->createConnectionWithMeter(
+            $this->customerId,
             $validated,
-            $customer
-        ) {
-            $connection = Connection::create([
-                /*
-                 * connection_number is generated automatically
-                 * by the Connection model.
-                 */
-            
-                'customer_id' =>
-                    $customer->id,
-            
-                'zone' =>
-                    filled($validated['zone'])
-                        ? trim($validated['zone'])
-                        : null,
-            
-                'address' =>
-                    filled($validated['address'])
-                        ? trim($validated['address'])
-                        : null,
-            
-                'connected_at' =>
-                    $validated['connectedAt'],
-            
-                'status' => 'ACTIVE',
-            ]);
-
-            $meter = Meter::create([
-                'meter_number' =>
-                    trim($validated['meterNumber']),
-
-                'status' => 'INSTALLED',
-            ]);
-
-            MeterInstallation::create([
-                'connection_id' =>
-                    $connection->id,
-
-                'meter_id' =>
-                    $meter->id,
-
-                'installed_at' =>
-                    $validated['connectedAt'],
-
-                'initial_reading' =>
-                    $validated['initialReading'],
-
-                'created_by' =>
-                    Auth::id(),
-            ]);
-        });
+            Auth::id(),
+        );
 
         $this->successMessage =
             'Connection and meter installed successfully.';
@@ -269,6 +216,12 @@ new class extends Component
                 </div>
 
             </div>
+
+            @error('customer')
+                <div class="text-sm text-red-600">
+                    {{ $message }}
+                </div>
+            @enderror
 
             @error('connectedAt')
                 <div class="text-sm text-red-600">

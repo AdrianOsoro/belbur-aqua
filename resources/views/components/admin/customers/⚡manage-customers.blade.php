@@ -1,7 +1,8 @@
 <?php
 
 use App\Models\Customer;
-use Illuminate\Support\Facades\DB;
+use App\Services\CustomerConnectionLifecycleService;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -141,38 +142,14 @@ new class extends Component
         ]);
     
     
-        $customer = $this->editingCustomerId
-            ? Customer::findOrFail(
-                $this->editingCustomerId
-            )
-            : new Customer();
-    
-    
-        /*
-         * customer_number is intentionally not assigned here.
-         *
-         * New customers receive their number automatically
-         * from the Customer model.
-         *
-         * Existing customers retain their current number.
-         */
-    
-    
-        $customer->name =
-            trim(
-                $validated['name']
-            );
-    
-        $customer->phone =
-            filled($validated['phone'])
-                ? trim($validated['phone'])
-                : null;
-    
-        $customer->status =
-            $validated['status'];
-    
-    
-        $customer->save();
+        $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
+            $this->editingCustomerId,
+            [
+                'name' => trim($validated['name']),
+                'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
+                'status' => $validated['status'],
+            ],
+        );
 
         $this->selectedCustomerId =
             $customer->id;
@@ -312,40 +289,17 @@ new class extends Component
         }
 
 
-        /*
-         * Reload from the database so that the connection
-         * status is checked again at confirmation time.
-         */
-        $customer = Customer::query()
-            ->with('connections')
-            ->findOrFail(
-                $this->deactivatingCustomerId
+        try {
+            $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
+                $this->deactivatingCustomerId,
+                ['status' => 'INACTIVE'],
             );
-
-
-        $hasActiveConnection =
-            $customer->connections
-                ->contains(
-                    fn ($connection) =>
-                        $connection->status === 'ACTIVE'
-                );
-
-
-        if ($hasActiveConnection) {
-            $this->actionError =
-                'This customer now has an active water '.
-                'connection and cannot be deactivated. '.
-                'Disconnect the service first.';
-
+        } catch (ValidationException $exception) {
+            $this->actionError = $exception->errors()['status'][0];
             $this->cancelDeactivateCustomer();
 
             return;
         }
-
-
-        $customer->update([
-            'status' => 'INACTIVE',
-        ]);
 
 
         $customerName =

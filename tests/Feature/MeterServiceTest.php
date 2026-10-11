@@ -5,7 +5,9 @@ use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
+use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Services\BillingService;
 use App\Services\MeterService;
 use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
@@ -14,6 +16,30 @@ use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-10-11 12:00:00'));
+});
+
+function createReplacementBillingFixture(array $fixture, string $value, string $period = '2026-05-01', string $date = '2026-05-31'): MeterReading
+{
+    $tariff = TariffSchedule::first() ?? TariffSchedule::create([
+        'name' => 'Replacement test tariff', 'effective_from' => '2026-01-01',
+        'standing_fee' => '200.00', 'due_days' => 15, 'created_by' => $fixture['user']->id,
+    ]);
+    if (! $tariff->brackets()->exists()) {
+        $tariff->brackets()->create(['min_consumption' => '0', 'max_consumption' => null, 'rate_per_m3' => '95.00']);
+    }
+    $previous = $fixture['installation']->readings()->where('reading_purpose', 'BILLING')
+        ->orderByDesc('billing_period')->first()?->reading_value ?? $fixture['installation']->initial_reading;
+    $reading = $fixture['installation']->readings()->create([
+        'billing_period' => $period, 'reading_date' => $date, 'reading_value' => $value,
+        'reading_purpose' => 'BILLING', 'recorded_by' => $fixture['user']->id,
+    ]);
+    app(BillingService::class)->createBill($reading, (string) $previous);
+
+    return $reading;
+}
 
 function createMeterReplacementFixture(): array
 {
@@ -61,6 +87,7 @@ function createMeterReplacementFixture(): array
 
 test('admin can replace an active meter', function () {
     $fixture = createMeterReplacementFixture();
+    createReplacementBillingFixture($fixture, '150.0000');
 
     $service = app(MeterService::class);
 
@@ -137,6 +164,7 @@ test('admin can replace an active meter', function () {
 
 test('replacement preserves the old installation history', function () {
     $fixture = createMeterReplacementFixture();
+    createReplacementBillingFixture($fixture, '160.0000');
 
     $service = app(MeterService::class);
 
@@ -275,18 +303,7 @@ test('final reading cannot be lower than latest recorded reading', function () {
 
 test('final reading may equal latest recorded reading', function () {
     $fixture = createMeterReplacementFixture();
-
-    MeterReading::create([
-        'meter_installation_id' => $fixture['installation']->id,
-
-        'billing_period' => '2026-05-01',
-
-        'reading_date' => '2026-05-31',
-
-        'reading_value' => '175.0000',
-
-        'recorded_by' => $fixture['user']->id,
-    ]);
+    createReplacementBillingFixture($fixture, '175.0000');
 
     $service = app(MeterService::class);
 
@@ -373,6 +390,7 @@ test('cannot replace an installation belonging to another connection', function 
 });
 test('meter replacement locks persisted owners rather than a stale or tampered customer id', function (bool $stale) {
     $fixture = createMeterReplacementFixture();
+    createReplacementBillingFixture($fixture, '150.0000');
     $otherCustomer = Customer::create(['customer_number' => 'OWNER-OTHER', 'name' => 'Other owner', 'status' => 'ACTIVE']);
     if ($stale) {
         Connection::whereKey($fixture['connection']->id)->update(['customer_id' => $otherCustomer->id]);

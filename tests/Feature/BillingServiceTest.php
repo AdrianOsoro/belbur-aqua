@@ -256,6 +256,64 @@ it('rejects readings and calculated charges exceeding database precision', funct
         ->toThrow(RuntimeException::class);
 })->with([['0', '100000000'], ['0', '99999999.9999'], ['-0.00001', '1'], ['0', '99999999.99995']]);
 
+function persistedBaselineFixture(): MeterReading
+{
+    $admin = User::where('role', 'ADMIN')->firstOrFail();
+    $customer = Customer::create(['customer_number' => 'BASE-CUST', 'name' => 'Baseline customer', 'status' => 'ACTIVE']);
+    $connection = $customer->connections()->create(['connection_number' => 'BASE-CON', 'status' => 'ACTIVE']);
+    $meter = Meter::create(['meter_number' => 'BASE-METER', 'status' => 'INSTALLED']);
+    $installation = MeterInstallation::create([
+        'connection_id' => $connection->id, 'meter_id' => $meter->id,
+        'installed_at' => '2026-01-01', 'initial_reading' => '100', 'created_by' => $admin->id,
+    ]);
+
+    return MeterReading::create([
+        'meter_installation_id' => $installation->id, 'billing_period' => '2026-10-01',
+        'reading_date' => '2026-10-03', 'reading_value' => '108', 'reading_purpose' => 'BILLING',
+        'recorded_by' => $admin->id,
+    ]);
+}
+
+it('rejects a fabricated initial or prior billing baseline without financial writes', function (bool $hasPrior) {
+    $reading = persistedBaselineFixture();
+    if ($hasPrior) {
+        MeterReading::create([
+            'meter_installation_id' => $reading->meter_installation_id, 'billing_period' => '2026-09-01',
+            'reading_date' => '2026-09-03', 'reading_value' => '104', 'reading_purpose' => 'BILLING',
+            'recorded_by' => $reading->recorded_by,
+        ]);
+    }
+    expect(fn () => app(BillingService::class)->createBill($reading, $hasPrior ? '100' : '99'))
+        ->toThrow(RuntimeException::class, 'Previous reading does not match the persisted billing baseline.');
+    $this->assertDatabaseCount('bills', 0);
+    $this->assertDatabaseCount('payment_allocation_operations', 0);
+})->with([false, true]);
+
+it('uses the persisted latest billing baseline and ignores monitoring readings', function () {
+    $reading = persistedBaselineFixture();
+    foreach ([['2026-08-01', '102', 'BILLING'], ['2026-09-01', '104', 'BILLING'], ['2026-09-01', '107', 'MONITORING']] as [$period, $value, $purpose]) {
+        MeterReading::create([
+            'meter_installation_id' => $reading->meter_installation_id, 'billing_period' => $period,
+            'reading_date' => $period, 'reading_value' => $value, 'reading_purpose' => $purpose,
+            'recorded_by' => $reading->recorded_by,
+        ]);
+    }
+    $bill = app(BillingService::class)->createBill($reading, '104.00000');
+    expect($bill->previous_reading)->toBe('104.0000')->and($bill->consumption)->toBe('4.0000');
+});
+
+it('rejects direct bill insertion before any later billing reading even one missing its bill', function () {
+    $reading = persistedBaselineFixture();
+    MeterReading::create([
+        'meter_installation_id' => $reading->meter_installation_id, 'billing_period' => '2026-11-01',
+        'reading_date' => '2026-11-03', 'reading_value' => '110', 'reading_purpose' => 'BILLING',
+        'recorded_by' => $reading->recorded_by,
+    ]);
+    expect(fn () => app(BillingService::class)->createBill($reading, '100'))
+        ->toThrow(RuntimeException::class, 'A later billing reading exists.');
+    $this->assertDatabaseCount('bills', 0);
+});
+
 it('aborts bill creation if persisted ownership changes during lock discovery', function (string $parent) {
     $admin = User::where('role', 'ADMIN')->firstOrFail();
     $customer = Customer::create(['customer_number' => 'BILL-OWNER', 'name' => 'Bill owner', 'status' => 'ACTIVE']);

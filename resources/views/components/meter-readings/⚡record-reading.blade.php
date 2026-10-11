@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Connection;
+use App\Support\Decimal;
 use Livewire\Component;
 use App\Services\ReadingService;
 use Carbon\Carbon;
@@ -25,6 +26,51 @@ new class extends Component
     {
         $this->billingPeriod = now()->startOfMonth()->toDateString();
         $this->readingDate = now()->toDateString();
+
+        $query = request()->query();
+        $connectionId = $query['connection'] ?? null;
+        if (is_string($connectionId) && ctype_digit($connectionId)
+            && filter_var($connectionId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false) {
+            $connection = Connection::query()
+                ->whereHas('meterInstallations', fn ($query) => $query->whereNull('removed_at'))
+                ->find((int) $connectionId);
+            $this->selectedConnectionId = $connection?->id;
+        }
+
+        $readingDate = $this->queryDate($query['readingDate'] ?? null);
+        if ($readingDate !== null) {
+            $this->readingDate = $readingDate;
+            $this->billingPeriod = Carbon::parse($readingDate)->startOfMonth()->toDateString();
+        }
+
+        $billingPeriod = $this->queryDate($query['billingPeriod'] ?? null);
+        if ($billingPeriod !== null) {
+            $this->billingPeriod = Carbon::parse($billingPeriod)->startOfMonth()->toDateString();
+        }
+
+        $currentReading = $query['currentReading'] ?? null;
+        if (is_string($currentReading)) {
+            try {
+                // Compare at the supplied precision so rounding cannot admit an out-of-range value.
+                $scale = max(4, strlen(explode('.', $currentReading, 2)[1] ?? ''));
+                if (Decimal::compare($currentReading, '0', $scale) >= 0
+                    && Decimal::compare($currentReading, '99999999.9999', $scale) <= 0) {
+                    $this->currentReading = $currentReading;
+                }
+            } catch (\InvalidArgumentException) {
+                // Malformed query values are ignored rather than becoming form errors.
+            }
+        }
+    }
+
+    private function queryDate(mixed $value): ?string
+    {
+        if (! is_string($value) || preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/', $value, $parts) !== 1
+            || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return null;
+        }
+
+        return $value;
     }
 
     public function selectConnection(int $connectionId): void

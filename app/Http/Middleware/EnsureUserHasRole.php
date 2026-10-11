@@ -13,7 +13,7 @@ class EnsureUserHasRole
         Closure $next,
         string ...$roles
     ): Response {
-        $user = $request->user();
+        $user = $request->user()?->fresh();
 
         if (! $user) {
             abort(401);

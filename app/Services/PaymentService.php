@@ -35,19 +35,47 @@ class PaymentService
             $remaining = $this->outstanding($bill);
             $applied = '0.00';
 
+            $cursor = null;
             while (Decimal::compare($remaining, '0') > 0) {
-                // Re-query rather than offset through a result set that shrinks as credit is used.
-                $payment = Payment::query()->where('customer_id', $customer->id)
-                    ->whereRaw('payments.amount > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_id = payments.id), 0)')
-                    ->orderBy('paid_at')->orderBy('id')->lockForUpdate()->first();
-                if (! $payment) {
+                // Customer ownership is locked: availability cannot change under compliant writers.
+                // Bound memory/locks and advance past exhausted payments rather than rescanning FIFO.
+                $query = Payment::query()->where('customer_id', $customer->id)
+                    ->select('payments.*')
+                    ->selectSub(DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
+                        ->whereColumn('payment_id', 'payments.id'), 'allocated_amount');
+                if ($cursor !== null) {
+                    $query->where(function ($query) use ($cursor) {
+                        $query->where('paid_at', '>', $cursor['paid_at'])
+                            ->orWhere(function ($query) use ($cursor) {
+                                $query->where('paid_at', $cursor['paid_at'])->where('id', '>', $cursor['id']);
+                            });
+                    });
+                }
+                $payments = $query->orderBy('paid_at')->orderBy('id')->limit(100)->lockForUpdate()->get();
+                if ($payments->isEmpty()) {
                     break;
                 }
-                $available = Decimal::subtract((string) $payment->amount, (string) $payment->allocations()->sum('amount'));
-                $amount = Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
-                $this->allocate($payment, $bill, $amount, operationKey: (string) Str::uuid());
-                $applied = Decimal::add($applied, $amount);
-                $remaining = Decimal::subtract($remaining, $amount);
+                foreach ($payments as $payment) {
+                    $cursor = ['paid_at' => $payment->getRawOriginal('paid_at'), 'id' => $payment->id];
+                    $available = Decimal::subtract((string) $payment->amount, (string) $payment->allocated_amount);
+                    if (Decimal::compare($available, '0') <= 0) {
+                        continue;
+                    }
+                    $amount = Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
+                    $allocationId = $this->allocateLocked($payment, $bill, $amount, true, $available, $remaining);
+                    $this->recordAllocationOperation((string) Str::uuid(), $payment, $bill, $amount, $allocationId);
+                    $applied = Decimal::add($applied, $amount);
+                    $remaining = Decimal::subtract($remaining, $amount);
+                    if (Decimal::compare($remaining, '0') === 0) {
+                        break;
+                    }
+                }
+                if ($payments->count() < 100) {
+                    break;
+                }
+            }
+            if (Decimal::compare($applied, '0') > 0) {
+                $bill->update(['status' => Decimal::compare($remaining, '0') === 0 ? 'PAID' : 'PARTIALLY_PAID']);
             }
 
             return $applied;
@@ -79,11 +107,7 @@ class PaymentService
 
                 $allocationId = $this->allocateLocked($payment, $bill, $amount, $operationKey !== null);
                 if ($operationKey !== null) {
-                    DB::table('payment_allocation_operations')->insert([
-                        'operation_key' => $operationKey, 'payload_hash' => $hash,
-                        'payment_allocation_id' => $allocationId, 'amount' => $amount,
-                        'created_at' => now(), 'updated_at' => now(),
-                    ]);
+                    $this->recordAllocationOperation($operationKey, $payment, $bill, $amount, $allocationId);
                 }
             });
         } catch (UniqueConstraintViolationException $e) {
@@ -104,7 +128,20 @@ class PaymentService
         return $existing !== null;
     }
 
-    private function allocateLocked(Payment $payment, Bill $bill, string $amount, bool $allowTopUp = false): int
+    private function recordAllocationOperation(string $key, Payment $payment, Bill $bill, string $amount, int $allocationId): void
+    {
+        DB::table('payment_allocation_operations')->insert([
+            'operation_key' => $key,
+            'payload_hash' => hash('sha256', json_encode([
+                'payment' => $payment->id, 'bill' => $bill->id, 'amount' => $amount,
+            ], JSON_THROW_ON_ERROR)),
+            'payment_allocation_id' => $allocationId, 'amount' => $amount,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    /** Supplied balances are only used by the private customer/bill/payment-locked FIFO path. */
+    private function allocateLocked(Payment $payment, Bill $bill, string $amount, bool $allowTopUp = false, ?string $available = null, ?string $outstanding = null): int
     {
         $allocation = $payment->allocations()->where('bill_id', $bill->id)->lockForUpdate()->first();
         if ($allocation && ! $allowTopUp) {
@@ -112,12 +149,11 @@ class PaymentService
         }
 
         // Parent locks serialize aggregate reads, including the case with no allocation rows yet.
-        $allocated = (string) $payment->allocations()->sum('amount');
-        $remaining = Decimal::subtract((string) $payment->amount, $allocated, 2);
+        $remaining = $available ?? Decimal::subtract((string) $payment->amount, (string) $payment->allocations()->sum('amount'), 2);
         if (Decimal::compare($amount, $remaining, 2) > 0) {
             throw new RuntimeException('Allocation exceeds the remaining payment amount.');
         }
-        if (Decimal::compare($amount, $this->outstanding($bill), 2) > 0) {
+        if (Decimal::compare($amount, $outstanding ?? $this->outstanding($bill), 2) > 0) {
             throw new RuntimeException('Allocation exceeds the bill outstanding balance.');
         }
 
@@ -126,7 +162,9 @@ class PaymentService
         } else {
             $allocation = $payment->allocations()->create(['bill_id' => $bill->id, 'amount' => $amount]);
         }
-        $this->updateBillStatus($bill);
+        if ($outstanding === null) {
+            $this->updateBillStatus($bill);
+        }
 
         return $allocation->id;
     }

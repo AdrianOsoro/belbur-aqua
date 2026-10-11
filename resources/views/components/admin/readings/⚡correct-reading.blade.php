@@ -184,16 +184,19 @@ new class extends Component
             $query->whereRaw('1 = 0');
         } else {
             $search = trim($this->search);
-            if ($search !== '') {
+            $id = ltrim($search, '#');
+            $isReadingId = ctype_digit($id) && strlen($id) <= 18;
+            if (str_starts_with($search, '#') && $isReadingId) {
+                $query->whereKey((int) $id);
+            } elseif ($search !== '') {
                 $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';
-                $query->where(function ($query) use ($search, $pattern) {
+                $query->where(function ($query) use ($pattern, $id, $isReadingId) {
                     $query->whereHas('meterInstallation.connection.customer', function ($query) use ($pattern) {
                         $query->where('name', 'ilike', $pattern)->orWhere('customer_number', 'ilike', $pattern);
                     })
                     ->orWhereHas('meterInstallation.connection', fn ($query) => $query->where('connection_number', 'ilike', $pattern))
                     ->orWhereHas('meterInstallation.meter', fn ($query) => $query->where('meter_number', 'ilike', $pattern));
-                    $id = ltrim($search, '#');
-                    if (ctype_digit($id) && strlen($id) <= 18) {
+                    if ($isReadingId) {
                         $query->orWhereKey((int) $id);
                     }
                 });
@@ -724,7 +727,7 @@ new class extends Component
                 </flux:text>
 
                 <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    <flux:input wire:model.live.debounce.300ms="search" label="Search readings" placeholder="Customer, connection, meter or reading ID" type="search" />
+                    <flux:input wire:model.live.debounce.300ms="search" label="Search readings" placeholder="Customer, connection, meter or #reading ID" type="search" />
                     <flux:select wire:model.live="purposeFilter" label="Reading purpose">
                         <flux:select.option value="">All purposes</flux:select.option>
                         <flux:select.option value="BILLING">Monthly billing</flux:select.option>

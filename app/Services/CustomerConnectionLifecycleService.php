@@ -1,0 +1,121 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class CustomerConnectionLifecycleService
+{
+    public function saveCustomer(?int $customerId, array $attributes): Customer
+    {
+        return DB::transaction(function () use ($customerId, $attributes) {
+            $customer = $customerId === null
+                ? new Customer
+                : Customer::query()->lockForUpdate()->findOrFail($customerId);
+
+            if ($attributes['status'] === 'INACTIVE' && $customer->exists
+                && $customer->connections()->where('status', 'ACTIVE')->exists()) {
+                throw ValidationException::withMessages([
+                    'status' => 'This customer still has an active water connection. Disconnect the active service before deactivating the customer account.',
+                ]);
+            }
+
+            $customer->fill($attributes)->save();
+
+            return $customer;
+        });
+    }
+
+    public function assertActiveCustomer(Customer $customer): void
+    {
+        if ($customer->status !== 'ACTIVE') {
+            throw ValidationException::withMessages([
+                'customer' => 'Activate the customer account before creating or reconnecting water service.',
+            ]);
+        }
+    }
+
+    public function withLockedConnection(Connection $connection, callable $operation): mixed
+    {
+        return DB::transaction(function () use ($connection, $operation) {
+            // Discover ownership from storage, not a caller's stale/modified model.
+            $customerId = Connection::query()->findOrFail($connection->id)->customer_id;
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customerId);
+            $lockedConnection = Connection::query()->lockForUpdate()->findOrFail($connection->id);
+
+            if ($lockedConnection->customer_id !== $customer->id) {
+                throw ValidationException::withMessages([
+                    'connection' => 'Connection ownership changed. Reload and try again.',
+                ]);
+            }
+
+            return $operation($lockedConnection, $customer);
+        });
+    }
+
+    public function validateEffectiveDate(Connection $connection, CarbonInterface $effectiveDate): void
+    {
+        $date = CarbonImmutable::instance($effectiveDate)->startOfDay();
+        $this->validateNotFuture($date, 'effective_date');
+
+        if ($connection->connected_at !== null
+            && $date->lt(CarbonImmutable::parse($connection->connected_at)->startOfDay())) {
+            throw ValidationException::withMessages([
+                'effective_date' => 'The effective date cannot precede the connection date.',
+            ]);
+        }
+
+        $latestDate = $connection->statusEvents()->max('effective_date');
+        if ($latestDate !== null && $date->lt(CarbonImmutable::parse($latestDate)->startOfDay())) {
+            throw ValidationException::withMessages([
+                'effective_date' => 'The effective date cannot precede the latest connection status event.',
+            ]);
+        }
+    }
+
+    public function createConnectionWithMeter(int $customerId, array $attributes, int $createdBy): Connection
+    {
+        return DB::transaction(function () use ($customerId, $attributes, $createdBy) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customerId);
+            $this->assertActiveCustomer($customer);
+            $this->validateNotFuture(CarbonImmutable::parse($attributes['connectedAt'])->startOfDay(), 'connectedAt');
+
+            $connection = Connection::create([
+                'customer_id' => $customer->id,
+                'zone' => filled($attributes['zone']) ? trim($attributes['zone']) : null,
+                'address' => filled($attributes['address']) ? trim($attributes['address']) : null,
+                'connected_at' => $attributes['connectedAt'],
+                'status' => 'ACTIVE',
+            ]);
+            $meter = Meter::create([
+                'meter_number' => trim($attributes['meterNumber']),
+                'status' => 'INSTALLED',
+            ]);
+            MeterInstallation::create([
+                'connection_id' => $connection->id,
+                'meter_id' => $meter->id,
+                'installed_at' => $attributes['connectedAt'],
+                'initial_reading' => $attributes['initialReading'],
+                'created_by' => $createdBy,
+            ]);
+
+            return $connection;
+        });
+    }
+
+    private function validateNotFuture(CarbonImmutable $date, string $field): void
+    {
+        if ($date->gt(CarbonImmutable::today())) {
+            throw ValidationException::withMessages([
+                $field => 'Future service dates are not supported. Choose today or an earlier date.',
+            ]);
+        }
+    }
+}

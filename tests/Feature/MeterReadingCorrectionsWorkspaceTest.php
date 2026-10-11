@@ -7,6 +7,7 @@ use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -116,6 +117,95 @@ it('searches an exact reading id with or without a hash rather than an id substr
         ->set('search', $prefix.'12')
         ->assertViewHas('readings', fn ($readings) => $readings->total() === 0);
 })->with(['plain id' => '', 'hash-prefixed id' => '#']);
+
+it('keeps bare numeric searches matching related text as well as an exact reading id', function (string $model, string $field) {
+    $reading = ($this->createReading)(['id' => 123]);
+    $related = ($this->createReading)(['id' => 1234]);
+    $this->{$model}->update([$field => 'Prefix 123 Suffix']);
+
+    Livewire::test('admin.readings.correct-reading')
+        ->set('search', ' 123 ')
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 2
+            && $readings->pluck('id')->all() === [$related->id, $reading->id])
+        ->set('search', '#123')
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 1
+            && $readings->pluck('id')->all() === [$reading->id]);
+})->with([
+    'customer name' => ['customer', 'name'],
+    'customer number' => ['customer', 'customer_number'],
+    'connection number' => ['connection', 'connection_number'],
+    'meter number' => ['meter', 'meter_number'],
+]);
+
+it('uses only an exact key predicate for hash id count and page queries', function () {
+    $reading = ($this->createReading)(['id' => 123]);
+    ($this->createReading)(['id' => 1234]);
+    $this->customer->update(['name' => 'Customer #123']);
+    $component = Livewire::test('admin.readings.correct-reading');
+
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+    try {
+        $component->set('search', ' #123 ')
+            ->assertViewHas('readings', fn ($readings) => $readings->total() === 1
+                && $readings->pluck('id')->all() === [$reading->id]);
+        $queries = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'from "meter_readings"'))->values();
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+
+    expect($queries)->toHaveCount(2);
+    expect($queries[0]['query'])->toContain('count(*) as "aggregate"');
+    expect($queries[1]['query'])->toContain('order by "created_at" desc, "id" desc');
+    foreach ($queries as $query) {
+        expect($query['query'])->toContain('where "meter_readings"."id" = ?')
+            ->not->toContain('ilike')
+            ->not->toContain('exists (')
+            ->not->toContain(' or ');
+        expect($query['bindings'])->toBe([123]);
+    }
+});
+
+it('preserves repeated hashes and leading zeroes for explicit reading ids', function (string $search) {
+    $reading = ($this->createReading)(['id' => 123]);
+    ($this->createReading)(['id' => 1234]);
+
+    Livewire::test('admin.readings.correct-reading')
+        ->set('search', $search)
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 1
+            && $readings->pluck('id')->all() === [$reading->id]);
+})->with(['##123', '#000123', ' #123 ']);
+
+it('falls back to literal related text for malformed or oversized hash ids', function (string $search) {
+    ($this->createReading)(['id' => 123]);
+    $component = Livewire::test('admin.readings.correct-reading')
+        ->set('search', $search)
+        ->assertHasNoErrors()
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 0);
+
+    $this->customer->update(['name' => 'Prefix '.$search.' Suffix']);
+    $component->set('search', $search)
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 1);
+})->with(['#', '#abc', '#123abc', '# 123', '#1234567890123456789']);
+
+it('combines an explicit reading id with purpose and inclusive date filters', function () {
+    $reading = ($this->createReading)(['id' => 123, 'reading_date' => '2026-10-11']);
+
+    Livewire::test('admin.readings.correct-reading')
+        ->set('search', '#123')
+        ->set('purposeFilter', 'MONITORING')
+        ->set('readingDateFrom', '2026-10-11')
+        ->set('readingDateTo', '2026-10-11')
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 1
+            && $readings->pluck('id')->all() === [$reading->id])
+        ->set('purposeFilter', 'BILLING')
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 0)
+        ->set('purposeFilter', 'MONITORING')
+        ->set('readingDateTo', '2026-10-12')
+        ->set('readingDateFrom', '2026-10-12')
+        ->assertViewHas('readings', fn ($readings) => $readings->total() === 0);
+});
 
 it('treats SQL wildcard characters as literal search text in every search field', function (string $model, string $field, string $wildcard) {
     $reading = ($this->createReading)();
