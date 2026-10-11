@@ -1,18 +1,24 @@
 <?php
 
 use App\Models\Bill;
+use App\Models\BillRevision;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
+use App\Models\MeterReadingCorrection;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Services\BillingService;
 use App\Services\MeterReadingCorrectionService;
 use Carbon\Carbon;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 use RuntimeException;
 
 beforeEach(function () {
@@ -181,6 +187,398 @@ beforeEach(function () {
 });
 
 
+beforeEach(function () {
+    $this->followingBill = function (string $value = '130.0000', string $period = '2026-11-01', string $previous = '120.0000'): Bill {
+        $reading = MeterReading::create([
+            'meter_installation_id' => $this->installation->id,
+            'billing_period' => $period,
+            'reading_date' => Carbon::parse($period)->addDays(3),
+            'reading_value' => $value,
+            'reading_purpose' => 'BILLING',
+            'recorded_by' => $this->admin->id,
+        ]);
+
+        return app(BillingService::class)->createBill($reading, $previous);
+    };
+    $this->payBill = function (Bill $bill): array {
+        $payment = Payment::create([
+            'payment_number' => 'CORR-DEPENDENT-PAY-'.$bill->id,
+            'customer_id' => $this->customer->id,
+            'connection_id' => $this->connection->id,
+            'amount' => $bill->total_charges,
+            'method' => 'MPESA',
+            'transaction_reference' => 'CORR-DEPENDENT-MPESA-'.$bill->id,
+            'paid_at' => now(),
+            'recorded_by' => $this->admin->id,
+        ]);
+        $allocation = PaymentAllocation::create([
+            'payment_id' => $payment->id,
+            'bill_id' => $bill->id,
+            'amount' => $bill->total_charges,
+        ]);
+        $bill->update(['status' => 'PAID']);
+
+        return [$payment, $allocation];
+    };
+    $this->billSnapshot = fn (Bill $bill): array => json_decode(json_encode($bill->only([
+        'bill_number', 'tariff_schedule_id', 'billing_period', 'previous_reading', 'current_reading',
+        'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'total_charges', 'due_date', 'status',
+    ]), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+});
+
+it('renders both affected bills and their revisions when selecting a corrected reading', function (
+    string $corrected, string $currentTotal, string $currentConsumption, string $nextTotal, string $nextConsumption,
+) {
+    $nextBill = ($this->followingBill)();
+    $correction = $this->service->correct($this->reading, $corrected, $this->admin, 'Review both affected bills.');
+
+    expect($this->bill->fresh()->revisions()->count())->toBe(1)
+        ->and($nextBill->fresh()->revisions()->count())->toBe(1)
+        ->and($correction->fresh()->billRevisions()->count())->toBe(2)
+        ->and($correction->fresh()->billRevisions->pluck('bill_id')->sort()->values()->all())
+        ->toBe(collect([$this->bill->id, $nextBill->id])->sort()->values()->all());
+    foreach ([$this->bill, $nextBill] as $bill) {
+        expect($bill->fresh()->revisions->sole()->meter_reading_correction_id)->toBe($correction->id);
+    }
+
+    $this->actingAs($this->admin);
+    $component = Livewire::test('admin.readings.correct-reading')
+        ->call('selectReading', $this->reading->id)
+        ->assertHasNoErrors()
+        ->assertSet('readingId', $this->reading->id)
+        ->assertSee('Affected Bills')
+        ->assertSee('Review both affected bills.')
+        ->assertSee($this->bill->bill_number)
+        ->assertSee($nextBill->bill_number)
+        ->assertSee('KES 4100.00 → '.$currentTotal)
+        ->assertSee('KES 1750.00 → '.$nextTotal)
+        ->assertSee('Consumption: 20.0000 → '.$currentConsumption.' m³')
+        ->assertSee('Consumption: 10.0000 → '.$nextConsumption.' m³')
+        ->assertDontSee('No bill revisions recorded');
+
+    $history = $component->viewData('selectedReading')->corrections->sole();
+    expect($history->id)->toBe($correction->id)
+        ->and($history->relationLoaded('billRevisions'))->toBeTrue()
+        ->and($history->billRevisions)->toHaveCount(2);
+})->with([
+    'following bill grows' => ['108.0000', '1440.00', '8.0000', '5150.00', '22.0000'],
+    'following bill shrinks' => ['125.0000', '5825.00', '25.0000', '825.00', '5.0000'],
+]);
+
+it('safely renders legacy correction history without bill revisions', function () {
+    $correction = MeterReadingCorrection::create([
+        'meter_reading_id' => $this->reading->id,
+        'previous_value' => '125.0000',
+        'corrected_value' => '120.0000',
+        'reason' => 'Legacy correction predating bill revisions.',
+        'corrected_by' => $this->admin->id,
+    ]);
+
+    expect($correction->fresh()->billRevisions()->count())->toBe(0)
+        ->and($this->bill->fresh()->revisions()->count())->toBe(0);
+
+    $this->actingAs($this->admin);
+    $component = Livewire::test('admin.readings.correct-reading')
+        ->call('selectReading', $this->reading->id)
+        ->assertHasNoErrors()
+        ->assertSet('readingId', $this->reading->id)
+        ->assertSee('Affected Bills')
+        ->assertSee('Legacy correction predating bill revisions.')
+        ->assertSee('125.0000')
+        ->assertSee('120.0000')
+        ->assertSee('No bill revisions recorded');
+
+    $history = $component->viewData('selectedReading')->corrections->sole();
+    expect($history->id)->toBe($correction->id)
+        ->and($history->relationLoaded('billRevisions'))->toBeTrue()
+        ->and($history->billRevisions)->toBeEmpty();
+    $this->assertDatabaseCount('meter_reading_corrections', 1);
+    $this->assertDatabaseCount('bill_revisions', 0);
+});
+
+it('recalculates only the immediate following billing bill and audits both bills', function (
+    string $corrected, string $currentTotal, string $nextConsumption, string $nextRate, string $nextTotal,
+) {
+    $nextBill = ($this->followingBill)();
+    $laterBill = ($this->followingBill)('140.0000', '2026-12-01', '130.0000');
+    $monitoring = MeterReading::create([
+        'meter_installation_id' => $this->installation->id,
+        'billing_period' => '2026-10-01',
+        'reading_date' => '2026-10-15',
+        'reading_value' => '121.0000',
+        'reading_purpose' => 'MONITORING',
+        'recorded_by' => $this->admin->id,
+    ]);
+    $otherInstallation = MeterInstallation::create([
+        'connection_id' => $this->connection->id,
+        'meter_id' => Meter::create(['meter_number' => 'CORR-OTHER-METER', 'status' => 'RETIRED'])->id,
+        'installed_at' => '2026-01-01',
+        'removed_at' => '2026-08-31',
+        'initial_reading' => '0.0000',
+        'created_by' => $this->admin->id,
+    ]);
+    $otherReading = MeterReading::create([
+        'meter_installation_id' => $otherInstallation->id,
+        'billing_period' => '2026-11-01',
+        'reading_date' => '2026-11-02',
+        'reading_value' => '1.0000',
+        'reading_purpose' => 'BILLING',
+        'recorded_by' => $this->admin->id,
+    ]);
+    $before = ($this->billSnapshot)($this->bill);
+    $nextBefore = ($this->billSnapshot)($nextBill);
+    $laterBefore = $laterBill->fresh()->getAttributes();
+    $nextReadingBefore = $nextBill->meterReading->getAttributes();
+    $monitoringBefore = $monitoring->fresh()->getAttributes();
+    $otherBefore = $otherReading->fresh()->getAttributes();
+
+    $correction = $this->service->correct($this->reading, $corrected, $this->admin, 'Correct both periods.');
+
+    expect($this->bill->fresh()->current_reading)->toBe($corrected)
+        ->and($this->bill->fresh()->total_charges)->toBe($currentTotal)
+        ->and($nextBill->fresh()->previous_reading)->toBe($corrected)
+        ->and($nextBill->fresh()->current_reading)->toBe('130.0000')
+        ->and($nextBill->fresh()->consumption)->toBe($nextConsumption)
+        ->and($nextBill->fresh()->rate_per_m3)->toBe($nextRate)
+        ->and($nextBill->fresh()->total_charges)->toBe($nextTotal)
+        ->and($nextBill->fresh()->status)->toBe('UNPAID')
+        ->and($laterBill->fresh()->getAttributes())->toBe($laterBefore)
+        ->and($nextBill->meterReading->fresh()->getAttributes())->toBe($nextReadingBefore)
+        ->and($monitoring->fresh()->getAttributes())->toBe($monitoringBefore)
+        ->and($otherReading->fresh()->getAttributes())->toBe($otherBefore);
+    foreach ([[$this->bill, $before], [$nextBill, $nextBefore]] as [$bill, $snapshot]) {
+        $revision = BillRevision::where('bill_id', $bill->id)->sole();
+        expect($revision->before)->toEqual($snapshot)
+            ->and($revision->after)->toEqual(($this->billSnapshot)($bill->fresh()))
+            ->and($revision->meterReadingCorrection->id)->toBe($correction->id)
+            ->and($revision->bill->id)->toBe($bill->id);
+    }
+    $this->assertDatabaseCount('bill_revisions', 2);
+    $this->assertDatabaseCount('meter_reading_corrections', 1);
+})->with([
+    'following bill grows' => ['108.0000', '1440.00', '22.0000', '225.00', '5150.00'],
+    'following bill shrinks' => ['125.0000', '5825.00', '5.0000', '125.00', '825.00'],
+]);
+
+it('preserves each bills original tariff standing fee and billing metadata', function () {
+    $this->tariff->update(['effective_to' => '2026-10-31']);
+    $nextTariff = TariffSchedule::create([
+        'name' => 'Following original tariff', 'effective_from' => '2026-11-01',
+        'standing_fee' => '300.00', 'due_days' => 25, 'created_by' => $this->admin->id,
+    ]);
+    TariffBracket::create([
+        'tariff_schedule_id' => $nextTariff->id, 'min_consumption' => '0.0000',
+        'max_consumption' => null, 'rate_per_m3' => '50.00',
+    ]);
+    $nextBill = ($this->followingBill)();
+    $this->bill->update(['standing_fee' => '175.00', 'total_charges' => '4075.00']);
+    $nextBill->update(['standing_fee' => '275.00', 'total_charges' => '775.00']);
+    $before = ($this->billSnapshot)($this->bill);
+    $nextBefore = ($this->billSnapshot)($nextBill);
+    $this->tariff->update(['standing_fee' => '999.00']);
+    $nextTariff->update(['standing_fee' => '888.00', 'due_days' => 1]);
+    $replacement = TariffSchedule::create([
+        'name' => 'Replacement tariff', 'effective_from' => '2026-10-01',
+        'standing_fee' => '777.00', 'due_days' => 1, 'created_by' => $this->admin->id,
+    ]);
+    TariffBracket::create([
+        'tariff_schedule_id' => $replacement->id, 'min_consumption' => '0.0000',
+        'max_consumption' => null, 'rate_per_m3' => '999.00',
+    ]);
+
+    $correction = $this->service->correct($this->reading, '108.0000', $this->admin, 'Use historical bill pricing.');
+
+    expect($this->bill->fresh()->tariff_schedule_id)->toBe($this->tariff->id)
+        ->and($this->bill->fresh()->standing_fee)->toBe('175.00')
+        ->and($this->bill->fresh()->rate_per_m3)->toBe('155.00')
+        ->and($this->bill->fresh()->total_charges)->toBe('1415.00')
+        ->and($nextBill->fresh()->tariff_schedule_id)->toBe($nextTariff->id)
+        ->and($nextBill->fresh()->standing_fee)->toBe('275.00')
+        ->and($nextBill->fresh()->rate_per_m3)->toBe('50.00')
+        ->and($nextBill->fresh()->consumption_charge)->toBe('1100.00')
+        ->and($nextBill->fresh()->total_charges)->toBe('1375.00');
+    foreach ([[$this->bill, $before], [$nextBill, $nextBefore]] as [$bill, $snapshot]) {
+        $revision = BillRevision::where('bill_id', $bill->id)->sole();
+        expect($revision->meter_reading_correction_id)->toBe($correction->id)
+            ->and($revision->before)->toEqual($snapshot)
+            ->and($revision->after)->toEqual(($this->billSnapshot)($bill->fresh()));
+        foreach (['bill_number', 'tariff_schedule_id', 'billing_period', 'standing_fee', 'due_date'] as $field) {
+            expect($revision->after[$field])->toBe($revision->before[$field]);
+        }
+    }
+});
+
+it('releases excess from a paid following bill with allocation and bill audits', function (string $corrected, string $standing, string $total) {
+    $nextBill = ($this->followingBill)();
+    $nextBill->update(['standing_fee' => $standing, 'total_charges' => $standing === '0.00' ? '1550.00' : '1750.00']);
+    [$payment, $allocation] = ($this->payBill)($nextBill);
+    $paymentBefore = $payment->fresh()->getAttributes();
+    $before = ($this->billSnapshot)($nextBill);
+
+    $correction = $this->service->correct($this->reading, $corrected, $this->admin, 'Release following overpayment.');
+
+    expect($nextBill->fresh()->total_charges)->toBe($total)
+        ->and($nextBill->fresh()->status)->toBe('PAID')
+        ->and($allocation->fresh()->amount)->toBe($total)
+        ->and($allocation->fresh()->bill_id)->toBe($nextBill->id)
+        ->and($payment->fresh()->getAttributes())->toBe($paymentBefore);
+    $this->assertDatabaseCount('payment_allocations', 1);
+    $this->assertDatabaseCount('payment_allocation_adjustments', 1);
+    $this->assertDatabaseHas('payment_allocation_adjustments', [
+        'payment_allocation_id' => $allocation->id, 'previous_amount' => $payment->amount,
+        'new_amount' => $total, 'adjusted_by' => $this->admin->id,
+    ]);
+    $adjustment = $allocation->adjustments()->sole();
+    expect($adjustment->reason)->toContain($nextBill->bill_number, '120.0000', $corrected, 'Release following overpayment.');
+    $revision = BillRevision::where('bill_id', $nextBill->id)->sole();
+    expect($revision->meter_reading_correction_id)->toBe($correction->id)
+        ->and($revision->before)->toEqual($before)
+        ->and($revision->after)->toEqual(($this->billSnapshot)($nextBill->fresh()));
+    $this->assertDatabaseCount('bill_revisions', 2);
+})->with([
+    'partial release' => ['125.0000', '200.00', '825.00'],
+    'full release retains zero allocation and zero bill is paid' => ['130.0000', '0.00', '0.00'],
+]);
+
+it('keeps payment and allocation unchanged when the paid following bill grows to partially paid', function () {
+    $nextBill = ($this->followingBill)();
+    [$payment, $allocation] = ($this->payBill)($nextBill);
+    $paymentBefore = $payment->fresh()->getAttributes();
+    $allocationBefore = $allocation->fresh()->getAttributes();
+    $before = ($this->billSnapshot)($nextBill);
+
+    $correction = $this->service->correct($this->reading, '108.0000', $this->admin, 'Following consumption increases.');
+
+    expect($nextBill->fresh()->total_charges)->toBe('5150.00')
+        ->and($nextBill->fresh()->status)->toBe('PARTIALLY_PAID')
+        ->and($payment->fresh()->getAttributes())->toBe($paymentBefore)
+        ->and($allocation->fresh()->getAttributes())->toBe($allocationBefore);
+    $revision = BillRevision::where('bill_id', $nextBill->id)->sole();
+    expect($revision->meter_reading_correction_id)->toBe($correction->id)
+        ->and($revision->before)->toEqual($before)
+        ->and($revision->after)->toEqual(($this->billSnapshot)($nextBill->fresh()));
+    $this->assertDatabaseCount('payment_allocation_adjustments', 0);
+    $this->assertDatabaseCount('bill_revisions', 2);
+});
+
+it('rolls back both bills reading payments allocations and audits when the following tariff bracket is missing', function () {
+    $this->tariff->update(['effective_to' => '2026-10-31']);
+    $nextTariff = TariffSchedule::create([
+        'name' => 'Limited following tariff', 'effective_from' => '2026-11-01',
+        'standing_fee' => '200.00', 'due_days' => 15, 'created_by' => $this->admin->id,
+    ]);
+    TariffBracket::create([
+        'tariff_schedule_id' => $nextTariff->id, 'min_consumption' => '0.0000',
+        'max_consumption' => '10.0000', 'rate_per_m3' => '155.00',
+    ]);
+    $nextBill = ($this->followingBill)();
+    ($this->payBill)($this->bill);
+    ($this->payBill)($nextBill);
+    $tables = ['meter_readings', 'bills', 'payments', 'payment_allocations', 'meter_reading_corrections', 'bill_revisions', 'payment_allocation_adjustments'];
+    $before = [];
+    foreach ($tables as $table) {
+        $before[$table] = DB::table($table)->orderBy('id')->get()->toJson();
+    }
+    $writes = [];
+    DB::listen(function (QueryExecuted $query) use (&$writes): void {
+        if (str_starts_with($query->sql, 'insert into') || str_starts_with($query->sql, 'update')) {
+            $writes[] = $query->sql;
+        }
+    });
+
+    expect(fn () => $this->service->correct($this->reading, '108.0000', $this->admin, 'Must roll back everything.'))
+        ->toThrow(RuntimeException::class, 'No tariff bracket exists for this consumption.');
+
+    // The first bill release and revision happened before the later calculation failed.
+    expect(collect($writes)->contains(fn ($sql) => str_contains($sql, 'insert into "bill_revisions"')))->toBeTrue()
+        ->and(collect($writes)->contains(fn ($sql) => str_contains($sql, 'insert into "payment_allocation_adjustments"')))->toBeTrue();
+    foreach ($tables as $table) {
+        expect(DB::table($table)->orderBy('id')->get()->toJson())->toBe($before[$table]);
+    }
+});
+
+it('rejects an orphan following billing reading without any writes', function () {
+    MeterReading::create([
+        'meter_installation_id' => $this->installation->id, 'billing_period' => '2026-11-01',
+        'reading_date' => '2026-11-04', 'reading_value' => '130.0000',
+        'reading_purpose' => 'BILLING', 'recorded_by' => $this->admin->id,
+    ]);
+    ($this->payBill)($this->bill);
+    $before = [];
+    foreach (['meter_readings', 'bills', 'payments', 'payment_allocations'] as $table) {
+        $before[$table] = DB::table($table)->orderBy('id')->get()->toJson();
+    }
+
+    expect(fn () => $this->service->correct($this->reading, '108.0000', $this->admin, 'Orphan following bill.'))
+        ->toThrow(RuntimeException::class, 'The following billing reading has no bill. Resolve it before correcting this reading.');
+
+    foreach ($before as $table => $snapshot) {
+        expect(DB::table($table)->orderBy('id')->get()->toJson())->toBe($snapshot);
+    }
+    $this->assertDatabaseCount('meter_reading_corrections', 0);
+    $this->assertDatabaseCount('bill_revisions', 0);
+    $this->assertDatabaseCount('payment_allocation_adjustments', 0);
+});
+
+it('uses exact fractional bracket boundaries for both corrected bills', function (
+    string $corrected, string $currentConsumption, string $currentRate, string $currentCharge,
+    string $nextConsumption, string $nextRate, string $nextCharge,
+) {
+    $this->reading->update(['reading_value' => '107.0000']);
+    $this->bill->update(app(BillingService::class)->calculateForTariff($this->tariff, '100.0000', '107.0000', '200.00'));
+    $nextBill = ($this->followingBill)('108.0000', '2026-11-01', '107.0000');
+
+    $this->service->correct($this->reading, $corrected, $this->admin, 'Exact four decimal boundary.');
+
+    expect($this->reading->fresh()->reading_value)->toBe($corrected)
+        ->and($this->bill->fresh()->consumption)->toBe($currentConsumption)
+        ->and($this->bill->fresh()->rate_per_m3)->toBe($currentRate)
+        ->and($this->bill->fresh()->consumption_charge)->toBe($currentCharge)
+        ->and($nextBill->fresh()->previous_reading)->toBe($corrected)
+        ->and($nextBill->fresh()->consumption)->toBe($nextConsumption)
+        ->and($nextBill->fresh()->rate_per_m3)->toBe($nextRate)
+        ->and($nextBill->fresh()->consumption_charge)->toBe($nextCharge);
+})->with([
+    'immediately below four' => ['103.9999', '3.9999', '95.00', '379.99', '4.0001', '125.00', '500.01'],
+    'exactly four' => ['104.0000', '4.0000', '125.00', '500.00', '4.0000', '125.00', '500.00'],
+    'immediately above four' => ['104.0001', '4.0001', '125.00', '500.01', '3.9999', '95.00', '379.99'],
+]);
+
+it('locks fresh stored customer connection installation and reading in order before correction writes', function () {
+    $nextBill = ($this->followingBill)();
+    MeterReading::whereKey($this->reading->id)->update(['reading_value' => '121.0000']);
+    $this->bill->update(app(BillingService::class)->calculateForTariff($this->tariff, '100.0000', '121.0000', '200.00'));
+    // Caller state is deliberately stale and must not choose either parents or purpose.
+    $this->reading->meter_installation_id = 999999;
+    $this->reading->reading_purpose = 'MONITORING';
+    $this->reading->setRelation('meterInstallation', new MeterInstallation(['connection_id' => 999999]));
+    $queries = [];
+    $transactionLevel = DB::transactionLevel();
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = [$query->sql, $query->bindings, DB::connection($query->connectionName)->transactionLevel()];
+    });
+
+    $correction = $this->service->correct($this->reading, '108.0000', $this->admin, 'Lock fresh persisted parents.');
+
+    $locks = array_values(array_filter($queries, fn ($query) => str_contains($query[0], 'for update')));
+    foreach ([['customers', $this->customer->id], ['connections', $this->connection->id], ['meter_installations', $this->installation->id], ['meter_readings', $this->reading->id]] as $index => [$table, $id]) {
+        expect($locks[$index][0])->toContain('from "'.$table.'"')
+            ->and($locks[$index][1])->toBe([$id])
+            ->and($locks[$index][2])->toBeGreaterThan($transactionLevel);
+    }
+    $billLockIndex = collect($queries)->search(fn ($query) => str_contains($query[0], 'from "bills"') && str_contains($query[0], 'for update'));
+    $firstWriteIndex = collect($queries)->search(fn ($query) => str_starts_with($query[0], 'insert into') || str_starts_with($query[0], 'update'));
+    expect($billLockIndex)->not->toBeFalse();
+    expect($firstWriteIndex)->not->toBeFalse();
+    expect($billLockIndex)->toBeLessThan($firstWriteIndex)
+        ->and($queries[$billLockIndex][0])->toContain('order by "id" asc')
+        ->and($queries[$billLockIndex][1])->toBe([$this->reading->id, $nextBill->meter_reading_id])
+        ->and($correction->previous_value)->toBe('121.0000')
+        ->and($this->reading->fresh()->reading_purpose)->toBe('BILLING')
+        ->and($this->reading->fresh()->meter_installation_id)->toBe($this->installation->id)
+        ->and($nextBill->fresh()->previous_reading)->toBe('108.0000');
+});
+
 it('audits monitoring corrections without changing bills or payment allocations', function () {
     $monitoring = MeterReading::create([
         'meter_installation_id' => $this->installation->id,
@@ -237,6 +635,7 @@ it('audits monitoring corrections without changing bills or payment allocations'
     $this->assertDatabaseCount('bills', 1);
     $this->assertDatabaseCount('meter_reading_corrections', 1);
     $this->assertDatabaseCount('payment_allocation_adjustments', 0);
+    $this->assertDatabaseCount('bill_revisions', 0);
 });
 
 it('ignores monitoring readings when choosing the installation baseline for a billing correction', function () {
@@ -268,7 +667,7 @@ it('uses only billing readings for correction previous and next bounds', functio
         ['2026-11-01', $nextMonitoring, 'MONITORING'],
         ['2026-12-01', '130.0000', 'BILLING'],
     ] as [$period, $value, $purpose]) {
-        MeterReading::create([
+        $adjacentReading = MeterReading::create([
             'meter_installation_id' => $this->installation->id,
             'billing_period' => $period,
             'reading_date' => Carbon::parse($period)->addDays(3),
@@ -276,6 +675,9 @@ it('uses only billing readings for correction previous and next bounds', functio
             'reading_purpose' => $purpose,
             'recorded_by' => $this->admin->id,
         ]);
+        if ($purpose === 'BILLING' && $period === '2026-12-01') {
+            $nextBill = app(BillingService::class)->createBill($adjacentReading, '120.0000');
+        }
     }
     $originalBill = $this->bill->fresh()->getAttributes();
     $originalReadings = MeterReading::orderBy('id')->get()->map->getAttributes()->all();
@@ -295,8 +697,11 @@ it('uses only billing readings for correction previous and next bounds', functio
         ->and($this->bill->fresh()->previous_reading)->toBe('110.0000')
         ->and($this->bill->fresh()->consumption)->toBe(number_format((float) $correctedValue - 110, 4, '.', ''))
         ->and($correction->meter_reading_id)->toBe($this->reading->id);
+    expect($nextBill->fresh()->previous_reading)->toBe($correctedValue)
+        ->and($nextBill->fresh()->current_reading)->toBe('130.0000');
     $this->assertDatabaseCount('meter_reading_corrections', 1);
-    $this->assertDatabaseCount('bills', 1);
+    $this->assertDatabaseCount('bills', 2);
+    $this->assertDatabaseCount('bill_revisions', 2);
 })->with([
     'monitoring cannot raise the previous bound' => ['119.0000', '129.0000', '115.0000', null],
     'monitoring cannot lower the next bound' => ['111.0000', '121.0000', '125.0000', null],
@@ -622,24 +1027,21 @@ it('allows a corrected value equal to the previous reading', function () {
 
 
 it('allows a corrected value equal to the next reading', function () {
-    MeterReading::create([
-        'meter_installation_id' =>
-            $this->installation->id,
+    $nextReading = MeterReading::create([
+        'meter_installation_id' => $this->installation->id,
 
-        'billing_period' =>
-            Carbon::parse('2026-11-01'),
+        'billing_period' => Carbon::parse('2026-11-01'),
 
-        'reading_date' =>
-            Carbon::parse('2026-11-04'),
+        'reading_date' => Carbon::parse('2026-11-04'),
 
-        'reading_value' =>
-            '130.0000',
+        'reading_value' => '130.0000',
 
-        'recorded_by' =>
-            $this->admin->id,
+        'recorded_by' => $this->admin->id,
     ]);
 
-    $this->service->correct(
+    $nextBill = app(BillingService::class)->createBill($nextReading, '120.0000');
+
+    $correction = $this->service->correct(
         reading: $this->reading,
         correctedValue: '130.0000',
         correctedBy: $this->admin,
@@ -651,8 +1053,14 @@ it('allows a corrected value equal to the next reading', function () {
     expect(
         (float) $this->reading->reading_value
     )->toBe(130.0);
+    expect($this->bill->fresh()->total_charges)->toBe('6950.00')
+        ->and($nextBill->fresh()->previous_reading)->toBe('130.0000')
+        ->and($nextBill->fresh()->current_reading)->toBe('130.0000')
+        ->and($nextBill->fresh()->consumption)->toBe('0.0000')
+        ->and($nextBill->fresh()->consumption_charge)->toBe('0.00')
+        ->and($nextBill->fresh()->total_charges)->toBe('200.00');
+    expect(BillRevision::where('meter_reading_correction_id', $correction->id)->count())->toBe(2);
 });
-
 
 it('turns excess payment allocation into customer credit when a paid bill is corrected downward', function () {
     $payment = Payment::create([

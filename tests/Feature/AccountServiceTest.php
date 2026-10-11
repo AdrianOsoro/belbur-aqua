@@ -11,6 +11,7 @@ use App\Models\PaymentAllocation;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Services\AccountService;
+use App\Support\Decimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -143,19 +144,19 @@ test(
             );
 
         expect($summary['total_billed'])
-            ->toBe(0.0)
+            ->toBe('0.00')
             ->and(
                 $summary[
                     'total_payments_received'
                 ]
             )
-            ->toBe(0.0)
+            ->toBe('0.00')
             ->and($summary['total_allocated'])
-            ->toBe(0.0)
+            ->toBe('0.00')
             ->and($summary['unallocated_credit'])
-            ->toBe(0.0)
+            ->toBe('0.00')
             ->and($summary['total_outstanding'])
-            ->toBe(0.0);
+            ->toBe('0.00');
     }
 );
 
@@ -173,12 +174,12 @@ test(
         expect(
             $this->service->billPaid($bill)
         )
-            ->toBe(0.0)
+            ->toBe('0.00')
             ->and(
                 $this->service
                     ->billOutstanding($bill)
             )
-            ->toBe(1200.0);
+            ->toBe('1200.00');
     }
 );
 
@@ -211,12 +212,12 @@ test(
         expect(
             $this->service->billPaid($bill)
         )
-            ->toBe(500.0)
+            ->toBe('500.00')
             ->and(
                 $this->service
                     ->billOutstanding($bill)
             )
-            ->toBe(700.0);
+            ->toBe('700.00');
     }
 );
 
@@ -249,12 +250,12 @@ test(
         expect(
             $this->service->billPaid($bill)
         )
-            ->toBe(1200.0)
+            ->toBe('1200.00')
             ->and(
                 $this->service
                     ->billOutstanding($bill)
             )
-            ->toBe(0.0);
+            ->toBe('0.00');
     }
 );
 
@@ -288,23 +289,23 @@ test(
             );
 
         expect($summary['total_billed'])
-            ->toBe(1500.0)
+            ->toBe('1500.00')
 
             ->and(
                 $summary[
                     'total_payments_received'
                 ]
             )
-            ->toBe(2000.0)
+            ->toBe('2000.00')
 
             ->and($summary['total_allocated'])
-            ->toBe(1500.0)
+            ->toBe('1500.00')
 
             ->and($summary['unallocated_credit'])
-            ->toBe(500.0)
+            ->toBe('500.00')
 
             ->and($summary['total_outstanding'])
-            ->toBe(0.0);
+            ->toBe('0.00');
     }
 );
 
@@ -353,23 +354,23 @@ test(
             );
 
         expect($summary['total_billed'])
-            ->toBe(3000.0)
+            ->toBe('3000.00')
 
             ->and(
                 $summary[
                     'total_payments_received'
                 ]
             )
-            ->toBe(2500.0)
+            ->toBe('2500.00')
 
             ->and($summary['total_allocated'])
-            ->toBe(2000.0)
+            ->toBe('2000.00')
 
             ->and($summary['unallocated_credit'])
-            ->toBe(500.0)
+            ->toBe('500.00')
 
             ->and($summary['total_outstanding'])
-            ->toBe(1000.0);
+            ->toBe('1000.00');
     }
 );
 
@@ -413,8 +414,8 @@ test(
 
         expect($bills->total())
             ->toBe(1)
-            ->and((float) $bills->first()->allocated_amount)
-            ->toBe(500.0)
+            ->and(Decimal::normalize((string) $bills->first()->allocated_amount))
+            ->toBe('500.00')
             ->and($payments->total())
             ->toBe(1)
             ->and($ledger->total())
@@ -422,11 +423,11 @@ test(
             ->and($ledger->items()[0]['type'])
             ->toBe('BILL')
             ->and($ledger->items()[0]['balance'])
-            ->toBe(1200.0)
+            ->toBe('1200.00')
             ->and($ledger->items()[1]['type'])
             ->toBe('PAYMENT')
             ->and($ledger->items()[1]['balance'])
-            ->toBe(700.0);
+            ->toBe('700.00');
     }
 );
 
@@ -476,33 +477,51 @@ test(
         expect($ledger[0]['type'])
             ->toBe('BILL')
             ->and($ledger[0]['debit'])
-            ->toBe(1440.0)
+            ->toBe('1440.00')
             ->and($ledger[0]['credit'])
-            ->toBe(0.0)
+            ->toBe('0.00')
             ->and($ledger[0]['balance'])
-            ->toBe(1440.0);
+            ->toBe('1440.00');
 
         expect($ledger[1]['type'])
             ->toBe('PAYMENT')
             ->and($ledger[1]['debit'])
-            ->toBe(0.0)
+            ->toBe('0.00')
             ->and($ledger[1]['credit'])
-            ->toBe(500.0)
+            ->toBe('500.00')
             ->and($ledger[1]['balance'])
-            ->toBe(940.0);
+            ->toBe('940.00');
 
         expect($ledger[2]['type'])
             ->toBe('BILL')
             ->and($ledger[2]['debit'])
-            ->toBe(1130.0)
+            ->toBe('1130.00')
             ->and($ledger[2]['balance'])
-            ->toBe(2070.0);
+            ->toBe('2070.00');
 
         expect($ledger[3]['type'])
             ->toBe('PAYMENT')
             ->and($ledger[3]['credit'])
-            ->toBe(1500.0)
+            ->toBe('1500.00')
             ->and($ledger[3]['balance'])
-            ->toBe(570.0);
+            ->toBe('570.00');
     }
 );
+
+test('account totals and both ledgers preserve exact fractional balances', function () {
+    $bill = createAccountTestBill($this, '2026-01-01', '0.30');
+    $payment = createAccountTestPayment($this, 'PAY-DECIMAL', '0.10');
+    $payment->update(['paid_at' => '2026-01-02 10:00:00']);
+    PaymentAllocation::create(['payment_id' => $payment->id, 'bill_id' => $bill->id, 'amount' => '0.10']);
+    expect($this->service->billOutstanding($bill))->toBe('0.20')
+        ->and($this->service->summary($this->customer)['total_outstanding'])->toBe('0.20')
+        ->and($this->service->summary($this->customer)['account_balance'])->toBe('0.20')
+        ->and($this->service->accountBalance($this->customer))->toBe('0.20')
+        ->and($this->service->ledger($this->customer)->last()['balance'])->toBe('0.20')
+        ->and($this->service->paginatedLedger($this->customer)->items()[1]['balance'])->toBe('0.20')
+        ->and($this->service->totalBilled($this->service->bills($this->customer)))->toBe('0.30')
+        ->and($this->service->totalPaymentsReceived($this->service->payments($this->customer)))->toBe('0.10')
+        ->and($this->service->totalAllocated($this->service->payments($this->customer)))->toBe('0.10')
+        ->and($this->service->unallocatedCredit($this->service->payments($this->customer)))->toBe('0.00')
+        ->and($this->service->totalOutstanding($this->service->bills($this->customer)))->toBe('0.20');
+});

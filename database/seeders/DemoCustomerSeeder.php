@@ -6,11 +6,16 @@ use App\Models\Connection;
 use App\Models\Customer;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class DemoCustomerSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->environment('production')) {
+            throw new RuntimeException('DemoCustomerSeeder cannot run in production.');
+        }
+
         DB::transaction(function () {
 
             /*

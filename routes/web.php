@@ -45,6 +45,11 @@ Route::middleware([
 ])->prefix('admin')->name('admin.')->group(function () {
 
     Route::livewire(
+        '/reports/data-health',
+        'admin.reports.data-health'
+    )->name('reports.data-health');
+
+    Route::livewire(
         '/payments',
         'admin.payments.record-payment'
     )->name('payments.record');

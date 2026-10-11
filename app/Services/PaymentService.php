@@ -3,73 +3,189 @@
 namespace App\Services;
 
 use App\Models\Bill;
-use RuntimeException;
+use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\User;
+use App\Support\Decimal;
 use Carbon\CarbonInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use RuntimeException;
 
 class PaymentService
 {
     public function outstanding(Bill $bill): string
     {
-        $allocated = $bill->paymentAllocations()->sum('amount');
+        $remaining = Decimal::subtract((string) $bill->total_charges, (string) $bill->paymentAllocations()->sum('amount'), 2);
 
-        $outstanding = (float) $bill->total_charges - (float) $allocated;
-
-        return number_format(max(0, $outstanding), 2, '.', '');
+        return Decimal::compare($remaining, '0', 2) > 0 ? $remaining : '0.00';
     }
 
-    public function allocate(Payment $payment, Bill $bill, string $amount): void
+    /** Apply received payment credit oldest first, without changing the bill's charges. */
+    public function applyAvailableCredit(Bill $bill): string
     {
-        DB::transaction(function () use ($payment, $bill, $amount) {
-            $amount = round((float) $amount, 2);
+        return DB::transaction(function () use ($bill) {
+            $connectionId = Bill::query()->whereKey($bill->id)->value('connection_id');
+            $customerId = Connection::query()->whereKey($connectionId)->value('customer_id');
+            $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+            $bill = $this->lockBill($bill, $customer, 'Bill ownership changed while applying credit. Please retry.');
+            $remaining = $this->outstanding($bill);
+            $applied = '0.00';
 
-            if ($amount <= 0) {
-                throw new RuntimeException('Allocation must be greater than zero.');
+            while (Decimal::compare($remaining, '0') > 0) {
+                // Re-query rather than offset through a result set that shrinks as credit is used.
+                $payment = Payment::query()->where('customer_id', $customer->id)
+                    ->whereRaw('payments.amount > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_id = payments.id), 0)')
+                    ->orderBy('paid_at')->orderBy('id')->lockForUpdate()->first();
+                if (! $payment) {
+                    break;
+                }
+                $available = Decimal::subtract((string) $payment->amount, (string) $payment->allocations()->sum('amount'));
+                $amount = Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
+                $this->allocate($payment, $bill, $amount, operationKey: (string) Str::uuid());
+                $applied = Decimal::add($applied, $amount);
+                $remaining = Decimal::subtract($remaining, $amount);
             }
 
-            if ($payment->customer_id !== $bill->connection->customer_id) {
-                throw new RuntimeException(
-                    'Payment and bill belong to different customers.'
-                );
-            }
-
-            $alreadyAllocated = (float) $payment
-                ->allocations()
-                ->sum('amount');
-
-            $paymentRemaining =
-                (float) $payment->amount - $alreadyAllocated;
-
-            if ($amount > $paymentRemaining) {
-                throw new RuntimeException(
-                    'Allocation exceeds the remaining payment amount.'
-                );
-            }
-
-            $billOutstanding = (float) $this->outstanding($bill);
-
-            if ($amount > $billOutstanding) {
-                throw new RuntimeException(
-                    'Allocation exceeds the bill outstanding balance.'
-                );
-            }
-
-            $payment->allocations()->create([
-                'bill_id' => $bill->id,
-                'amount' => $amount,
-            ]);
-
-            $remaining = (float) $this->outstanding($bill);
-
-            $bill->update([
-                'status' => $remaining <= 0
-                    ? 'PAID'
-                    : 'PARTIALLY_PAID',
-            ]);
+            return $applied;
         });
+    }
+
+    public function allocate(Payment $payment, Bill $bill, string $amount, ?string $operationKey = null): void
+    {
+        $this->validateOperationKey($operationKey);
+        $amount = $this->normalizeAmount($amount, 'Allocation');
+        $hash = hash('sha256', json_encode([
+            'payment' => $payment->id, 'bill' => $bill->id, 'amount' => $amount,
+        ], JSON_THROW_ON_ERROR));
+
+        try {
+            DB::transaction(function () use ($payment, $bill, $amount, $operationKey, $hash) {
+                // Discover ownership from storage, never from a caller's stale model.
+                $customerId = Payment::query()->whereKey($payment->id)->value('customer_id');
+                $customer = Customer::query()->lockForUpdate()->findOrFail($customerId);
+                $bill = $this->lockBill($bill, $customer, 'Payment and bill belong to different customers.');
+                $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+
+                if ($payment->customer_id !== $customer->id) {
+                    throw new RuntimeException('Payment and bill belong to different customers.');
+                }
+                if ($this->existingAllocationOperation($operationKey, $hash)) {
+                    return;
+                }
+
+                $allocationId = $this->allocateLocked($payment, $bill, $amount, $operationKey !== null);
+                if ($operationKey !== null) {
+                    DB::table('payment_allocation_operations')->insert([
+                        'operation_key' => $operationKey, 'payload_hash' => $hash,
+                        'payment_allocation_id' => $allocationId, 'amount' => $amount,
+                        'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            // Resolve global key races only after rolling back allocation and status changes.
+            if (! $this->existingAllocationOperation($operationKey, $hash)) {
+                throw $e;
+            }
+        }
+    }
+
+    private function existingAllocationOperation(?string $key, string $hash): bool
+    {
+        $existing = $key === null ? null : DB::table('payment_allocation_operations')->where('operation_key', $key)->first();
+        if ($existing && $existing->payload_hash !== $hash) {
+            throw new RuntimeException('This operation key has already been used for a different payment allocation.');
+        }
+
+        return $existing !== null;
+    }
+
+    private function allocateLocked(Payment $payment, Bill $bill, string $amount, bool $allowTopUp = false): int
+    {
+        $allocation = $payment->allocations()->where('bill_id', $bill->id)->lockForUpdate()->first();
+        if ($allocation && ! $allowTopUp) {
+            throw new RuntimeException('This payment already has an allocation to this bill. An operation key is required for an intentional top-up.');
+        }
+
+        // Parent locks serialize aggregate reads, including the case with no allocation rows yet.
+        $allocated = (string) $payment->allocations()->sum('amount');
+        $remaining = Decimal::subtract((string) $payment->amount, $allocated, 2);
+        if (Decimal::compare($amount, $remaining, 2) > 0) {
+            throw new RuntimeException('Allocation exceeds the remaining payment amount.');
+        }
+        if (Decimal::compare($amount, $this->outstanding($bill), 2) > 0) {
+            throw new RuntimeException('Allocation exceeds the bill outstanding balance.');
+        }
+
+        if ($allocation) {
+            $allocation->update(['amount' => Decimal::add((string) $allocation->amount, $amount, 2)]);
+        } else {
+            $allocation = $payment->allocations()->create(['bill_id' => $bill->id, 'amount' => $amount]);
+        }
+        $this->updateBillStatus($bill);
+
+        return $allocation->id;
+    }
+
+    private function updateBillStatus(Bill $bill): void
+    {
+        $allocated = (string) $bill->paymentAllocations()->sum('amount');
+        $status = Decimal::compare($allocated, (string) $bill->total_charges) >= 0
+            ? 'PAID'
+            : (Decimal::compare($allocated, '0') > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
+        if ($bill->status !== $status) {
+            $bill->update(['status' => $status]);
+        }
+    }
+
+    private function lockBill(Bill $bill, Customer $customer, string $message): Bill
+    {
+        $connectionId = Bill::query()->whereKey($bill->id)->value('connection_id');
+        $connection = Connection::query()->lockForUpdate()->findOrFail($connectionId);
+        $freshBill = Bill::query()->lockForUpdate()->findOrFail($bill->id);
+        if ($connection->customer_id !== $customer->id || $freshBill->connection_id !== $connection->id) {
+            throw new RuntimeException($message);
+        }
+
+        return $freshBill;
+    }
+
+    private function normalizeAmount(string $amount, string $label): string
+    {
+        try {
+            $amount = Decimal::normalize($amount, 2);
+        } catch (InvalidArgumentException $e) {
+            throw new RuntimeException($label.' amount must be a valid decimal.', previous: $e);
+        }
+        if (Decimal::compare($amount, '0', 2) <= 0) {
+            throw new RuntimeException($label === 'Allocation' ? 'Allocation must be greater than zero.' : 'Payment amount must be greater than zero.');
+        }
+        if (Decimal::compare($amount, '9999999999.99', 2) > 0) {
+            throw new RuntimeException($label.' amount exceeds the supported range.');
+        }
+
+        return $amount;
+    }
+
+    private function existingOperation(?string $key, string $hash): ?Payment
+    {
+        $existing = $key === null ? null : Payment::query()->where('operation_key', $key)->first();
+        if ($existing && $existing->operation_payload_hash !== $hash) {
+            throw new RuntimeException('This operation key has already been used for a different payment.');
+        }
+
+        return $existing;
+    }
+
+    private function validateOperationKey(?string $operationKey): void
+    {
+        if ($operationKey !== null && preg_match('/\A[A-Za-z0-9._:-]{1,100}\z/', $operationKey) !== 1) {
+            throw new RuntimeException('Operation key must contain 1–100 letters, numbers, dots, underscores, colons or hyphens.');
+        }
     }
 
     public function recordAndAllocate(
@@ -81,96 +197,58 @@ class PaymentService
         User $recordedBy,
         ?string $transactionReference = null,
         ?string $notes = null,
+        ?string $operationKey = null,
     ): Payment {
-        return DB::transaction(function () use (
-            $customer,
-            $bill,
-            $amount,
-            $method,
-            $paidAt,
-            $recordedBy,
-            $transactionReference,
-            $notes
-        ) {
-            /*
-             * A payment may be recorded without a bill.
-             * In that case the entire payment remains
-             * unallocated customer credit.
-             */
-            if ($bill) {
-                $bill->loadMissing('connection');
-    
-                if ($bill->connection->customer_id !== $customer->id) {
-                    throw new RuntimeException(
-                        'The selected bill does not belong to this customer.'
-                    );
+        $this->validateOperationKey($operationKey);
+        $amount = $this->normalizeAmount($amount, 'Payment');
+        if (! in_array($method, ['MPESA', 'CASH', 'BANK', 'OTHER'], true)) {
+            throw new RuntimeException('Invalid payment method.');
+        }
+        if ($transactionReference !== null && mb_strlen($transactionReference) > 100) {
+            throw new RuntimeException('Transaction reference must not exceed 100 characters.');
+        }
+        $paidAt = $paidAt->copy()->utc()->startOfSecond();
+        $hash = hash('sha256', json_encode([
+            'customer' => $customer->id, 'bill' => $bill?->id, 'actor' => $recordedBy->id,
+            'amount' => $amount, 'method' => $method, 'date' => $paidAt->toIso8601String(),
+            'reference' => $transactionReference, 'notes' => $notes,
+        ], JSON_THROW_ON_ERROR));
+
+        try {
+            return DB::transaction(function () use ($customer, $bill, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash) {
+                $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+                if ($existing = $this->existingOperation($operationKey, $hash)) {
+                    return $existing;
                 }
-            }
-    
-            /*
-             * If a bill exists, associate the payment with
-             * that bill's connection.
-             *
-             * If there is no bill, use the customer's active
-             * connection where possible.
-             */
-            $connectionId = $bill?->connection_id;
-    
-            if (! $connectionId) {
-                $connectionId = $customer
-                    ->connections()
-                    ->where('status', 'ACTIVE')
-                    ->value('id');
-            }
-    
-            $payment = Payment::create([
-                'payment_number' =>
-                    'PAY-'.now()->format('YmdHis').'-'.
-                    strtoupper(substr(uniqid(), -5)),
-    
-                'customer_id' => $customer->id,
-                'connection_id' => $connectionId,
-                'amount' => $amount,
-                'method' => $method,
-                'transaction_reference' => $transactionReference,
-                'paid_at' => $paidAt,
-                'recorded_by' => $recordedBy->id,
-                'notes' => $notes,
-            ]);
-    
-            /*
-             * Only create an allocation when a bill exists.
-             *
-             * Any amount above the bill outstanding remains
-             * unallocated customer credit.
-             */
-            if ($bill) {
-                $billOutstanding =
-                    (float) $this->outstanding($bill);
-    
-                $paymentAmount =
-                    round((float) $amount, 2);
-    
-                $allocationAmount = min(
-                    $paymentAmount,
-                    $billOutstanding
-                );
-    
-                if ($allocationAmount > 0) {
-                    $this->allocate(
-                        $payment,
-                        $bill,
-                        number_format(
-                            $allocationAmount,
-                            2,
-                            '.',
-                            ''
-                        )
-                    );
+                if ($bill) {
+                    $bill = $this->lockBill($bill, $customer, 'The selected bill does not belong to this customer.');
+                    $connectionId = $bill->connection_id;
+                } else {
+                    $connectionId = $customer->connections()->where('status', 'ACTIVE')->orderBy('id')->lockForUpdate()->first()?->id;
                 }
-            }
-    
-            return $payment;
-        });
+                $payment = Payment::create([
+                    'payment_number' => 'PAY-'.Str::uuid(),
+                    'customer_id' => $customer->id, 'connection_id' => $connectionId,
+                    'amount' => $amount, 'method' => $method, 'paid_at' => $paidAt,
+                    'transaction_reference' => $transactionReference, 'recorded_by' => $recordedBy->id,
+                    'notes' => $notes, 'operation_key' => $operationKey,
+                    'operation_payload_hash' => $operationKey === null ? null : $hash,
+                ]);
+                if ($bill) {
+                    $outstanding = $this->outstanding($bill);
+                    $allocation = Decimal::compare($amount, $outstanding, 2) < 0 ? $amount : $outstanding;
+                    if (Decimal::compare($allocation, '0', 2) > 0) {
+                        $this->allocateLocked($payment, $bill, $allocation);
+                    } else {
+                        $this->updateBillStatus($bill);
+                    }
+                }
+
+                return $payment;
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            // A global key can race across different customer locks. The failed transaction is rolled back first.
+            return $this->existingOperation($operationKey, $hash) ?? throw $e;
+        }
     }
 }

@@ -8,11 +8,12 @@ use App\Models\MeterReading;
 use App\Models\User;
 use App\Services\MeterService;
 use Carbon\Carbon;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 uses(RefreshDatabase::class);
-
 
 function createMeterReplacementFixture(): array
 {
@@ -58,7 +59,6 @@ function createMeterReplacementFixture(): array
     ];
 }
 
-
 test('admin can replace an active meter', function () {
     $fixture = createMeterReplacementFixture();
 
@@ -96,7 +96,6 @@ test('admin can replace an active meter', function () {
         $fixture['installation']->removal_reason
     )->toBe('Old meter damaged');
 
-
     /*
      * Old physical meter should be retired.
      */
@@ -104,7 +103,6 @@ test('admin can replace an active meter', function () {
 
     expect($fixture['meter']->status)
         ->toBe('RETIRED');
-
 
     /*
      * New meter should exist and be installed.
@@ -118,7 +116,6 @@ test('admin can replace an active meter', function () {
 
     expect($newMeter->status)
         ->toBe('INSTALLED');
-
 
     /*
      * New installation must remain attached to
@@ -137,7 +134,6 @@ test('admin can replace an active meter', function () {
     expect($newInstallation->created_by)
         ->toBe($fixture['user']->id);
 });
-
 
 test('replacement preserves the old installation history', function () {
     $fixture = createMeterReplacementFixture();
@@ -194,7 +190,6 @@ test('replacement preserves the old installation history', function () {
     )->toBe(1);
 });
 
-
 test('final reading cannot be lower than initial reading', function () {
     $fixture = createMeterReplacementFixture();
 
@@ -236,7 +231,6 @@ test('final reading cannot be lower than initial reading', function () {
     )->toBeFalse();
 });
 
-
 test('final reading cannot be lower than latest recorded reading', function () {
     $fixture = createMeterReplacementFixture();
 
@@ -245,20 +239,15 @@ test('final reading cannot be lower than latest recorded reading', function () {
      * reached 175.
      */
     MeterReading::create([
-        'meter_installation_id' =>
-            $fixture['installation']->id,
+        'meter_installation_id' => $fixture['installation']->id,
 
-        'billing_period' =>
-            '2026-05-01',
+        'billing_period' => '2026-05-01',
 
-        'reading_date' =>
-            '2026-05-31',
+        'reading_date' => '2026-05-31',
 
-        'reading_value' =>
-            '175.0000',
+        'reading_value' => '175.0000',
 
-        'recorded_by' =>
-            $fixture['user']->id,
+        'recorded_by' => $fixture['user']->id,
     ]);
 
     $service = app(MeterService::class);
@@ -284,25 +273,19 @@ test('final reading cannot be lower than latest recorded reading', function () {
     );
 });
 
-
 test('final reading may equal latest recorded reading', function () {
     $fixture = createMeterReplacementFixture();
 
     MeterReading::create([
-        'meter_installation_id' =>
-            $fixture['installation']->id,
+        'meter_installation_id' => $fixture['installation']->id,
 
-        'billing_period' =>
-            '2026-05-01',
+        'billing_period' => '2026-05-01',
 
-        'reading_date' =>
-            '2026-05-31',
+        'reading_date' => '2026-05-31',
 
-        'reading_value' =>
-            '175.0000',
+        'reading_value' => '175.0000',
 
-        'recorded_by' =>
-            $fixture['user']->id,
+        'recorded_by' => $fixture['user']->id,
     ]);
 
     $service = app(MeterService::class);
@@ -321,7 +304,6 @@ test('final reading may equal latest recorded reading', function () {
     expect($newInstallation->exists)
         ->toBeTrue();
 });
-
 
 test('replacement date cannot be before installation date', function () {
     $fixture = createMeterReplacementFixture();
@@ -350,25 +332,19 @@ test('replacement date cannot be before installation date', function () {
     );
 });
 
-
 test('cannot replace an installation belonging to another connection', function () {
     $fixture = createMeterReplacementFixture();
 
     $otherConnection = Connection::create([
-        'connection_number' =>
-            'TEST-CON-OTHER',
+        'connection_number' => 'TEST-CON-OTHER',
 
-        'customer_id' =>
-            $fixture['customer']->id,
+        'customer_id' => $fixture['customer']->id,
 
-        'zone' =>
-            'Other Zone',
+        'zone' => 'Other Zone',
 
-        'connected_at' =>
-            '2026-01-01',
+        'connected_at' => '2026-01-01',
 
-        'status' =>
-            'ACTIVE',
+        'status' => 'ACTIVE',
     ]);
 
     $service = app(MeterService::class);
@@ -395,3 +371,79 @@ test('cannot replace an installation belonging to another connection', function 
         'The meter installation does not belong to this connection.'
     );
 });
+test('meter replacement locks persisted owners rather than a stale or tampered customer id', function (bool $stale) {
+    $fixture = createMeterReplacementFixture();
+    $otherCustomer = Customer::create(['customer_number' => 'OWNER-OTHER', 'name' => 'Other owner', 'status' => 'ACTIVE']);
+    if ($stale) {
+        Connection::whereKey($fixture['connection']->id)->update(['customer_id' => $otherCustomer->id]);
+        $expectedCustomerId = $otherCustomer->id;
+    } else {
+        $fixture['connection']->customer_id = $otherCustomer->id;
+        $expectedCustomerId = $fixture['customer']->id;
+    }
+    $fixture['installation']->connection_id = 999999;
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains(strtolower($query->sql), 'for update')) {
+            $locks[] = [$query->sql, $query->bindings, DB::connection($query->connectionName)->transactionLevel()];
+        }
+    });
+    $newInstallation = app(MeterService::class)->replaceMeter(
+        $fixture['connection'], $fixture['installation'], '150', 'TEST-METER-NEW', '0',
+        Carbon::parse('2026-06-01'), $fixture['user'], 'Replacement'
+    );
+    foreach (['customers', 'connections', 'meter_installations'] as $index => $table) {
+        expect($locks[$index][0])->toContain('"'.$table.'"');
+        expect($locks[$index][1])->toBe([[$expectedCustomerId, $fixture['connection']->id, $fixture['installation']->id][$index]])
+            ->and($locks[$index][2])->toBeGreaterThan(0);
+    }
+    expect($newInstallation->connection_id)->toBe($fixture['connection']->id)
+        ->and($fixture['installation']->fresh()->removed_at)->not->toBeNull();
+})->with([false, true]);
+
+test('tampering with installation ownership cannot select unrelated replacement locks', function () {
+    $fixture = createMeterReplacementFixture();
+    $otherCustomer = Customer::create(['customer_number' => 'OWNER-OTHER', 'name' => 'Other owner', 'status' => 'ACTIVE']);
+    $otherConnection = Connection::create(['connection_number' => 'OWNER-CON-OTHER', 'customer_id' => $otherCustomer->id, 'status' => 'ACTIVE']);
+    $fixture['installation']->connection_id = $otherConnection->id;
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains(strtolower($query->sql), 'for update')) {
+            $locks[] = $query->sql;
+        }
+    });
+    expect(fn () => app(MeterService::class)->replaceMeter(
+        $otherConnection, $fixture['installation'], '150', 'TEST-METER-NEW', '0',
+        Carbon::parse('2026-06-01'), $fixture['user'], 'Replacement'
+    ))->toThrow(RuntimeException::class, 'The meter installation does not belong to this connection.');
+    expect($locks)->toBe([])
+        ->and($fixture['installation']->fresh()->removed_at)->toBeNull()
+        ->and(Meter::count())->toBe(1)
+        ->and(MeterInstallation::count())->toBe(1);
+});
+
+test('meter replacement aborts if a locked child no longer belongs to its locked parents', function (string $parent) {
+    $fixture = createMeterReplacementFixture();
+    $otherCustomer = Customer::create(['customer_number' => 'OWNER-OTHER', 'name' => 'Other owner', 'status' => 'ACTIVE']);
+    $otherConnection = Connection::create(['connection_number' => 'OWNER-CON-OTHER', 'customer_id' => $otherCustomer->id, 'status' => 'ACTIVE']);
+    $changed = false;
+    DB::listen(function (QueryExecuted $query) use (&$changed, $parent, $fixture, $otherCustomer, $otherConnection): void {
+        if (! $changed && str_contains($query->sql, '"customers"') && str_contains($query->sql, 'for update')) {
+            $changed = true;
+            if ($parent === 'customer') {
+                Connection::whereKey($fixture['connection']->id)->update(['customer_id' => $otherCustomer->id]);
+            } else {
+                MeterInstallation::whereKey($fixture['installation']->id)->update(['connection_id' => $otherConnection->id]);
+            }
+        }
+    });
+    expect(fn () => app(MeterService::class)->replaceMeter(
+        $fixture['connection'], $fixture['installation'], '150', 'TEST-METER-NEW', '0',
+        Carbon::parse('2026-06-01'), $fixture['user'], 'Replacement'
+    ))->toThrow(RuntimeException::class);
+    expect($changed)->toBeTrue()
+        ->and($fixture['installation']->fresh()->removed_at)->toBeNull()
+        ->and($fixture['meter']->fresh()->status)->toBe('INSTALLED')
+        ->and(Meter::count())->toBe(1)
+        ->and(MeterInstallation::count())->toBe(1);
+})->with(['customer', 'connection']);

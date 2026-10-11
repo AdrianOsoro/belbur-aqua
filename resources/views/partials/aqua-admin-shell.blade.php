@@ -122,6 +122,12 @@
                             'Tariffs',
                             'calculator'
                         ],
+
+                        [
+                            'admin.reports.data-health',
+                            'Data health',
+                            'shield-check'
+                        ],
                     ];
                 @endphp
 

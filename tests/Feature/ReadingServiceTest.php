@@ -319,7 +319,7 @@ it('rejects a confirmation id belonging to a different reading date', function (
     );
 });
 
-it('locks the connection and installation before inserting a reading', function (string $purpose) {
+it('locks the customer then connection and installation before inserting a reading', function (string $purpose) {
     $queries = [];
     DB::listen(function (QueryExecuted $query) use (&$queries): void {
         $queries[] = [strtolower($query->sql), DB::connection($query->connectionName)->transactionLevel()];
@@ -330,12 +330,15 @@ it('locks the connection and installation before inserting a reading', function 
     $insertIndex = collect($queries)->search(fn (array $query) => str_contains($query[0], 'insert into "meter_readings"'));
     expect($insertIndex)->not->toBeFalse();
 
-    foreach (['connections', 'meter_installations'] as $table) {
+    $previousLockIndex = -1;
+    foreach (['customers', 'connections', 'meter_installations'] as $table) {
         $lockIndex = collect($queries)->search(fn (array $query) => str_contains($query[0], 'from "'.$table.'"') && str_contains($query[0], 'for update')
         );
         expect($lockIndex)->not->toBeFalse();
         expect($lockIndex)->toBeLessThan($insertIndex)
+            ->toBeGreaterThan($previousLockIndex)
             ->and($queries[$lockIndex][1])->toBeGreaterThan(0);
+        $previousLockIndex = $lockIndex;
     }
 })->with(['BILLING', 'MONITORING']);
 
@@ -572,3 +575,68 @@ it('does not disclose unexpected service failures in the record component', func
     expect(MeterReading::count())->toBe(0)
         ->and(Bill::count())->toBe(0);
 })->with(['query', 'runtime']);
+
+it('records four-decimal consumption without losing the final digit', function () {
+    $bill = ($this->record)('2026-09-01', '2026-09-03', '100.0001');
+    expect($bill->current_reading)->toBe('100.0001')
+        ->and($bill->consumption)->toBe('0.0001')
+        ->and($bill->consumption_charge)->toBe('0.01');
+});
+
+it('rejects malformed negative and overflowing readings before persisting', function (string $value) {
+    ($this->assertReadingRejected)(fn () => ($this->record)('2026-09-01', '2026-09-03', $value), 'currentReading');
+})->with(['1e3', 'NaN', '-0.00001', '100000000', '99999999.99995']);
+
+it('refreshes a stale installation before recording', function () {
+    MeterInstallation::whereKey($this->installation->id)->update(['removed_at' => '2026-08-01']);
+    ($this->assertReadingRejected)(fn () => ($this->record)('2026-09-01', '2026-09-03', '108'), 'currentReading');
+});
+
+it('discovers reading ownership from the stored installation rather than caller parents', function (bool $stale, string $purpose) {
+    $otherCustomer = Customer::create(['customer_number' => 'OWNER-OTHER', 'name' => 'Other owner', 'status' => 'ACTIVE']);
+    $otherConnection = Connection::create(['connection_number' => 'OWNER-CON-OTHER', 'customer_id' => $otherCustomer->id, 'status' => 'ACTIVE']);
+    if ($stale) {
+        MeterInstallation::whereKey($this->installation->id)->update(['connection_id' => $otherConnection->id]);
+        $expectedConnection = $otherConnection;
+    } else {
+        $this->installation->connection_id = $otherConnection->id;
+        $expectedConnection = $this->connection;
+    }
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains(strtolower($query->sql), 'for update')) {
+            $locks[] = [$query->sql, $query->bindings, DB::connection($query->connectionName)->transactionLevel()];
+        }
+    });
+    $bill = ($this->record)('2026-09-01', '2026-09-03', '108', $purpose);
+    foreach (['customers', 'connections', 'meter_installations'] as $index => $table) {
+        expect($locks[$index][0])->toContain('"'.$table.'"');
+        expect($locks[$index][1])->toBe([[$expectedConnection->customer_id, $expectedConnection->id, $this->installation->id][$index]])
+            ->and($locks[$index][2])->toBeGreaterThan(0);
+    }
+    expect(MeterReading::sole()->meter_installation_id)->toBe($this->installation->id)
+        ->and($this->installation->fresh()->connection_id)->toBe($expectedConnection->id);
+    if ($purpose === 'BILLING') {
+        expect($bill->connection_id)->toBe($expectedConnection->id);
+    } else {
+        expect($bill)->toBeNull()->and(Bill::count())->toBe(0);
+    }
+})->with([false, true])->with(['BILLING', 'MONITORING']);
+
+it('aborts reading writes when persisted ownership changes during lock discovery', function (string $parent) {
+    $otherCustomer = Customer::create(['customer_number' => 'OWNER-OTHER', 'name' => 'Other owner', 'status' => 'ACTIVE']);
+    $otherConnection = Connection::create(['connection_number' => 'OWNER-CON-OTHER', 'customer_id' => $otherCustomer->id, 'status' => 'ACTIVE']);
+    $changed = false;
+    DB::listen(function (QueryExecuted $query) use (&$changed, $parent, $otherCustomer, $otherConnection): void {
+        if (! $changed && str_contains($query->sql, '"customers"') && str_contains($query->sql, 'for update')) {
+            $changed = true;
+            if ($parent === 'customer') {
+                Connection::whereKey($this->connection->id)->update(['customer_id' => $otherCustomer->id]);
+            } else {
+                MeterInstallation::whereKey($this->installation->id)->update(['connection_id' => $otherConnection->id]);
+            }
+        }
+    });
+    ($this->assertReadingRejected)(fn () => ($this->record)('2026-09-01', '2026-09-03', '108'), 'currentReading');
+    expect($changed)->toBeTrue();
+})->with(['customer', 'connection']);

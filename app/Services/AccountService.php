@@ -6,6 +6,7 @@ use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\LengthAwarePaginator as Paginator;
@@ -14,6 +15,11 @@ use Illuminate\Support\Facades\DB;
 
 class AccountService
 {
+    private function nonNegative(string $value): string
+    {
+        return Decimal::compare($value, '0.00') < 0 ? '0.00' : $value;
+    }
+
     /**
      * Return all bills belonging to a customer,
      * including payment allocations.
@@ -75,32 +81,30 @@ class AccountService
     /**
      * Amount of a bill that has actually been paid.
      */
-    public function billPaid(Bill $bill): float
+    public function billPaid(Bill $bill): string
     {
-        return (float) $bill
-            ->paymentAllocations
-            ->sum('amount');
+        return $bill->paymentAllocations->reduce(
+            fn (string $total, $allocation) => Decimal::add($total, $allocation->amount),
+            '0.00'
+        );
     }
 
     /**
      * Amount still outstanding on a bill.
      */
-    public function billOutstanding(Bill $bill): float
+    public function billOutstanding(Bill $bill): string
     {
-        return max(
-            0,
-            (float) $bill->total_charges
-                - $this->billPaid($bill)
-        );
+        return $this->nonNegative(Decimal::subtract((string) $bill->total_charges, $this->billPaid($bill)));
     }
 
     /**
      * Total value of bills issued to the customer.
      */
-    public function totalBilled(Collection $bills): float
+    public function totalBilled(Collection $bills): string
     {
-        return (float) $bills->sum(
-            fn (Bill $bill) => (float) $bill->total_charges
+        return $bills->reduce(
+            fn (string $total, $item) => Decimal::add($total, $item->total_charges),
+            '0.00'
         );
     }
 
@@ -112,9 +116,10 @@ class AccountService
      */
     public function totalPaymentsReceived(
         Collection $payments
-    ): float {
-        return (float) $payments->sum(
-            fn (Payment $payment) => (float) $payment->amount
+    ): string {
+        return $payments->reduce(
+            fn (string $total, $item) => Decimal::add($total, $item->amount),
+            '0.00'
         );
     }
 
@@ -123,11 +128,10 @@ class AccountService
      */
     public function totalAllocated(
         Collection $payments
-    ): float {
-        return (float) $payments->sum(
-            fn (Payment $payment) => (float) $payment
-                ->allocations
-                ->sum('amount')
+    ): string {
+        return $payments->reduce(
+            fn (string $total, $item) => Decimal::add($total, $item->allocations->reduce(fn (string $sum, $allocation) => Decimal::add($sum, $allocation->amount), '0.00')),
+            '0.00'
         );
     }
 
@@ -140,12 +144,8 @@ class AccountService
      */
     public function unallocatedCredit(
         Collection $payments
-    ): float {
-        return max(
-            0,
-            $this->totalPaymentsReceived($payments)
-                - $this->totalAllocated($payments)
-        );
+    ): string {
+        return $this->nonNegative(Decimal::subtract($this->totalPaymentsReceived($payments), $this->totalAllocated($payments)));
     }
 
     /**
@@ -153,9 +153,10 @@ class AccountService
      */
     public function totalOutstanding(
         Collection $bills
-    ): float {
-        return (float) $bills->sum(
-            fn (Bill $bill) => $this->billOutstanding($bill)
+    ): string {
+        return $bills->reduce(
+            fn (string $total, $item) => Decimal::add($total, $this->billOutstanding($item)),
+            '0.00'
         );
     }
 
@@ -164,7 +165,7 @@ class AccountService
      */
     public function summary(Customer $customer): array
     {
-        $totalBilled = (float) Bill::query()
+        $totalBilled = Decimal::normalize((string) Bill::query()
             ->whereHas(
                 'connection',
                 fn ($query) => $query->where(
@@ -172,13 +173,13 @@ class AccountService
                     $customer->id
                 )
             )
-            ->sum('total_charges');
+            ->sum('total_charges'));
 
-        $totalPayments = (float) Payment::query()
+        $totalPayments = Decimal::normalize((string) Payment::query()
             ->where('customer_id', $customer->id)
-            ->sum('amount');
+            ->sum('amount'));
 
-        $totalAllocated = (float) DB::table(
+        $totalAllocated = Decimal::normalize((string) DB::table(
             'payment_allocations'
         )
             ->join(
@@ -188,9 +189,9 @@ class AccountService
                 'payment_allocations.payment_id'
             )
             ->where('payments.customer_id', $customer->id)
-            ->sum('payment_allocations.amount');
+            ->sum('payment_allocations.amount'));
 
-        $totalOutstanding = (float) DB::query()
+        $totalOutstanding = Decimal::normalize((string) DB::query()
             ->fromSub(
                 DB::table('bills')
                     ->join(
@@ -215,37 +216,28 @@ class AccountService
                     ),
                 'bill_balances'
             )
-            ->sum('outstanding');
+            ->sum('outstanding'));
 
-        $totalDebits = (float) AccountAdjustment::query()
+        $totalDebits = Decimal::normalize((string) AccountAdjustment::query()
             ->where('customer_id', $customer->id)
             ->whereIn('type', [
                 'OPENING_BALANCE',
                 'DEBIT_ADJUSTMENT',
             ])
-            ->sum('amount');
+            ->sum('amount'));
 
-        $totalCredits = (float) AccountAdjustment::query()
+        $totalCredits = Decimal::normalize((string) AccountAdjustment::query()
             ->where('customer_id', $customer->id)
             ->where('type', 'CREDIT_ADJUSTMENT')
-            ->sum('amount');
+            ->sum('amount'));
 
         return [
             'total_billed' => $totalBilled,
             'total_payments_received' => $totalPayments,
             'total_allocated' => $totalAllocated,
-            'unallocated_credit' => (float) max(
-                0,
-                $totalPayments - $totalAllocated
-            ),
+            'unallocated_credit' => $this->nonNegative(Decimal::subtract($totalPayments, $totalAllocated)),
             'total_outstanding' => $totalOutstanding,
-            'account_balance' => round(
-                $totalBilled
-                    + $totalDebits
-                    - $totalPayments
-                    - $totalCredits,
-                2
-            ),
+            'account_balance' => Decimal::subtract(Decimal::subtract(Decimal::add($totalBilled, $totalDebits), $totalPayments), $totalCredits),
         ];
     }
 
@@ -257,12 +249,12 @@ class AccountService
      */
     public function accountBalance(
         Customer $customer
-    ): float {
+    ): string {
         /*
          * Total charges raised through all of the
          * customer's connections.
          */
-        $totalBilled = (float) Bill::query()
+        $totalBilled = Decimal::normalize((string) Bill::query()
             ->whereHas(
                 'connection',
                 fn ($query) => $query->where(
@@ -270,7 +262,7 @@ class AccountService
                     $customer->id
                 )
             )
-            ->sum('total_charges');
+            ->sum('total_charges'));
 
         /*
          * All money received from the customer.
@@ -279,18 +271,18 @@ class AccountService
          * account balance regardless of whether it has
          * already been allocated to a specific bill.
          */
-        $totalPayments = (float) Payment::query()
+        $totalPayments = Decimal::normalize((string) Payment::query()
             ->where(
                 'customer_id',
                 $customer->id
             )
-            ->sum('amount');
+            ->sum('amount'));
 
         /*
          * Opening balances and debit adjustments
          * increase the amount owed.
          */
-        $totalDebits = (float) AccountAdjustment::query()
+        $totalDebits = Decimal::normalize((string) AccountAdjustment::query()
             ->where(
                 'customer_id',
                 $customer->id
@@ -302,12 +294,12 @@ class AccountService
                     'DEBIT_ADJUSTMENT',
                 ]
             )
-            ->sum('amount');
+            ->sum('amount'));
 
         /*
          * Credit adjustments reduce the amount owed.
          */
-        $totalCredits = (float) AccountAdjustment::query()
+        $totalCredits = Decimal::normalize((string) AccountAdjustment::query()
             ->where(
                 'customer_id',
                 $customer->id
@@ -316,15 +308,9 @@ class AccountService
                 'type',
                 'CREDIT_ADJUSTMENT'
             )
-            ->sum('amount');
+            ->sum('amount'));
 
-        return round(
-            $totalBilled
-            + $totalDebits
-            - $totalPayments
-            - $totalCredits,
-            2
-        );
+        return Decimal::subtract(Decimal::subtract(Decimal::add($totalBilled, $totalDebits), $totalPayments), $totalCredits);
     }
 
     public function paginatedBills(
@@ -395,9 +381,9 @@ class AccountService
                 'type' => $entry->type,
                 'reference' => $entry->reference,
                 'connection' => $entry->connection,
-                'debit' => (float) $entry->debit,
-                'credit' => (float) $entry->credit,
-                'balance' => round((float) $entry->balance, 2),
+                'debit' => Decimal::normalize((string) $entry->debit),
+                'credit' => Decimal::normalize((string) $entry->credit),
+                'balance' => Decimal::normalize((string) $entry->balance),
             ]);
 
         return new Paginator(
@@ -511,10 +497,9 @@ class AccountService
                         'connection' => $bill->connection
                             ->connection_number,
 
-                        'debit' => (float)
-                            $bill->total_charges,
+                        'debit' => Decimal::normalize((string) $bill->total_charges),
 
-                        'credit' => 0.0,
+                        'credit' => '0.00',
                     ];
                 }
             );
@@ -547,10 +532,9 @@ class AccountService
                                     ->connection_number
                                 : null,
 
-                        'debit' => 0.0,
+                        'debit' => '0.00',
 
-                        'credit' => (float)
-                            $payment->amount,
+                        'credit' => Decimal::normalize((string) $payment->amount),
                     ];
                 }
             );
@@ -602,16 +586,12 @@ class AccountService
                                 : null,
 
                         'debit' => $isCredit
-                                ? 0.0
-                                : (float)
-                                    $adjustment
-                                        ->amount,
+                                ? '0.00'
+                                : Decimal::normalize((string) $adjustment->amount),
 
                         'credit' => $isCredit
-                                ? (float)
-                                    $adjustment
-                                        ->amount
-                                : 0.0,
+                                ? Decimal::normalize((string) $adjustment->amount)
+                                : '0.00',
                     ];
                 }
             );
@@ -639,7 +619,7 @@ class AccountService
          * Positive balance = customer owes Belbur.
          * Negative balance = customer has credit.
          */
-        $runningBalance = 0.0;
+        $runningBalance = '0.00';
 
         return $entries->map(
             function (
@@ -647,17 +627,8 @@ class AccountService
             ) use (
                 &$runningBalance
             ) {
-                $runningBalance +=
-                    $entry['debit'];
-
-                $runningBalance -=
-                    $entry['credit'];
-
-                $entry['balance'] =
-                    round(
-                        $runningBalance,
-                        2
-                    );
+                $runningBalance = Decimal::subtract(Decimal::add($runningBalance, $entry['debit']), $entry['credit']);
+                $entry['balance'] = $runningBalance;
 
                 /*
                  * sort_time is only an internal

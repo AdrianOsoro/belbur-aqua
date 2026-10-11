@@ -5,9 +5,11 @@ namespace App\Services;
 use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 class TariffService
 {
@@ -37,17 +39,16 @@ class TariffService
                 ]);
             }
 
-            if (bccomp($standingFee, '0.00', 2) < 0) {
+            $standingFee = $this->decimal($standingFee, 2, 'standingFee');
+            if (Decimal::compare($standingFee, '0.00') < 0) {
                 throw ValidationException::withMessages([
-                    'standingFee' =>
-                        'The standing fee cannot be negative.',
+                    'standingFee' => 'The standing fee cannot be negative.',
                 ]);
             }
 
             if ($dueDays < 0) {
                 throw ValidationException::withMessages([
-                    'dueDays' =>
-                        'Due days cannot be negative.',
+                    'dueDays' => 'Due days cannot be negative.',
                 ]);
             }
 
@@ -56,18 +57,23 @@ class TariffService
                 $effectiveTo->lt($effectiveFrom)
             ) {
                 throw ValidationException::withMessages([
-                    'effectiveTo' =>
-                        'The end date cannot be before the start date.',
+                    'effectiveTo' => 'The end date cannot be before the start date.',
                 ]);
             }
 
             if (count($brackets) === 0) {
                 throw ValidationException::withMessages([
-                    'brackets' =>
-                        'At least one tariff bracket is required.',
+                    'brackets' => 'At least one tariff bracket is required.',
                 ]);
             }
 
+            foreach ($brackets as $index => &$bracket) {
+                $bracket['min_consumption'] = $this->decimal((string) ($bracket['min_consumption'] ?? ''), 4, "brackets.{$index}.min_consumption");
+                $bracket['max_consumption'] = ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null
+                    ? null : $this->decimal((string) $bracket['max_consumption'], 4, "brackets.{$index}.max_consumption");
+                $bracket['rate_per_m3'] = $this->decimal((string) ($bracket['rate_per_m3'] ?? ''), 2, "brackets.{$index}.rate_per_m3");
+            }
+            unset($bracket);
             $this->validateBrackets($brackets);
 
             /*
@@ -76,8 +82,8 @@ class TariffService
              */
             $overlapExists = TariffSchedule::query()
                 ->where(function ($query) use (
-                    $effectiveFrom,
-                    $effectiveTo
+                    $effectiveFrom
+
                 ) {
                     $query
                         ->whereNull('effective_to')
@@ -104,17 +110,14 @@ class TariffService
 
             if ($overlapExists) {
                 throw ValidationException::withMessages([
-                    'effectiveFrom' =>
-                        'This tariff period overlaps an existing tariff schedule.',
+                    'effectiveFrom' => 'This tariff period overlaps an existing tariff schedule.',
                 ]);
             }
 
             $tariff = TariffSchedule::create([
                 'name' => $name,
-                'effective_from' =>
-                    $effectiveFrom->toDateString(),
-                'effective_to' =>
-                    $effectiveTo?->toDateString(),
+                'effective_from' => $effectiveFrom->toDateString(),
+                'effective_to' => $effectiveTo?->toDateString(),
                 'standing_fee' => $standingFee,
                 'due_days' => $dueDays,
                 'created_by' => $createdBy->id,
@@ -122,17 +125,13 @@ class TariffService
 
             foreach ($brackets as $bracket) {
                 TariffBracket::create([
-                    'tariff_schedule_id' =>
-                        $tariff->id,
+                    'tariff_schedule_id' => $tariff->id,
 
-                    'min_consumption' =>
-                        $bracket['min_consumption'],
+                    'min_consumption' => $bracket['min_consumption'],
 
-                    'max_consumption' =>
-                        $bracket['max_consumption'],
+                    'max_consumption' => $bracket['max_consumption'],
 
-                    'rate_per_m3' =>
-                        $bracket['rate_per_m3'],
+                    'rate_per_m3' => $bracket['rate_per_m3'],
                 ]);
             }
 
@@ -140,6 +139,20 @@ class TariffService
         });
     }
 
+    private function decimal(string $value, int $scale, string $field): string
+    {
+        try {
+            $normalized = Decimal::normalize($value, $scale);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages([$field => 'Enter a valid decimal value.']);
+        }
+        $maximum = $scale === 4 ? '99999999.9999' : '9999999999.99';
+        if (Decimal::compare($value, '0', strlen($value)) < 0 || Decimal::compare($normalized, $maximum, $scale) > 0) {
+            throw ValidationException::withMessages([$field => 'The value is outside the non-negative database decimal range.']);
+        }
+
+        return $normalized;
+    }
 
     private function validateBrackets(
         array $brackets
@@ -159,18 +172,15 @@ class TariffService
             $rate =
                 (string) ($bracket['rate_per_m3'] ?? '');
 
-
             if (
                 $minimum === '' ||
                 ! is_numeric($minimum) ||
                 bccomp($minimum, '0', 4) < 0
             ) {
                 throw ValidationException::withMessages([
-                    "brackets.{$index}.min_consumption" =>
-                        "Bracket {$row} has an invalid minimum consumption.",
+                    "brackets.{$index}.min_consumption" => "Bracket {$row} has an invalid minimum consumption.",
                 ]);
             }
-
 
             if (
                 $rate === '' ||
@@ -178,11 +188,9 @@ class TariffService
                 bccomp($rate, '0', 2) < 0
             ) {
                 throw ValidationException::withMessages([
-                    "brackets.{$index}.rate_per_m3" =>
-                        "Bracket {$row} has an invalid rate.",
+                    "brackets.{$index}.rate_per_m3" => "Bracket {$row} has an invalid rate.",
                 ]);
             }
-
 
             if ($maximum !== null && $maximum !== '') {
 
@@ -197,14 +205,12 @@ class TariffService
                     ) < 0
                 ) {
                     throw ValidationException::withMessages([
-                        "brackets.{$index}.max_consumption" =>
-                            "Bracket {$row} has an invalid maximum consumption.",
+                        "brackets.{$index}.max_consumption" => "Bracket {$row} has an invalid maximum consumption.",
                     ]);
                 }
             } else {
                 $maximum = null;
             }
-
 
             /*
              * Every bracket after the first must start above the
@@ -219,11 +225,9 @@ class TariffService
                 ) <= 0
             ) {
                 throw ValidationException::withMessages([
-                    "brackets.{$index}.min_consumption" =>
-                        "Tariff brackets cannot overlap.",
+                    "brackets.{$index}.min_consumption" => 'Tariff brackets cannot overlap.',
                 ]);
             }
-
 
             /*
              * An unlimited bracket must be the final bracket.
@@ -233,11 +237,9 @@ class TariffService
                 $index !== array_key_last($brackets)
             ) {
                 throw ValidationException::withMessages([
-                    "brackets.{$index}.max_consumption" =>
-                        'Only the final tariff bracket may have no upper limit.',
+                    "brackets.{$index}.max_consumption" => 'Only the final tariff bracket may have no upper limit.',
                 ]);
             }
-
 
             $previousMaximum = $maximum;
         }

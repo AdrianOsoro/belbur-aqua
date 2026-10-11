@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MeterReadingCorrection extends Model
 {
@@ -15,18 +16,19 @@ class MeterReadingCorrection extends Model
         'corrected_by',
     ];
 
-
     protected function casts(): array
     {
         return [
-            'previous_value' =>
-                'decimal:4',
+            'previous_value' => 'decimal:4',
 
-            'corrected_value' =>
-                'decimal:4',
+            'corrected_value' => 'decimal:4',
         ];
     }
 
+    public function billRevisions(): HasMany
+    {
+        return $this->hasMany(BillRevision::class);
+    }
 
     public function meterReading(): BelongsTo
     {
@@ -34,7 +36,6 @@ class MeterReadingCorrection extends Model
             MeterReading::class
         );
     }
-
 
     public function correctedBy(): BelongsTo
     {

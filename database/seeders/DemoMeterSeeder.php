@@ -8,11 +8,16 @@ use App\Models\MeterInstallation;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class DemoMeterSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->environment('production')) {
+            throw new RuntimeException('DemoMeterSeeder cannot run in production.');
+        }
+
         DB::transaction(function () {
 
             $admin = User::query()->firstOrFail();

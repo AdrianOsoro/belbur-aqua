@@ -5,9 +5,15 @@ use App\Services\AccountAdjustmentService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
+use Livewire\Attributes\Locked;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Str;
 
 new class extends Component
 {
+    #[Locked]
+    public string $operationKey;
+
     public int $customerId;
 
     public string $type = 'DEBIT_ADJUSTMENT';
@@ -23,6 +29,7 @@ new class extends Component
 
     public function mount(): void
     {
+        $this->operationKey = (string) Str::uuid();
         $this->adjustmentDate =
             now()->toDateString();
     }
@@ -62,38 +69,37 @@ new class extends Component
         ]);
 
 
-        $customer = Customer::findOrFail(
-            $this->customerId
-        );
+        try {
+            $customer = Customer::findOrFail($this->customerId);
+            $service->record(
+                customer: $customer,
+                type: $validated['type'],
+                amount: (string) $validated['amount'],
+                adjustmentDate: Carbon::parse($validated['adjustmentDate']),
+                createdBy: Auth::user(),
+                reason: $validated['reason'],
+                reference: filled($validated['reference'] ?? null) ? $validated['reference'] : null,
+                operationKey: $this->operationKey,
+            );
+        } catch (QueryException $e) {
+            report($e);
+            $this->addError('amount', 'Unable to record adjustment. Please try again.');
+            return;
+        } catch (\RuntimeException $e) {
+            if ($e::class !== \RuntimeException::class) {
+                report($e);
+            }
+            $this->addError('amount', $e::class === \RuntimeException::class
+                ? $e->getMessage()
+                : 'Unable to record adjustment. Please try again.');
+            return;
+        } catch (\Throwable $e) {
+            report($e);
+            $this->addError('amount', 'Unable to record adjustment. Please try again.');
+            return;
+        }
 
-
-        $service->record(
-            customer: $customer,
-
-            type: $validated['type'],
-
-            amount:
-                (string) $validated['amount'],
-
-            adjustmentDate:
-                Carbon::parse(
-                    $validated['adjustmentDate']
-                ),
-
-            createdBy:
-                Auth::user(),
-
-            reason:
-                $validated['reason'],
-
-            reference:
-                filled(
-                    $validated['reference']
-                    ?? null
-                )
-                    ? $validated['reference']
-                    : null,
-        );
+        $this->operationKey = (string) Str::uuid();
 
 
         $this->reset(
@@ -191,6 +197,7 @@ new class extends Component
             <flux:button
                 type="submit"
                 variant="primary"
+                wire:loading.attr="disabled"
             >
                 Record Adjustment
             </flux:button>

@@ -16,6 +16,10 @@ class DemoPaymentSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->environment('production')) {
+            throw new RuntimeException('DemoPaymentSeeder cannot run in production.');
+        }
+
         DB::transaction(function () {
 
             $admin = User::query()->firstOrFail();

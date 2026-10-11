@@ -18,6 +18,8 @@ class Payment extends Model
         'paid_at',
         'recorded_by',
         'notes',
+        'operation_key',
+        'operation_payload_hash',
     ];
 
     protected function casts(): array

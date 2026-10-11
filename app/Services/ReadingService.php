@@ -4,12 +4,15 @@ namespace App\Services;
 
 use App\Models\Bill;
 use App\Models\Connection;
+use App\Models\Customer;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\User;
+use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 class ReadingService
 {
@@ -28,9 +31,16 @@ class ReadingService
         $billingPeriod = ($readingPurpose === 'MONITORING' ? $readingDate : $billingPeriod)->copy()->startOfMonth();
 
         return DB::transaction(function () use ($installation, $billingPeriod, $readingDate, $readingValue, $recordedBy, $notes, $readingPurpose, $confirmedSameDayReadingId) {
-            // Serialize submissions across installations belonging to the same billing account.
-            Connection::query()->whereKey($installation->connection_id)->lockForUpdate()->firstOrFail();
-            $installation = MeterInstallation::query()->whereKey($installation->id)->lockForUpdate()->firstOrFail();
+            // All financial writers acquire the customer lock before subordinate locks.
+            $storedInstallation = MeterInstallation::query()->whereKey($installation->id)->firstOrFail();
+            $storedConnection = Connection::query()->whereKey($storedInstallation->connection_id)->firstOrFail();
+            $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
+            $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
+            $installation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
+
+            if ($connection->customer_id !== $customer->id || $installation->connection_id !== $connection->id) {
+                throw ValidationException::withMessages(['currentReading' => 'Meter ownership changed while recording the reading. Please retry.']);
+            }
 
             if (! in_array($readingPurpose, ['BILLING', 'MONITORING'], true)) {
                 throw ValidationException::withMessages(['readingPurpose' => 'Choose a valid reading purpose.']);
@@ -38,9 +48,15 @@ class ReadingService
             if ($installation->removed_at !== null) {
                 throw ValidationException::withMessages(['currentReading' => 'Cannot record a reading for a removed meter installation.']);
             }
-            if (! is_numeric($readingValue) || ! is_finite((float) $readingValue) || (float) $readingValue < 0 || (float) $readingValue > 99999999.9999) {
+            try {
+                $normalizedReading = Decimal::normalize($readingValue, 4);
+            } catch (InvalidArgumentException) {
                 throw ValidationException::withMessages(['currentReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
             }
+            if (Decimal::compare($readingValue, '0', strlen($readingValue)) < 0 || Decimal::compare($normalizedReading, '99999999.9999', 4) > 0) {
+                throw ValidationException::withMessages(['currentReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
+            }
+            $readingValue = $normalizedReading;
             if ($readingDate->toDateString() < $installation->installed_at->toDateString()) {
                 throw ValidationException::withMessages(['readingDate' => 'The reading date cannot be before the meter installation date.']);
             }
@@ -59,7 +75,7 @@ class ReadingService
                 ?? $installation->initial_reading;
 
             $minimumReading = $readingPurpose === 'BILLING' ? $previousReading : $installation->initial_reading;
-            if ((float) $readingValue < (float) $minimumReading) {
+            if (Decimal::compare($readingValue, (string) $minimumReading, 4) < 0) {
                 throw ValidationException::withMessages(['currentReading' => $readingPurpose === 'BILLING'
                     ? 'Current reading cannot be lower than previous billing reading.'
                     : 'Monitoring reading cannot be lower than the meter initial reading.']);

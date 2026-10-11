@@ -4,6 +4,7 @@ use App\Models\MeterReading;
 use App\Services\MeterReadingCorrectionService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -11,6 +12,7 @@ new class extends Component
 {
     use WithPagination;
 
+    #[Url]
     public string $search = '';
     public string $readingDateFrom = '';
     public string $readingDateTo = '';
@@ -140,7 +142,7 @@ new class extends Component
 
             $this->successMessage = ($reading->reading_purpose ?? 'BILLING') === 'MONITORING'
                 ? 'Monitoring reading corrected successfully. No bill or payment allocations were changed.'
-                : 'Meter reading corrected successfully. The bill and any affected payment allocations have been recalculated.';
+                : 'Meter reading corrected successfully. Its bill, the following billing period’s bill (if present), and affected payment allocations have been recalculated. Bill changes are recorded in Correction History.';
 
             $this->reason = '';
 
@@ -157,8 +159,12 @@ new class extends Component
             report($exception);
             $this->errorMessage = 'Unable to correct the reading. Please try again or contact support.';
         } catch (\RuntimeException $exception) {
-            $this->errorMessage =
-                $exception->getMessage();
+            if ($exception::class !== \RuntimeException::class) {
+                report($exception);
+            }
+            $this->errorMessage = $exception::class === \RuntimeException::class
+                ? $exception->getMessage()
+                : 'Unable to correct the reading. Please try again or contact support.';
         } catch (\Throwable $exception) {
             report($exception);
             $this->errorMessage = 'Unable to correct the reading. Please try again or contact support.';
@@ -216,6 +222,7 @@ new class extends Component
                         'meterInstallation.connection.customer',
                         'bill.paymentAllocations',
                         'corrections.correctedBy',
+                        'corrections.billRevisions',
                     ])
                     ->find($this->readingId);
         }
@@ -619,6 +626,7 @@ new class extends Component
                                         >
                                             Admin
                                         </th>
+                                        <th class="px-4 py-3 text-left font-medium">Affected Bills</th>
                                     </tr>
                                 </thead>
 
@@ -678,6 +686,17 @@ new class extends Component
                                                     ->correctedBy
                                                     ?->name
                                                     ?? 'Unknown' }}
+                                            </td>
+                                            <td class="px-4 py-3">
+                                                @forelse ($correction->billRevisions as $revision)
+                                                    <div class="mb-2">
+                                                        <div>{{ $revision->after['bill_number'] }}</div>
+                                                        <div>KES {{ $revision->before['total_charges'] }} → {{ $revision->after['total_charges'] }}</div>
+                                                        <div class="text-xs text-zinc-500">Consumption: {{ $revision->before['consumption'] }} → {{ $revision->after['consumption'] }} m³</div>
+                                                    </div>
+                                                @empty
+                                                    <span class="text-zinc-500">No bill revisions recorded</span>
+                                                @endforelse
                                             </td>
                                         </tr>
                                     @endforeach

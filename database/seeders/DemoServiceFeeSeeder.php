@@ -7,11 +7,16 @@ use App\Models\User;
 use App\Services\ServiceFeeService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class DemoServiceFeeSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->environment('production')) {
+            throw new RuntimeException('DemoServiceFeeSeeder cannot run in production.');
+        }
+
         DB::transaction(function () {
 
             $admin = User::query()->firstOrFail();

@@ -1,0 +1,75 @@
+<?php
+
+namespace App\Support;
+
+use InvalidArgumentException;
+
+final class Decimal
+{
+    /** @return numeric-string */
+    public static function normalize(string $value, int $scale = 2): string
+    {
+        self::validate($value, $scale);
+        $negative = str_starts_with($value, '-');
+        /** @var numeric-string $absolute */
+        $absolute = ltrim($value, '+-');
+        $fraction = self::fractionDigits($value);
+        $result = bcadd($absolute, '0', $scale);
+
+        // BCMath truncates; inspect the first discarded digit to round ties away from zero.
+        if ($fraction > $scale && (int) explode('.', $absolute)[1][$scale] >= 5) {
+            /** @var numeric-string&non-falsy-string $unit */
+            $unit = $scale === 0 ? '1' : '0.'.str_repeat('0', $scale - 1).'1';
+            $result = bcadd($result, $unit, $scale);
+        }
+
+        return $negative ? bcsub('0', $result, $scale) : $result;
+    }
+
+    /** @return numeric-string */
+    public static function add(string $left, string $right, int $scale = 2): string
+    {
+        self::validate($left, $scale);
+        self::validate($right, $scale);
+
+        return self::normalize(bcadd($left, $right, max($scale, self::fractionDigits($left), self::fractionDigits($right))), $scale);
+    }
+
+    /** @return numeric-string */
+    public static function subtract(string $left, string $right, int $scale = 2): string
+    {
+        self::validate($left, $scale);
+        self::validate($right, $scale);
+
+        return self::normalize(bcsub($left, $right, max($scale, self::fractionDigits($left), self::fractionDigits($right))), $scale);
+    }
+
+    /** @return numeric-string */
+    public static function multiply(string $left, string $right, int $scale = 2): string
+    {
+        self::validate($left, $scale);
+        self::validate($right, $scale);
+
+        return self::normalize(bcmul($left, $right, max($scale, self::fractionDigits($left) + self::fractionDigits($right))), $scale);
+    }
+
+    public static function compare(string $left, string $right, int $scale = 2): int
+    {
+        return bccomp(self::normalize($left, $scale), self::normalize($right, $scale), $scale);
+    }
+
+    /** @phpstan-assert numeric-string $value */
+    private static function validate(string $value, int $scale): void
+    {
+        if ($scale < 0 || preg_match('/\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z/', $value) !== 1) {
+            throw new InvalidArgumentException('Expected a plain decimal string and a non-negative scale.');
+        }
+    }
+
+    private static function fractionDigits(string $value): int
+    {
+        $point = strpos($value, '.');
+
+        return $point === false ? 0 : strlen($value) - $point - 1;
+    }
+}

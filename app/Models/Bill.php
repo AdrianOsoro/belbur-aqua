@@ -40,6 +40,11 @@ class Bill extends Model
         ];
     }
 
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(BillRevision::class);
+    }
+
     public function paymentAllocations(): HasMany
     {
         return $this->hasMany(PaymentAllocation::class);

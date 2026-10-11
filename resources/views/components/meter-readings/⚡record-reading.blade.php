@@ -104,9 +104,17 @@ new class extends Component
                 readingPurpose: $this->readingPurpose,
                 confirmedSameDayReadingId: $confirmedReadingId,
             );
-            $this->successMessage = $bill
-                ? 'Reading recorded and bill generated. '.$bill->billing_period->format('F Y').' · Bill '.$bill->bill_number.' · KES '.number_format((float) $bill->total_charges, 2)
-                : 'Monitoring reading saved. No bill was generated or changed.';
+            if ($bill) {
+                $creditApplied = (string) $bill->paymentAllocations()->sum('amount');
+                $outstanding = app(\App\Services\PaymentService::class)->outstanding($bill);
+                $this->successMessage = 'Reading recorded and bill generated. '.$bill->billing_period->format('F Y')
+                    .' · Bill '.$bill->bill_number.' · Charges: KES '.number_format((float) $bill->total_charges, 2)
+                    .' · Credit applied: KES '.number_format((float) $creditApplied, 2)
+                    .' · Outstanding: KES '.number_format((float) $outstanding, 2)
+                    .' · Status: '.str_replace('_', ' ', $bill->status);
+            } else {
+                $this->successMessage = 'Monitoring reading saved. No bill was generated or changed.';
+            }
             $this->billNumber = $bill?->bill_number;
             $this->pendingConfirmation = [];
             $this->currentReading = '';

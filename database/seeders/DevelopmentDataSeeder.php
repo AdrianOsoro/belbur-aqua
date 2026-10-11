@@ -8,11 +8,16 @@ use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use RuntimeException;
 
 class DevelopmentDataSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->environment('production')) {
+            throw new RuntimeException('DevelopmentDataSeeder cannot run in production.');
+        }
+
         $admin = User::where('role', 'ADMIN')
             ->where('active', true)
             ->firstOrFail();

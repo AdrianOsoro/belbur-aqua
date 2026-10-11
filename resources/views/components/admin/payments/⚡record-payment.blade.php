@@ -3,12 +3,18 @@
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Services\PaymentService;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
 use Carbon\Carbon;
 
 new class extends Component
 {
+    #[Locked]
+    public string $operationKey;
+
     public string $search = '';
 
     public ?int $selectedCustomerId = null;
@@ -23,6 +29,7 @@ new class extends Component
 
     public function mount(): void
     {
+        $this->operationKey = (string) Str::uuid();
         $this->paidAt = now()->format('Y-m-d\TH:i');
     }
 
@@ -39,17 +46,7 @@ new class extends Component
 
         $bill = Bill::findOrFail($billId);
 
-        $allocated = $bill->paymentAllocations()->sum('amount');
-
-        $outstanding =
-            (float) $bill->total_charges - (float) $allocated;
-
-        $this->amount = number_format(
-            max(0, $outstanding),
-            2,
-            '.',
-            ''
-        );
+        $this->amount = app(PaymentService::class)->outstanding($bill);
     }
 
     public function clearSelection(): void
@@ -71,32 +68,9 @@ new class extends Component
             'paidAt' => ['required', 'date'],
         ]);
 
-        $customer = Customer::findOrFail(
-            $this->selectedCustomerId
-        );
-
-        $bill = null;
-
-        if ($this->selectedBillId) {
-            $bill = Bill::query()
-                ->with('connection')
-                ->findOrFail($this->selectedBillId);
-        
-            /*
-             * Never trust the bill ID coming from the browser.
-             * Verify that this bill really belongs to the selected customer.
-             */
-            if ($bill->connection->customer_id !== $customer->id) {
-                $this->addError(
-                    'selectedBillId',
-                    'The selected bill does not belong to this customer.'
-                );
-        
-                return;
-            }
-        }
-
         try {
+            $customer = Customer::findOrFail($this->selectedCustomerId);
+            $bill = $this->selectedBillId ? Bill::findOrFail($this->selectedBillId) : null;
             $paymentService->recordAndAllocate(
                 $customer,
                 $bill,
@@ -105,7 +79,9 @@ new class extends Component
                 Carbon::parse($this->paidAt),
                 Auth::user(),
                 $this->transactionReference ?: null,
+                operationKey: $this->operationKey,
             );
+            $this->operationKey = (string) Str::uuid();
         
             $this->successMessage =
                 'Payment of KES '.
@@ -116,8 +92,19 @@ new class extends Component
             $this->amount = '';
             $this->transactionReference = '';
         
+        } catch (QueryException $e) {
+            report($e);
+            $this->addError('amount', 'Unable to record payment. Please try again.');
+        } catch (\RuntimeException $e) {
+            if ($e::class !== \RuntimeException::class) {
+                report($e);
+            }
+            $this->addError('amount', $e::class === \RuntimeException::class
+                ? $e->getMessage()
+                : 'Unable to record payment. Please try again.');
         } catch (\Throwable $e) {
-            $this->addError('amount', $e->getMessage());
+            report($e);
+            $this->addError('amount', 'Unable to record payment. Please try again.');
         }
     }
 
@@ -183,16 +170,7 @@ new class extends Component
                     ->orderBy('billing_period')
                     ->get()
                     ->map(function (Bill $bill) {
-                        $allocated = $bill
-                            ->paymentAllocations()
-                            ->sum('amount');
-
-                        $bill->outstanding_amount =
-                            max(
-                                0,
-                                (float) $bill->total_charges -
-                                (float) $allocated
-                            );
+                        $bill->outstanding_amount = app(PaymentService::class)->outstanding($bill);
 
                         return $bill;
                     });

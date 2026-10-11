@@ -15,6 +15,10 @@ class DemoBillingSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->environment('production')) {
+            throw new RuntimeException('DemoBillingSeeder cannot run in production.');
+        }
+
         DB::transaction(function () {
 
             $admin = User::query()->firstOrFail();
