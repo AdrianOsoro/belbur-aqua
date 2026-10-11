@@ -3,9 +3,12 @@
 use App\Models\Customer;
 use App\Services\AccountService;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new class extends Component
 {
+    use WithPagination;
+
     public int $customerId;
 
     public function with(
@@ -16,10 +19,9 @@ new class extends Component
         );
 
         return [
-            'payments' =>
-                $accountService->payments(
-                    $customer
-                ),
+            'payments' => $accountService->paginatedPayments(
+                $customer
+            ),
         ];
     }
 };
@@ -153,5 +155,11 @@ new class extends Component
         </table>
 
     </div>
+
+    @if ($payments->hasPages())
+        <div class="mt-4">
+            {{ $payments->links() }}
+        </div>
+    @endif
 
 </div>

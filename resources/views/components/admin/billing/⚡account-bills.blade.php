@@ -3,9 +3,12 @@
 use App\Models\Customer;
 use App\Services\AccountService;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new class extends Component
 {
+    use WithPagination;
+
     public int $customerId;
 
     public function with(
@@ -16,13 +19,11 @@ new class extends Component
         );
 
         return [
-            'bills' =>
-                $accountService->bills(
-                    $customer
-                ),
+            'bills' => $accountService->paginatedBills(
+                $customer
+            ),
 
-            'accountService' =>
-                $accountService,
+            'accountService' => $accountService,
         ];
     }
 };
@@ -90,12 +91,14 @@ new class extends Component
 
                     @php
                         $allocated =
-                            $accountService
-                                ->billPaid($bill);
+                            (float) ($bill
+                                ->allocated_amount ?? 0);
 
-                        $outstanding =
-                            $accountService
-                                ->billOutstanding($bill);
+                        $outstanding = max(
+                            0,
+                            (float) $bill->total_charges
+                                - $allocated
+                        );
                     @endphp
 
                     <tr
@@ -199,5 +202,11 @@ new class extends Component
         </table>
 
     </div>
+
+    @if ($bills->hasPages())
+        <div class="mt-4">
+            {{ $bills->links() }}
+        </div>
+    @endif
 
 </div>

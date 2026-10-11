@@ -60,7 +60,6 @@ beforeEach(function () {
     $this->service = app(AccountService::class);
 });
 
-
 function createAccountTestBill(
     $test,
     string $period,
@@ -68,68 +67,48 @@ function createAccountTestBill(
     string $status = 'UNPAID'
 ): Bill {
     $reading = MeterReading::create([
-        'meter_installation_id' =>
-            $test->installation->id,
+        'meter_installation_id' => $test->installation->id,
 
-        'billing_period' =>
-            $period,
+        'billing_period' => $period,
 
-        'reading_date' =>
-            $period,
+        'reading_date' => $period,
 
-        'reading_value' =>
-            '10.0000',
+        'reading_value' => '10.0000',
 
-        'recorded_by' =>
-            $test->user->id,
+        'recorded_by' => $test->user->id,
     ]);
 
     return Bill::create([
-        'bill_number' =>
-            'TEST-BILL-' .
+        'bill_number' => 'TEST-BILL-'.
             str_replace('-', '', $period),
 
-        'connection_id' =>
-            $test->connection->id,
+        'connection_id' => $test->connection->id,
 
-        'meter_reading_id' =>
-            $reading->id,
+        'meter_reading_id' => $reading->id,
 
-        'tariff_schedule_id' =>
-            $test->tariff->id,
+        'tariff_schedule_id' => $test->tariff->id,
 
-        'billing_period' =>
-            $period,
+        'billing_period' => $period,
 
-        'previous_reading' =>
-            '0.0000',
+        'previous_reading' => '0.0000',
 
-        'current_reading' =>
-            '10.0000',
+        'current_reading' => '10.0000',
 
-        'consumption' =>
-            '10.0000',
+        'consumption' => '10.0000',
 
-        'rate_per_m3' =>
-            '100.00',
+        'rate_per_m3' => '100.00',
 
-        'consumption_charge' =>
-            '1000.00',
+        'consumption_charge' => '1000.00',
 
-        'standing_fee' =>
-            '200.00',
+        'standing_fee' => '200.00',
 
-        'total_charges' =>
-            $total,
+        'total_charges' => $total,
 
-        'due_date' =>
-            '2026-12-31',
+        'due_date' => '2026-12-31',
 
-        'status' =>
-            $status,
+        'status' => $status,
     ]);
 }
-
 
 function createAccountTestPayment(
     $test,
@@ -137,32 +116,23 @@ function createAccountTestPayment(
     string $amount
 ): Payment {
     return Payment::create([
-        'payment_number' =>
-            $number,
+        'payment_number' => $number,
 
-        'customer_id' =>
-            $test->customer->id,
+        'customer_id' => $test->customer->id,
 
-        'connection_id' =>
-            $test->connection->id,
+        'connection_id' => $test->connection->id,
 
-        'amount' =>
-            $amount,
+        'amount' => $amount,
 
-        'method' =>
-            'MPESA',
+        'method' => 'MPESA',
 
-        'transaction_reference' =>
-            $number,
+        'transaction_reference' => $number,
 
-        'paid_at' =>
-            now(),
+        'paid_at' => now(),
 
-        'recorded_by' =>
-            $test->user->id,
+        'recorded_by' => $test->user->id,
     ]);
 }
-
 
 test(
     'customer with no bills or payments has zero account totals',
@@ -189,7 +159,6 @@ test(
     }
 );
 
-
 test(
     'unpaid bill is fully outstanding',
     function () {
@@ -213,7 +182,6 @@ test(
     }
 );
 
-
 test(
     'partial payment reduces bill outstanding',
     function () {
@@ -231,14 +199,11 @@ test(
         );
 
         PaymentAllocation::create([
-            'payment_id' =>
-                $payment->id,
+            'payment_id' => $payment->id,
 
-            'bill_id' =>
-                $bill->id,
+            'bill_id' => $bill->id,
 
-            'amount' =>
-                '500.00',
+            'amount' => '500.00',
         ]);
 
         $bill->load('paymentAllocations');
@@ -254,7 +219,6 @@ test(
             ->toBe(700.0);
     }
 );
-
 
 test(
     'fully allocated bill has zero outstanding',
@@ -273,14 +237,11 @@ test(
         );
 
         PaymentAllocation::create([
-            'payment_id' =>
-                $payment->id,
+            'payment_id' => $payment->id,
 
-            'bill_id' =>
-                $bill->id,
+            'bill_id' => $bill->id,
 
-            'amount' =>
-                '1200.00',
+            'amount' => '1200.00',
         ]);
 
         $bill->load('paymentAllocations');
@@ -296,7 +257,6 @@ test(
             ->toBe(0.0);
     }
 );
-
 
 test(
     'overpayment remains as unallocated customer credit',
@@ -315,14 +275,11 @@ test(
         );
 
         PaymentAllocation::create([
-            'payment_id' =>
-                $payment->id,
+            'payment_id' => $payment->id,
 
-            'bill_id' =>
-                $bill->id,
+            'bill_id' => $bill->id,
 
-            'amount' =>
-                '1500.00',
+            'amount' => '1500.00',
         ]);
 
         $summary =
@@ -351,7 +308,6 @@ test(
     }
 );
 
-
 test(
     'account summary handles multiple bills and unallocated credit',
     function () {
@@ -376,25 +332,19 @@ test(
         );
 
         PaymentAllocation::create([
-            'payment_id' =>
-                $payment->id,
+            'payment_id' => $payment->id,
 
-            'bill_id' =>
-                $billOne->id,
+            'bill_id' => $billOne->id,
 
-            'amount' =>
-                '1500.00',
+            'amount' => '1500.00',
         ]);
 
         PaymentAllocation::create([
-            'payment_id' =>
-                $payment->id,
+            'payment_id' => $payment->id,
 
-            'bill_id' =>
-                $billTwo->id,
+            'bill_id' => $billTwo->id,
 
-            'amount' =>
-                '500.00',
+            'amount' => '500.00',
         ]);
 
         $summary =
@@ -424,6 +374,63 @@ test(
 );
 
 test(
+    'account history queries return independent paginated results',
+    function () {
+        $bill = createAccountTestBill(
+            $this,
+            '2026-06-01',
+            '1200.00'
+        );
+
+        $payment = createAccountTestPayment(
+            $this,
+            'PAY-PAGINATED',
+            '500.00'
+        );
+
+        $payment->update([
+            'paid_at' => '2026-06-20 10:00:00',
+        ]);
+
+        PaymentAllocation::create([
+            'payment_id' => $payment->id,
+            'bill_id' => $bill->id,
+            'amount' => '500.00',
+        ]);
+
+        $bills = $this->service->paginatedBills(
+            $this->customer,
+            perPage: 10
+        );
+        $payments = $this->service->paginatedPayments(
+            $this->customer,
+            perPage: 10
+        );
+        $ledger = $this->service->paginatedLedger(
+            $this->customer,
+            perPage: 10
+        );
+
+        expect($bills->total())
+            ->toBe(1)
+            ->and((float) $bills->first()->allocated_amount)
+            ->toBe(500.0)
+            ->and($payments->total())
+            ->toBe(1)
+            ->and($ledger->total())
+            ->toBe(2)
+            ->and($ledger->items()[0]['type'])
+            ->toBe('BILL')
+            ->and($ledger->items()[0]['balance'])
+            ->toBe(1200.0)
+            ->and($ledger->items()[1]['type'])
+            ->toBe('PAYMENT')
+            ->and($ledger->items()[1]['balance'])
+            ->toBe(700.0);
+    }
+);
+
+test(
     'ledger combines bills and payments in chronological order',
     function () {
         $billOne = createAccountTestBill(
@@ -439,10 +446,8 @@ test(
         );
 
         $paymentOne->update([
-            'paid_at' =>
-                '2026-07-08 10:00:00',
+            'paid_at' => '2026-07-08 10:00:00',
         ]);
-
 
         $billTwo = createAccountTestBill(
             $this,
@@ -457,20 +462,16 @@ test(
         );
 
         $paymentTwo->update([
-            'paid_at' =>
-                '2026-08-14 10:00:00',
+            'paid_at' => '2026-08-14 10:00:00',
         ]);
-
 
         $ledger =
             $this->service->ledger(
                 $this->customer
             );
 
-
         expect($ledger)
             ->toHaveCount(4);
-
 
         expect($ledger[0]['type'])
             ->toBe('BILL')
@@ -481,7 +482,6 @@ test(
             ->and($ledger[0]['balance'])
             ->toBe(1440.0);
 
-
         expect($ledger[1]['type'])
             ->toBe('PAYMENT')
             ->and($ledger[1]['debit'])
@@ -491,14 +491,12 @@ test(
             ->and($ledger[1]['balance'])
             ->toBe(940.0);
 
-
         expect($ledger[2]['type'])
             ->toBe('BILL')
             ->and($ledger[2]['debit'])
             ->toBe(1130.0)
             ->and($ledger[2]['balance'])
             ->toBe(2070.0);
-
 
         expect($ledger[3]['type'])
             ->toBe('PAYMENT')

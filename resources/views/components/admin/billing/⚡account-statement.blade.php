@@ -4,11 +4,13 @@ use App\Models\Customer;
 use App\Services\AccountService;
 use Livewire\Attributes\On;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new class extends Component
 {
-    public int $customerId;
+    use WithPagination;
 
+    public int $customerId;
 
     /**
      * Re-render the statement whenever an account
@@ -19,7 +21,6 @@ new class extends Component
     {
         //
     }
-
 
     /**
      * Load the customer's chronological ledger.
@@ -32,10 +33,9 @@ new class extends Component
         );
 
         return [
-            'ledger' =>
-                $accountService->ledger(
-                    $customer
-                ),
+            'ledger' => $accountService->paginatedLedger(
+                $customer
+            ),
         ];
     }
 };
@@ -131,8 +131,9 @@ new class extends Component
                         {{-- Date --}}
                         <td class="p-3">
 
-                            {{ $entry['date']
-                                ->format('d M Y') }}
+                            {{ \Illuminate\Support\Carbon::parse(
+                                $entry['date']
+                            )->format('d M Y') }}
 
                         </td>
 
@@ -292,5 +293,11 @@ new class extends Component
         </table>
 
     </div>
+
+    @if ($ledger->hasPages())
+        <div class="mt-4">
+            {{ $ledger->links() }}
+        </div>
+    @endif
 
 </div>
