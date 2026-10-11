@@ -14,6 +14,7 @@ class MeterReading extends Model
         'billing_period',
         'reading_date',
         'reading_value',
+        'reading_purpose',
         'recorded_by',
         'notes',
     ];

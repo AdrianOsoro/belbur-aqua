@@ -62,38 +62,34 @@ class MeterReadingCorrectionService
             }
 
 
-            /*
-             * Find the previous monthly reading.
-             */
-            $previousReading = MeterReading::query()
-                ->where(
-                    'meter_installation_id',
-                    $reading->meter_installation_id
-                )
-                ->where(
-                    'billing_period',
-                    '<',
-                    $reading->billing_period
-                )
-                ->orderByDesc('billing_period')
-                ->first();
+            $purpose = $reading->reading_purpose ?? 'BILLING';
 
+            if ($purpose === 'MONITORING') {
+                if ($reading->bill()->exists()) {
+                    throw new RuntimeException(
+                        'A monitoring reading must not have a bill. Resolve the linked bill before correcting it.'
+                    );
+                }
 
-            /*
-             * Find the next monthly reading.
-             */
-            $nextReading = MeterReading::query()
-                ->where(
-                    'meter_installation_id',
-                    $reading->meter_installation_id
-                )
-                ->where(
-                    'billing_period',
-                    '>',
-                    $reading->billing_period
-                )
-                ->orderBy('billing_period')
-                ->first();
+                $correction = MeterReadingCorrection::create([
+                    'meter_reading_id' => $reading->id,
+                    'previous_value' => $oldValue,
+                    'corrected_value' => $newValue,
+                    'reason' => trim($reason),
+                    'corrected_by' => $correctedBy->id,
+                ]);
+
+                $reading->update(['reading_value' => $newValue]);
+
+                return $correction;
+            }
+
+            if ($purpose !== 'BILLING') {
+                throw new RuntimeException('Unsupported reading purpose.');
+            }
+
+            $previousReading = $this->adjacentBillingReading($reading, previous: true);
+            $nextReading = $this->adjacentBillingReading($reading, previous: false);
 
 
             /*
@@ -145,7 +141,13 @@ class MeterReadingCorrectionService
                     'paymentAllocations.payment',
                 ])
                 ->lockForUpdate()
-                ->firstOrFail();
+                ->first();
+
+            if ($bill === null) {
+                throw new RuntimeException(
+                    'This billing reading has no bill to recalculate.'
+                );
+            }
 
 
             /*
@@ -460,5 +462,19 @@ class MeterReadingCorrectionService
 
             return $correction;
         });
+    }
+
+    private function adjacentBillingReading(
+        MeterReading $reading,
+        bool $previous,
+    ): ?MeterReading {
+        $operator = $previous ? '<' : '>';
+        $direction = $previous ? 'desc' : 'asc';
+        return MeterReading::query()
+            ->where('meter_installation_id', $reading->meter_installation_id)
+            ->where('reading_purpose', 'BILLING')
+            ->where('billing_period', $operator, $reading->billing_period->toDateString())
+            ->orderBy('billing_period', $direction)
+            ->first();
     }
 }

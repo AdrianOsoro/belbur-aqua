@@ -5,6 +5,8 @@ use Livewire\Component;
 use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 
 new class extends Component
 {
@@ -14,6 +16,10 @@ new class extends Component
     public string $billingPeriod = '';
     public string $readingDate = '';
     public ?string $successMessage = null;
+    public string $readingPurpose = 'BILLING';
+    public ?string $billNumber = null;
+    #[Locked]
+    public array $pendingConfirmation = [];
 
     public function mount(): void
     {
@@ -23,57 +29,107 @@ new class extends Component
 
     public function selectConnection(int $connectionId): void
     {
+        $this->cancelConfirmation();
+        $this->successMessage = null;
+        $this->billNumber = null;
         $this->selectedConnectionId = $connectionId;
     }
 
     public function clearSelection(): void
     {
+        $this->cancelConfirmation();
+        $this->successMessage = null;
+        $this->billNumber = null;
         $this->selectedConnectionId = null;
     }
 
     public function recordReading(ReadingService $readingService): void
     {
+        $this->pendingConfirmation = [];
+        $this->saveReading($readingService);
+    }
+
+    public function confirmReading(ReadingService $readingService): void
+    {
+        if ($this->pendingConfirmation === []) {
+            return;
+        }
+        if ($this->pendingConfirmation['form'] !== $this->readingForm()) {
+            $this->cancelConfirmation();
+            $this->addError('currentReading', 'The form has changed. Submit it again to review the confirmation.');
+            return;
+        }
+        $this->saveReading($readingService, $this->pendingConfirmation['readingId']);
+    }
+
+    public function cancelConfirmation(): void
+    {
+        $this->pendingConfirmation = [];
+        $this->resetValidation();
+    }
+
+    private function readingForm(): array
+    {
+        return [$this->selectedConnectionId, $this->readingPurpose, $this->billingPeriod, $this->readingDate, $this->currentReading];
+    }
+
+    private function saveReading(ReadingService $readingService, ?int $confirmedReadingId = null): void
+    {
+        $this->successMessage = null;
+        $this->billNumber = null;
+        $this->resetValidation();
         $this->validate([
             'selectedConnectionId' => ['required', 'integer'],
-            'currentReading' => ['required', 'numeric', 'min:0'],
-            'billingPeriod' => ['required', 'date'],
+            'readingPurpose' => ['required', 'in:BILLING,MONITORING'],
+            'currentReading' => ['required', 'numeric', 'min:0', 'max:99999999.9999'],
+            'billingPeriod' => [$this->readingPurpose === 'BILLING' ? 'required' : 'nullable', 'date'],
             'readingDate' => ['required', 'date'],
         ]);
 
-        $connection = Connection::query()
-            ->with('meterInstallations')
-            ->findOrFail($this->selectedConnectionId);
-
-        $installation = $connection
-            ->meterInstallations
-            ->firstWhere('removed_at', null);
-
+        $connection = Connection::query()->with('meterInstallations')->findOrFail($this->selectedConnectionId);
+        $installation = $connection->meterInstallations->firstWhere('removed_at', null);
         if (! $installation) {
-            $this->addError(
-                'currentReading',
-                'This connection does not have an active meter.'
-            );
-
+            $this->pendingConfirmation = [];
+            $this->addError('currentReading', 'This connection does not have an active meter.');
             return;
         }
 
         try {
             $bill = $readingService->record(
                 $installation,
-                Carbon::parse($this->billingPeriod)->startOfMonth(),
+                Carbon::parse($this->readingPurpose === 'BILLING' ? $this->billingPeriod : $this->readingDate)->startOfMonth(),
                 Carbon::parse($this->readingDate),
                 $this->currentReading,
                 Auth::user(),
+                readingPurpose: $this->readingPurpose,
+                confirmedSameDayReadingId: $confirmedReadingId,
             );
-
-            $this->successMessage =
-                'Reading recorded successfully. Bill '.$bill->bill_number.
-                ' generated for KES '.number_format((float) $bill->total_charges, 2);
-
+            $this->successMessage = $bill
+                ? 'Reading recorded and bill generated. '.$bill->billing_period->format('F Y').' · Bill '.$bill->bill_number.' · KES '.number_format((float) $bill->total_charges, 2)
+                : 'Monitoring reading saved. No bill was generated or changed.';
+            $this->billNumber = $bill?->bill_number;
+            $this->pendingConfirmation = [];
             $this->currentReading = '';
-
+        } catch (ValidationException $e) {
+            $this->pendingConfirmation = [];
+            if (isset($e->errors()['sameDayConfirmation'])) {
+                $existing = $installation->readings()->whereDate('reading_date', Carbon::parse($this->readingDate)->toDateString())->orderByDesc('id')->first();
+                if ($existing) {
+                    $this->pendingConfirmation = [
+                        'form' => $this->readingForm(),
+                        'readingId' => $existing->id,
+                        'value' => $existing->reading_value,
+                        'purpose' => $existing->reading_purpose,
+                        'date' => $existing->reading_date->format('d M Y'),
+                    ];
+                    return;
+                }
+            }
+            throw $e;
         } catch (\Throwable $e) {
-            $this->addError('currentReading', $e->getMessage());
+            report($e);
+            $this->pendingConfirmation = [];
+            $this->addError('currentReading', 'Unable to save the reading. Please try again. If the problem continues, contact support.');
         }
     }
 
@@ -127,6 +183,7 @@ new class extends Component
                 if ($activeInstallation) {
                     $previousReading = $activeInstallation
                         ->readings
+                        ->where('reading_purpose', 'BILLING')
                         ->sortByDesc('billing_period')
                         ->first()
                         ?->reading_value
@@ -140,6 +197,9 @@ new class extends Component
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
             'previousReading' => $previousReading,
+            'recentReadings' => $activeInstallation
+                ? $activeInstallation->readings()->with('bill')->orderByDesc('reading_date')->orderByDesc('id')->limit(20)->get()
+                : collect(),
         ];
     }
 };
@@ -270,7 +330,7 @@ new class extends Component
 
                 <div>
                     <div class="text-sm text-zinc-500">
-                        Previous Reading
+                        Previous Billing Reading
                     </div>
 
                     <div class="font-medium">
@@ -293,16 +353,28 @@ new class extends Component
     @if ($successMessage)
         <div class="rounded-lg border p-4">
             {{ $successMessage }}
+            @if ($billNumber && Auth::user()->role === 'ADMIN')
+                <a class="underline ml-2" href="{{ route('admin.billing.accounts.show', $selectedConnection->customer_id) }}" wire:navigate>View bill in customer account</a>
+            @endif
         </div>
     @endif
 
-    <div class="grid gap-4 md:grid-cols-2">
+    <flux:select wire:model.live="readingPurpose" label="Reading Purpose">
+        <flux:select.option value="BILLING">Monthly billing</flux:select.option>
+        <flux:select.option value="MONITORING">Monitoring only</flux:select.option>
+    </flux:select>
+    <flux:text>
+        {{ $readingPurpose === 'BILLING' ? 'Records the reading and generates the bill for the selected billing month.' : 'Records the reading for tracking. No bill will be generated or changed.' }}
+    </flux:text>
 
-        <flux:input
-            wire:model="billingPeriod"
-            type="date"
-            label="Billing Period"
-        />
+    <div class="grid gap-4 md:grid-cols-2">
+        @if ($readingPurpose === 'BILLING')
+            <flux:input
+                wire:model="billingPeriod"
+                type="date"
+                label="Billing Period"
+            />
+        @endif
 
         <flux:input
             wire:model="readingDate"
@@ -321,27 +393,65 @@ new class extends Component
         placeholder="Enter meter reading"
     />
 
-    @error('currentReading')
-        <div class="text-sm text-red-600">
-            {{ $message }}
+    @if ($pendingConfirmation)
+        <div role="alert" class="rounded-lg border border-amber-400 p-4 space-y-3">
+            <p>This meter already has a reading for {{ $pendingConfirmation['date'] }}.</p>
+            <p>Latest reading: {{ $pendingConfirmation['value'] }} · {{ $pendingConfirmation['purpose'] === 'BILLING' ? 'Monthly billing' : 'Monitoring only' }}.</p>
+            <p>Do you want to record another reading? {{ $readingPurpose === 'BILLING' ? 'This will generate the monthly bill.' : 'No bill will be generated or changed.' }}</p>
+            <flux:button type="button" wire:click="confirmReading" wire:loading.attr="disabled" variant="primary">Confirm and save</flux:button>
+            <flux:button type="button" wire:click="cancelConfirmation" wire:loading.attr="disabled">Cancel</flux:button>
         </div>
-    @enderror
+    @endif
 
+    @if (! $pendingConfirmation)
     <flux:button
         type="submit"
         variant="primary"
         wire:loading.attr="disabled"
     >
         <span wire:loading.remove wire:target="recordReading">
-            Record Reading
+            {{ $readingPurpose === 'BILLING' ? 'Record Reading & Generate Bill' : 'Save Monitoring Reading' }}
         </span>
 
         <span wire:loading wire:target="recordReading">
             Recording...
         </span>
     </flux:button>
+    @endif
 
 </form>
+
+<div class="mt-6 space-y-3">
+    <flux:heading>Recent readings</flux:heading>
+    <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+            <thead><tr><th class="p-2">Reading date</th><th class="p-2">Value</th><th class="p-2">Purpose</th><th class="p-2">Bill</th></tr></thead>
+            <tbody>
+            @forelse ($recentReadings as $reading)
+                <tr wire:key="reading-{{ $reading->id }}" class="border-t">
+                    <td class="p-2">{{ $reading->reading_date->format('d M Y') }} · #{{ $reading->id }}</td>
+                    <td class="p-2">{{ $reading->reading_value }}</td>
+                    <td class="p-2">{{ $reading->reading_purpose === 'BILLING' ? 'Monthly billing · '.$reading->billing_period->format('M Y') : 'Monitoring only' }}</td>
+                    <td class="p-2">
+                        @if ($reading->bill)
+                            @if (Auth::user()->role === 'ADMIN')
+                                <a class="underline" href="{{ route('admin.billing.accounts.show', $selectedConnection->customer_id) }}" wire:navigate>{{ $reading->bill->bill_number }}</a>
+                            @else
+                                {{ $reading->bill->bill_number }}
+                            @endif
+                            · {{ $reading->bill->status }}
+                        @else
+                            {{ $reading->reading_purpose === 'MONITORING' ? 'Not billed' : 'No bill linked' }}
+                        @endif
+                    </td>
+                </tr>
+            @empty
+                <tr><td colspan="4" class="p-2">No readings recorded yet.</td></tr>
+            @endforelse
+            </tbody>
+        </table>
+    </div>
+</div>
 
 @endif
 

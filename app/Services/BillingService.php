@@ -107,6 +107,10 @@ class BillingService
         MeterReading $reading,
         string $previousReading
     ): Bill {
+        if (($reading->reading_purpose ?? 'BILLING') !== 'BILLING') {
+            throw new RuntimeException('Monitoring readings cannot generate bills.');
+        }
+
         return DB::transaction(function () use ($reading, $previousReading) {
     
             $reading->load('meterInstallation.connection');

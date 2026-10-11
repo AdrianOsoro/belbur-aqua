@@ -181,6 +181,129 @@ beforeEach(function () {
 });
 
 
+it('audits monitoring corrections without changing bills or payment allocations', function () {
+    $monitoring = MeterReading::create([
+        'meter_installation_id' => $this->installation->id,
+        'billing_period' => '2026-10-01',
+        'reading_date' => '2026-10-10',
+        'reading_value' => '125.0000',
+        'reading_purpose' => 'MONITORING',
+        'recorded_by' => $this->admin->id,
+        'notes' => 'Spot check',
+    ]);
+    $payment = Payment::create([
+        'payment_number' => 'CORR-MONITORING-PAY-001',
+        'customer_id' => $this->customer->id,
+        'connection_id' => $this->connection->id,
+        'amount' => '4100.00',
+        'method' => 'MPESA',
+        'transaction_reference' => 'CORR-MONITORING-MPESA-001',
+        'paid_at' => now(),
+        'recorded_by' => $this->admin->id,
+    ]);
+    $allocation = PaymentAllocation::create([
+        'payment_id' => $payment->id,
+        'bill_id' => $this->bill->id,
+        'amount' => '4100.00',
+    ]);
+    $this->bill->update(['status' => 'PAID']);
+    $originalBill = $this->bill->fresh()->getAttributes();
+    $originalBillingReading = $this->reading->fresh()->getAttributes();
+    $originalPayment = $payment->fresh()->getAttributes();
+    $originalAllocation = $allocation->fresh()->getAttributes();
+
+    $correction = $this->service->correct(
+        $monitoring,
+        '108.0000',
+        $this->admin,
+        '  Correct the monitoring transcription.  ',
+    );
+
+    $this->assertDatabaseHas('meter_reading_corrections', [
+        'id' => $correction->id,
+        'meter_reading_id' => $monitoring->id,
+        'previous_value' => '125.0000',
+        'corrected_value' => '108.0000',
+        'corrected_by' => $this->admin->id,
+        'reason' => 'Correct the monitoring transcription.',
+    ]);
+    expect($monitoring->fresh()->reading_value)->toBe('108.0000')
+        ->and($monitoring->fresh()->reading_purpose)->toBe('MONITORING')
+        ->and($monitoring->bill()->exists())->toBeFalse()
+        ->and($this->bill->fresh()->getAttributes())->toBe($originalBill)
+        ->and($this->reading->fresh()->getAttributes())->toBe($originalBillingReading)
+        ->and($payment->fresh()->getAttributes())->toBe($originalPayment)
+        ->and($allocation->fresh()->getAttributes())->toBe($originalAllocation);
+    $this->assertDatabaseCount('bills', 1);
+    $this->assertDatabaseCount('meter_reading_corrections', 1);
+    $this->assertDatabaseCount('payment_allocation_adjustments', 0);
+});
+
+it('ignores monitoring readings when choosing the installation baseline for a billing correction', function () {
+    MeterReading::create([
+        'meter_installation_id' => $this->installation->id,
+        'billing_period' => '2026-09-01',
+        'reading_date' => '2026-09-10',
+        'reading_value' => '119.0000',
+        'reading_purpose' => 'MONITORING',
+        'recorded_by' => $this->admin->id,
+    ]);
+
+    $this->service->correct($this->reading, '108.0000', $this->admin, 'Use the installation baseline.');
+
+    expect($this->bill->fresh()->previous_reading)->toBe('100.0000')
+        ->and($this->bill->fresh()->consumption)->toBe('8.0000')
+        ->and($this->bill->fresh()->total_charges)->toBe('1440.00');
+});
+
+it('uses only billing readings for correction previous and next bounds', function (
+    string $previousMonitoring,
+    string $nextMonitoring,
+    string $correctedValue,
+    ?string $error,
+) {
+    foreach ([
+        ['2026-08-01', '110.0000', 'BILLING'],
+        ['2026-09-01', $previousMonitoring, 'MONITORING'],
+        ['2026-11-01', $nextMonitoring, 'MONITORING'],
+        ['2026-12-01', '130.0000', 'BILLING'],
+    ] as [$period, $value, $purpose]) {
+        MeterReading::create([
+            'meter_installation_id' => $this->installation->id,
+            'billing_period' => $period,
+            'reading_date' => Carbon::parse($period)->addDays(3),
+            'reading_value' => $value,
+            'reading_purpose' => $purpose,
+            'recorded_by' => $this->admin->id,
+        ]);
+    }
+    $originalBill = $this->bill->fresh()->getAttributes();
+    $originalReadings = MeterReading::orderBy('id')->get()->map->getAttributes()->all();
+    $correct = fn () => $this->service->correct($this->reading, $correctedValue, $this->admin, 'Billing-only bounds.');
+
+    if ($error !== null) {
+        expect($correct)->toThrow(RuntimeException::class, $error);
+        expect($this->bill->fresh()->getAttributes())->toBe($originalBill)
+            ->and(MeterReading::orderBy('id')->get()->map->getAttributes()->all())->toBe($originalReadings);
+        $this->assertDatabaseCount('meter_reading_corrections', 0);
+
+        return;
+    }
+
+    $correction = $correct();
+    expect($this->reading->fresh()->reading_value)->toBe($correctedValue)
+        ->and($this->bill->fresh()->previous_reading)->toBe('110.0000')
+        ->and($this->bill->fresh()->consumption)->toBe(number_format((float) $correctedValue - 110, 4, '.', ''))
+        ->and($correction->meter_reading_id)->toBe($this->reading->id);
+    $this->assertDatabaseCount('meter_reading_corrections', 1);
+    $this->assertDatabaseCount('bills', 1);
+})->with([
+    'monitoring cannot raise the previous bound' => ['119.0000', '129.0000', '115.0000', null],
+    'monitoring cannot lower the next bound' => ['111.0000', '121.0000', '125.0000', null],
+    'monitoring cannot relax the previous billing bound' => ['90.0000', '129.0000', '105.0000', 'Corrected reading cannot be lower than the previous reading.'],
+    'monitoring cannot relax the next billing bound' => ['111.0000', '999.0000', '135.0000', 'Corrected reading cannot be higher than the next reading.'],
+]);
+
 it('corrects a meter reading and recalculates its bill', function () {
     $correction = $this->service->correct(
         reading: $this->reading,

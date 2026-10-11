@@ -80,7 +80,7 @@ it('rejects a reading lower than the previous reading', function () {
     'Current reading cannot be lower than previous reading.'
 );
 
-it('creates a bill from a meter reading through the complete Belbur domain', function () {
+it('only creates bills for billing readings through the complete Belbur domain', function (string $purpose) {
     $admin = User::where('role', 'ADMIN')->firstOrFail();
 
     $customer = \App\Models\Customer::create([
@@ -117,7 +117,21 @@ it('creates a bill from a meter reading through the complete Belbur domain', fun
         'reading_date' => '2026-10-03',
         'reading_value' => '108.0000',
         'recorded_by' => $admin->id,
+        'reading_purpose' => $purpose,
     ]);
+
+    if ($purpose === 'MONITORING') {
+        $originalReading = $reading->fresh()->getAttributes();
+        expect(fn () => app(BillingService::class)->createBill($reading, '100.0000'))
+            ->toThrow(RuntimeException::class, 'Monitoring readings cannot generate bills.');
+
+        expect($reading->fresh()->getAttributes())->toBe($originalReading)
+            ->and($reading->bill()->exists())->toBeFalse();
+        $this->assertDatabaseCount('bills', 0);
+        $this->assertDatabaseCount('meter_readings', 1);
+
+        return;
+    }
 
     $bill = app(BillingService::class)->createBill(
         $reading,
@@ -145,4 +159,4 @@ it('creates a bill from a meter reading through the complete Belbur domain', fun
         'meter_reading_id' => $reading->id,
         'status' => 'UNPAID',
     ]);
-});
+})->with(['BILLING', 'MONITORING']);
