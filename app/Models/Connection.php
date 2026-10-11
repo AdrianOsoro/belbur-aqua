@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Database\Factories\ConnectionFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -97,5 +98,16 @@ class Connection extends Model
         return $this->hasMany(
             ConnectionStatusEvent::class
         );
+    }
+
+    /** @return HasOne<ConnectionStatusEvent, $this> */
+    public function latestDisconnection(): HasOne
+    {
+        return $this->hasOne(ConnectionStatusEvent::class)->ofMany([
+            'effective_date' => 'max',
+            'id' => 'max',
+        ], function (Builder $query): void {
+            $query->where('event_type', 'DISCONNECTION');
+        });
     }
 }

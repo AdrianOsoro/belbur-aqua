@@ -5,7 +5,11 @@ use App\Models\ServiceFee;
 use App\Services\ServiceFeeService;
 use App\Support\Decimal;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -37,6 +41,9 @@ new class extends Component
     |--------------------------------------------------------------------------
     */
 
+    #[Locked]
+    public string $operationKey;
+
     public string $paymentAmount = '';
 
     public string $paymentDate = '';
@@ -58,6 +65,8 @@ new class extends Component
 
     public function mount(): void
     {
+        $this->operationKey = (string) Str::uuid();
+
         $this->assessedAt = now()->toDateString();
 
         $this->paymentDate = now()->toDateString();
@@ -170,7 +179,15 @@ new class extends Component
     public function recordPayment(
         ServiceFeeService $service
     ): void {
+        $this->successMessage = null;
+
         $this->validate([
+            'selectedConnectionId' => [
+                'required',
+                'integer',
+                'exists:connections,id',
+            ],
+
             'paymentAmount' => [
                 'required',
                 'numeric',
@@ -201,28 +218,48 @@ new class extends Component
         ]);
 
 
-        if (! $this->selectedConnectionId) {
+        try {
+            $serviceFee = ServiceFee::query()
+                ->where(
+                    'connection_id',
+                    $this->selectedConnectionId
+                )
+                ->firstOrFail();
+
+            $service->recordPayment(
+                $serviceFee,
+                $this->paymentAmount,
+                Carbon::parse($this->paymentDate),
+                $this->paymentMethod,
+                Auth::user(),
+                $this->transactionReference ?: null,
+                $this->paymentNotes ?: null,
+                operationKey: $this->operationKey,
+            );
+        } catch (ValidationException $e) {
+            foreach ($e->errors() as $field => $messages) {
+                $property = match ($field) {
+                    'method' => 'paymentMethod',
+                    'transaction_reference' => 'transactionReference',
+                    'notes' => 'paymentNotes',
+                    default => 'paymentAmount',
+                };
+                foreach ($messages as $message) {
+                    $this->addError($property, $message);
+                }
+            }
+            return;
+        } catch (QueryException $e) {
+            report($e);
+            $this->addError('paymentAmount', 'Unable to record service fee payment. Please try again.');
+            return;
+        } catch (\Throwable $e) {
+            report($e);
+            $this->addError('paymentAmount', 'Unable to record service fee payment. Please try again.');
             return;
         }
 
-
-        $serviceFee = ServiceFee::query()
-            ->where(
-                'connection_id',
-                $this->selectedConnectionId
-            )
-            ->firstOrFail();
-
-
-        $service->recordPayment(
-            $serviceFee,
-            $this->paymentAmount,
-            Carbon::parse($this->paymentDate),
-            $this->paymentMethod,
-            Auth::user(),
-            $this->transactionReference ?: null,
-            $this->paymentNotes ?: null,
-        );
+        $this->operationKey = (string) Str::uuid();
 
 
         $this->successMessage =
@@ -929,7 +966,7 @@ new class extends Component
                         {{-- RECORD PAYMENT --}}
                         {{-- ================================================= --}}
 
-                        @if ($status !== 'PAID')
+                        @if ($status !== 'PAID' || $errors->has('paymentAmount'))
 
                             <div class="rounded-xl border bg-white p-5 dark:bg-zinc-900">
 

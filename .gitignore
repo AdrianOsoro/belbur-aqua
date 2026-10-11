@@ -37,4 +37,4 @@ yarn-error.log
 /boost.json
 /opencode.json
 /opencode.jsonc
-.github/workflows/tests.yml
+/storage/framework/testing/

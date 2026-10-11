@@ -9,6 +9,8 @@ use Illuminate\Support\Carbon;
 /**
  * @property numeric-string $amount
  * @property Carbon $payment_date
+ * @property string|null $operation_key
+ * @property string|null $operation_payload_hash
  */
 class ServiceFeePayment extends Model
 {
@@ -20,6 +22,8 @@ class ServiceFeePayment extends Model
         'transaction_reference',
         'notes',
         'recorded_by',
+        'operation_key',
+        'operation_payload_hash',
     ];
 
     protected function casts(): array

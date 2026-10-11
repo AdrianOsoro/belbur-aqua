@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
-         bootstrap="vendor/autoload.php"
+         bootstrap="tests/Browser/bootstrap.php"
          colors="true"
 >
     <testsuites>
@@ -21,6 +21,7 @@
 
     <php>
         <env name="APP_ENV" value="testing"/>
+        <env name="APP_CONFIG_CACHE" value="bootstrap/cache/config.php"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
@@ -30,7 +31,8 @@
         <env name="DB_HOST" value="127.0.0.1"/>
         <env name="DB_PORT" value="5432"/>
         <env name="DB_DATABASE" value="belbur_aqua_test"/>
-        <env name="DB_USERNAME" value="adrianosoro"/>
+        <!-- Defaults only: exported DB credentials take precedence, including in workers. -->
+        <env name="DB_USERNAME" value="postgres"/>
         <env name="DB_PASSWORD" value=""/>
         <env name="DB_URL" value=""/>
 

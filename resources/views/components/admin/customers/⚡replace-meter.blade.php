@@ -191,6 +191,14 @@ new class extends Component
 
     public function with(): array
     {
+        if (! $this->showForm) {
+            return [
+                'installation' => MeterInstallation::query()
+                    ->where('connection_id', $this->connectionId)
+                    ->find($this->installationId, ['id', 'removed_at']),
+            ];
+        }
+
         $installation =
             MeterInstallation::query()
                 ->with(['meter', 'connection:id,customer_id'])

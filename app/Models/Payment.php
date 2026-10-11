@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -35,6 +36,15 @@ class Payment extends Model
             'amount' => 'decimal:2',
             'paid_at' => 'datetime',
         ];
+    }
+
+    /** @return Attribute<Carbon, mixed> */
+    protected function paidAt(): Attribute
+    {
+        // timestamptz needs an explicit offset; other timestamp columns keep their usual format.
+        return Attribute::make(
+            set: fn ($value) => empty($value) ? $value : $this->asDateTime($value)->format('Y-m-d H:i:sP'),
+        )->withoutObjectCaching();
     }
 
     /** @return BelongsTo<Customer, $this> */

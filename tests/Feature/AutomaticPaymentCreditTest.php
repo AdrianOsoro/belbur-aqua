@@ -357,14 +357,14 @@ it('advances bounded FIFO batches past exhausted payments with constant aggregat
     expect(app(PaymentService::class)->applyAvailableCredit($bill))->toBe('1.05');
     $captured = $queries;
     $batches = array_values(array_filter($captured, fn ($sql) => str_contains($sql, '"allocated_amount"')));
-    expect($batches)->toHaveCount(3);
+    expect($batches)->toHaveCount(2);
     foreach ($batches as $index => $sql) {
         expect($sql)->toContain('limit 100', 'for update')->not->toContain('offset');
         if ($index > 0) {
             expect($sql)->toContain('"paid_at" >', '"id" >');
         }
     }
-    expect(array_filter($captured, fn ($sql) => str_contains(strtolower($sql), 'sum(')))->toHaveCount(4);
+    expect(array_filter($captured, fn ($sql) => str_contains(strtolower($sql), 'sum(')))->toHaveCount(3);
     foreach (['customers', 'connections', 'bills'] as $table) {
         expect(array_filter($captured, fn ($sql) => str_contains($sql, 'from "'.$table.'"') && str_contains($sql, 'for update')))->toHaveCount(1);
     }

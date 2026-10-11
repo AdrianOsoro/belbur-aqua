@@ -862,149 +862,41 @@ new class extends Component
          *
          */
 
-        $totalActive =
-            DB::table('customers')
-                ->where(
-                    'status',
-                    'ACTIVE'
-                )
-                ->count();
-
-
-        $totalInactive =
-            DB::table('customers')
-                ->where(
-                    'status',
-                    'INACTIVE'
-                )
-                ->count();
-
-
-        $totalConnected =
-            DB::table('customers')
-                ->where(
-                    'customers.status',
-                    'ACTIVE'
-                )
-                ->whereExists(
-                    function ($query) {
-                        $query
-                            ->selectRaw('1')
-                            ->from('connections')
-                            ->whereColumn(
-                                'connections.customer_id',
-                                'customers.id'
-                            )
-                            ->where(
-                                'connections.status',
-                                'ACTIVE'
-                            );
-                    }
-                )
-                ->count();
-
-
-        $totalDisconnected =
-            DB::table('customers')
-                ->where(
-                    'customers.status',
-                    'ACTIVE'
-                )
-                ->whereExists(
-                    function ($query) {
-                        $query
-                            ->selectRaw('1')
-                            ->from('connections')
-                            ->whereColumn(
-                                'connections.customer_id',
-                                'customers.id'
-                            )
-                            ->where(
-                                'connections.status',
-                                'DISCONNECTED'
-                            );
-                    }
-                )
-                ->count();
-
-
-        /*
-         * Build balances for active customers only.
-         *
-         * This is still a set-based SQL operation. There is no
-         * four-queries-per-customer loop.
-         */
-        $activeBalances =
-            $this->customerAccountQuery()
-                ->where(
-                    'customers.status',
-                    'ACTIVE'
-                );
-
-
-        $balanceStats =
-            DB::query()
-                ->fromSub(
-                    $activeBalances,
-                    'active_customer_balances'
-                )
-                ->selectRaw("
-                    COUNT(*) FILTER (
-                        WHERE account_balance > 0.009
-                    ) AS owing
-                ")
-                ->selectRaw("
-                    COUNT(*) FILTER (
-                        WHERE account_balance < -0.009
-                    ) AS credit
-                ")
-                ->selectRaw("
-                    COALESCE(
-                        SUM(
-                            CASE
-                                WHEN account_balance > 0
-                                THEN account_balance
-                                ELSE 0
-                            END
-                        ),
-                        0
-                    ) AS total_outstanding
-                ")
-                ->first();
-
+        $directoryStats = DB::query()
+            ->fromSub($this->customerAccountQuery(), 'customer_directory_stats')
+            ->selectRaw("
+                COUNT(*) FILTER (WHERE status = 'ACTIVE') AS total,
+                COUNT(*) FILTER (WHERE status = 'INACTIVE') AS inactive,
+                COUNT(*) FILTER (
+                    WHERE status = 'ACTIVE' AND active_connections_count > 0
+                ) AS connected,
+                COUNT(*) FILTER (
+                    WHERE status = 'ACTIVE' AND disconnected_connections_count > 0
+                ) AS disconnected,
+                COUNT(*) FILTER (
+                    WHERE status = 'ACTIVE' AND account_balance > 0.009
+                ) AS owing,
+                COUNT(*) FILTER (
+                    WHERE status = 'ACTIVE' AND account_balance < -0.009
+                ) AS credit,
+                COALESCE(SUM(
+                    CASE
+                        WHEN status = 'ACTIVE' AND account_balance > 0
+                        THEN account_balance
+                        ELSE 0
+                    END
+                ), 0) AS total_outstanding
+            ")
+            ->first();
 
         $stats = [
-
-            'total' =>
-                $totalActive,
-
-            'connected' =>
-                $totalConnected,
-
-            'disconnected' =>
-                $totalDisconnected,
-
-            'owing' =>
-                (int) (
-                    $balanceStats->owing
-                    ?? 0
-                ),
-
-            'credit' =>
-                (int) (
-                    $balanceStats->credit
-                    ?? 0
-                ),
-
-            'inactive' =>
-                $totalInactive,
-
-            'total_outstanding' =>
-                (float) (
-                    $balanceStats
-                        ->total_outstanding
-                    ?? 0
-                ),
+            'total' => (int) ($directoryStats->total ?? 0),
+            'connected' => (int) ($directoryStats->connected ?? 0),
+            'disconnected' => (int) ($directoryStats->disconnected ?? 0),
+            'owing' => (int) ($directoryStats->owing ?? 0),
+            'credit' => (int) ($directoryStats->credit ?? 0),
+            'inactive' => (int) ($directoryStats->inactive ?? 0),
+            'total_outstanding' => (float) ($directoryStats->total_outstanding ?? 0),
         ];
 
 
@@ -2363,32 +2255,17 @@ new class extends Component
         </section>
 
 
-        <script>
-    document.addEventListener(
-        'livewire:init',
-        () => {
-            Livewire.on(
-                'customer-selected',
-                () => {
-                    requestAnimationFrame(() => {
-                        requestAnimationFrame(() => {
-                            const details =
-                                document.getElementById(
-                                    'customer-details'
-                                );
-
-                            if (details) {
-                                details.scrollIntoView({
-                                    behavior: 'smooth',
-                                    block: 'start'
-                                });
-                            }
-                        });
-                    });
-                }
-            );
-        }
-    );
-</script>
-
 </div>
+
+@script
+<script>
+    $wire.on('customer-selected', () => {
+        const details = $wire.$el.querySelector('#customer-details');
+
+        details?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+        });
+    });
+</script>
+@endscript

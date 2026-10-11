@@ -57,6 +57,15 @@ class MeterReadingCorrectionService
                 || $reading->meter_installation_id !== $installation->id) {
                 throw new RuntimeException('Meter reading ownership changed while correcting the reading. Please retry.');
             }
+            if ($installation->removed_at !== null) {
+                if ($installation->final_reading === null) {
+                    throw new RuntimeException('This retired meter has no recorded final reading. Contact billing support to reconcile the retirement record before correcting any readings.');
+                }
+                if (Decimal::compare($newValue, (string) $installation->final_reading, 4) > 0) {
+                    throw new RuntimeException('Corrected reading cannot be higher than the retired meter final reading ('.$installation->final_reading.'). The retirement final reading cannot be changed.');
+                }
+            }
+
             $oldValue = (string) $reading->reading_value;
             if (Decimal::compare($newValue, $oldValue, 4) === 0) {
                 throw new RuntimeException('Corrected reading must be different from the current reading.');
@@ -81,6 +90,9 @@ class MeterReadingCorrectionService
 
             $previousReading = $this->adjacentBillingReading($reading, true);
             $nextReading = $this->adjacentBillingReading($reading, false);
+            if ($installation->removed_at !== null && ! $nextReading) {
+                throw new RuntimeException('The latest billing reading on a retired meter cannot be changed. It must remain equal to the retirement final reading ('.$installation->final_reading.'). Contact billing support if the retirement record needs reconciliation.');
+            }
             $previousValue = (string) ($previousReading->reading_value ?? $installation->initial_reading);
             if (Decimal::compare($newValue, $previousValue, 4) < 0) {
                 throw new RuntimeException('Corrected reading cannot be lower than the previous reading.');

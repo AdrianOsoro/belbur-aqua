@@ -3,12 +3,21 @@
 namespace Tests\Unit;
 
 use App\Models\Bill;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Payment;
+use App\Models\User;
+use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentService;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
+use Closure;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use stdClass;
 use Tests\TestCase;
@@ -162,39 +171,540 @@ class AutomaticCreditPostgresTest extends TestCase
         }
     }
 
+    #[Group('credit-history-benchmark')]
     public function test_reports_optimized_credit_query_counts_and_timings_without_thresholds(): void
     {
-        foreach ([[0, 0], [1, 0], [10, 0], [100, 0], [1, 100], [1, 1000]] as [$available, $exhausted]) {
-            $fixture = $this->fixtures([(string) max(1, $available), (string) max(1, $exhausted)], $available, $exhausted);
+        $history = $this->benchmarkInteger('CREDIT_HISTORY_EXHAUSTED', 10000, 100000);
+        $repetitions = $this->benchmarkInteger('CREDIT_HISTORY_SAMPLES', 6, 20);
+        $service = app(PaymentService::class);
+        $paths = ['before' => $this->historyScan($service), 'after' => $service->applyAvailableCredit(...)];
+        $settings = DB::table('pg_settings')->whereIn('name', [
+            'enable_seqscan', 'enable_indexscan', 'enable_bitmapscan', 'random_page_cost',
+            'effective_cache_size', 'jit', 'plan_cache_mode',
+        ])->orderBy('name')->pluck('setting', 'name')->all();
+        $report = [
+            'environment' => [
+                'postgres' => DB::selectOne('SELECT version() AS version')->version,
+                'fetch_limit' => 100,
+                'lock_lifetime' => 'Locks accumulate across fetched pages until the outermost transaction ends.',
+                'measurement_caveat' => 'The correlated filter examines exhausted history and SUM is also projected; batch counts are not latency evidence.',
+                'planner' => $settings,
+                'indexes' => DB::table('pg_indexes')->where('schemaname', 'public')
+                    ->whereIn('tablename', ['payments', 'payment_allocations'])->orderBy('indexname')
+                    ->pluck('indexdef', 'indexname')->all(),
+            ],
+            'cases' => [],
+        ];
+
+        foreach ([0, $history] as $exhausted) {
+            foreach ([0, 1, 10, 100, 205] as $available) {
+                $fixture = $this->fixtures([
+                    Decimal::multiply((string) max(1, $available), '0.01'),
+                    Decimal::multiply((string) max(1, $exhausted), '0.01'),
+                ], $available, $exhausted, '0.01');
+                try {
+                    $bill = Bill::query()->findOrFail($fixture['bills'][0]);
+                    // Same committed rows, connection, statistics and work in both paths. Every
+                    // sample rolls back its writes/locks; sequences are intentionally not compared.
+                    foreach ($paths as $name => $apply) {
+                        $this->creditSample($apply, $bill, $available, $exhausted, $name === 'before');
+                    }
+                    $samples = ['before' => [], 'after' => []];
+                    $batches = [];
+                    for ($sample = 0; $sample < $repetitions; $sample++) {
+                        foreach ($sample % 2 === 0 ? ['before', 'after'] : ['after', 'before'] as $name) {
+                            $result = $this->creditSample($paths[$name], $bill, $available, $exhausted, $name === 'before');
+                            $batches[$name] = $result['batches'];
+                            unset($result['batches']);
+                            $samples[$name][] = $result;
+                        }
+                    }
+                    $plans = [];
+                    // Replay ALL captured batches, not just the cheap first exhausted page.
+                    // Native planner settings remain untouched; EXPLAIN is outside timed samples.
+                    foreach (['after', 'before'] as $name) {
+                        $plans[$name] = $this->explainBatches($fixture, $batches[$name]);
+                        self::assertSame($available + ($name === 'before' ? $exhausted : 0), $plans[$name]['returned_rows']);
+                    }
+                    $before = $this->summarizeSamples($samples['before']);
+                    $after = $this->summarizeSamples($samples['after']);
+                    $report['cases'][] = [
+                        'available' => $available, 'exhausted' => $exhausted, 'samples_per_path' => $repetitions,
+                        'before' => $before, 'after' => $after, 'samples' => $samples,
+                        'candidate_queries' => $batches, 'candidate_plans' => $plans,
+                    ];
+                    fwrite(STDERR, sprintf(
+                        'Credit available=%d exhausted=%d: before queries=%d batches=%d median SQL=%.3fms wall=%.3fms'
+                        ." | after queries=%d batches=%d median SQL=%.3fms wall=%.3fms\n",
+                        $available, $exhausted,
+                        $before['queries']['median'], $before['payment_batches']['median'],
+                        $before['sql_ms']['median'], $before['wall_ms']['median'],
+                        $after['queries']['median'], $after['payment_batches']['median'],
+                        $after['sql_ms']['median'], $after['wall_ms']['median'],
+                    ));
+                } finally {
+                    $this->cleanup($fixture);
+                }
+            }
+        }
+        $this->writeBenchmarkReport($report);
+    }
+
+    public function test_filters_exhausted_history_before_bounded_fifo_keyset_batches(): void
+    {
+        $fixture = $this->fixtures(['2.04', '1.05'], 205, 105, '0.01');
+        try {
+            $available = DB::table('payments')->where('customer_id', $fixture['customer'])
+                ->where('paid_at', '2026-02-01')->orderBy('id')->pluck('id');
+            // Deliberately disagree with insertion order, with timestamp ties spanning pages.
+            DB::table('payments')->where('id', $available->first())->update(['paid_at' => '2026-03-01']);
+            DB::table('payments')->where('id', $available->last())->update(['paid_at' => '2026-01-01']);
+            $expected = DB::table('payments')->whereIn('id', $available)
+                ->orderBy('paid_at')->orderBy('id')->limit(204)->pluck('id')->all();
+            $bill = Bill::query()->findOrFail($fixture['bills'][0]);
+            $service = app(PaymentService::class);
+            $result = $this->observeCredit($service->applyAvailableCredit(...), $bill);
+            self::assertSame('2.04', $result['applied']);
+            self::assertSame('PAID', $bill->fresh()->status);
+            self::assertSame($expected, DB::table('payment_allocations')->where('bill_id', $bill->id)
+                ->orderBy('id')->pluck('payment_id')->all());
+            self::assertSame(0, DB::table('payment_allocations')->where('payment_id', $available->first())->count());
+            $batches = $this->paymentBatches($result['queries']);
+            self::assertCount(3, $batches);
+            foreach ($batches as $index => $batch) {
+                self::assertStringContainsString('"payments"."amount" > (select COALESCE(SUM(amount), 0)', $batch['query']);
+                self::assertStringContainsString('order by "paid_at" asc, "id" asc limit 100 for update', $batch['query']);
+                self::assertStringNotContainsString('offset', $batch['query']);
+                if ($index > 0) {
+                    self::assertStringContainsString('"paid_at" >', $batch['query']);
+                    self::assertStringContainsString('"id" >', $batch['query']);
+                }
+            }
+            $this->assertAutomaticOperations($bill, 204);
+            $this->assertWriteFreeRetry($service, $bill);
+        } finally {
+            $this->cleanup($fixture);
+        }
+    }
+
+    public function test_uses_exact_numeric_sum_across_allocations_and_tops_up_a_retained_zero_row(): void
+    {
+        $fixture = $this->fixtures(['0.01', '0.20', '0.39'], 2, 0, '0.30');
+        try {
+            $payments = DB::table('payments')->where('customer_id', $fixture['customer'])->orderBy('id')->pluck('id');
+            DB::transaction(function () use ($fixture, $payments) {
+                DB::table('customers')->where('id', $fixture['customer'])->lockForUpdate()->first();
+                DB::table('payment_allocations')->insert([
+                    ['payment_id' => $payments[0], 'bill_id' => $fixture['bills'][1], 'amount' => '0.10'],
+                    ['payment_id' => $payments[0], 'bill_id' => $fixture['bills'][2], 'amount' => '0.20'],
+                    ['payment_id' => $payments[1], 'bill_id' => $fixture['bills'][1], 'amount' => '0.10'],
+                    ['payment_id' => $payments[1], 'bill_id' => $fixture['bills'][2], 'amount' => '0.19'],
+                    ['payment_id' => $payments[1], 'bill_id' => $fixture['bills'][0], 'amount' => '0.00'],
+                ]);
+                DB::table('bills')->whereIn('id', array_slice($fixture['bills'], 1))->update(['status' => 'PAID']);
+            });
+            $bill = Bill::query()->findOrFail($fixture['bills'][0]);
+            $allocation = $bill->paymentAllocations()->sole();
+            $before = DB::table('payments')->whereIn('id', $payments)->orderBy('id')->get()->toJson();
+            $service = app(PaymentService::class);
+            self::assertSame('0.01', $service->applyAvailableCredit($bill));
+            self::assertSame('0.01', $allocation->fresh()->amount);
+            self::assertSame($payments[1], $allocation->payment_id);
+            self::assertSame('PAID', $bill->fresh()->status);
+            self::assertSame('0.30', Decimal::normalize((string) DB::table('payment_allocations')->where('payment_id', $payments[1])->sum('amount')));
+            self::assertSame($before, DB::table('payments')->whereIn('id', $payments)->orderBy('id')->get()->toJson());
+            $this->assertAutomaticOperations($bill, 1);
+            $this->assertWriteFreeRetry($service, $bill);
+        } finally {
+            $this->cleanup($fixture);
+        }
+    }
+
+    public function test_locks_only_one_positive_credit_page_and_supports_cross_connection_credit(): void
+    {
+        $fixture = $this->fixtures(['0.05', '150.00'], 110, 150);
+        $foreign = null;
+        $probe = null;
+        try {
+            $foreign = $this->fixtures(['1.00'], 1, 0);
+            $source = DB::table('connections')->insertGetId([
+                'customer_id' => $fixture['customer'], 'connection_number' => 'CON-'.substr((string) Str::uuid(), 0, 24), 'status' => 'PENDING',
+            ]);
+            DB::table('payments')->where('customer_id', $fixture['customer'])->update(['connection_id' => $source]);
+            $exhausted = DB::table('payments')->where('customer_id', $fixture['customer'])
+                ->where('paid_at', '2026-01-01')->orderBy('id')->pluck('id');
+            $available = DB::table('payments')->where('customer_id', $fixture['customer'])
+                ->where('paid_at', '2026-02-01')->orderBy('id')->pluck('id');
+            $foreignPayment = DB::table('payments')->where('customer_id', $foreign['customer'])->value('id');
+            $probe = DB::build($this->connection);
+            $probe->statement("SET statement_timeout = '2s'");
+            self::assertNotSame(DB::selectOne('SELECT pg_backend_pid() AS pid')->pid,
+                $probe->selectOne('SELECT pg_backend_pid() AS pid')->pid);
+
+            DB::beginTransaction();
             try {
                 $bill = Bill::query()->findOrFail($fixture['bills'][0]);
-                DB::connection()->flushQueryLog();
-                DB::connection()->enableQueryLog();
-                // Service-only observations, excluding fixture setup/cleanup. Query logging adds overhead;
-                // SQL counts omit transaction control and results are not production latency guarantees.
-                $start = hrtime(true);
-                try {
-                    $applied = app(PaymentService::class)->applyAvailableCredit($bill);
-                    $elapsed = (hrtime(true) - $start) / 1e6;
-                    $queries = DB::connection()->getQueryLog();
-                } finally {
-                    DB::connection()->disableQueryLog();
-                    DB::connection()->flushQueryLog();
+                self::assertSame('0.05', app(PaymentService::class)->applyAvailableCredit($bill));
+                self::assertSame($available[0], $bill->paymentAllocations()->sole()->payment_id);
+                $this->assertPaymentLock($probe, $exhausted->first(), false);
+                $this->assertPaymentLock($probe, $exhausted->last(), false);
+                $this->assertPaymentLock($probe, $available[0], true);
+                $this->assertPaymentLock($probe, $available[99], true);
+                $this->assertPaymentLock($probe, $available[100], false);
+                $this->assertPaymentLock($probe, $foreignPayment, false);
+                self::assertSame(0, DB::table('payment_allocations')->where('payment_id', $foreignPayment)->count());
+                $this->assertAutomaticOperations($bill, 1);
+            } finally {
+                DB::rollBack();
+            }
+        } finally {
+            $probe?->disconnect();
+            try {
+                if ($foreign !== null) {
+                    $this->cleanup($foreign);
                 }
-                self::assertSame(Decimal::normalize((string) $available), $applied);
-                self::assertSame($available ? 'PAID' : 'UNPAID', $bill->fresh()->status);
-                self::assertSame($available, DB::table('payment_allocations')->where('bill_id', $bill->id)->count());
-                self::assertSame($available, DB::table('payment_allocation_operations')->whereIn('payment_allocation_id',
-                    DB::table('payment_allocations')->where('bill_id', $bill->id)->select('id'))->count());
-                $batches = count(array_filter($queries, fn ($query) => str_contains($query['query'], 'as "allocated_amount"')));
-                fwrite(STDERR, sprintf(
-                    "\nCredit benchmark available=%d exhausted=%d: queries=%d payment_batches=%d SQL=%.3fms wall=%.3fms\n",
-                    $available, $exhausted, count($queries), $batches, array_sum(array_column($queries, 'time')), $elapsed,
-                ));
             } finally {
                 $this->cleanup($fixture);
             }
         }
+    }
+
+    public function test_retains_locks_from_all_positive_credit_pages_until_outer_transaction_commits(): void
+    {
+        $fixture = $this->fixtures(['205.00', '150.00'], 205, 150);
+        $probe = null;
+        try {
+            $exhausted = DB::table('payments')->where('customer_id', $fixture['customer'])
+                ->where('paid_at', '2026-01-01')->orderBy('id')->pluck('id');
+            $available = DB::table('payments')->where('customer_id', $fixture['customer'])
+                ->where('paid_at', '2026-02-01')->orderBy('id')->pluck('id');
+            self::assertCount(205, $available);
+            $probe = DB::build($this->connection);
+            $probe->statement("SET statement_timeout = '2s'");
+            self::assertNotSame(DB::selectOne('SELECT pg_backend_pid() AS pid')->pid,
+                $probe->selectOne('SELECT pg_backend_pid() AS pid')->pid);
+
+            DB::transaction(function () use ($fixture, $exhausted, $available, $probe) {
+                $bill = Bill::query()->findOrFail($fixture['bills'][0]);
+                $service = app(PaymentService::class);
+                $result = $this->observeCredit($service->applyAvailableCredit(...), $bill);
+                self::assertSame('205.00', $result['applied']);
+                self::assertSame('PAID', $bill->fresh()->status);
+                self::assertSame($available->all(), $bill->paymentAllocations()->orderBy('id')->pluck('payment_id')->all());
+                $batches = $this->paymentBatches($result['queries']);
+                self::assertCount(3, $batches);
+                foreach ($batches as $index => $batch) {
+                    self::assertStringContainsString('limit 100 for update', $batch['query']);
+                    self::assertStringNotContainsString('offset', $batch['query']);
+                    if ($index > 0) {
+                        self::assertStringContainsString('"paid_at" >', $batch['query']);
+                        self::assertStringContainsString('"id" >', $batch['query']);
+                    }
+                }
+                // The service's nested transaction has returned, but all three pages' locks
+                // remain in the outer transaction: 100 is a fetch bound, not a total lock cap.
+                foreach ($available as $paymentId) {
+                    $this->assertPaymentLock($probe, $paymentId, true);
+                }
+                $this->assertPaymentLock($probe, $exhausted->first(), false);
+                $this->assertPaymentLock($probe, $exhausted->last(), false);
+                $this->assertAutomaticOperations($bill, 205);
+            });
+
+            self::assertSame(0, DB::connection()->transactionLevel());
+            // After the outermost commit, accumulated locks from every page must be released.
+            foreach ($available as $paymentId) {
+                $this->assertPaymentLock($probe, $paymentId, false);
+            }
+        } finally {
+            try {
+                $probe?->disconnect();
+            } finally {
+                $this->cleanup($fixture);
+            }
+        }
+    }
+
+    public function test_rediscovers_partial_and_full_correction_releases_with_allocation_audit_intact(): void
+    {
+        $fixture = $this->fixtures(['0.30', '0.30'], 1, 0, '0.30');
+        try {
+            DB::beginTransaction();
+            try {
+                DB::table('tariff_brackets')->insert([
+                    'tariff_schedule_id' => $fixture['tariff'], 'min_consumption' => '0.0000',
+                    'max_consumption' => null, 'rate_per_m3' => '0.30',
+                ]);
+                $next = Bill::query()->findOrFail($fixture['bills'][1]);
+                $next->meterReading->update(['reading_value' => '2.0000']);
+                $next->update(['previous_reading' => '1.0000', 'current_reading' => '2.0000']);
+                $bill = Bill::query()->findOrFail($fixture['bills'][0]);
+                $service = app(PaymentService::class);
+                $corrections = app(MeterReadingCorrectionService::class);
+                $actor = User::query()->findOrFail($fixture['actor']);
+                self::assertSame('0.30', $service->applyAvailableCredit($bill));
+                $allocation = $bill->paymentAllocations()->sole();
+
+                $corrections->correct($bill->meterReading, '0.3333', $actor, 'Partial credit release regression');
+                self::assertSame('0.10', $allocation->fresh()->amount);
+                $corrections->correct($bill->meterReading, '1.0000', $actor, 'Restore charges after partial release');
+                self::assertSame('0.20', $service->applyAvailableCredit($bill));
+                $corrections->correct($bill->meterReading, '0.0000', $actor, 'Full credit release regression');
+                self::assertSame('0.00', $allocation->fresh()->amount);
+                $corrections->correct($bill->meterReading, '1.0000', $actor, 'Restore charges after full release');
+                self::assertSame('0.30', $service->applyAvailableCredit($bill));
+                self::assertSame('0.30', $allocation->fresh()->amount);
+                self::assertSame('PAID', $bill->fresh()->status);
+                self::assertSame(1, $bill->paymentAllocations()->count());
+                self::assertSame(['0.30', '0.20', '0.30'], DB::table('payment_allocation_operations')
+                    ->where('payment_allocation_id', $allocation->id)->orderBy('id')->pluck('amount')->all());
+                self::assertSame(['0.10', '0.00'], DB::table('payment_allocation_adjustments')
+                    ->where('payment_allocation_id', $allocation->id)->orderBy('id')->pluck('new_amount')->all());
+                $this->assertAutomaticOperations($bill, 3);
+                $this->assertWriteFreeRetry($service, $bill);
+            } finally {
+                // Keep correction/revision/adjustment fixtures out of the committed cleanup path.
+                DB::rollBack();
+            }
+        } finally {
+            $this->cleanup($fixture);
+        }
+    }
+
+    private function observeCredit(Closure $apply, Bill $bill): array
+    {
+        DB::connection()->flushQueryLog();
+        DB::connection()->enableQueryLog();
+        // Query logging is identical for both paths; SQL counts omit transaction control.
+        // Wall time includes the service's transaction/savepoint but not setup or assertions.
+        $start = hrtime(true);
+        try {
+            $applied = $apply($bill);
+            $elapsed = (hrtime(true) - $start) / 1e6;
+            $queries = DB::connection()->getQueryLog();
+
+            return ['applied' => $applied, 'queries' => $queries, 'wall_ms' => $elapsed,
+                'sql_ms' => array_sum(array_column($queries, 'time'))];
+        } finally {
+            DB::connection()->disableQueryLog();
+            DB::connection()->flushQueryLog();
+        }
+    }
+
+    private function paymentBatches(array $queries): array
+    {
+        return array_values(array_filter($queries, fn ($query) => str_contains($query['query'], 'as "allocated_amount"')));
+    }
+
+    private function creditSample(Closure $apply, Bill $bill, int $available, int $exhausted, bool $before): array
+    {
+        DB::beginTransaction();
+        try {
+            $result = $this->observeCredit($apply, $bill);
+            self::assertSame(Decimal::multiply((string) $available, '0.01'), $result['applied']);
+            self::assertSame($available ? 'PAID' : 'UNPAID', $bill->fresh()->status);
+            self::assertSame($available, $bill->paymentAllocations()->count());
+            $this->assertAutomaticOperations($bill, $available);
+            $batches = $this->paymentBatches($result['queries']);
+            $expected = $before
+                ? ($available ? (int) ceil(($available + $exhausted) / 100) : intdiv($exhausted, 100) + 1)
+                : max(1, (int) ceil($available / 100));
+            self::assertCount($expected, $batches);
+            foreach ($batches as $batch) {
+                self::assertStringContainsString('limit 100 for update', $batch['query']);
+                self::assertStringNotContainsString('offset', $batch['query']);
+            }
+
+            return ['queries' => count($result['queries']), 'payment_batches' => count($batches),
+                'sql_ms' => $result['sql_ms'], 'wall_ms' => $result['wall_ms'], 'batches' => $batches];
+        } finally {
+            DB::rollBack();
+        }
+    }
+
+    private function assertAutomaticOperations(Bill $bill, int $count): void
+    {
+        $allocations = $bill->paymentAllocations()->get()->keyBy('id');
+        $operations = DB::table('payment_allocation_operations')->whereIn('payment_allocation_id', $allocations->keys())->get();
+        self::assertCount($count, $operations);
+        self::assertCount($count, $operations->pluck('operation_key')->unique());
+        foreach ($operations as $operation) {
+            self::assertTrue(Str::isUuid($operation->operation_key));
+            $allocation = $allocations[$operation->payment_allocation_id];
+            self::assertSame(hash('sha256', json_encode([
+                'payment' => $allocation->payment_id, 'bill' => $bill->id, 'amount' => $operation->amount,
+            ], JSON_THROW_ON_ERROR)), $operation->payload_hash);
+        }
+    }
+
+    private function assertWriteFreeRetry(PaymentService $service, Bill $bill): void
+    {
+        $before = $bill->fresh()->getAttributes();
+        $allocations = $bill->paymentAllocations()->orderBy('id')->get()->toJson();
+        $operations = DB::table('payment_allocation_operations')->whereIn('payment_allocation_id',
+            $bill->paymentAllocations()->select('id'))->orderBy('id')->get()->toJson();
+        $retry = $this->observeCredit($service->applyAvailableCredit(...), $bill);
+        self::assertSame('0.00', $retry['applied']);
+        self::assertSame([], array_values(array_filter($retry['queries'],
+            fn ($query) => preg_match('/^\s*(insert|update|delete)\b/i', $query['query']))));
+        self::assertSame($before, $bill->fresh()->getAttributes());
+        self::assertSame($allocations, $bill->paymentAllocations()->orderBy('id')->get()->toJson());
+        self::assertSame($operations, DB::table('payment_allocation_operations')->whereIn('payment_allocation_id',
+            $bill->paymentAllocations()->select('id'))->orderBy('id')->get()->toJson());
+    }
+
+    private function assertPaymentLock(ConnectionInterface $probe, int $paymentId, bool $locked): void
+    {
+        try {
+            $rows = $probe->select('SELECT id FROM payments WHERE id = ? FOR UPDATE NOWAIT', [$paymentId]);
+            self::assertCount(1, $rows);
+            self::assertFalse($locked, 'A payment expected to stay locked until transaction end was lockable.');
+        } catch (QueryException $exception) {
+            self::assertTrue($locked, 'A payment expected to be unlocked was still locked.');
+            self::assertSame('55P03', $exception->errorInfo[0]);
+        }
+    }
+
+    private function benchmarkInteger(string $name, int $default, int $maximum): int
+    {
+        $value = (string) ($_ENV[$name] ?? $_SERVER[$name] ?? (getenv($name) ?: $default));
+        self::assertMatchesRegularExpression('/\A[1-9][0-9]*\z/', $value, $name.' must be a positive integer.');
+        self::assertLessThanOrEqual($maximum, (int) $value, $name.' exceeds the fixture/sample safety bound.');
+
+        return (int) $value;
+    }
+
+    private function summarizeSamples(array $samples): array
+    {
+        $summary = [];
+        foreach (['queries', 'payment_batches', 'sql_ms', 'wall_ms'] as $metric) {
+            $values = array_column($samples, $metric);
+            sort($values);
+            $middle = intdiv(count($values), 2);
+            $summary[$metric] = ['min' => $values[0], 'median' => count($values) % 2
+                ? $values[$middle] : ($values[$middle - 1] + $values[$middle]) / 2, 'max' => $values[array_key_last($values)]];
+        }
+
+        return $summary;
+    }
+
+    private function writeBenchmarkReport(array $report): void
+    {
+        if (! app()->environment('testing')) {
+            throw new RuntimeException('Credit benchmark reports may only be written in testing.');
+        }
+        // Use the repository's fixed artifact directory, never an overridden storage path.
+        $project = realpath(dirname(__DIR__, 2));
+        if ($project === false || realpath($project.'/storage/framework') !== $project.'/storage/framework') {
+            throw new RuntimeException('Credit benchmark artifacts must stay inside the project storage directory.');
+        }
+        $directory = $project.'/storage/framework/testing';
+        if (is_link($directory)) {
+            throw new RuntimeException('Credit benchmark artifacts must not use a symlinked testing directory.');
+        }
+        if (! is_dir($directory) && ! @mkdir($directory, 0775) && ! is_dir($directory)) {
+            throw new RuntimeException('Unable to create the credit benchmark artifact directory.');
+        }
+        if (realpath($directory) !== $directory) {
+            throw new RuntimeException('Credit benchmark artifact directory resolved outside its fixed location.');
+        }
+        $path = $directory.'/credit-history-benchmark.json';
+        if (is_link($path) || (file_exists($path) && ! is_file($path))) {
+            throw new RuntimeException('Credit benchmark report must be a regular file inside test artifacts.');
+        }
+        $json = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)."\n";
+        if (@file_put_contents($path, $json, LOCK_EX) !== strlen($json)) {
+            throw new RuntimeException('Unable to write the complete credit benchmark report: '.$path);
+        }
+    }
+
+    private function explainBatches(array $fixture, array $batches): array
+    {
+        DB::beginTransaction();
+        try {
+            // Match the production lock protocol even for observational EXPLAIN executions.
+            DB::table('customers')->where('id', $fixture['customer'])->lockForUpdate()->first();
+            DB::table('connections')->where('id', $fixture['connection'])->lockForUpdate()->first();
+            DB::table('bills')->where('id', $fixture['bills'][0])->lockForUpdate()->first();
+            $plans = [];
+            foreach ($batches as $batch) {
+                $row = DB::selectOne('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '.$batch['query'], $batch['bindings']);
+                $plan = json_decode(array_values((array) $row)[0], true, flags: JSON_THROW_ON_ERROR)[0];
+                self::assertLessThanOrEqual(100, $plan['Plan']['Actual Rows']);
+                $plans[] = $plan;
+            }
+
+            return [
+                'batches' => count($plans),
+                'returned_rows' => (int) array_sum(array_column(array_column($plans, 'Plan'), 'Actual Rows')),
+                'planning_ms' => array_sum(array_column($plans, 'Planning Time')),
+                'execution_ms' => array_sum(array_column($plans, 'Execution Time')),
+                'shared_hits' => array_sum(array_column(array_column($plans, 'Plan'), 'Shared Hit Blocks')),
+                'shared_reads' => array_sum(array_column(array_column($plans, 'Plan'), 'Shared Read Blocks')),
+                'first_plan' => $plans[0]['Plan'], 'last_plan' => $plans[array_key_last($plans)]['Plan'],
+                'batch_plans' => $plans,
+            ];
+        } finally {
+            DB::rollBack();
+        }
+    }
+
+    private function historyScan(PaymentService $service): Closure
+    {
+        // Freeze the pre-optimization FIFO method, while sharing the REAL private allocation,
+        // status and audit helpers. Binding avoids a production flag or reflection per allocation.
+        return Closure::bind(function (Bill $bill): string {
+            return DB::transaction(function () use ($bill) {
+                $connectionId = Bill::query()->whereKey($bill->id)->value('connection_id');
+                $customerId = Connection::query()->whereKey($connectionId)->value('customer_id');
+                $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+                $bill = $this->lockBill($bill, $customer, 'Bill ownership changed while applying credit. Please retry.');
+                $remaining = $this->outstanding($bill);
+                $applied = '0.00';
+                $cursor = null;
+                while (Decimal::compare($remaining, '0') > 0) {
+                    $query = Payment::query()->where('customer_id', $customer->id)
+                        ->select('payments.*')
+                        ->selectSub(DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
+                            ->whereColumn('payment_id', 'payments.id'), 'allocated_amount');
+                    if ($cursor !== null) {
+                        $query->where(function ($query) use ($cursor) {
+                            $query->where('paid_at', '>', $cursor['paid_at'])
+                                ->orWhere(function ($query) use ($cursor) {
+                                    $query->where('paid_at', $cursor['paid_at'])->where('id', '>', $cursor['id']);
+                                });
+                        });
+                    }
+                    $payments = $query->orderBy('paid_at')->orderBy('id')->limit(100)->lockForUpdate()->get();
+                    if ($payments->isEmpty()) {
+                        break;
+                    }
+                    foreach ($payments as $payment) {
+                        $cursor = ['paid_at' => $payment->getRawOriginal('paid_at'), 'id' => $payment->id];
+                        $available = Decimal::subtract((string) $payment->amount, (string) $payment->getAttribute('allocated_amount'));
+                        if (Decimal::compare($available, '0') <= 0) {
+                            continue;
+                        }
+                        $amount = Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
+                        $allocationId = $this->allocateLocked($payment, $bill, $amount, true, $available, $remaining);
+                        $this->recordAllocationOperation((string) Str::uuid(), $payment, $bill, $amount, $allocationId);
+                        $applied = Decimal::add($applied, $amount);
+                        $remaining = Decimal::subtract($remaining, $amount);
+                        if (Decimal::compare($remaining, '0') === 0) {
+                            break;
+                        }
+                    }
+                    if ($payments->count() < 100) {
+                        break;
+                    }
+                }
+                if (Decimal::compare($applied, '0') > 0) {
+                    $bill->update(['status' => Decimal::compare($remaining, '0') === 0 ? 'PAID' : 'PARTIALLY_PAID']);
+                }
+
+                return $applied;
+            });
+        }, $service, PaymentService::class) ?? throw new RuntimeException('Unable to bind the credit-history baseline.');
     }
 
     private function fixtures(array $charges, int $available, int $exhausted, string $paymentAmount = '1.00'): array
@@ -219,9 +729,11 @@ class AutomaticCreditPostgresTest extends TestCase
                 'connection_id' => $connection, 'meter_id' => $meter, 'installed_at' => '2026-01-01',
                 'initial_reading' => '0.0000', 'created_by' => $actor,
             ]);
-            // Actor IDs are unique across parallel runs; do not collide on effective_from.
+            // Finite, actor-separated dates before existing coverage also respect tariff exclusions.
+            $tariffDate = CarbonImmutable::parse(DB::table('tariff_schedules')->min('effective_from') ?? '4000-01-01')
+                ->subDays($actor + 1)->toDateString();
             $tariff = DB::table('tariff_schedules')->insertGetId([
-                'name' => $marker, 'effective_from' => CarbonImmutable::parse('4000-01-01')->addDays($actor)->toDateString(),
+                'name' => $marker, 'effective_from' => $tariffDate, 'effective_to' => $tariffDate,
                 'standing_fee' => '0.00', 'due_days' => 15, 'created_by' => $actor,
             ]);
             $bills = [];

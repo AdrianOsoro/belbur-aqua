@@ -9,6 +9,7 @@ use App\Models\ServiceFeePayment;
 use App\Models\User;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -134,6 +135,18 @@ class ServiceFeeService
         return 'PARTIALLY_PAID';
     }
 
+    private function existingPaymentOperation(?string $key, string $hash): ?ServiceFeePayment
+    {
+        $existing = $key === null ? null : ServiceFeePayment::query()->where('operation_key', $key)->first();
+        if ($existing && $existing->operation_payload_hash !== $hash) {
+            throw ValidationException::withMessages([
+                'amount' => 'This operation key has already been used for a different service fee payment.',
+            ]);
+        }
+
+        return $existing;
+    }
+
     public function recordPayment(
         ServiceFee $serviceFee,
         string $amount,
@@ -142,49 +155,83 @@ class ServiceFeeService
         User $recordedBy,
         ?string $transactionReference = null,
         ?string $notes = null,
+        ?string $operationKey = null,
     ): ServiceFeePayment {
-        return DB::transaction(function () use (
-            $serviceFee,
-            $amount,
-            $paymentDate,
-            $method,
-            $recordedBy,
-            $transactionReference,
-            $notes
-        ) {
-            $storedFee = ServiceFee::query()->whereKey($serviceFee->id)->firstOrFail();
-            $storedConnection = Connection::query()->whereKey($storedFee->connection_id)->firstOrFail();
-            $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
-            $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
-            $serviceFee = ServiceFee::query()->whereKey($storedFee->id)->lockForUpdate()->firstOrFail();
-            if ($connection->customer_id !== $customer->id || $serviceFee->connection_id !== $connection->id) {
-                throw ValidationException::withMessages(['amount' => 'Service fee ownership changed while recording the payment. Please retry.']);
-            }
-            $amount = $this->money($amount, 'amount');
-
-            if (Decimal::compare($amount, '0.00') <= 0) {
-                throw ValidationException::withMessages([
-                    'amount' => 'The payment amount must be greater than zero.',
-                ]);
-            }
-
-            $balance = $this->balance($serviceFee);
-
-            if (Decimal::compare($amount, $balance, 2) > 0) {
-                throw ValidationException::withMessages([
-                    'amount' => 'The payment cannot exceed the remaining New Service Fee balance.',
-                ]);
-            }
-
-            return ServiceFeePayment::create([
-                'service_fee_id' => $serviceFee->id,
-                'amount' => $amount,
-                'payment_date' => $paymentDate,
-                'method' => $method,
-                'transaction_reference' => $transactionReference,
-                'notes' => $notes,
-                'recorded_by' => $recordedBy->id,
+        if ($operationKey !== null && preg_match('/\A[A-Za-z0-9._:-]{1,100}\z/', $operationKey) !== 1) {
+            throw ValidationException::withMessages([
+                'operation_key' => 'Operation key must contain 1–100 letters, numbers, dots, underscores, colons or hyphens.',
             ]);
-        });
+        }
+        $amount = $this->money($amount, 'amount');
+        if (Decimal::compare($amount, '0.00') <= 0) {
+            throw ValidationException::withMessages([
+                'amount' => 'The payment amount must be greater than zero.',
+            ]);
+        }
+        if (! in_array($method, ['MPESA', 'CASH', 'BANK', 'OTHER'], true)) {
+            throw ValidationException::withMessages(['method' => 'Invalid payment method.']);
+        }
+        if ($transactionReference !== null && mb_strlen($transactionReference) > 255) {
+            throw ValidationException::withMessages(['transaction_reference' => 'Transaction reference must not exceed 255 characters.']);
+        }
+        if ($notes !== null && mb_strlen($notes) > 2000) {
+            throw ValidationException::withMessages(['notes' => 'Payment notes must not exceed 2000 characters.']);
+        }
+        $date = $paymentDate->toDateString();
+        $hash = hash('sha256', json_encode([
+            'service_fee' => $serviceFee->id, 'actor' => $recordedBy->id,
+            'amount' => $amount, 'method' => $method, 'date' => $date,
+            'reference' => $transactionReference, 'notes' => $notes,
+        ], JSON_THROW_ON_ERROR));
+
+        try {
+            return DB::transaction(function () use (
+                $serviceFee,
+                $amount,
+                $date,
+                $method,
+                $recordedBy,
+                $transactionReference,
+                $notes,
+                $operationKey,
+                $hash
+            ) {
+                $storedFee = ServiceFee::query()->whereKey($serviceFee->id)->firstOrFail();
+                $storedConnection = Connection::query()->whereKey($storedFee->connection_id)->firstOrFail();
+                $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
+                $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
+                $serviceFee = ServiceFee::query()->whereKey($storedFee->id)->lockForUpdate()->firstOrFail();
+                if ($connection->customer_id !== $customer->id || $serviceFee->connection_id !== $connection->id) {
+                    throw ValidationException::withMessages(['amount' => 'Service fee ownership changed while recording the payment. Please retry.']);
+                }
+                // Replays must succeed even when this payment has already settled the fee.
+                if ($existing = $this->existingPaymentOperation($operationKey, $hash)) {
+                    return $existing;
+                }
+
+                $balance = $this->balance($serviceFee);
+
+                if (Decimal::compare($amount, $balance, 2) > 0) {
+                    throw ValidationException::withMessages([
+                        'amount' => 'The payment cannot exceed the remaining New Service Fee balance.',
+                    ]);
+                }
+
+                return ServiceFeePayment::create([
+                    'service_fee_id' => $serviceFee->id,
+                    'amount' => $amount,
+                    'payment_date' => $date,
+                    'method' => $method,
+                    'transaction_reference' => $transactionReference,
+                    'notes' => $notes,
+                    'recorded_by' => $recordedBy->id,
+                    'operation_key' => $operationKey,
+                    'operation_payload_hash' => $operationKey === null ? null : $hash,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            // Different fee owners can race on a global key; query only after the failed transaction rolls back.
+            return $this->existingPaymentOperation($operationKey, $hash) ?? throw $e;
+        }
     }
 }

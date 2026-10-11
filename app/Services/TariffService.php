@@ -7,12 +7,15 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 class TariffService
 {
+    private const PERIOD_OVERLAP_MESSAGE = 'This tariff period overlaps an existing tariff schedule.';
+
     /** @param array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}> $brackets */
     public function create(
         string $name,
@@ -23,121 +26,138 @@ class TariffService
         array $brackets,
         User $createdBy,
     ): TariffSchedule {
-        return DB::transaction(function () use (
-            $name,
-            $effectiveFrom,
-            $effectiveTo,
-            $standingFee,
-            $dueDays,
-            $brackets,
-            $createdBy
-        ) {
-            $name = trim($name);
-
-            if ($name === '') {
-                throw ValidationException::withMessages([
-                    'name' => 'The tariff name is required.',
-                ]);
-            }
-
-            $standingFee = $this->decimal($standingFee, 2, 'standingFee');
-            if (Decimal::compare($standingFee, '0.00') < 0) {
-                throw ValidationException::withMessages([
-                    'standingFee' => 'The standing fee cannot be negative.',
-                ]);
-            }
-
-            if ($dueDays < 0) {
-                throw ValidationException::withMessages([
-                    'dueDays' => 'Due days cannot be negative.',
-                ]);
-            }
-
-            if (
-                $effectiveTo !== null &&
-                $effectiveTo->lt($effectiveFrom)
+        try {
+            return DB::transaction(function () use (
+                $name,
+                $effectiveFrom,
+                $effectiveTo,
+                $standingFee,
+                $dueDays,
+                $brackets,
+                $createdBy
             ) {
-                throw ValidationException::withMessages([
-                    'effectiveTo' => 'The end date cannot be before the start date.',
-                ]);
-            }
+                $name = trim($name);
 
-            if (count($brackets) === 0) {
-                throw ValidationException::withMessages([
-                    'brackets' => 'At least one tariff bracket is required.',
-                ]);
-            }
+                if ($name === '') {
+                    throw ValidationException::withMessages([
+                        'name' => 'The tariff name is required.',
+                    ]);
+                }
 
-            foreach ($brackets as $index => &$bracket) {
-                $bracket['min_consumption'] = $this->decimal((string) ($bracket['min_consumption'] ?? ''), 4, "brackets.{$index}.min_consumption");
-                $bracket['max_consumption'] = ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null
-                    ? null : $this->decimal((string) $bracket['max_consumption'], 4, "brackets.{$index}.max_consumption");
-                $bracket['rate_per_m3'] = $this->decimal((string) ($bracket['rate_per_m3'] ?? ''), 2, "brackets.{$index}.rate_per_m3");
-            }
-            unset($bracket);
-            $this->validateBrackets($brackets);
+                $standingFee = $this->decimal($standingFee, 2, 'standingFee');
+                if (Decimal::compare($standingFee, '0.00') < 0) {
+                    throw ValidationException::withMessages([
+                        'standingFee' => 'The standing fee cannot be negative.',
+                    ]);
+                }
 
-            /*
-             * Do not allow two tariff schedules whose effective
-             * periods overlap.
-             */
-            $overlapExists = TariffSchedule::query()
-                ->where(function ($query) use (
-                    $effectiveFrom
+                if ($dueDays < 0) {
+                    throw ValidationException::withMessages([
+                        'dueDays' => 'Due days cannot be negative.',
+                    ]);
+                }
 
+                if (
+                    $effectiveTo !== null &&
+                    $effectiveTo->lt($effectiveFrom)
                 ) {
-                    $query
-                        ->whereNull('effective_to')
-                        ->orWhereDate(
-                            'effective_to',
-                            '>=',
-                            $effectiveFrom->toDateString()
+                    throw ValidationException::withMessages([
+                        'effectiveTo' => 'The end date cannot be before the start date.',
+                    ]);
+                }
+
+                if (count($brackets) === 0) {
+                    throw ValidationException::withMessages([
+                        'brackets' => 'At least one tariff bracket is required.',
+                    ]);
+                }
+
+                foreach ($brackets as $index => &$bracket) {
+                    $bracket['min_consumption'] = $this->decimal((string) ($bracket['min_consumption'] ?? ''), 4, "brackets.{$index}.min_consumption");
+                    $bracket['max_consumption'] = ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null
+                        ? null : $this->decimal((string) $bracket['max_consumption'], 4, "brackets.{$index}.max_consumption");
+                    $bracket['rate_per_m3'] = $this->decimal((string) ($bracket['rate_per_m3'] ?? ''), 2, "brackets.{$index}.rate_per_m3");
+                }
+                unset($bracket);
+                $this->validateBrackets($brackets);
+
+                /*
+                 * Do not allow two tariff schedules whose effective
+                 * periods overlap.
+                 */
+                $overlapExists = TariffSchedule::query()
+                    ->where(function ($query) use (
+                        $effectiveFrom
+
+                    ) {
+                        $query
+                            ->whereNull('effective_to')
+                            ->orWhereDate(
+                                'effective_to',
+                                '>=',
+                                $effectiveFrom->toDateString()
+                            );
+                    })
+                    ->where(function ($query) use (
+                        $effectiveTo
+                    ) {
+                        if ($effectiveTo === null) {
+                            return $query;
+                        }
+
+                        return $query->whereDate(
+                            'effective_from',
+                            '<=',
+                            $effectiveTo->toDateString()
                         );
-                })
-                ->where(function ($query) use (
-                    $effectiveTo
-                ) {
-                    if ($effectiveTo === null) {
-                        return $query;
-                    }
+                    })
+                    ->exists();
 
-                    return $query->whereDate(
-                        'effective_from',
-                        '<=',
-                        $effectiveTo->toDateString()
-                    );
-                })
-                ->exists();
+                if ($overlapExists) {
+                    throw ValidationException::withMessages([
+                        'effectiveFrom' => self::PERIOD_OVERLAP_MESSAGE,
+                    ]);
+                }
 
-            if ($overlapExists) {
+                $tariff = TariffSchedule::create([
+                    'name' => $name,
+                    'effective_from' => $effectiveFrom->toDateString(),
+                    'effective_to' => $effectiveTo?->toDateString(),
+                    'standing_fee' => $standingFee,
+                    'due_days' => $dueDays,
+                    'created_by' => $createdBy->id,
+                ]);
+
+                foreach ($brackets as $bracket) {
+                    TariffBracket::create([
+                        'tariff_schedule_id' => $tariff->id,
+
+                        'min_consumption' => $bracket['min_consumption'],
+
+                        'max_consumption' => $bracket['max_consumption'],
+
+                        'rate_per_m3' => $bracket['rate_per_m3'],
+                    ]);
+                }
+
+                return $tariff->load('brackets');
+            });
+        } catch (QueryException $exception) {
+            // The transaction (or nested savepoint) has already been rolled back.
+            $constraint = match ($exception->errorInfo[0] ?? null) {
+                '23P01' => 'tariff_schedules_period_non_overlap',
+                '23505' => 'tariff_schedules_effective_from_unique',
+                default => null,
+            };
+
+            if ($constraint !== null && str_contains($exception->errorInfo[2] ?? '', '"'.$constraint.'"')) {
                 throw ValidationException::withMessages([
-                    'effectiveFrom' => 'This tariff period overlaps an existing tariff schedule.',
+                    'effectiveFrom' => self::PERIOD_OVERLAP_MESSAGE,
                 ]);
             }
 
-            $tariff = TariffSchedule::create([
-                'name' => $name,
-                'effective_from' => $effectiveFrom->toDateString(),
-                'effective_to' => $effectiveTo?->toDateString(),
-                'standing_fee' => $standingFee,
-                'due_days' => $dueDays,
-                'created_by' => $createdBy->id,
-            ]);
-
-            foreach ($brackets as $bracket) {
-                TariffBracket::create([
-                    'tariff_schedule_id' => $tariff->id,
-
-                    'min_consumption' => $bracket['min_consumption'],
-
-                    'max_consumption' => $bracket['max_consumption'],
-
-                    'rate_per_m3' => $bracket['rate_per_m3'],
-                ]);
-            }
-
-            return $tariff->load('brackets');
-        });
+            throw $exception;
+        }
     }
 
     private function decimal(string $value, int $scale, string $field): string

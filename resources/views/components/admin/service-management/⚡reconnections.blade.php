@@ -146,12 +146,7 @@ new class extends Component
         $query = Connection::query()
             ->with([
                 'customer',
-
-                'statusEvents' => function ($query) {
-                    $query
-                        ->orderByDesc('effective_date')
-                        ->orderByDesc('id');
-                },
+                'latestDisconnection',
             ])
             ->where(
                 'status',
@@ -223,28 +218,19 @@ new class extends Component
         if ($this->selectedConnectionId) {
 
             $selectedConnection =
-                Connection::query()
-                    ->with('customer')
-                    ->find(
-                        $this->selectedConnectionId
-                    );
+                $connections->find($this->selectedConnectionId)
+                    ?? Connection::query()
+                        ->with([
+                            'customer',
+                            'latestDisconnection',
+                        ])
+                        ->find(
+                            $this->selectedConnectionId
+                        );
 
 
-            if ($selectedConnection) {
-
-                $lastDisconnection =
-                    $selectedConnection
-                        ->statusEvents()
-                        ->where(
-                            'event_type',
-                            'DISCONNECTION'
-                        )
-                        ->orderByDesc(
-                            'effective_date'
-                        )
-                        ->orderByDesc('id')
-                        ->first();
-            }
+            $lastDisconnection =
+                $selectedConnection?->latestDisconnection;
         }
 
 
@@ -360,12 +346,7 @@ new class extends Component
 
                                 @php
                                     $disconnection =
-                                        $connection
-                                            ->statusEvents
-                                            ->firstWhere(
-                                                'event_type',
-                                                'DISCONNECTION'
-                                            );
+                                        $connection->latestDisconnection;
                                 @endphp
 
 

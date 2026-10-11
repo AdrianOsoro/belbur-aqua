@@ -82,7 +82,7 @@ test('batch balances preserve the single customer formula across all connections
     }
 });
 
-test('batch balances use four queries regardless of customer count and deduplicate IDs', function () {
+test('batch balances use one snapshot regardless of customer count and deduplicate IDs', function () {
     $ids = Customer::factory()->count(50)->sequence(fn ($sequence) => ['customer_number' => 'BATCH-'.$sequence->index])->create()->pluck('id');
     $service = app(AccountService::class);
     DB::enableQueryLog();
@@ -95,7 +95,7 @@ test('batch balances use four queries regardless of customer count and deduplica
         DB::disableQueryLog();
     }
 
-    expect($queries)->toHaveCount(4)
+    expect($queries)->toHaveCount(1)
         ->and($balances)->toHaveCount(50)
         ->and($balances->unique()->all())->toBe([$ids->first() => '0.00']);
 });

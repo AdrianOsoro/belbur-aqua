@@ -354,10 +354,10 @@ it('preserves each bills original tariff standing fee and billing metadata', fun
     $nextBill->update(['standing_fee' => '275.00', 'total_charges' => '775.00']);
     $before = ($this->billSnapshot)($this->bill);
     $nextBefore = ($this->billSnapshot)($nextBill);
-    $this->tariff->update(['standing_fee' => '999.00']);
+    $this->tariff->update(['standing_fee' => '999.00', 'effective_to' => '2026-09-30']);
     $nextTariff->update(['standing_fee' => '888.00', 'due_days' => 1]);
     $replacement = TariffSchedule::create([
-        'name' => 'Replacement tariff', 'effective_from' => '2026-10-01',
+        'name' => 'Replacement tariff', 'effective_from' => '2026-10-01', 'effective_to' => '2026-10-31',
         'standing_fee' => '777.00', 'due_days' => 1, 'created_by' => $this->admin->id,
     ]);
     TariffBracket::create([

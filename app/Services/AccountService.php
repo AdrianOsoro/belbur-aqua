@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Pagination\LengthAwarePaginator as Paginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -184,71 +185,44 @@ class AccountService
      */
     public function summary(Customer $customer): array
     {
-        $totalBilled = Decimal::normalize((string) Bill::query()
-            ->whereHas(
-                'connection',
-                fn ($query) => $query->where(
-                    'customer_id',
-                    $customer->id
-                )
-            )
-            ->sum('total_charges'));
+        // Collapse allocations to one row per bill before summing charges. Outstanding
+        // is clamped per bill, not after summing the customer's over/underpayments.
+        $billBalances = DB::table('bills')
+            ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
+            ->where('connections.customer_id', $customer->id)
+            ->groupBy('bills.id', 'bills.total_charges')
+            ->selectRaw('bills.total_charges, GREATEST(bills.total_charges - COALESCE(SUM(payment_allocations.amount), 0), 0) AS outstanding');
 
-        $totalPayments = Decimal::normalize((string) Payment::query()
+        $billTotals = DB::query()->fromSub($billBalances, 'bill_balances')
+            ->selectRaw('COALESCE(SUM(total_charges), 0) AS total_billed, COALESCE(SUM(outstanding), 0) AS total_outstanding');
+        $paymentTotals = DB::table('payments')
             ->where('customer_id', $customer->id)
-            ->sum('amount'));
-
-        $totalAllocated = Decimal::normalize((string) DB::table(
-            'payment_allocations'
-        )
-            ->join(
-                'payments',
-                'payments.id',
-                '=',
-                'payment_allocations.payment_id'
-            )
+            ->selectRaw('COALESCE(SUM(amount), 0) AS total_payments_received');
+        $allocationTotals = DB::table('payment_allocations')
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
             ->where('payments.customer_id', $customer->id)
-            ->sum('payment_allocations.amount'));
-
-        $totalOutstanding = Decimal::normalize((string) DB::query()
-            ->fromSub(
-                DB::table('bills')
-                    ->join(
-                        'connections',
-                        'connections.id',
-                        '=',
-                        'bills.connection_id'
-                    )
-                    ->leftJoin(
-                        'payment_allocations',
-                        'payment_allocations.bill_id',
-                        '=',
-                        'bills.id'
-                    )
-                    ->where(
-                        'connections.customer_id',
-                        $customer->id
-                    )
-                    ->groupBy('bills.id', 'bills.total_charges')
-                    ->selectRaw(
-                        'GREATEST(bills.total_charges - COALESCE(SUM(payment_allocations.amount), 0), 0) AS outstanding'
-                    ),
-                'bill_balances'
-            )
-            ->sum('outstanding'));
-
-        $totalDebits = Decimal::normalize((string) AccountAdjustment::query()
+            ->selectRaw('COALESCE(SUM(payment_allocations.amount), 0) AS total_allocated');
+        $adjustmentTotals = DB::table('account_adjustments')
             ->where('customer_id', $customer->id)
-            ->whereIn('type', [
-                'OPENING_BALANCE',
-                'DEBIT_ADJUSTMENT',
-            ])
-            ->sum('amount'));
+            ->selectRaw("COALESCE(SUM(CASE WHEN type IN ('OPENING_BALANCE', 'DEBIT_ADJUSTMENT') THEN amount ELSE 0 END), 0) AS total_debits, COALESCE(SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN amount ELSE 0 END), 0) AS total_credits");
 
-        $totalCredits = Decimal::normalize((string) AccountAdjustment::query()
-            ->where('customer_id', $customer->id)
-            ->where('type', 'CREDIT_ADJUSTMENT')
-            ->sum('amount'));
+        // Each aggregate returns exactly one row, including for an empty account.
+        // One statement gives every total the same MVCC snapshot at READ COMMITTED.
+        /** @var object{total_billed: numeric-string, total_outstanding: numeric-string, total_payments_received: numeric-string, total_allocated: numeric-string, total_debits: numeric-string, total_credits: numeric-string} $totals */
+        $totals = DB::query()->fromSub($billTotals, 'bill_totals')
+            ->crossJoinSub($paymentTotals, 'payment_totals')
+            ->crossJoinSub($allocationTotals, 'allocation_totals')
+            ->crossJoinSub($adjustmentTotals, 'adjustment_totals')
+            ->select('bill_totals.*', 'payment_totals.*', 'allocation_totals.*', 'adjustment_totals.*')
+            ->first();
+
+        $totalBilled = Decimal::normalize((string) $totals->total_billed);
+        $totalPayments = Decimal::normalize((string) $totals->total_payments_received);
+        $totalAllocated = Decimal::normalize((string) $totals->total_allocated);
+        $totalOutstanding = Decimal::normalize((string) $totals->total_outstanding);
+        $totalDebits = Decimal::normalize((string) $totals->total_debits);
+        $totalCredits = Decimal::normalize((string) $totals->total_credits);
 
         return [
             'total_billed' => $totalBilled,
@@ -269,71 +243,11 @@ class AccountService
     public function accountBalance(
         Customer $customer
     ): string {
-        /*
-         * Total charges raised through all of the
-         * customer's connections.
-         */
-        $totalBilled = Decimal::normalize((string) Bill::query()
-            ->whereHas(
-                'connection',
-                fn ($query) => $query->where(
-                    'customer_id',
-                    $customer->id
-                )
-            )
-            ->sum('total_charges'));
-
-        /*
-         * All money received from the customer.
-         *
-         * A payment reduces the customer's overall
-         * account balance regardless of whether it has
-         * already been allocated to a specific bill.
-         */
-        $totalPayments = Decimal::normalize((string) Payment::query()
-            ->where(
-                'customer_id',
-                $customer->id
-            )
-            ->sum('amount'));
-
-        /*
-         * Opening balances and debit adjustments
-         * increase the amount owed.
-         */
-        $totalDebits = Decimal::normalize((string) AccountAdjustment::query()
-            ->where(
-                'customer_id',
-                $customer->id
-            )
-            ->whereIn(
-                'type',
-                [
-                    'OPENING_BALANCE',
-                    'DEBIT_ADJUSTMENT',
-                ]
-            )
-            ->sum('amount'));
-
-        /*
-         * Credit adjustments reduce the amount owed.
-         */
-        $totalCredits = Decimal::normalize((string) AccountAdjustment::query()
-            ->where(
-                'customer_id',
-                $customer->id
-            )
-            ->where(
-                'type',
-                'CREDIT_ADJUSTMENT'
-            )
-            ->sum('amount'));
-
-        return Decimal::subtract(Decimal::subtract(Decimal::add($totalBilled, $totalDebits), $totalPayments), $totalCredits);
+        return $this->accountBalances([$customer->id])->get($customer->id, '0.00');
     }
 
     /**
-     * Current account balances keyed by customer ID, using four queries per batch.
+     * Current account balances keyed by customer ID, using one snapshot per batch.
      *
      * @param  iterable<int>  $customerIds
      * @return Collection<int, numeric-string>
@@ -346,41 +260,32 @@ class AccountService
             return collect();
         }
 
-        $billed = Bill::query()
+        // The builder casts integer IDs safely; inlining avoids multiplying the
+        // batch's bound-parameter count across all three union branches.
+        $billed = DB::table('bills')
             ->join('connections', 'connections.id', '=', 'bills.connection_id')
-            ->whereIn('connections.customer_id', $ids)
-            ->selectRaw('connections.customer_id, SUM(bills.total_charges) as total')
-            ->groupBy('connections.customer_id')
-            ->pluck('total', 'customer_id');
+            ->whereIntegerInRaw('connections.customer_id', $ids)
+            ->selectRaw('connections.customer_id, SUM(bills.total_charges) AS amount')
+            ->groupBy('connections.customer_id');
+        $payments = DB::table('payments')
+            ->whereIntegerInRaw('customer_id', $ids)
+            ->selectRaw('customer_id, -SUM(amount) AS amount')
+            ->groupBy('customer_id');
+        $adjustments = DB::table('account_adjustments')
+            ->whereIntegerInRaw('customer_id', $ids)
+            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
+            ->selectRaw("customer_id, SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END) AS amount")
+            ->groupBy('customer_id');
 
-        $payments = Payment::query()
-            ->whereIn('customer_id', $ids)
-            ->selectRaw('customer_id, SUM(amount) as total')
+        // UNION ALL keeps the independent financial sources from multiplying each
+        // other, and SQL NUMERIC arithmetic keeps cents exact without PHP floats.
+        $balances = DB::query()
+            ->fromSub($billed->unionAll($payments)->unionAll($adjustments), 'account_amounts')
+            ->selectRaw('customer_id, SUM(amount) AS balance')
             ->groupBy('customer_id')
-            ->pluck('total', 'customer_id');
+            ->pluck('balance', 'customer_id');
 
-        $debits = AccountAdjustment::query()
-            ->whereIn('customer_id', $ids)
-            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
-            ->selectRaw('customer_id, SUM(amount) as total')
-            ->groupBy('customer_id')
-            ->pluck('total', 'customer_id');
-
-        $credits = AccountAdjustment::query()
-            ->whereIn('customer_id', $ids)
-            ->where('type', 'CREDIT_ADJUSTMENT')
-            ->selectRaw('customer_id, SUM(amount) as total')
-            ->groupBy('customer_id')
-            ->pluck('total', 'customer_id');
-
-        return $ids->mapWithKeys(function ($id) use ($billed, $payments, $debits, $credits) {
-            $totalBilled = Decimal::normalize((string) $billed->get($id, '0.00'));
-            $totalPayments = Decimal::normalize((string) $payments->get($id, '0.00'));
-            $totalDebits = Decimal::normalize((string) $debits->get($id, '0.00'));
-            $totalCredits = Decimal::normalize((string) $credits->get($id, '0.00'));
-
-            return [$id => Decimal::subtract(Decimal::subtract(Decimal::add($totalBilled, $totalDebits), $totalPayments), $totalCredits)];
-        });
+        return $ids->mapWithKeys(fn ($id) => [$id => Decimal::normalize((string) $balances->get($id, '0.00'))]);
     }
 
     /** @return LengthAwarePaginator<int, Bill> */
@@ -432,13 +337,12 @@ class AccountService
     ): LengthAwarePaginator {
         $query = $this->ledgerQuery($customer);
         $page = Paginator::resolveCurrentPage($pageName);
-        $total = DB::query()->fromSub(
-            clone $query,
-            'ledger_count'
-        )->count();
+        $totals = DB::query()->fromSub(clone $query, 'ledger_count')
+            ->selectRaw('COUNT(*) AS total');
 
-        /** @var Collection<int, object{entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}> $ledgerRows */
-        $ledgerRows = DB::query()
+        // Keep the lifetime window before LIMIT/OFFSET: moving pagination inside
+        // this window would reset later pages to zero without an opening balance.
+        $ledgerPage = DB::query()
             ->fromSub($query, 'ledger_entries')
             ->select('*')
             ->selectRaw(
@@ -448,9 +352,22 @@ class AccountService
             ->orderBy('sort_time')
             ->orderBy('entry_order')
             ->orderBy('entry_id')
-            ->forPage($page, $perPage)
-            ->get();
+            ->forPage($page, $perPage);
 
+        // The left join retains the total even for an empty/out-of-range page.
+        // Count and running balances must be read by the same SQL statement.
+        $snapshot = DB::query()->fromSub($totals, 'ledger_totals')
+            ->leftJoinSub($ledgerPage, 'ledger_page', fn (JoinClause $join) => $join->whereRaw('1 = 1'))
+            ->select('ledger_page.*', 'ledger_totals.total')
+            ->orderBy('ledger_page.entry_date')
+            ->orderBy('ledger_page.sort_time')
+            ->orderBy('ledger_page.entry_order')
+            ->orderBy('ledger_page.entry_id')
+            ->get();
+        $total = (int) $snapshot->first()?->total;
+
+        /** @var Collection<int, object{entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}> $ledgerRows */
+        $ledgerRows = $snapshot->whereNotNull('entry_id')->values();
         $rows = $ledgerRows->map(fn ($entry) => [
             'date' => $entry->entry_date,
             'type' => $entry->type,
@@ -487,6 +404,9 @@ class AccountService
                 "bills.id AS entry_id, bills.billing_period AS entry_date, bills.created_at AS sort_time, 1 AS entry_order, 'BILL' AS type, bills.bill_number AS reference, connections.connection_number AS connection, bills.total_charges AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit"
             );
 
+        // created_at stores UTC wall-clock timestamps without a timezone. Use
+        // that same type for paid_at so UNION cannot reinterpret them using the
+        // PostgreSQL session timezone, including payment dates near midnight.
         $payments = DB::table('payments')
             ->leftJoin(
                 'connections',
@@ -496,7 +416,7 @@ class AccountService
             )
             ->where('payments.customer_id', $customer->id)
             ->selectRaw(
-                "payments.id AS entry_id, CAST(payments.paid_at AS DATE) AS entry_date, payments.paid_at AS sort_time, 2 AS entry_order, 'PAYMENT' AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, CAST(0 AS DECIMAL(12, 2)) AS debit, payments.amount AS credit"
+                "payments.id AS entry_id, CAST(payments.paid_at AT TIME ZONE 'UTC' AS DATE) AS entry_date, payments.paid_at AT TIME ZONE 'UTC' AS sort_time, 2 AS entry_order, 'PAYMENT' AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, CAST(0 AS DECIMAL(12, 2)) AS debit, payments.amount AS credit"
             );
 
         $adjustments = DB::table('account_adjustments')
@@ -565,7 +485,11 @@ class AccountService
                          * entries occurring on the
                          * same accounting date.
                          */
+                        'entry_date' => $bill->billing_period->toDateString(),
+                        'sort_time_null' => $bill->created_at === null ? 1 : 0,
                         'sort_time' => $bill->created_at,
+                        'entry_order' => 1,
+                        'entry_id' => $bill->id,
 
                         'type' => 'BILL',
 
@@ -587,14 +511,21 @@ class AccountService
         $paymentEntries =
             $payments->map(
                 function (Payment $payment) {
+                    // PostgreSQL renders timestamptz in its session timezone.
+                    $paidAt = $payment->paid_at->copy()->utc();
+
                     return [
-                        'date' => $payment->paid_at,
+                        'date' => $paidAt,
 
                         /*
                          * Payments already have an
                          * exact transaction timestamp.
                          */
-                        'sort_time' => $payment->paid_at,
+                        'entry_date' => $paidAt->toDateString(),
+                        'sort_time_null' => 0,
+                        'sort_time' => $paidAt,
+                        'entry_order' => 2,
+                        'entry_id' => $payment->id,
 
                         'type' => 'PAYMENT',
 
@@ -648,7 +579,11 @@ class AccountService
                          * order in which adjustments
                          * were actually recorded.
                          */
+                        'entry_date' => $adjustment->adjustment_date->toDateString(),
+                        'sort_time_null' => $adjustment->created_at === null ? 1 : 0,
                         'sort_time' => $adjustment->created_at,
+                        'entry_order' => 3,
+                        'entry_id' => $adjustment->id,
 
                         'type' => $adjustment->type,
 
@@ -687,8 +622,12 @@ class AccountService
                 ->concat($paymentEntries)
                 ->concat($adjustmentEntries)
                 ->sortBy([
-                    ['date', 'asc'],
+                    ['entry_date', 'asc'],
+                    // Match PostgreSQL ASC NULLS LAST for historical timestamps.
+                    ['sort_time_null', 'asc'],
                     ['sort_time', 'asc'],
+                    ['entry_order', 'asc'],
+                    ['entry_id', 'asc'],
                 ])
                 ->values();
 
@@ -708,12 +647,15 @@ class AccountService
                 $entry['balance'] = $runningBalance;
 
                 /*
-                 * sort_time is only an internal
-                 * sorting field. The account
-                 * statement UI does not need it.
+                 * Keep the public row shape unchanged; ordering fields are
+                 * internal and match the paginated SQL ledger.
                  */
                 unset(
-                    $entry['sort_time']
+                    $entry['entry_date'],
+                    $entry['sort_time_null'],
+                    $entry['sort_time'],
+                    $entry['entry_order'],
+                    $entry['entry_id']
                 );
 
                 return $entry;

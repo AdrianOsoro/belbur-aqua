@@ -37,12 +37,15 @@ class PaymentService
 
             $cursor = null;
             while (Decimal::compare($remaining, '0') > 0) {
-                // Customer ownership is locked: availability cannot change under compliant writers.
-                // Bound memory/locks and advance past exhausted payments rather than rescanning FIFO.
+                // The customer lock stabilizes allocation totals, including correction releases.
+                // Exact filtering skips exhausted row locks/hydration, not their aggregate evaluation.
+                // The SUM also appears in projection; timings/plans must establish any latency benefit.
+                $allocated = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
+                    ->whereColumn('payment_id', 'payments.id');
                 $query = Payment::query()->where('customer_id', $customer->id)
                     ->select('payments.*')
-                    ->selectSub(DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
-                        ->whereColumn('payment_id', 'payments.id'), 'allocated_amount');
+                    ->selectSub($allocated, 'allocated_amount')
+                    ->where('payments.amount', '>', $allocated);
                 if ($cursor !== null) {
                     $query->where(function ($query) use ($cursor) {
                         $query->where('paid_at', '>', $cursor['paid_at'])
@@ -51,6 +54,7 @@ class PaymentService
                             });
                     });
                 }
+                // 100 bounds this fetch; locks from all fetched pages last until the outer transaction ends.
                 $payments = $query->orderBy('paid_at')->orderBy('id')->limit(100)->lockForUpdate()->get();
                 if ($payments->isEmpty()) {
                     break;
