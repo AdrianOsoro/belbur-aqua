@@ -181,23 +181,15 @@ new class extends Component
         $connections = $query
             ->orderBy('connection_number')
             ->limit(50)
-            ->get()
-            ->map(function ($connection) use ($accountService) {
+            ->get();
 
-                /*
-                 * AccountService already owns our water-account
-                 * balance rules.
-                 *
-                 * Positive = customer owes Belbur.
-                 * Negative = customer has credit.
-                 */
-                $connection->account_balance =
-                    $accountService->accountBalance(
-                        $connection->customer
-                    );
+        $balances = $accountService->accountBalances(
+            $connections->pluck('customer_id')
+        );
 
-                return $connection;
-            });
+        $connections->each(function ($connection) use ($balances) {
+            $connection->account_balance = $balances->get($connection->customer_id);
+        });
 
 
         $selectedConnection = null;
@@ -221,10 +213,8 @@ new class extends Component
 
             if ($selectedConnection) {
 
-                $selectedBalance =
-                    $accountService->accountBalance(
-                        $selectedConnection->customer
-                    );
+                $selectedBalance = $balances->get($selectedConnection->customer_id)
+                    ?? $accountService->accountBalance($selectedConnection->customer);
             }
         }
 

@@ -10,6 +10,7 @@ use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\LengthAwarePaginator as Paginator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -23,6 +24,8 @@ class AccountService
     /**
      * Return all bills belonging to a customer,
      * including payment allocations.
+     *
+     * @return Collection<int, Bill>
      */
     public function bills(Customer $customer): Collection
     {
@@ -44,6 +47,8 @@ class AccountService
 
     /**
      * Return all payments received from a customer.
+     *
+     * @return Collection<int, Payment>
      */
     public function payments(Customer $customer): Collection
     {
@@ -63,6 +68,8 @@ class AccountService
     /**
      * Return all account adjustments belonging
      * to a customer.
+     *
+     * @return Collection<int, AccountAdjustment>
      */
     public function adjustments(
         Customer $customer
@@ -99,6 +106,8 @@ class AccountService
 
     /**
      * Total value of bills issued to the customer.
+     *
+     * @param  Collection<int, Bill>  $bills
      */
     public function totalBilled(Collection $bills): string
     {
@@ -113,6 +122,8 @@ class AccountService
      *
      * This includes money that has not yet been
      * allocated to a bill.
+     *
+     * @param  Collection<int, Payment>  $payments
      */
     public function totalPaymentsReceived(
         Collection $payments
@@ -125,6 +136,8 @@ class AccountService
 
     /**
      * Total amount allocated from payments to bills.
+     *
+     * @param  Collection<int, Payment>  $payments
      */
     public function totalAllocated(
         Collection $payments
@@ -141,6 +154,8 @@ class AccountService
      *
      * This represents customer credit/unallocated
      * payment rather than bill settlement.
+     *
+     * @param  Collection<int, Payment>  $payments
      */
     public function unallocatedCredit(
         Collection $payments
@@ -150,6 +165,8 @@ class AccountService
 
     /**
      * Total amount still outstanding across bills.
+     *
+     * @param  Collection<int, Bill>  $bills
      */
     public function totalOutstanding(
         Collection $bills
@@ -162,6 +179,8 @@ class AccountService
 
     /**
      * Produce the complete account summary.
+     *
+     * @return array{total_billed: string, total_payments_received: string, total_allocated: string, unallocated_credit: string, total_outstanding: string, account_balance: string}
      */
     public function summary(Customer $customer): array
     {
@@ -313,6 +332,58 @@ class AccountService
         return Decimal::subtract(Decimal::subtract(Decimal::add($totalBilled, $totalDebits), $totalPayments), $totalCredits);
     }
 
+    /**
+     * Current account balances keyed by customer ID, using four queries per batch.
+     *
+     * @param  iterable<int>  $customerIds
+     * @return Collection<int, numeric-string>
+     */
+    public function accountBalances(iterable $customerIds): Collection
+    {
+        $ids = collect($customerIds)->unique()->values();
+
+        if ($ids->isEmpty()) {
+            return collect();
+        }
+
+        $billed = Bill::query()
+            ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->whereIn('connections.customer_id', $ids)
+            ->selectRaw('connections.customer_id, SUM(bills.total_charges) as total')
+            ->groupBy('connections.customer_id')
+            ->pluck('total', 'customer_id');
+
+        $payments = Payment::query()
+            ->whereIn('customer_id', $ids)
+            ->selectRaw('customer_id, SUM(amount) as total')
+            ->groupBy('customer_id')
+            ->pluck('total', 'customer_id');
+
+        $debits = AccountAdjustment::query()
+            ->whereIn('customer_id', $ids)
+            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+            ->selectRaw('customer_id, SUM(amount) as total')
+            ->groupBy('customer_id')
+            ->pluck('total', 'customer_id');
+
+        $credits = AccountAdjustment::query()
+            ->whereIn('customer_id', $ids)
+            ->where('type', 'CREDIT_ADJUSTMENT')
+            ->selectRaw('customer_id, SUM(amount) as total')
+            ->groupBy('customer_id')
+            ->pluck('total', 'customer_id');
+
+        return $ids->mapWithKeys(function ($id) use ($billed, $payments, $debits, $credits) {
+            $totalBilled = Decimal::normalize((string) $billed->get($id, '0.00'));
+            $totalPayments = Decimal::normalize((string) $payments->get($id, '0.00'));
+            $totalDebits = Decimal::normalize((string) $debits->get($id, '0.00'));
+            $totalCredits = Decimal::normalize((string) $credits->get($id, '0.00'));
+
+            return [$id => Decimal::subtract(Decimal::subtract(Decimal::add($totalBilled, $totalDebits), $totalPayments), $totalCredits)];
+        });
+    }
+
+    /** @return LengthAwarePaginator<int, Bill> */
     public function paginatedBills(
         Customer $customer,
         int $perPage = 25,
@@ -336,6 +407,7 @@ class AccountService
             );
     }
 
+    /** @return LengthAwarePaginator<int, Payment> */
     public function paginatedPayments(
         Customer $customer,
         int $perPage = 25,
@@ -352,6 +424,7 @@ class AccountService
             );
     }
 
+    /** @return LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string}> */
     public function paginatedLedger(
         Customer $customer,
         int $perPage = 50,
@@ -364,7 +437,8 @@ class AccountService
             'ledger_count'
         )->count();
 
-        $rows = DB::query()
+        /** @var Collection<int, object{entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}> $ledgerRows */
+        $ledgerRows = DB::query()
             ->fromSub($query, 'ledger_entries')
             ->select('*')
             ->selectRaw(
@@ -375,16 +449,17 @@ class AccountService
             ->orderBy('entry_order')
             ->orderBy('entry_id')
             ->forPage($page, $perPage)
-            ->get()
-            ->map(fn ($entry) => [
-                'date' => $entry->entry_date,
-                'type' => $entry->type,
-                'reference' => $entry->reference,
-                'connection' => $entry->connection,
-                'debit' => Decimal::normalize((string) $entry->debit),
-                'credit' => Decimal::normalize((string) $entry->credit),
-                'balance' => Decimal::normalize((string) $entry->balance),
-            ]);
+            ->get();
+
+        $rows = $ledgerRows->map(fn ($entry) => [
+            'date' => $entry->entry_date,
+            'type' => $entry->type,
+            'reference' => $entry->reference,
+            'connection' => $entry->connection,
+            'debit' => Decimal::normalize((string) $entry->debit),
+            'credit' => Decimal::normalize((string) $entry->credit),
+            'balance' => Decimal::normalize((string) $entry->balance),
+        ]);
 
         return new Paginator(
             $rows,
@@ -461,6 +536,8 @@ class AccountService
      *
      * Negative running balance means the customer
      * has credit with Belbur.
+     *
+     * @return Collection<int, array{date: Carbon, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string}>
      */
     public function ledger(
         Customer $customer

@@ -63,6 +63,7 @@ class BillingService
         return $bracket;
     }
 
+    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, due_date: string} */
     public function calculate(
         CarbonInterface $billingPeriod,
         string $previousReading,
@@ -75,7 +76,7 @@ class BillingService
         ];
     }
 
-    /** @return array<string, int|string> */
+    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string} */
     public function calculateForTariff(
         TariffSchedule $tariff,
         string $previous,
@@ -110,6 +111,7 @@ class BillingService
         ];
     }
 
+    /** @return numeric-string */
     private function nonNegativeDecimal(string $value, int $scale): string
     {
         $normalized = Decimal::normalize($value, $scale);
@@ -150,7 +152,7 @@ class BillingService
             $baseline = $installation->readings()->where('reading_purpose', 'BILLING')
                 ->where('billing_period', '<', $reading->billing_period->toDateString())
                 ->orderByDesc('billing_period')->orderByDesc('id')->lockForUpdate()->first();
-            $persistedPrevious = (string) ($baseline?->reading_value ?? $installation->initial_reading);
+            $persistedPrevious = (string) ($baseline->reading_value ?? $installation->initial_reading);
             if (Decimal::compare($this->nonNegativeDecimal($previousReading, 4), $persistedPrevious, 4) !== 0) {
                 throw new RuntimeException('Previous reading does not match the persisted billing baseline. Please retry.');
             }

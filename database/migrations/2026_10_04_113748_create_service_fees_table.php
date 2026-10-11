@@ -38,23 +38,23 @@ return new class extends Migration
             $table->unique('connection_id');
         });
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE service_fees
             ADD CONSTRAINT service_fees_standard_fee_check
             CHECK (standard_fee >= 0)
-        ");
+        ');
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE service_fees
             ADD CONSTRAINT service_fees_piping_fee_check
             CHECK (piping_fee >= 0)
-        ");
+        ');
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE service_fees
             ADD CONSTRAINT service_fees_total_fee_check
             CHECK ((standard_fee + piping_fee) > 0)
-        ");
+        ');
     }
 
     public function down(): void

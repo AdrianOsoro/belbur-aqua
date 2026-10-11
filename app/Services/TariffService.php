@@ -13,6 +13,7 @@ use InvalidArgumentException;
 
 class TariffService
 {
+    /** @param array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}> $brackets */
     public function create(
         string $name,
         CarbonInterface $effectiveFrom,
@@ -154,6 +155,7 @@ class TariffService
         return $normalized;
     }
 
+    /** @param array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}> $brackets */
     private function validateBrackets(
         array $brackets
     ): void {

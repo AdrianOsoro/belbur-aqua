@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\User;
 use App\Services\PaymentService;
+use App\Support\Decimal;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -144,20 +145,12 @@ class DemoPaymentSeeder extends Seeder
 
                     $lastBill = $bills->last();
 
-                    $partialAmount = round(
-                        (float) $lastBill->total_charges * 0.50,
-                        2
-                    );
+                    $partialAmount = Decimal::multiply((string) $lastBill->total_charges, '0.50');
 
                     $paymentService->recordAndAllocate(
                         customer: $customer,
                         bill: $lastBill,
-                        amount: number_format(
-                            $partialAmount,
-                            2,
-                            '.',
-                            ''
-                        ),
+                        amount: $partialAmount,
                         method: 'MPESA',
                         paidAt: Carbon::create(
                             2026,
@@ -166,8 +159,7 @@ class DemoPaymentSeeder extends Seeder
                             12
                         ),
                         recordedBy: $admin,
-                        transactionReference:
-                            'DEMO-PARTIAL-'.$customer->customer_number,
+                        transactionReference: 'DEMO-PARTIAL-'.$customer->customer_number,
                         notes: 'DEMO: partial bill payment'
                     );
 
@@ -200,19 +192,12 @@ class DemoPaymentSeeder extends Seeder
 
                     $lastBill = $bills->last();
 
-                    $overpayment =
-                        (float) $lastBill->total_charges
-                        + 1000.00;
+                    $overpayment = Decimal::add((string) $lastBill->total_charges, '1000.00');
 
                     $paymentService->recordAndAllocate(
                         customer: $customer,
                         bill: $lastBill,
-                        amount: number_format(
-                            $overpayment,
-                            2,
-                            '.',
-                            ''
-                        ),
+                        amount: $overpayment,
                         method: 'MPESA',
                         paidAt: Carbon::create(
                             2026,
@@ -221,8 +206,7 @@ class DemoPaymentSeeder extends Seeder
                             12
                         ),
                         recordedBy: $admin,
-                        transactionReference:
-                            'DEMO-CREDIT-'.$customer->customer_number,
+                        transactionReference: 'DEMO-CREDIT-'.$customer->customer_number,
                         notes: 'DEMO: payment with unallocated credit'
                     );
 
@@ -270,20 +254,18 @@ class DemoPaymentSeeder extends Seeder
         /*
          * Use a plausible payment date after the bill period.
          */
-        $paidAt = $bill->billing_period
-            ->copy()
+        $paidAt = Carbon::parse($bill->billing_period)
             ->addDays(10)
             ->setTime(12, 0);
 
         $paymentService->recordAndAllocate(
             customer: $customer,
             bill: $bill,
-            amount: $bill->total_charges,
+            amount: (string) $bill->total_charges,
             method: 'MPESA',
             paidAt: $paidAt,
             recordedBy: $admin,
-            transactionReference:
-                'DEMO-'.$bill->bill_number,
+            transactionReference: 'DEMO-'.$bill->bill_number,
             notes: 'DEMO: full bill payment'
         );
     }

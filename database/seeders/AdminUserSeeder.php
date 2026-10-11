@@ -12,9 +12,9 @@ class AdminUserSeeder extends Seeder
 {
     public function run(): void
     {
-        $email = env('BELBUR_ADMIN_EMAIL');
-        $name = env('BELBUR_ADMIN_NAME', 'Belbur Administrator');
-        $password = env('BELBUR_ADMIN_PASSWORD');
+        $email = config('seeding.admin.email');
+        $name = config('seeding.admin.name', 'Belbur Administrator');
+        $password = config('seeding.admin.password');
 
         $validator = Validator::make(
             compact('email', 'name', 'password'),
@@ -25,7 +25,7 @@ class AdminUserSeeder extends Seeder
             ]
         );
 
-        if ($validator->fails()) {
+        if (! is_string($email) || ! is_string($name) || ! is_string($password) || $validator->fails()) {
             throw new RuntimeException(
                 'AdminUserSeeder requires a valid BELBUR_ADMIN_EMAIL, a non-empty BELBUR_ADMIN_NAME '
                 .'(or its default), and a BELBUR_ADMIN_PASSWORD of at least 12 characters.'

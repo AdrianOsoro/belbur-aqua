@@ -52,14 +52,14 @@ return new class extends Migration
             )
         ");
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE connection_status_events
             ADD CONSTRAINT connection_status_events_reconnection_fee_check
             CHECK (
                 reconnection_fee IS NULL
                 OR reconnection_fee >= 0
             )
-        ");
+        ');
 
         DB::statement("
             ALTER TABLE connection_status_events

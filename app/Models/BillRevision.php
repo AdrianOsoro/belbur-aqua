@@ -14,11 +14,13 @@ class BillRevision extends Model
         return ['before' => 'array', 'after' => 'array'];
     }
 
+    /** @return BelongsTo<Bill, $this> */
     public function bill(): BelongsTo
     {
         return $this->belongsTo(Bill::class);
     }
 
+    /** @return BelongsTo<MeterReadingCorrection, $this> */
     public function meterReadingCorrection(): BelongsTo
     {
         return $this->belongsTo(MeterReadingCorrection::class);

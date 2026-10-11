@@ -4,9 +4,15 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property Carbon $billing_period
+ * @property Carbon $reading_date
+ * @property numeric-string $reading_value
+ */
 class MeterReading extends Model
 {
     protected $fillable = [
@@ -28,25 +34,29 @@ class MeterReading extends Model
         ];
     }
 
+    /** @return BelongsTo<MeterInstallation, $this> */
     public function meterInstallation(): BelongsTo
     {
         return $this->belongsTo(MeterInstallation::class);
     }
 
+    /** @return BelongsTo<User, $this> */
     public function recordedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'recorded_by');
     }
 
+    /** @return HasOne<Bill, $this> */
     public function bill(): HasOne
     {
-    return $this->hasOne(Bill::class);
+        return $this->hasOne(Bill::class);
     }
 
+    /** @return HasMany<MeterReadingCorrection, $this> */
     public function corrections(): HasMany
     {
         return $this->hasMany(
             MeterReadingCorrection::class
         );
-    }   
+    }
 }

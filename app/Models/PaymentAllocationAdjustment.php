@@ -5,6 +5,10 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * @property numeric-string $previous_amount
+ * @property numeric-string $new_amount
+ */
 class PaymentAllocationAdjustment extends Model
 {
     protected $fillable = [
@@ -15,7 +19,6 @@ class PaymentAllocationAdjustment extends Model
         'adjusted_by',
     ];
 
-
     protected function casts(): array
     {
         return [
@@ -24,7 +27,7 @@ class PaymentAllocationAdjustment extends Model
         ];
     }
 
-
+    /** @return BelongsTo<PaymentAllocation, $this> */
     public function paymentAllocation(): BelongsTo
     {
         return $this->belongsTo(
@@ -32,7 +35,7 @@ class PaymentAllocationAdjustment extends Model
         );
     }
 
-
+    /** @return BelongsTo<User, $this> */
     public function adjustedBy(): BelongsTo
     {
         return $this->belongsTo(

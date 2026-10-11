@@ -191,7 +191,7 @@ new class extends Component
     {
         $connections = collect();
 
-        if (strlen(trim($this->search)) >= 2) {
+        if (! $this->selectedConnectionId && strlen(trim($this->search)) >= 2) {
             $search = trim($this->search);
 
             $connections = Connection::query()
@@ -225,7 +225,7 @@ new class extends Component
                 ->with([
                     'customer',
                     'meterInstallations.meter',
-                    'meterInstallations.readings',
+
                 ])
                 ->find($this->selectedConnectionId);
 
@@ -236,9 +236,9 @@ new class extends Component
 
                 if ($activeInstallation) {
                     $previousReading = $activeInstallation
-                        ->readings
+                        ->readings()
                         ->where('reading_purpose', 'BILLING')
-                        ->sortByDesc('billing_period')
+                        ->orderByDesc('billing_period')
                         ->first()
                         ?->reading_value
                         ?? $activeInstallation->initial_reading;

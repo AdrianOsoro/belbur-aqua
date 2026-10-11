@@ -3,12 +3,16 @@
 use App\Models\Connection;
 use App\Models\ServiceFee;
 use App\Services\ServiceFeeService;
+use App\Support\Decimal;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new class extends Component
 {
+    use WithPagination;
+
     public string $search = '';
 
     public ?int $selectedConnectionId = null;
@@ -70,6 +74,8 @@ new class extends Component
     {
         $this->selectedConnectionId = $connectionId;
 
+        $this->resetPage('paymentsPage');
+
         $this->successMessage = null;
 
         $this->resetValidation();
@@ -79,6 +85,8 @@ new class extends Component
     public function clearSelection(): void
     {
         $this->selectedConnectionId = null;
+
+        $this->resetPage('paymentsPage');
 
         $this->successMessage = null;
 
@@ -337,50 +345,53 @@ new class extends Component
         | Fully-paid fees are intentionally excluded.
         */
 
-        $serviceFeeAttention = Connection::query()
-        ->whereHas('customer', function ($query) {
-            $query->where('status', 'ACTIVE');
-        })
-        ->with([
-            'customer',
-            'serviceFee' => function ($query) {
-                $query->withSum('payments', 'amount');
-            },
-        ])
-        ->orderBy('connection_number')
-        ->get()
-            ->map(function (Connection $connection) {
-                $fee = $connection->serviceFee;
+        $serviceFeeAttention = collect();
 
-                if (! $fee) {
-                    $connection->fee_attention_status = 'UNALLOCATED';
-                    $connection->fee_required = null;
-                    $connection->fee_paid = null;
-                    $connection->fee_balance = null;
+        if (! $this->selectedConnectionId) {
+            $serviceFeeAttention = Connection::query()
+                ->where(function ($query) {
+                    $query->whereDoesntHave('serviceFee')
+                        ->orWhereHas('serviceFee', function ($query) {
+                            $query->whereRaw('standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM service_fee_payments WHERE service_fee_payments.service_fee_id = service_fees.id), 0)');
+                        });
+                })
+                ->whereHas('customer', function ($query) {
+                    $query->where('status', 'ACTIVE');
+                })
+                ->with([
+                    'customer',
+                    'serviceFee' => function ($query) {
+                        $query->withSum('payments', 'amount');
+                    },
+                ])
+                ->orderBy('connection_number')
+                ->paginate(25, ['*'], 'attentionPage')
+                ->through(function (Connection $connection) {
+                    $fee = $connection->serviceFee;
+
+                    if (! $fee) {
+                        $connection->fee_attention_status = 'UNALLOCATED';
+                        $connection->fee_required = null;
+                        $connection->fee_paid = null;
+                        $connection->fee_balance = null;
+
+                        return $connection;
+                    }
+
+                    $required = Decimal::add($fee->standard_fee, $fee->piping_fee, 2);
+                    $paid = Decimal::normalize((string) ($fee->payments_sum_amount ?? '0'));
+                    $balance = Decimal::subtract($required, $paid, 2);
+
+                    $connection->fee_attention_status = Decimal::compare($paid, '0.00', 2) > 0
+                        ? 'PARTIALLY PAID'
+                        : 'UNPAID';
+                    $connection->fee_required = $required;
+                    $connection->fee_paid = $paid;
+                    $connection->fee_balance = $balance;
 
                     return $connection;
-                }
-
-                $required = (float) $fee->standard_fee + (float) $fee->piping_fee;
-                $paid = (float) ($fee->payments_sum_amount ?? 0);
-                $balance = max(0, $required - $paid);
-
-                // A fully paid service fee needs no action, so remove it.
-                if ($balance <= 0) {
-                    return null;
-                }
-
-                $connection->fee_attention_status = $paid > 0
-                    ? 'PARTIALLY PAID'
-                    : 'UNPAID';
-                $connection->fee_required = $required;
-                $connection->fee_paid = $paid;
-                $connection->fee_balance = $balance;
-
-                return $connection;
-            })
-            ->filter()
-            ->values();
+                });
+        }
 
 
         $selectedConnection = null;
@@ -395,6 +406,8 @@ new class extends Component
 
         $status = null;
 
+        $payments = collect();
+
 
         if ($this->selectedConnectionId) {
 
@@ -402,9 +415,8 @@ new class extends Component
 
                 ->with([
                     'customer',
-                    'serviceFee.payments' => function ($query) {
-                        $query->orderByDesc('payment_date')
-                            ->orderByDesc('id');
+                    'serviceFee' => function ($query) {
+                        $query->withSum('payments', 'amount');
                     },
                 ])
 
@@ -417,27 +429,25 @@ new class extends Component
                     $selectedConnection->serviceFee;
 
 
-                $service =
-                    app(ServiceFeeService::class);
+                $required = Decimal::add($serviceFee->standard_fee, $serviceFee->piping_fee, 2);
+                $paid = Decimal::normalize((string) ($serviceFee->payments_sum_amount ?? '0'));
+                $balance = Decimal::subtract($required, $paid, 2);
+                $status = Decimal::compare($paid, '0.00', 2) === 0
+                    ? 'UNPAID'
+                    : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : 'PARTIALLY_PAID');
 
-
-                $required =
-                    $service->required($serviceFee);
-
-                $paid =
-                    $service->paid($serviceFee);
-
-                $balance =
-                    $service->balance($serviceFee);
-
-                $status =
-                    $service->status($serviceFee);
+                $payments = $serviceFee->payments()
+                    ->orderByDesc('payment_date')
+                    ->orderByDesc('id')
+                    ->paginate(25, ['*'], 'paymentsPage');
             }
         }
 
 
         return [
             'connections' => $connections,
+
+            'payments' => $payments,
 
             'serviceFeeAttention' => $serviceFeeAttention,
 
@@ -651,13 +661,13 @@ new class extends Component
                                                 <td class="px-5 py-4 text-zinc-400">—</td>
                                             @else
                                                 <td class="whitespace-nowrap px-5 py-4">
-                                                    KES {{ number_format($connection->fee_required, 2) }}
+                                                    KES {{ number_format((float) $connection->fee_required, 2) }}
                                                 </td>
                                                 <td class="whitespace-nowrap px-5 py-4">
-                                                    KES {{ number_format($connection->fee_paid, 2) }}
+                                                    KES {{ number_format((float) $connection->fee_paid, 2) }}
                                                 </td>
                                                 <td class="whitespace-nowrap px-5 py-4 font-medium">
-                                                    KES {{ number_format($connection->fee_balance, 2) }}
+                                                    KES {{ number_format((float) $connection->fee_balance, 2) }}
                                                 </td>
                                             @endif
 
@@ -681,6 +691,8 @@ new class extends Component
                                 </tbody>
                             </table>
                         </div>
+
+                        <div class="px-5 py-4">{{ $serviceFeeAttention->links() }}</div>
 
                     @endif
 
@@ -1027,7 +1039,7 @@ new class extends Component
                             </div>
 
 
-                            @if ($serviceFee->payments->isEmpty())
+                            @if ($payments->isEmpty())
 
                                 <div class="p-5 text-sm text-zinc-500">
                                     No payments have been recorded yet.
@@ -1064,7 +1076,7 @@ new class extends Component
 
                                         <tbody class="divide-y">
 
-                                            @foreach ($serviceFee->payments as $payment)
+                                            @foreach ($payments as $payment)
 
                                                 <tr>
 
@@ -1093,6 +1105,8 @@ new class extends Component
                                     </table>
 
                                 </div>
+
+                                <div class="px-5 py-4">{{ $payments->links() }}</div>
 
                             @endif
 

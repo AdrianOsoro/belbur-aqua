@@ -57,7 +57,7 @@ class PaymentService
                 }
                 foreach ($payments as $payment) {
                     $cursor = ['paid_at' => $payment->getRawOriginal('paid_at'), 'id' => $payment->id];
-                    $available = Decimal::subtract((string) $payment->amount, (string) $payment->allocated_amount);
+                    $available = Decimal::subtract((string) $payment->amount, (string) $payment->getAttribute('allocated_amount'));
                     if (Decimal::compare($available, '0') <= 0) {
                         continue;
                     }
@@ -94,7 +94,7 @@ class PaymentService
             DB::transaction(function () use ($payment, $bill, $amount, $operationKey, $hash) {
                 // Discover ownership from storage, never from a caller's stale model.
                 $customerId = Payment::query()->whereKey($payment->id)->value('customer_id');
-                $customer = Customer::query()->lockForUpdate()->findOrFail($customerId);
+                $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
                 $bill = $this->lockBill($bill, $customer, 'Payment and bill belong to different customers.');
                 $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
 
@@ -183,7 +183,7 @@ class PaymentService
     private function lockBill(Bill $bill, Customer $customer, string $message): Bill
     {
         $connectionId = Bill::query()->whereKey($bill->id)->value('connection_id');
-        $connection = Connection::query()->lockForUpdate()->findOrFail($connectionId);
+        $connection = Connection::query()->whereKey($connectionId)->lockForUpdate()->firstOrFail();
         $freshBill = Bill::query()->lockForUpdate()->findOrFail($bill->id);
         if ($connection->customer_id !== $customer->id || $freshBill->connection_id !== $connection->id) {
             throw new RuntimeException($message);

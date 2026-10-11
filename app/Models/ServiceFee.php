@@ -5,7 +5,13 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property numeric-string $standard_fee
+ * @property numeric-string $piping_fee
+ * @property Carbon $assessed_at
+ */
 class ServiceFee extends Model
 {
     protected $fillable = [
@@ -26,16 +32,19 @@ class ServiceFee extends Model
         ];
     }
 
+    /** @return BelongsTo<Connection, $this> */
     public function connection(): BelongsTo
     {
         return $this->belongsTo(Connection::class);
     }
 
+    /** @return HasMany<ServiceFeePayment, $this> */
     public function payments(): HasMany
     {
         return $this->hasMany(ServiceFeePayment::class);
     }
 
+    /** @return BelongsTo<User, $this> */
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(

@@ -35,7 +35,7 @@ class DemoMeterSeeder extends Seeder
                 ->get();
 
             if ($connections->count() !== 400) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Expected at least 400 active DEMO connections.'
                 );
             }
@@ -50,7 +50,7 @@ class DemoMeterSeeder extends Seeder
                     'DEMO-METER-%'
                 )->exists()
             ) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'DEMO meters already exist. Seeder cancelled.'
                 );
             }

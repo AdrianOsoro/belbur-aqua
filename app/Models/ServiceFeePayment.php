@@ -4,7 +4,12 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property numeric-string $amount
+ * @property Carbon $payment_date
+ */
 class ServiceFeePayment extends Model
 {
     protected $fillable = [
@@ -25,11 +30,13 @@ class ServiceFeePayment extends Model
         ];
     }
 
+    /** @return BelongsTo<ServiceFee, $this> */
     public function serviceFee(): BelongsTo
     {
         return $this->belongsTo(ServiceFee::class);
     }
 
+    /** @return BelongsTo<User, $this> */
     public function recordedBy(): BelongsTo
     {
         return $this->belongsTo(

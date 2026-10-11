@@ -4,7 +4,12 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property Carbon $effective_date
+ * @property numeric-string|null $reconnection_fee
+ */
 class ConnectionStatusEvent extends Model
 {
     protected $fillable = [
@@ -25,6 +30,7 @@ class ConnectionStatusEvent extends Model
         ];
     }
 
+    /** @return BelongsTo<Connection, $this> */
     public function connection(): BelongsTo
     {
         return $this->belongsTo(
@@ -32,6 +38,7 @@ class ConnectionStatusEvent extends Model
         );
     }
 
+    /** @return BelongsTo<User, $this> */
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(

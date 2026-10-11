@@ -5,7 +5,19 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property Carbon $billing_period
+ * @property Carbon $due_date
+ * @property numeric-string $previous_reading
+ * @property numeric-string $current_reading
+ * @property numeric-string $consumption
+ * @property numeric-string $rate_per_m3
+ * @property numeric-string $consumption_charge
+ * @property numeric-string $standing_fee
+ * @property numeric-string $total_charges
+ */
 class Bill extends Model
 {
     protected $fillable = [
@@ -40,26 +52,31 @@ class Bill extends Model
         ];
     }
 
+    /** @return HasMany<BillRevision, $this> */
     public function revisions(): HasMany
     {
         return $this->hasMany(BillRevision::class);
     }
 
+    /** @return HasMany<PaymentAllocation, $this> */
     public function paymentAllocations(): HasMany
     {
         return $this->hasMany(PaymentAllocation::class);
     }
 
+    /** @return BelongsTo<Connection, $this> */
     public function connection(): BelongsTo
     {
         return $this->belongsTo(Connection::class);
     }
 
+    /** @return BelongsTo<MeterReading, $this> */
     public function meterReading(): BelongsTo
     {
         return $this->belongsTo(MeterReading::class);
     }
 
+    /** @return BelongsTo<TariffSchedule, $this> */
     public function tariffSchedule(): BelongsTo
     {
         return $this->belongsTo(TariffSchedule::class);

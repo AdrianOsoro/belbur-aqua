@@ -3,6 +3,8 @@
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Services\PaymentService;
+use App\Support\Decimal;
+use Livewire\WithPagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
@@ -12,6 +14,7 @@ use Carbon\Carbon;
 
 new class extends Component
 {
+    use WithPagination;
     #[Locked]
     public string $operationKey;
 
@@ -35,6 +38,7 @@ new class extends Component
 
     public function selectCustomer(int $customerId): void
     {
+        $this->resetPage(pageName: 'billsPage');
         $this->selectedCustomerId = $customerId;
         $this->selectedBillId = null;
         $this->successMessage = null;
@@ -44,13 +48,14 @@ new class extends Component
     {
         $this->selectedBillId = $billId;
 
-        $bill = Bill::findOrFail($billId);
+        $bill = Bill::query()->withSum('paymentAllocations', 'amount')->findOrFail($billId);
 
-        $this->amount = app(PaymentService::class)->outstanding($bill);
+        $this->amount = $this->outstandingAmount($bill);
     }
 
     public function clearSelection(): void
     {
+        $this->resetPage(pageName: 'billsPage');
         $this->selectedCustomerId = null;
         $this->selectedBillId = null;
         $this->amount = '';
@@ -108,11 +113,18 @@ new class extends Component
         }
     }
 
+    private function outstandingAmount(Bill $bill): string
+    {
+        $remaining = Decimal::subtract((string) $bill->total_charges, (string) ($bill->payment_allocations_sum_amount ?? '0'), 2);
+
+        return Decimal::compare($remaining, '0', 2) > 0 ? $remaining : '0.00';
+    }
+
     public function with(): array
     {
         $customers = collect();
 
-        if (strlen(trim($this->search)) >= 2) {
+        if (! $this->selectedCustomerId && strlen(trim($this->search)) >= 2) {
             $search = trim($this->search);
 
             $customers = Customer::query()
@@ -149,12 +161,13 @@ new class extends Component
 
         if ($this->selectedCustomerId) {
             $selectedCustomer = Customer::query()
-                ->with('connections')
+
                 ->find($this->selectedCustomerId);
 
             if ($selectedCustomer) {
                 $outstandingBills = Bill::query()
                     ->with('connection')
+                    ->withSum('paymentAllocations', 'amount')
                     ->whereHas(
                         'connection',
                         fn ($query) =>
@@ -168,9 +181,10 @@ new class extends Component
                         ['UNPAID', 'PARTIALLY_PAID']
                     )
                     ->orderBy('billing_period')
-                    ->get()
-                    ->map(function (Bill $bill) {
-                        $bill->outstanding_amount = app(PaymentService::class)->outstanding($bill);
+                    ->orderBy('id')
+                    ->paginate(20, pageName: 'billsPage')
+                    ->through(function (Bill $bill) {
+                        $bill->outstanding_amount = $this->outstandingAmount($bill);
 
                         return $bill;
                     });
@@ -346,6 +360,10 @@ new class extends Component
                     </div>
 
             @endforelse
+
+            @if ($outstandingBills instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator)
+                {{ $outstandingBills->links() }}
+            @endif
 
         </div>
 

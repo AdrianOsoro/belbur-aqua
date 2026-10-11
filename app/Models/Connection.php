@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Database\Factories\ConnectionFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,8 +10,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
+/**
+ * @property string|null $connected_at
+ */
 class Connection extends Model
 {
+    /** @use HasFactory<ConnectionFactory> */
     use HasFactory;
 
     protected $fillable = [
@@ -21,7 +26,6 @@ class Connection extends Model
         'connected_at',
         'status',
     ];
-
 
     protected static function booted(): void
     {
@@ -37,10 +41,9 @@ class Connection extends Model
                 return;
             }
 
-
             do {
                 $connectionNumber =
-                    'CON-' . Str::upper(
+                    'CON-'.Str::upper(
                         Str::random(8)
                     );
 
@@ -51,31 +54,30 @@ class Connection extends Model
                 )->exists()
             );
 
-
             $connection->connection_number =
                 $connectionNumber;
         });
     }
 
-
+    /** @return BelongsTo<Customer, $this> */
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
     }
 
-
+    /** @return HasMany<Bill, $this> */
     public function bills(): HasMany
     {
         return $this->hasMany(Bill::class);
     }
 
-
+    /** @return HasMany<MeterInstallation, $this> */
     public function meterInstallations(): HasMany
     {
         return $this->hasMany(MeterInstallation::class);
     }
 
-
+    /** @return HasMany<AccountAdjustment, $this> */
     public function accountAdjustments(): HasMany
     {
         return $this->hasMany(
@@ -83,13 +85,13 @@ class Connection extends Model
         );
     }
 
-
+    /** @return HasOne<ServiceFee, $this> */
     public function serviceFee(): HasOne
     {
         return $this->hasOne(ServiceFee::class);
     }
 
-
+    /** @return HasMany<ConnectionStatusEvent, $this> */
     public function statusEvents(): HasMany
     {
         return $this->hasMany(

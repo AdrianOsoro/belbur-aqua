@@ -4,7 +4,13 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property Carbon $effective_from
+ * @property Carbon|null $effective_to
+ * @property numeric-string $standing_fee
+ */
 class TariffSchedule extends Model
 {
     protected $fillable = [
@@ -26,6 +32,7 @@ class TariffSchedule extends Model
         ];
     }
 
+    /** @return HasMany<TariffBracket, $this> */
     public function brackets(): HasMany
     {
         return $this->hasMany(TariffBracket::class);

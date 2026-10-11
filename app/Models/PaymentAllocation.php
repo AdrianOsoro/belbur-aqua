@@ -6,6 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property numeric-string $amount
+ */
 class PaymentAllocation extends Model
 {
     protected $fillable = [
@@ -21,16 +24,19 @@ class PaymentAllocation extends Model
         ];
     }
 
+    /** @return BelongsTo<Payment, $this> */
     public function payment(): BelongsTo
     {
         return $this->belongsTo(Payment::class);
     }
 
+    /** @return BelongsTo<Bill, $this> */
     public function bill(): BelongsTo
     {
         return $this->belongsTo(Bill::class);
     }
 
+    /** @return HasMany<PaymentAllocationAdjustment, $this> */
     public function adjustments(): HasMany
     {
         return $this->hasMany(

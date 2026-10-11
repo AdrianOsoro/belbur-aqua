@@ -5,6 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * @property numeric-string $min_consumption
+ * @property numeric-string|null $max_consumption
+ * @property numeric-string $rate_per_m3
+ */
 class TariffBracket extends Model
 {
     protected $fillable = [
@@ -23,6 +28,7 @@ class TariffBracket extends Model
         ];
     }
 
+    /** @return BelongsTo<TariffSchedule, $this> */
     public function tariffSchedule(): BelongsTo
     {
         return $this->belongsTo(TariffSchedule::class);

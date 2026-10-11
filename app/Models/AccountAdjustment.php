@@ -4,7 +4,14 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property numeric-string $amount
+ * @property Carbon $adjustment_date
+ * @property string|null $operation_key
+ * @property string|null $operation_payload_hash
+ */
 class AccountAdjustment extends Model
 {
     protected $fillable = [
@@ -28,6 +35,7 @@ class AccountAdjustment extends Model
         ];
     }
 
+    /** @return BelongsTo<Customer, $this> */
     public function customer(): BelongsTo
     {
         return $this->belongsTo(
@@ -35,6 +43,7 @@ class AccountAdjustment extends Model
         );
     }
 
+    /** @return BelongsTo<Connection, $this> */
     public function connection(): BelongsTo
     {
         return $this->belongsTo(
@@ -42,6 +51,7 @@ class AccountAdjustment extends Model
         );
     }
 
+    /** @return BelongsTo<User, $this> */
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(

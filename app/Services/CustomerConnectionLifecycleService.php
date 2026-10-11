@@ -13,6 +13,7 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerConnectionLifecycleService
 {
+    /** @param array{status: string, name?: string, phone?: string|null} $attributes */
     public function saveCustomer(?int $customerId, array $attributes): Customer
     {
         return DB::transaction(function () use ($customerId, $attributes) {
@@ -80,6 +81,7 @@ class CustomerConnectionLifecycleService
         }
     }
 
+    /** @param array{connectedAt: string, zone: string|null, address: string|null, meterNumber: string, initialReading: string|int|float} $attributes */
     public function createConnectionWithMeter(int $customerId, array $attributes, int $createdBy): Connection
     {
         return DB::transaction(function () use ($customerId, $attributes, $createdBy) {

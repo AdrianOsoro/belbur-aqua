@@ -49,6 +49,7 @@ class ConnectionStatusService
         });
     }
 
+    /** @param numeric-string $reconnectionFee */
     public function reconnect(
         Connection $connection,
         CarbonInterface $effectiveDate,

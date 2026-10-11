@@ -30,7 +30,7 @@ class DemoCustomerSeeder extends Seeder
                     'DEMO-%'
                 )->exists()
             ) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'DEMO customers already exist. Seeder cancelled.'
                 );
             }

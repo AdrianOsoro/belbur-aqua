@@ -48,25 +48,24 @@ return new class extends Migration
             }
         );
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE payment_allocation_adjustments
             ADD CONSTRAINT payment_allocation_adjustments_previous_nonnegative
             CHECK (previous_amount >= 0)
-        ");
+        ');
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE payment_allocation_adjustments
             ADD CONSTRAINT payment_allocation_adjustments_new_nonnegative
             CHECK (new_amount >= 0)
-        ");
+        ');
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE payment_allocation_adjustments
             ADD CONSTRAINT payment_allocation_adjustments_amounts_different
             CHECK (previous_amount <> new_amount)
-        ");
+        ');
     }
-
 
     public function down(): void
     {

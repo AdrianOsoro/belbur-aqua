@@ -38,11 +38,11 @@ return new class extends Migration
             $table->index('transaction_reference');
         });
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE service_fee_payments
             ADD CONSTRAINT service_fee_payments_amount_check
             CHECK (amount > 0)
-        ");
+        ');
 
         DB::statement("
             ALTER TABLE service_fee_payments

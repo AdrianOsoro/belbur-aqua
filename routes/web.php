@@ -83,12 +83,12 @@ Route::middleware([
         '/service-management/disconnections',
         'admin.service-management.disconnections'
     )->name('disconnections.index');
-    
+
     Route::livewire(
         '/service-management/reconnections',
         'admin.service-management.reconnections'
     )->name('reconnections.index');
-    
+
     Route::livewire(
         '/billing/tariffs',
         'admin.billing.tariffs'

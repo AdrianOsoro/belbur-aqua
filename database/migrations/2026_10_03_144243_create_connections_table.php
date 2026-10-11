@@ -2,8 +2,8 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
@@ -14,18 +14,18 @@ return new class extends Migration
     {
         Schema::create('connections', function (Blueprint $table) {
             $table->id();
-        
+
             $table->string('connection_number', 30)->unique();
-        
+
             $table->foreignId('customer_id')
                 ->constrained()
                 ->restrictOnDelete();
-        
+
             $table->string('zone', 100)->nullable();
             $table->text('address')->nullable();
             $table->date('connected_at')->nullable();
             $table->string('status', 20)->default('ACTIVE');
-        
+
             $table->timestamps();
         });
 

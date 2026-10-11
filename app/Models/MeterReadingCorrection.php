@@ -6,6 +6,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property numeric-string $previous_value
+ * @property numeric-string $corrected_value
+ */
 class MeterReadingCorrection extends Model
 {
     protected $fillable = [
@@ -25,11 +29,13 @@ class MeterReadingCorrection extends Model
         ];
     }
 
+    /** @return HasMany<BillRevision, $this> */
     public function billRevisions(): HasMany
     {
         return $this->hasMany(BillRevision::class);
     }
 
+    /** @return BelongsTo<MeterReading, $this> */
     public function meterReading(): BelongsTo
     {
         return $this->belongsTo(
@@ -37,6 +43,7 @@ class MeterReadingCorrection extends Model
         );
     }
 
+    /** @return BelongsTo<User, $this> */
     public function correctedBy(): BelongsTo
     {
         return $this->belongsTo(

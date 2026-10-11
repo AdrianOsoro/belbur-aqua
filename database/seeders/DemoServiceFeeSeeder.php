@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Connection;
+use App\Models\ServiceFee;
 use App\Models\User;
 use App\Services\ServiceFeeService;
 use Illuminate\Database\Seeder;
@@ -28,7 +29,7 @@ class DemoServiceFeeSeeder extends Seeder
                 ->get();
 
             if ($connections->count() !== 490) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'Expected exactly 490 DEMO connections.'
                 );
             }
@@ -36,12 +37,12 @@ class DemoServiceFeeSeeder extends Seeder
             /*
              * Don't accidentally seed these twice.
              */
-            $alreadySeeded = \App\Models\ServiceFee::query()
+            $alreadySeeded = ServiceFee::query()
                 ->whereIn('connection_id', $connections->pluck('id'))
                 ->exists();
 
             if ($alreadySeeded) {
-                throw new \RuntimeException(
+                throw new RuntimeException(
                     'DEMO service fees already exist. Seeder cancelled.'
                 );
             }

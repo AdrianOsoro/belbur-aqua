@@ -13,6 +13,7 @@ class Meter extends Model
         'notes',
     ];
 
+    /** @return HasMany<MeterInstallation, $this> */
     public function installations(): HasMany
     {
         return $this->hasMany(MeterInstallation::class);

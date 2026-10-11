@@ -13,54 +13,27 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
-function setProductionSeederEnvironment(string $key, ?string $value): void
+function setProductionSeederConfiguration(string $key, string|bool|null $value): void
 {
-    if ($value === null) {
-        unset($_ENV[$key], $_SERVER[$key]);
-        putenv($key);
+    $configKey = match ($key) {
+        'BELBUR_ADMIN_EMAIL' => 'seeding.admin.email',
+        'BELBUR_ADMIN_NAME' => 'seeding.admin.name',
+        'BELBUR_ADMIN_PASSWORD' => 'seeding.admin.password',
+    };
 
-        return;
-    }
-
-    $_ENV[$key] = $_SERVER[$key] = $value;
-    putenv($key.'='.$value);
+    config([$configKey => $value]);
 }
 
 beforeEach(function () {
-    $this->adminSeederEnvironment = [];
-
-    foreach (['BELBUR_ADMIN_EMAIL', 'BELBUR_ADMIN_NAME', 'BELBUR_ADMIN_PASSWORD'] as $key) {
-        $this->adminSeederEnvironment[$key] = [
-            'env' => $_ENV[$key] ?? null,
-            'server' => $_SERVER[$key] ?? null,
-            'process' => getenv($key),
-        ];
-    }
-
-    setProductionSeederEnvironment('BELBUR_ADMIN_EMAIL', 'seed-admin@example.com');
-    setProductionSeederEnvironment('BELBUR_ADMIN_NAME', 'Seed Administrator');
-    setProductionSeederEnvironment('BELBUR_ADMIN_PASSWORD', 'Initial-secure-password-42!');
+    config([
+        'seeding.admin.email' => 'seed-admin@example.com',
+        'seeding.admin.name' => 'Seed Administrator',
+        'seeding.admin.password' => 'Initial-secure-password-42!',
+        'app.env' => 'production',
+        'hashing.driver' => 'bcrypt',
+    ]);
 
     $this->app['env'] = 'production';
-    config(['app.env' => 'production', 'hashing.driver' => 'bcrypt']);
-});
-
-afterEach(function () {
-    foreach ($this->adminSeederEnvironment as $key => $original) {
-        setProductionSeederEnvironment($key, null);
-
-        if ($original['env'] !== null) {
-            $_ENV[$key] = $original['env'];
-        }
-
-        if ($original['server'] !== null) {
-            $_SERVER[$key] = $original['server'];
-        }
-
-        if ($original['process'] !== false) {
-            putenv($key.'='.$original['process']);
-        }
-    }
 });
 
 it('blocks unsafe seeders in production before database access', function (string $seeder) {
@@ -86,8 +59,8 @@ it('does not let force bypass the default production guard', function () {
     $this->assertDatabaseCount('users', 0);
 });
 
-it('rejects invalid administrator environment values before hashing or database access', function (string $key, ?string $value) {
-    setProductionSeederEnvironment($key, $value);
+it('rejects invalid administrator configuration before hashing or database access', function (string $key, string|bool|null $value) {
+    setProductionSeederConfiguration($key, $value);
 
     DB::shouldReceive('connection')->never();
     Hash::shouldReceive('make')->never();
@@ -98,7 +71,7 @@ it('rejects invalid administrator environment values before hashing or database 
     } catch (RuntimeException $exception) {
         expect($exception->getMessage())->toContain('BELBUR_ADMIN');
 
-        if ($value !== null && trim($value) !== '') {
+        if (is_string($value) && trim($value) !== '') {
             expect($exception->getMessage())->not->toContain($value);
         }
 
@@ -108,17 +81,17 @@ it('rejects invalid administrator environment values before hashing or database 
     'missing email' => ['BELBUR_ADMIN_EMAIL', null],
     'empty email' => ['BELBUR_ADMIN_EMAIL', ''],
     'invalid email' => ['BELBUR_ADMIN_EMAIL', 'invalid-email-value'],
-    'boolean email' => ['BELBUR_ADMIN_EMAIL', '(true)'],
+    'boolean email' => ['BELBUR_ADMIN_EMAIL', true],
     'oversized email' => ['BELBUR_ADMIN_EMAIL', str_repeat('a', 250).'@example.com'],
     'missing password' => ['BELBUR_ADMIN_PASSWORD', null],
     'empty password' => ['BELBUR_ADMIN_PASSWORD', ''],
     'blank password' => ['BELBUR_ADMIN_PASSWORD', str_repeat(' ', 12)],
     'weak password' => ['BELBUR_ADMIN_PASSWORD', 'short-value'],
-    'boolean password' => ['BELBUR_ADMIN_PASSWORD', '(false)'],
+    'boolean password' => ['BELBUR_ADMIN_PASSWORD', false],
     'oversized bcrypt password' => ['BELBUR_ADMIN_PASSWORD', str_repeat('p', 73)],
     'oversized multibyte bcrypt password' => ['BELBUR_ADMIN_PASSWORD', str_repeat('é', 37)],
     'blank name' => ['BELBUR_ADMIN_NAME', '   '],
-    'boolean name' => ['BELBUR_ADMIN_NAME', '(true)'],
+    'boolean name' => ['BELBUR_ADMIN_NAME', true],
     'oversized name' => ['BELBUR_ADMIN_NAME', str_repeat('n', 256)],
 ]);
 
@@ -137,7 +110,10 @@ it('creates a verified active administrator with hashed credentials in productio
 });
 
 it('keeps the existing default administrator name when the optional name is absent', function () {
-    setProductionSeederEnvironment('BELBUR_ADMIN_NAME', null);
+    config(['seeding.admin' => [
+        'email' => 'seed-admin@example.com',
+        'password' => 'Initial-secure-password-42!',
+    ]]);
 
     Artisan::call('db:seed', ['--class' => AdminUserSeeder::class, '--force' => true]);
 
@@ -149,8 +125,8 @@ it('does not overwrite administrator credentials or profile on rerun', function 
     $admin = User::query()->sole();
     $original = $admin->getAttributes();
 
-    setProductionSeederEnvironment('BELBUR_ADMIN_NAME', 'Changed Seeder Name');
-    setProductionSeederEnvironment('BELBUR_ADMIN_PASSWORD', 'Replacement-password-99!');
+    setProductionSeederConfiguration('BELBUR_ADMIN_NAME', 'Changed Seeder Name');
+    setProductionSeederConfiguration('BELBUR_ADMIN_PASSWORD', 'Replacement-password-99!');
     $this->travel(1)->hours();
 
     Artisan::call('db:seed', ['--class' => AdminUserSeeder::class, '--force' => true]);

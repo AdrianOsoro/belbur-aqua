@@ -5,7 +5,14 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property Carbon $installed_at
+ * @property Carbon|null $removed_at
+ * @property numeric-string $initial_reading
+ * @property numeric-string|null $final_reading
+ */
 class MeterInstallation extends Model
 {
     protected $fillable = [
@@ -29,21 +36,25 @@ class MeterInstallation extends Model
         ];
     }
 
+    /** @return BelongsTo<Connection, $this> */
     public function connection(): BelongsTo
     {
         return $this->belongsTo(Connection::class);
     }
 
+    /** @return BelongsTo<Meter, $this> */
     public function meter(): BelongsTo
     {
         return $this->belongsTo(Meter::class);
     }
 
+    /** @return BelongsTo<User, $this> */
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    /** @return HasMany<MeterReading, $this> */
     public function readings(): HasMany
     {
         return $this->hasMany(MeterReading::class);
