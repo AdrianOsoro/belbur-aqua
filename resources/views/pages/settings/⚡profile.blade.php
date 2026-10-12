@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\PasswordValidationRules;
 use App\Concerns\ProfileValidationRules;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Flux\Flux;
@@ -10,10 +11,11 @@ use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Title('Profile settings')] class extends Component {
-    use ProfileValidationRules;
+    use PasswordValidationRules, ProfileValidationRules;
 
     public string $name = '';
     public string $email = '';
+    public string $current_password = '';
 
     /**
      * Mount the component.
@@ -31,7 +33,15 @@ new #[Title('Profile settings')] class extends Component {
     {
         $user = Auth::user();
 
-        $validated = $this->validate($this->profileRules($user->id));
+        try {
+            $validated = $this->validate($this->profileRules($user->id));
+
+            if ($validated['email'] !== $user->email) {
+                $this->validate(['current_password' => $this->currentPasswordRules()]);
+            }
+        } finally {
+            $this->reset('current_password');
+        }
 
         $user->fill($validated);
 
@@ -106,6 +116,15 @@ new #[Title('Profile settings')] class extends Component {
                     </div>
                 @endif
             </div>
+
+            <flux:input
+                wire:model="current_password"
+                :label="__('Current password')"
+                :description="__('Required only when changing your email address.')"
+                type="password"
+                autocomplete="current-password"
+                viewable
+            />
 
             <div class="flex items-center gap-4">
                 <div class="flex items-center justify-end">

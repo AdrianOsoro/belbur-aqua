@@ -69,17 +69,22 @@ class FortifyServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
+            $username = Str::transliterate(Str::lower($request->input(Fortify::username())));
 
-            return Limit::perMinute(5)->by($throttleKey);
+            return [
+                Limit::perMinute(5)->by('login:ip:'.$username.'|'.$request->ip()),
+                Limit::perMinute(20)->by('login:account:'.$username),
+            ];
         });
 
         RateLimiter::for('passkeys', function (Request $request) {
             $credentialId = $request->input('credential.id');
+            $throttleKey = $credentialId ? 'credential:'.$credentialId : 'session:'.$request->session()->getId();
 
-            return Limit::perMinute(10)->by(
-                ($credentialId ?: $request->session()->getId()).'|'.$request->ip(),
-            );
+            return [
+                Limit::perMinute(10)->by('passkeys:ip:'.$throttleKey.'|'.$request->ip()),
+                Limit::perMinute(20)->by('passkeys:target:'.$throttleKey),
+            ];
         });
     }
 }
