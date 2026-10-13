@@ -378,6 +378,14 @@ new class extends Component
     }
 
 
+    private function reconnectionFeesByCustomer()
+    {
+        return DB::table('reconnection_requests')
+            ->select('customer_id')
+            ->selectRaw('SUM(fee_amount) AS total_fees')
+            ->groupBy('customer_id');
+    }
+
     private function paymentsByCustomer()
     {
         return DB::table('payments')
@@ -481,6 +489,11 @@ new class extends Component
                     )
             )
             ->leftJoinSub(
+                $this->reconnectionFeesByCustomer(),
+                'customer_fees',
+                fn ($join) => $join->on('customer_fees.customer_id', '=', 'customers.id')
+            )
+            ->leftJoinSub(
                 $this->paymentsByCustomer(),
                 'customer_payments',
                 fn ($join) =>
@@ -519,6 +532,7 @@ new class extends Component
                         customer_bills.total_billed,
                         0
                     )
+                    + COALESCE(customer_fees.total_fees, 0)
                     +
                     COALESCE(
                         customer_adjustments.total_debits,

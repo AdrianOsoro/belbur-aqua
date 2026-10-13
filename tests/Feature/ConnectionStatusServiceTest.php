@@ -5,8 +5,11 @@ use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\ConnectionStatusService;
+use App\Services\PaymentService;
+use App\Services\ReconnectionService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 uses(RefreshDatabase::class);
@@ -37,6 +40,31 @@ function createConnectionStatusTestConnection(
         'connected_at' => '2026-01-01',
         'status' => $status,
     ]);
+}
+
+function confirmStatusTestReconnection(Connection $connection, Carbon $date, User $user, ?string $notes = null): ConnectionStatusEvent
+{
+    $service = app(ReconnectionService::class);
+    $disconnectionId = $connection->statusEvents()
+        ->where('event_type', 'DISCONNECTION')->orderByDesc('id')->value('id');
+    $operationKey = (string) Str::uuid();
+    $request = $service->request($connection, $user, expectedDisconnectionId: $disconnectionId, operationKey: $operationKey);
+    expect($request->disconnection_event_id)->toBe($disconnectionId)
+        ->and($request->operation_key)->toBe($operationKey);
+    expect($service->request($connection, $user, expectedDisconnectionId: $disconnectionId, operationKey: $operationKey)->id)
+        ->toBe($request->id);
+    app(PaymentService::class)->recordAndAllocate(
+        $connection->customer, null, '1000.00', 'CASH', $date, $user,
+        reconnectionRequest: $request,
+    );
+    $fee = $request->fresh()->fee_amount;
+    $eventCount = $connection->statusEvents()->count();
+    $service->approve($request, $user);
+    expect($connection->fresh()->status)->toBe('DISCONNECTED')
+        ->and($request->fresh()->fee_amount)->toBe($fee)
+        ->and($connection->statusEvents()->count())->toBe($eventCount);
+
+    return $service->confirm($request, $date, $user, $notes);
 }
 
 test('an active connection can be disconnected', function () {
@@ -155,10 +183,9 @@ test('a disconnected connection can be reconnected', function () {
     $service =
         app(ConnectionStatusService::class);
 
-    $event = $service->reconnect(
+    $event = confirmStatusTestReconnection(
         $connection,
         Carbon::parse('2026-10-05'),
-        '1000.00',
         $user,
         'Customer cleared arrears.',
     );
@@ -183,10 +210,9 @@ test('reconnection creates a permanent history event', function () {
     $service =
         app(ConnectionStatusService::class);
 
-    $service->reconnect(
+    confirmStatusTestReconnection(
         $connection,
         Carbon::parse('2026-10-05'),
-        '1000.00',
         $user,
         'Reconnected by field team.',
     );
@@ -274,10 +300,9 @@ test('complete disconnection and reconnection history is retained', function () 
     /*
      * Reconnection
      */
-    $service->reconnect(
+    confirmStatusTestReconnection(
         $connection,
         Carbon::parse('2026-01-20'),
-        '1000.00',
         $user,
     );
 
@@ -308,6 +333,10 @@ test('complete disconnection and reconnection history is retained', function () 
 
     expect($events[2]->event_type)
         ->toBe('DISCONNECTION');
+
+    expect($events->pluck('id')->unique())->toHaveCount(3)
+        ->and($events->map(fn ($event) => $event->effective_date->toDateString())->all())
+        ->toBe(['2026-01-10', '2026-01-20', '2026-06-15']);
 
     expect($connection->fresh()->status)
         ->toBe('DISCONNECTED');

@@ -8,6 +8,8 @@ use App\Models\MeterInstallation;
 use App\Models\User;
 use App\Services\ConnectionStatusService;
 use App\Services\CustomerConnectionLifecycleService;
+use App\Services\PaymentService;
+use App\Services\ReconnectionService;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -31,6 +33,23 @@ beforeEach(function () {
     ]);
     $this->lifecycle = app(CustomerConnectionLifecycleService::class);
     $this->service = app(ConnectionStatusService::class);
+    $this->reconnect = function (Carbon $date) {
+        $service = app(ReconnectionService::class);
+        $cycleId = $this->connection->statusEvents()->where('event_type', 'DISCONNECTION')
+            ->orderByDesc('id')->value('id');
+        $operationKey = (string) Str::uuid();
+        $request = $service->request(
+            $this->connection, $this->admin,
+            expectedDisconnectionId: $cycleId, operationKey: $operationKey,
+        );
+        app(PaymentService::class)->recordAndAllocate(
+            $this->customer, null, '1000.00', 'CASH', Carbon::today(), $this->admin,
+            reconnectionRequest: $request,
+        );
+        $service->approve($request, $this->admin);
+
+        return $service->confirm($request, $date, $this->admin);
+    };
     $this->creation = [
         'zone' => ' Test Zone ', 'address' => ' Test Address ', 'connectedAt' => '2026-10-11',
         'meterNumber' => 'LIFECYCLE-'.Str::uuid(), 'initialReading' => '12.3400',
@@ -66,10 +85,10 @@ it('permits deactivation after disconnection and reactivation without losing his
     Livewire::test('admin.customers.manage-customers')
         ->call('editCustomer', $this->customer->id)->set('status', 'ACTIVE')
         ->call('saveCustomer')->assertHasNoErrors();
-    $event = $this->service->reconnect($this->connection, Carbon::parse('2026-10-01'), '10.00', $this->admin);
+    $event = ($this->reconnect)(Carbon::parse('2026-10-01'));
     expect($this->customer->fresh()->customer_number)->toBe($number)
         ->and($this->connection->statusEvents()->count())->toBe(2)
-        ->and($event->reconnection_fee)->toBe('10.00')
+        ->and($event->reconnection_fee)->toBe('1000.00')
         ->and($this->connection->statusEvents()->first()->reason)->toBe('Reason');
 });
 
@@ -119,7 +138,7 @@ it('uses persisted customer ownership and status on reconnect', function () {
     $this->connection->update(['status' => 'DISCONNECTED']);
     $other = Customer::create(['name' => 'Inactive owner', 'status' => 'INACTIVE']);
     Connection::whereKey($this->connection->id)->update(['customer_id' => $other->id]);
-    expect(fn () => $this->service->reconnect($this->connection, Carbon::today(), '0.00', $this->admin))
+    expect(fn () => app(ReconnectionService::class)->request($this->connection, $this->admin))
         ->toThrow(ValidationException::class);
     expect($this->connection->fresh()->status)->toBe('DISCONNECTED')
         ->and($this->connection->statusEvents()->count())->toBe(0);
@@ -145,7 +164,11 @@ it('rejects invalid event chronology without changing state or history', functio
     }
     $count = $this->connection->statusEvents()->count();
     try {
-        $this->service->{$operation}($this->connection, Carbon::parse($date), $operation === 'reconnect' ? '0.00' : 'Reason', $this->admin);
+        if ($operation === 'reconnect') {
+            ($this->reconnect)(Carbon::parse($date));
+        } else {
+            $this->service->disconnect($this->connection, Carbon::parse($date), 'Reason', $this->admin);
+        }
         $this->fail('Expected invalid effective date');
     } catch (ValidationException $exception) {
         expect($exception->errors())->toHaveKey('effective_date');
@@ -162,14 +185,26 @@ it('rolls back status when preserving the event fails', function (string $operat
     $status = $operation === 'reconnect' ? 'DISCONNECTED' : 'ACTIVE';
     $this->connection->update(['status' => $status]);
     $count = $this->connection->statusEvents()->count();
-    $missingUser = new User;
-    $missingUser->id = -1;
-    expect(fn () => $this->service->{$operation}(
-        $this->connection, Carbon::today(), $operation === 'reconnect' ? '0.00' : 'Reason', $missingUser,
-    ))->toThrow(QueryException::class);
+    // Keep actor validation genuine; fail the audit INSERT's foreign key only
+    // after the service has written the connection status in its transaction.
+    $dispatcher = ConnectionStatusEvent::getEventDispatcher();
+    ConnectionStatusEvent::setEventDispatcher(clone $dispatcher);
+    ConnectionStatusEvent::creating(function (ConnectionStatusEvent $event) {
+        $event->created_by = -1;
+    });
+    try {
+        try {
+            $this->service->{$operation}($this->connection, Carbon::today(), 'Reason', $this->admin);
+            $this->fail('Expected the audit INSERT foreign key to fail');
+        } catch (QueryException $exception) {
+            expect($exception->errorInfo[0])->toBe('23503');
+        }
+    } finally {
+        ConnectionStatusEvent::setEventDispatcher($dispatcher);
+    }
     expect($this->connection->fresh()->status)->toBe($status)
         ->and($this->connection->statusEvents()->count())->toBe($count);
-})->with(['disconnect', 'reconnect']);
+})->with(['disconnect']);
 
 it('preserves status reason and fee guards without writes', function (string $operation, string $status, string $argument) {
     $this->connection->update(['status' => $status]);
@@ -185,7 +220,7 @@ it('preserves status reason and fee guards without writes', function (string $op
 it('accepts connection-date equality and same-day transitions', function () {
     $date = Carbon::parse('2026-01-01 23:00:00');
     $this->service->disconnect($this->connection, $date, 'Reason', $this->admin);
-    $this->service->reconnect($this->connection, $date->copy()->startOfDay(), '0.00', $this->admin);
+    ($this->reconnect)($date->copy()->startOfDay());
     expect($this->connection->fresh()->status)->toBe('ACTIVE')
         ->and($this->connection->statusEvents()->count())->toBe(2);
 });
@@ -207,7 +242,7 @@ it('locks the customer first inside the transaction for all lifecycle writers', 
         'disconnect' => $this->service->disconnect($this->connection, Carbon::today(), 'Reason', $this->admin),
         'reconnect' => (function () {
             $this->connection->update(['status' => 'DISCONNECTED']);
-            $this->service->reconnect($this->connection, Carbon::today(), '0.00', $this->admin);
+            ($this->reconnect)(Carbon::today());
         })(),
         'create' => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin->id),
         'deactivate' => (function () {

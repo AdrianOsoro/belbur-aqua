@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\Bill;
 use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -36,6 +38,7 @@ class TariffService
                 $brackets,
                 $createdBy
             ) {
+                $createdBy = $this->activeAdmin($createdBy);
                 $name = trim($name);
 
                 if ($name === '') {
@@ -54,6 +57,12 @@ class TariffService
                 if ($dueDays < 0) {
                     throw ValidationException::withMessages([
                         'dueDays' => 'Due days cannot be negative.',
+                    ]);
+                }
+
+                if ($effectiveFrom->day !== 1) {
+                    throw ValidationException::withMessages([
+                        'effectiveFrom' => 'Tariff schedules must start on the first day of a calendar month.',
                     ]);
                 }
 
@@ -158,6 +167,66 @@ class TariffService
 
             throw $exception;
         }
+    }
+
+    /**
+     * Close only the ongoing period; never change its rates or issued bills.
+     * A repeated request is rejected after locking the now-closed predecessor.
+     *
+     * @param  array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}>  $brackets
+     */
+    public function supersede(
+        TariffSchedule $ongoing,
+        string $name,
+        CarbonInterface $effectiveFrom,
+        ?CarbonInterface $effectiveTo,
+        string $standingFee,
+        int $dueDays,
+        array $brackets,
+        User $createdBy,
+    ): TariffSchedule {
+        return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy) {
+            $actor = $this->activeAdmin($createdBy);
+
+            $previous = TariffSchedule::query()->whereKey($ongoing->id)->lockForUpdate()->firstOrFail();
+            if ($previous->effective_to !== null) {
+                throw ValidationException::withMessages([
+                    'supersedeId' => 'This tariff is no longer ongoing. Reload tariff history before trying again.',
+                ]);
+            }
+
+            if ($effectiveFrom->toDateString() <= $previous->effective_from->toDateString()) {
+                throw ValidationException::withMessages([
+                    'effectiveFrom' => 'The successor must start after the original tariff start date.',
+                ]);
+            }
+
+            // Include paid and void bills: issuance, not outstanding debt, protects history.
+            if (Bill::query()->where('tariff_schedule_id', $previous->id)
+                ->whereDate('billing_period', '>=', $effectiveFrom->toDateString())->exists()) {
+                throw ValidationException::withMessages([
+                    'effectiveFrom' => 'The successor must start after every already issued billing month using this tariff.',
+                ]);
+            }
+
+            $previous->update([
+                'effective_to' => $effectiveFrom->copy()->startOfDay()->subDay()->toDateString(),
+            ]);
+
+            // All successor validation and overlap handling use the ordinary creation path.
+            // Any failure rolls back both this end date and the nested creation savepoint.
+            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor);
+        });
+    }
+
+    private function activeAdmin(User $actor): User
+    {
+        $actor = User::query()->whereKey($actor->id)->sharedLock()->firstOrFail();
+        if ($actor->role !== 'ADMIN' || ! $actor->active) {
+            throw new AuthorizationException('Only active administrators may manage tariffs.');
+        }
+
+        return $actor;
     }
 
     private function decimal(string $value, int $scale, string $field): string

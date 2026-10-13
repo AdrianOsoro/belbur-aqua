@@ -33,6 +33,7 @@ new class extends Component
         );
 
         return [
+            'reconnectionTotals' => $accountService->reconnectionTotals($customer),
             'totalBilled' =>
                 $account['total_billed'],
 
@@ -74,7 +75,7 @@ new class extends Component
     <div class="rounded-lg border p-4">
 
         <div class="text-sm text-zinc-500">
-            Total Billed
+            Water Billed
         </div>
 
         <div class="mt-1 text-xl font-semibold">
@@ -114,7 +115,7 @@ new class extends Component
     <div class="rounded-lg border p-4">
 
         <div class="text-sm text-zinc-500">
-            Outstanding Bills
+            Outstanding Water Bills
         </div>
 
         <div class="mt-1 text-xl font-semibold">
@@ -150,11 +151,20 @@ new class extends Component
     </div>
 
 
+    @foreach (['charged' => 'Reconnection Fees Charged', 'paid' => 'Reconnection Fees Paid', 'outstanding' => 'Outstanding Reconnection Fees'] as $key => $label)
+        <div class="rounded-lg border p-4">
+            <div class="text-sm text-zinc-500">{{ $label }}</div>
+            <div class="mt-1 text-xl font-semibold">
+                KES {{ number_format($reconnectionTotals[$key], 2) }}
+            </div>
+        </div>
+    @endforeach
+
     {{-- Account Balance --}}
     <div class="rounded-lg border p-4">
 
         <div class="text-sm text-zinc-500">
-            Account Balance
+            Consolidated Account Balance (Including Fees)
         </div>
 
         <div class="mt-1 text-xl font-semibold">

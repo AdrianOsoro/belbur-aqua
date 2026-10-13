@@ -21,15 +21,23 @@ class BillingService
     public function findTariff(
         CarbonInterface $billingPeriod
     ): TariffSchedule {
-        $tariff = TariffSchedule::query()
+        $query = TariffSchedule::query()
             ->whereDate('effective_from', '<=', $billingPeriod)
             ->where(function ($query) use ($billingPeriod) {
                 $query
                     ->whereNull('effective_to')
                     ->orWhereDate('effective_to', '>=', $billingPeriod);
             })
-            ->orderByDesc('effective_from')
-            ->first();
+            ->orderByDesc('effective_from');
+        if (DB::transactionLevel() > 0) {
+            $query->lockForUpdate();
+        }
+        $tariff = $query->first();
+        // READ COMMITTED may recheck a closed predecessor after a lock wait;
+        // a fresh statement sees its newly committed successor.
+        if (! $tariff && DB::transactionLevel() > 0) {
+            $tariff = $query->first();
+        }
 
         if (! $tariff) {
             throw new RuntimeException(

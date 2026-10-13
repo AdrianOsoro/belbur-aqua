@@ -22,6 +22,7 @@ use Livewire\Livewire;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-10-31 12:00:00'));
     $this->admin = User::factory()->create([
         'role' => 'ADMIN',
         'active' => true,
@@ -455,6 +456,9 @@ it('requires a fresh review when a form field changes after confirmation is stag
     expect(MeterReading::count())->toBe($readingCount)
         ->and(Bill::count())->toBe(0);
 
+    if ($field === 'selectedConnectionId') {
+        $component->call('selectConnection', (int) $value)->set('currentReading', '108.0000');
+    }
     $component->call('recordReading')->assertHasNoErrors();
     expect($component->get('pendingConfirmation'))->not->toBeEmpty();
     expect(MeterReading::count())->toBe($readingCount);
@@ -640,3 +644,115 @@ it('aborts reading writes when persisted ownership changes during lock discovery
     ($this->assertReadingRejected)(fn () => ($this->record)('2026-09-01', '2026-09-03', '108'), 'currentReading');
     expect($changed)->toBeTrue();
 })->with(['customer', 'connection']);
+
+it('denies ordinary readings on every non-active connection for both recording roles', function (string $status, string $role, string $purpose) {
+    $this->connection->update(['status' => $status]);
+    $this->admin->update(['role' => $role]);
+    ($this->assertReadingRejected)(
+        fn () => ($this->record)('2026-09-01', '2026-09-03', '108', $purpose),
+        'readingPurpose',
+    );
+})->with(['DISCONNECTED', 'PENDING', 'CLOSED'])->with(['ADMIN', 'METER_AGENT'])->with(['BILLING', 'MONITORING']);
+
+it('allows only explicit administrator operational monitoring with a reason', function (string $context) {
+    $this->connection->update(['status' => 'DISCONNECTED']);
+    $result = app(ReadingService::class)->record(
+        $this->installation, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-03'),
+        '108', $this->admin, notes: 'Verify final register', readingPurpose: 'MONITORING',
+        operationalContext: $context,
+    );
+    expect($result)->toBeNull()->and(Bill::count())->toBe(0)
+        ->and(MeterReading::sole()->operational_context)->toBe($context);
+})->with(['FINAL', 'VERIFICATION', 'INVESTIGATION']);
+
+it('rejects invalid operational context purpose role and reason combinations', function (string $role, string $purpose, string $context, string $notes) {
+    $this->admin->update(['role' => $role]);
+    ($this->assertReadingRejected)(fn () => app(ReadingService::class)->record(
+        $this->installation, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-03'),
+        '108', $this->admin, notes: $notes, readingPurpose: $purpose, operationalContext: $context,
+    ), 'operationalContext');
+})->with([
+    ['METER_AGENT', 'MONITORING', 'FINAL', 'Reason'],
+    ['ADMIN', 'MONITORING', 'FINAL', '   '],
+    ['ADMIN', 'BILLING', 'FINAL', 'Reason'],
+    ['ADMIN', 'MONITORING', 'UNKNOWN', 'Reason'],
+]);
+
+it('rejects future actual dates and supplied future periods even for monitoring', function (string $purpose) {
+    ($this->assertReadingRejected)(fn () => ($this->record)('2026-10-01', '2026-11-01', '108', $purpose), 'readingDate');
+    ($this->assertReadingRejected)(fn () => ($this->record)('2026-11-01', '2026-10-31', '108', $purpose), 'billingPeriod');
+})->with(['BILLING', 'MONITORING']);
+
+it('accepts a legitimate late entry across a month boundary', function () {
+    $bill = ($this->record)('2026-09-01', '2026-10-02', '108');
+    expect($bill->billing_period->toDateString())->toBe('2026-09-01');
+});
+
+it('checks fresh recorder eligibility rather than a stale caller', function (string $attribute, mixed $value) {
+    User::whereKey($this->admin->id)->update([$attribute => $value]);
+    ($this->assertReadingRejected)(fn () => ($this->record)('2026-09-01', '2026-09-03', '108'), 'readingPurpose');
+})->with([['active', false]]);
+
+it('rejects an operational reading when its previously authorised administrator becomes a meter agent', function () {
+    User::whereKey($this->admin->id)->update(['role' => 'METER_AGENT']);
+    ($this->assertReadingRejected)(fn () => app(ReadingService::class)->record(
+        $this->installation, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-03'),
+        '108', $this->admin, notes: 'Final verification', readingPurpose: 'MONITORING', operationalContext: 'FINAL',
+    ), 'operationalContext');
+});
+
+it('never transfers a selected register value to a replacement meter including staged confirmation', function (bool $confirm) {
+    if ($confirm) {
+        ($this->record)('2026-09-01', '2026-09-03', '103', 'MONITORING');
+    }
+    $component = ($this->recordComponent)();
+    if ($confirm) {
+        $component->call('recordReading');
+    }
+    $this->installation->update(['removed_at' => '2026-09-03']);
+    $meter = Meter::create(['meter_number' => 'RACE-REPLACEMENT', 'status' => 'INSTALLED']);
+    $replacement = MeterInstallation::create([
+        'connection_id' => $this->connection->id, 'meter_id' => $meter->id,
+        'installed_at' => '2026-09-03', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+    ]);
+    $component->call($confirm ? 'confirmReading' : 'recordReading')
+        ->assertHasErrors(['currentReading'])
+        ->assertSet('selectedInstallationId', $this->installation->id)
+        ->assertSet('currentReading', '108.0000')
+        ->assertSee('METER-001')
+        ->assertDontSee('RACE-REPLACEMENT');
+    expect($replacement->readings()->count())->toBe(0)
+        ->and(MeterReading::count())->toBe($confirm ? 1 : 0)
+        ->and(Bill::count())->toBe(0)
+        ->and(DB::table('payment_allocations')->count())->toBe(0);
+})->with([false, true]);
+
+it('locks selected installation identity against tampering', function () {
+    $component = ($this->recordComponent)();
+    expect(fn () => $component->set('selectedInstallationId', 999))
+        ->toThrow(CannotUpdateLockedPropertyException::class);
+    expect(MeterReading::count())->toBe(0)->and(Bill::count())->toBe(0);
+});
+
+it('binds query prefill to the selected installation and clears identity and input on deselection', function () {
+    $this->actingAs($this->admin);
+    Livewire::withQueryParams([
+        'connection' => (string) $this->connection->id,
+        'currentReading' => '108.0000',
+    ])->test('meter-readings.record-reading')
+        ->assertSet('selectedInstallationId', $this->installation->id)
+        ->assertSet('currentReading', '108.0000')
+        ->call('clearSelection')
+        ->assertSet('selectedInstallationId', null)
+        ->assertSet('selectedConnectionId', null)
+        ->assertSet('currentReading', '');
+});
+
+it('rejects a selected connection id tampered independently of its bound installation', function () {
+    $other = Connection::create([
+        'connection_number' => 'TAMPER-CON', 'customer_id' => $this->connection->customer_id, 'status' => 'ACTIVE',
+    ]);
+    ($this->recordComponent)()->set('selectedConnectionId', $other->id)
+        ->call('recordReading')->assertHasErrors(['currentReading']);
+    expect(MeterReading::count())->toBe(0)->and(Bill::count())->toBe(0);
+});

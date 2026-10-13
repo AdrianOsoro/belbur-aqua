@@ -2,13 +2,17 @@
 
 namespace App\Services;
 
+use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Models\PaymentAllocation;
+use App\Models\ReconnectionRequest;
 use App\Models\User;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -24,7 +28,7 @@ class PaymentService
         return Decimal::compare($remaining, '0', 2) > 0 ? $remaining : '0.00';
     }
 
-    /** Apply received payment credit oldest first, without changing the bill's charges. */
+    /** Settle customer-wide FIFO; return only the newly applied amount to this bill. */
     public function applyAvailableCredit(Bill $bill): string
     {
         return DB::transaction(function () use ($bill) {
@@ -32,45 +36,107 @@ class PaymentService
             $customerId = Connection::query()->whereKey($connectionId)->value('customer_id');
             $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
             $bill = $this->lockBill($bill, $customer, 'Bill ownership changed while applying credit. Please retry.');
-            $remaining = $this->outstanding($bill);
-            $applied = '0.00';
+            $before = $this->outstanding($bill);
+            $this->applyCustomerCredit($customer);
 
+            return Decimal::subtract($before, $this->outstanding($bill));
+        });
+    }
+
+    /**
+     * Eligible charges ordered by date, then target column name, then id.
+     * Query remains pageable by callers; no customer or payment data is mutated.
+     */
+    public function eligibleCharges(Customer $customer): QueryBuilder
+    {
+        $targets = [
+            ['bills', 'bill_id', 'billing_period', 'total_charges'],
+            ['reconnection_requests', 'reconnection_request_id', 'assessed_at', 'fee_amount'],
+            ['account_adjustments', 'account_adjustment_id', 'adjustment_date', 'amount'],
+        ];
+        $union = null;
+        foreach ($targets as [$table, $column, $date, $amount]) {
+            $allocated = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
+                ->whereColumn($column, $table.'.id');
+            $query = DB::table($table)->selectRaw("$table.id, '$column' AS target_type, $date AS charge_date, $amount AS charge_amount")
+                ->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
+            if ($table === 'bills') {
+                $query->whereIn('connection_id', Connection::query()->where('customer_id', $customer->id)->select('id'));
+                $query->where('status', '!=', 'VOID');
+            } else {
+                $query->where('customer_id', $customer->id);
+            }
+            if ($table === 'account_adjustments') {
+                $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT']);
+            }
+            $union = $union === null ? $query : $union->unionAll($query);
+        }
+
+        return DB::query()->fromSub($union, 'eligible_charges')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
+    }
+
+    /** Customer lock precedes charge/payment locks; all targets consume the same receipt pool. */
+    public function applyCustomerCredit(Customer $customer): void
+    {
+        DB::transaction(function () use ($customer) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            // Lock connection parents before charge rows, even when the customer has no water bills.
+            Connection::query()->where('customer_id', $customer->id)->orderBy('id')->lockForUpdate()->get();
+            $charges = $this->eligibleCharges($customer)->get();
+            $models = [
+                'bill_id' => Bill::class,
+                'reconnection_request_id' => ReconnectionRequest::class,
+                'account_adjustment_id' => AccountAdjustment::class,
+            ];
+            foreach ($models as $column => $model) {
+                $model::query()->whereIn('id', $charges->where('target_type', $column)->pluck('id'))
+                    ->orderBy('id')->lockForUpdate()->get();
+            }
+            $index = 0;
             $cursor = null;
-            while (Decimal::compare($remaining, '0') > 0) {
-                // The customer lock stabilizes allocation totals, including correction releases.
-                // Exact filtering skips exhausted row locks/hydration, not their aggregate evaluation.
-                // The SUM also appears in projection; timings/plans must establish any latency benefit.
+            while ($index < $charges->count()) {
                 $allocated = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
                     ->whereColumn('payment_id', 'payments.id');
-                $query = Payment::query()->where('customer_id', $customer->id)
-                    ->select('payments.*')
-                    ->selectSub($allocated, 'allocated_amount')
-                    ->where('payments.amount', '>', $allocated);
+                $query = Payment::query()->where('customer_id', $customer->id)->select('payments.*')
+                    ->selectSub($allocated, 'allocated_amount')->where('payments.amount', '>', $allocated);
                 if ($cursor !== null) {
                     $query->where(function ($query) use ($cursor) {
-                        $query->where('paid_at', '>', $cursor['paid_at'])
-                            ->orWhere(function ($query) use ($cursor) {
-                                $query->where('paid_at', $cursor['paid_at'])->where('id', '>', $cursor['id']);
-                            });
+                        $query->where('paid_at', '>', $cursor[0])->orWhere(function ($query) use ($cursor) {
+                            $query->where('paid_at', $cursor[0])->where('id', '>', $cursor[1]);
+                        });
                     });
                 }
-                // 100 bounds this fetch; locks from all fetched pages last until the outer transaction ends.
                 $payments = $query->orderBy('paid_at')->orderBy('id')->limit(100)->lockForUpdate()->get();
                 if ($payments->isEmpty()) {
                     break;
                 }
+                // Preserve allocation identities (including released zero rows) without per-payment SELECTs.
+                $existing = PaymentAllocation::query()->whereIn('payment_id', $payments->modelKeys())
+                    ->orderBy('id')->lockForUpdate()->get()->keyBy(fn ($row) => $row->payment_id.':'.$this->targetColumn($row).':'.$row->{$this->targetColumn($row)});
                 foreach ($payments as $payment) {
-                    $cursor = ['paid_at' => $payment->getRawOriginal('paid_at'), 'id' => $payment->id];
+                    $cursor = [$payment->getRawOriginal('paid_at'), $payment->id];
                     $available = Decimal::subtract((string) $payment->amount, (string) $payment->getAttribute('allocated_amount'));
-                    if (Decimal::compare($available, '0') <= 0) {
-                        continue;
+                    while ($index < $charges->count() && Decimal::compare($available, '0') > 0) {
+                        $charge = $charges[$index];
+                        $remaining = Decimal::subtract((string) $charge->charge_amount, (string) $charge->allocated_amount);
+                        $amount = Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
+                        $key = $payment->id.':'.$charge->target_type.':'.$charge->id;
+                        $row = $existing->get($key);
+                        if ($row) {
+                            $row->update(['amount' => Decimal::add((string) $row->amount, $amount)]);
+                        } else {
+                            $row = $payment->allocations()->create([$charge->target_type => $charge->id, 'amount' => $amount]);
+                            $existing->put($key, $row);
+                        }
+                        $this->auditTarget($payment, $charge->target_type, $charge->id, $amount, $row->id);
+                        $charge->allocated_amount = Decimal::add((string) $charge->allocated_amount, $amount);
+                        $available = Decimal::subtract($available, $amount);
+                        $charge->changed = true;
+                        if (Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0) {
+                            $index++;
+                        }
                     }
-                    $amount = Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
-                    $allocationId = $this->allocateLocked($payment, $bill, $amount, true, $available, $remaining);
-                    $this->recordAllocationOperation((string) Str::uuid(), $payment, $bill, $amount, $allocationId);
-                    $applied = Decimal::add($applied, $amount);
-                    $remaining = Decimal::subtract($remaining, $amount);
-                    if (Decimal::compare($remaining, '0') === 0) {
+                    if ($index >= $charges->count()) {
                         break;
                     }
                 }
@@ -78,29 +144,151 @@ class PaymentService
                     break;
                 }
             }
-            if (Decimal::compare($applied, '0') > 0) {
-                $bill->update(['status' => Decimal::compare($remaining, '0') === 0 ? 'PAID' : 'PARTIALLY_PAID']);
+            foreach ($charges as $charge) {
+                if ($charge->target_type === 'bill_id' && ($charge->changed ?? false)) {
+                    Bill::query()->whereKey($charge->id)->update([
+                        'status' => Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0 ? 'PAID' : 'PARTIALLY_PAID',
+                    ]);
+                }
             }
-
-            return $applied;
         });
     }
 
-    public function allocate(Payment $payment, Bill $bill, string $amount, ?string $operationKey = null): void
+    private function targetColumn(PaymentAllocation $row): string
+    {
+        return $row->bill_id !== null ? 'bill_id' : ($row->reconnection_request_id !== null ? 'reconnection_request_id' : 'account_adjustment_id');
+    }
+
+    private function auditTarget(Payment $payment, string $column, int $id, string $amount, int $allocationId, ?User $actor = null, ?string $reason = null, ?string $key = null): void
+    {
+        // The original bill hash deliberately stays unchanged for old replay compatibility.
+        $payload = ['payment' => $payment->id, $column === 'bill_id' ? 'bill' : $column => $id, 'amount' => $amount];
+        if ($column !== 'bill_id') {
+            $payload += ['actor' => $actor?->id, 'mode' => $actor ? 'ADMIN_TARGET' : 'FIFO', 'reason' => $reason];
+        }
+        DB::table('payment_allocation_operations')->insert([
+            'operation_key' => $key ?? (string) Str::uuid(), 'payload_hash' => hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR)),
+            'payment_allocation_id' => $allocationId, 'amount' => $amount,
+            'allocated_by' => $actor?->id, 'allocation_mode' => $actor ? 'ADMIN_TARGET' : 'FIFO', 'reason' => $reason,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function assertRecorder(User $actor): User
+    {
+        $actor = User::query()->sharedLock()->findOrFail($actor->id);
+        if (! $actor->active || ! in_array($actor->role, ['ADMIN', 'METER_AGENT'], true)) {
+            throw new RuntimeException('An active staff recorder is required.');
+        }
+
+        return $actor;
+    }
+
+    private function assertAdmin(User $actor): User
+    {
+        $actor = $this->assertRecorder($actor);
+        if ($actor->role !== 'ADMIN') {
+            throw new RuntimeException('An active ADMIN is required to target a charge.');
+        }
+
+        return $actor;
+    }
+
+    private function targetLocked(Payment $payment, ReconnectionRequest|AccountAdjustment $target, string $column, Customer $customer, User $actor, ?string $reason, ?string $amount = null, ?string $operationKey = null): void
+    {
+        $class = $target::class;
+        $stored = $class::query()->findOrFail($target->id);
+        if ($stored->connection_id !== null) {
+            // Settlement follows the charge's snapshotted owner, not a later
+            // connection owner. Service restoration has separate ownership checks.
+            Connection::query()->whereKey($stored->connection_id)->lockForUpdate()->firstOrFail();
+        }
+        $fresh = $class::query()->lockForUpdate()->findOrFail($target->id);
+        if ($fresh->customer_id !== $customer->id || $fresh->connection_id !== $stored->connection_id) {
+            throw new RuntimeException('The selected charge ownership changed. Please retry.');
+        }
+        if ($fresh instanceof AccountAdjustment && ! in_array($fresh->type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'], true)) {
+            throw new RuntimeException('Only opening balances and debit adjustments can receive allocations.');
+        }
+        $remaining = Decimal::subtract(
+            (string) ($fresh instanceof ReconnectionRequest ? $fresh->fee_amount : $fresh->amount),
+            (string) PaymentAllocation::query()->where($column, $fresh->id)->sum('amount'),
+        );
+        $available = Decimal::subtract((string) $payment->amount, (string) $payment->allocations()->sum('amount'));
+        $amount ??= Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
+        if (Decimal::compare($amount, $available) > 0 || Decimal::compare($amount, $remaining) > 0) {
+            throw new RuntimeException('Allocation exceeds the payment availability or charge outstanding.');
+        }
+        if (Decimal::compare($amount, '0') <= 0) {
+            return;
+        }
+        $row = $payment->allocations()->where($column, $fresh->id)->lockForUpdate()->first();
+        if ($row) {
+            $row->update(['amount' => Decimal::add((string) $row->amount, $amount)]);
+        } else {
+            $row = $payment->allocations()->create([$column => $fresh->id, 'amount' => $amount]);
+        }
+        $this->auditTarget($payment, $column, $fresh->id, $amount, $row->id, $actor, $reason, $operationKey);
+    }
+
+    public function allocateReconnection(Payment $payment, ReconnectionRequest $request, string $amount, User $actor, ?string $reason = null, ?string $operationKey = null): void
     {
         $this->validateOperationKey($operationKey);
         $amount = $this->normalizeAmount($amount, 'Allocation');
+        $hash = hash('sha256', json_encode([
+            'payment' => $payment->id, 'reconnection_request_id' => $request->id, 'amount' => $amount,
+            'actor' => $actor->id, 'mode' => 'ADMIN_TARGET', 'reason' => $reason,
+        ], JSON_THROW_ON_ERROR));
+        try {
+            DB::transaction(function () use ($payment, $request, $amount, $actor, $reason, $operationKey, $hash) {
+                $customerId = Payment::query()->whereKey($payment->id)->value('customer_id');
+                $customer = Customer::query()->lockForUpdate()->findOrFail((int) $customerId);
+                $actor = $this->assertAdmin($actor);
+                // Revalidate ownership even on replay.
+                $stored = ReconnectionRequest::query()->findOrFail($request->id);
+                $connection = Connection::query()->whereKey($stored->connection_id)->lockForUpdate()->firstOrFail();
+                $stored = ReconnectionRequest::query()->lockForUpdate()->findOrFail($request->id);
+                if ($stored->customer_id !== $customer->id
+                    || $stored->connection_id !== $connection->id) {
+                    throw new RuntimeException('Payment and reconnection request belong to different customers.');
+                }
+                $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+                if ($payment->customer_id !== $customer->id) {
+                    throw new RuntimeException('Payment ownership changed. Please retry.');
+                }
+                if ($this->existingAllocationOperation($operationKey, $hash)) {
+                    return;
+                }
+                $this->targetLocked($payment, $request, 'reconnection_request_id', $customer, $actor, $reason, $amount, $operationKey);
+                $this->applyCustomerCredit($customer);
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            if (! $this->existingAllocationOperation($operationKey, $hash)) {
+                throw $e;
+            }
+        }
+    }
+
+    public function allocate(Payment $payment, Bill $bill, string $amount, ?string $operationKey = null, ?User $actor = null, ?string $reason = null): void
+    {
+        $this->validateOperationKey($operationKey);
+        $amount = $this->normalizeAmount($amount, 'Allocation');
+        $actor ??= auth()->user();
+        if (! $actor instanceof User) {
+            throw new RuntimeException('Supply an active ADMIN actor to target a bill.');
+        }
         $hash = hash('sha256', json_encode([
             'payment' => $payment->id, 'bill' => $bill->id, 'amount' => $amount,
         ], JSON_THROW_ON_ERROR));
 
         try {
-            DB::transaction(function () use ($payment, $bill, $amount, $operationKey, $hash) {
+            DB::transaction(function () use ($payment, $bill, $amount, $operationKey, $hash, $actor, $reason) {
                 // Discover ownership from storage, never from a caller's stale model.
                 $customerId = Payment::query()->whereKey($payment->id)->value('customer_id');
                 $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
                 $bill = $this->lockBill($bill, $customer, 'Payment and bill belong to different customers.');
                 $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+                $actor = $this->assertAdmin($actor);
 
                 if ($payment->customer_id !== $customer->id) {
                     throw new RuntimeException('Payment and bill belong to different customers.');
@@ -110,9 +298,7 @@ class PaymentService
                 }
 
                 $allocationId = $this->allocateLocked($payment, $bill, $amount, $operationKey !== null);
-                if ($operationKey !== null) {
-                    $this->recordAllocationOperation($operationKey, $payment, $bill, $amount, $allocationId);
-                }
+                $this->auditTarget($payment, 'bill_id', $bill->id, $amount, $allocationId, $actor, $reason, $operationKey);
             });
         } catch (UniqueConstraintViolationException $e) {
             // Resolve global key races only after rolling back allocation and status changes.
@@ -132,20 +318,8 @@ class PaymentService
         return $existing !== null;
     }
 
-    private function recordAllocationOperation(string $key, Payment $payment, Bill $bill, string $amount, int $allocationId): void
-    {
-        DB::table('payment_allocation_operations')->insert([
-            'operation_key' => $key,
-            'payload_hash' => hash('sha256', json_encode([
-                'payment' => $payment->id, 'bill' => $bill->id, 'amount' => $amount,
-            ], JSON_THROW_ON_ERROR)),
-            'payment_allocation_id' => $allocationId, 'amount' => $amount,
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
-    }
-
-    /** Supplied balances are only used by the private customer/bill/payment-locked FIFO path. */
-    private function allocateLocked(Payment $payment, Bill $bill, string $amount, bool $allowTopUp = false, ?string $available = null, ?string $outstanding = null): int
+    /** Manual bill transfer; automatic FIFO uses batch-loaded balances and allocations above. */
+    private function allocateLocked(Payment $payment, Bill $bill, string $amount, bool $allowTopUp = false): int
     {
         $allocation = $payment->allocations()->where('bill_id', $bill->id)->lockForUpdate()->first();
         if ($allocation && ! $allowTopUp) {
@@ -153,11 +327,11 @@ class PaymentService
         }
 
         // Parent locks serialize aggregate reads, including the case with no allocation rows yet.
-        $remaining = $available ?? Decimal::subtract((string) $payment->amount, (string) $payment->allocations()->sum('amount'), 2);
+        $remaining = Decimal::subtract((string) $payment->amount, (string) $payment->allocations()->sum('amount'), 2);
         if (Decimal::compare($amount, $remaining, 2) > 0) {
             throw new RuntimeException('Allocation exceeds the remaining payment amount.');
         }
-        if (Decimal::compare($amount, $outstanding ?? $this->outstanding($bill), 2) > 0) {
+        if (Decimal::compare($amount, $this->outstanding($bill), 2) > 0) {
             throw new RuntimeException('Allocation exceeds the bill outstanding balance.');
         }
 
@@ -166,9 +340,7 @@ class PaymentService
         } else {
             $allocation = $payment->allocations()->create(['bill_id' => $bill->id, 'amount' => $amount]);
         }
-        if ($outstanding === null) {
-            $this->updateBillStatus($bill);
-        }
+        $this->updateBillStatus($bill);
 
         return $allocation->id;
     }
@@ -191,6 +363,9 @@ class PaymentService
         $freshBill = Bill::query()->lockForUpdate()->findOrFail($bill->id);
         if ($connection->customer_id !== $customer->id || $freshBill->connection_id !== $connection->id) {
             throw new RuntimeException($message);
+        }
+        if ($freshBill->status === 'VOID') {
+            throw new RuntimeException('Void bills cannot receive payment allocations.');
         }
 
         return $freshBill;
@@ -240,6 +415,9 @@ class PaymentService
         ?string $transactionReference = null,
         ?string $notes = null,
         ?string $operationKey = null,
+        ?ReconnectionRequest $reconnectionRequest = null,
+        ?string $allocationReason = null,
+        ?AccountAdjustment $accountAdjustment = null,
     ): Payment {
         $this->validateOperationKey($operationKey);
         $amount = $this->normalizeAmount($amount, 'Payment');
@@ -250,23 +428,51 @@ class PaymentService
             throw new RuntimeException('Transaction reference must not exceed 100 characters.');
         }
         $paidAt = $paidAt->copy()->utc()->startOfSecond();
-        $hash = hash('sha256', json_encode([
+        if (count(array_filter([$bill, $reconnectionRequest, $accountAdjustment])) > 1) {
+            throw new RuntimeException('Select only one charge target.');
+        }
+        $payload = [
             'customer' => $customer->id, 'bill' => $bill?->id, 'actor' => $recordedBy->id,
             'amount' => $amount, 'method' => $method, 'date' => $paidAt->toIso8601String(),
             'reference' => $transactionReference, 'notes' => $notes,
-        ], JSON_THROW_ON_ERROR));
+        ];
+        if ($reconnectionRequest || $accountAdjustment || $allocationReason !== null) {
+            $payload += ['reconnection_request' => $reconnectionRequest?->id, 'account_adjustment' => $accountAdjustment?->id, 'allocation_reason' => $allocationReason];
+        }
+        $hash = hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
 
         try {
-            return DB::transaction(function () use ($customer, $bill, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash) {
+            return DB::transaction(function () use ($customer, $bill, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $reconnectionRequest, $allocationReason, $accountAdjustment) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
-                if ($existing = $this->existingOperation($operationKey, $hash)) {
-                    return $existing;
+                $recordedBy = $this->assertRecorder($recordedBy);
+                if ($bill || $reconnectionRequest || $accountAdjustment) {
+                    if ($recordedBy->role !== 'ADMIN') {
+                        throw new RuntimeException('An active ADMIN is required to target a charge.');
+                    }
                 }
                 if ($bill) {
                     $bill = $this->lockBill($bill, $customer, 'The selected bill does not belong to this customer.');
                     $connectionId = $bill->connection_id;
+                } elseif ($reconnectionRequest || $accountAdjustment) {
+                    $target = $reconnectionRequest ?? $accountAdjustment;
+                    $class = $target::class;
+                    $stored = $class::query()->findOrFail($target->id);
+                    $connectionId = $stored->connection_id;
+                    if ($connectionId !== null) {
+                        Connection::query()->whereKey($connectionId)->lockForUpdate()->firstOrFail();
+                    }
+                    $fresh = $class::query()->lockForUpdate()->findOrFail($stored->id);
+                    if ($fresh->customer_id !== $customer->id || $fresh->connection_id !== $connectionId) {
+                        throw new RuntimeException('The selected charge ownership changed. Please retry.');
+                    }
+                    if ($fresh instanceof AccountAdjustment && ! in_array($fresh->type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'], true)) {
+                        throw new RuntimeException('Only opening balances and debit adjustments can receive allocations.');
+                    }
                 } else {
                     $connectionId = $customer->connections()->where('status', 'ACTIVE')->orderBy('id')->lockForUpdate()->first()?->id;
+                }
+                if ($existing = $this->existingOperation($operationKey, $hash)) {
+                    return $existing;
                 }
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
@@ -280,11 +486,17 @@ class PaymentService
                     $outstanding = $this->outstanding($bill);
                     $allocation = Decimal::compare($amount, $outstanding, 2) < 0 ? $amount : $outstanding;
                     if (Decimal::compare($allocation, '0', 2) > 0) {
-                        $this->allocateLocked($payment, $bill, $allocation);
+                        $id = $this->allocateLocked($payment, $bill, $allocation);
+                        $this->auditTarget($payment, 'bill_id', $bill->id, $allocation, $id, $recordedBy, $allocationReason);
                     } else {
                         $this->updateBillStatus($bill);
                     }
+                } elseif ($reconnectionRequest || $accountAdjustment) {
+                    $target = $reconnectionRequest ?? $accountAdjustment;
+                    $column = $reconnectionRequest ? 'reconnection_request_id' : 'account_adjustment_id';
+                    $this->targetLocked($payment, $target, $column, $customer, $recordedBy, $allocationReason);
                 }
+                $this->applyCustomerCredit($customer);
 
                 return $payment;
             });

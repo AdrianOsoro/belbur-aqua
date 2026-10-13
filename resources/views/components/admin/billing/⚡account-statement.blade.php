@@ -61,7 +61,7 @@ new class extends Component
 
             <flux:text class="mt-1">
                 Chronological history of bills,
-                payments and account adjustments.
+                reconnection fees, payments and account adjustments.
             </flux:text>
 
         </div>
@@ -151,6 +151,10 @@ new class extends Component
 
                                     @case('PAYMENT')
                                         Payment
+                                        @break
+
+                                    @case('RECONNECTION_FEE')
+                                        Reconnection Fee
                                         @break
 
                                     @case('OPENING_BALANCE')

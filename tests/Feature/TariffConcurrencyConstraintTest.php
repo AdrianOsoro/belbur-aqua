@@ -72,13 +72,13 @@ it('enforces non-overlap on updates without changing either schedule', function 
 });
 
 it('keeps the service precheck and its user-facing overlap validation', function () {
-    $actor = User::factory()->create();
+    $actor = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     tariffConcurrencyRawSchedule($actor, '2027-01-01', '2027-01-31', 'Existing');
     Event::fake(['eloquent.creating: '.TariffSchedule::class]);
 
     try {
         app(TariffService::class)->create(
-            'Overlapping', CarbonImmutable::parse('2027-01-31'), null,
+            'Overlapping', CarbonImmutable::parse('2027-01-01'), null,
             '0.00', 0, tariffConcurrencyServiceBrackets(), $actor,
         );
         $this->fail('The precheck must reject a visible inclusive overlap.');
@@ -93,7 +93,7 @@ it('keeps the service precheck and its user-facing overlap validation', function
 });
 
 it('preserves bracket validation before checking schedule overlap', function () {
-    $actor = User::factory()->create();
+    $actor = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     tariffConcurrencyRawSchedule($actor, '2027-01-01', null, 'Existing');
     $brackets = tariffConcurrencyServiceBrackets();
     $brackets[1]['min_consumption'] = '4.0001';

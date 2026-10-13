@@ -2,16 +2,29 @@
 
 
 use App\Models\Customer;
+use App\Models\MeterInstallation;
 use App\Services\CustomerConnectionLifecycleService;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 
 use Illuminate\Validation\Rule;
-use Livewire\Component;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
+use Livewire\Component;
 
 new class extends Component
 {
+    #[Locked]
     public int $customerId;
+
+    #[Locked]
+    public ?int $selectedInstallationId = null;
+
+    #[Locked]
+    public ?int $selectedConnectionId = null;
+
+    #[Locked]
+    public ?string $replacementToken = null;
 
     public bool $showConnectionForm = false;
     
@@ -102,8 +115,43 @@ new class extends Component
     }
 
     #[On('meter-replaced')]
-    public function refreshConnections(): void
+    public function refreshConnections(?int $customerId, int $installationId, ?string $replacementToken): void
     {
+        if ($customerId !== $this->customerId) {
+            return;
+        }
+
+        $this->clearReplacement($customerId, $installationId, $replacementToken);
+        $this->successMessage =
+            'Meter replaced successfully. Any unpaid bills remain on the customer’s account.';
+    }
+
+    public function selectReplacement(int $installationId): void
+    {
+        $installation = MeterInstallation::query()
+            ->whereHas('connection', fn ($query) => $query->where('customer_id', $this->customerId))
+            ->whereNull('removed_at')
+            ->findOrFail($installationId);
+
+        $this->selectedInstallationId = $installation->id;
+        $this->selectedConnectionId = $installation->connection_id;
+        // Distinguish this form from an earlier selection of the same meter.
+        $this->replacementToken = (string) Str::uuid();
+        $this->successMessage = null;
+    }
+
+    #[On('meter-replacement-cancelled')]
+    public function clearReplacement(?int $customerId, int $installationId, ?string $replacementToken): void
+    {
+        // A late response from an old form must not discard the current form.
+        if ($customerId !== $this->customerId || $installationId !== $this->selectedInstallationId
+            || $replacementToken !== $this->replacementToken) {
+            return;
+        }
+
+        $this->selectedInstallationId = null;
+        $this->selectedConnectionId = null;
+        $this->replacementToken = null;
     }
 
     public function with(): array
@@ -317,14 +365,25 @@ new class extends Component
             </div>
 
 
-            {{-- Meter replacement component --}}
             <div class="mt-3">
 
-                <livewire:admin.customers.replace-meter
-                    :connection-id="$connection->id"
-                    :installation-id="$activeInstallation->id"
-                    :key="'replace-meter-'.$activeInstallation->id"
-                />
+                @if ($selectedInstallationId === $activeInstallation->id)
+                    <livewire:admin.customers.replace-meter
+                        :customer-id="$customerId"
+                        :connection-id="$selectedConnectionId"
+                        :installation-id="$selectedInstallationId"
+                        :replacement-token="$replacementToken"
+                        :open-on-mount="true"
+                        :key="'replace-meter-'.$replacementToken"
+                    />
+                @else
+                    <flux:button
+                        size="sm"
+                        wire:click="selectReplacement({{ $activeInstallation->id }})"
+                    >
+                        Replace Meter
+                    </flux:button>
+                @endif
 
             </div>
 

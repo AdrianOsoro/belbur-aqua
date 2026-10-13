@@ -13,6 +13,10 @@ new class extends Component
 {
     public string $search = '';
     public ?int $selectedConnectionId = null;
+    #[Locked]
+    public ?int $selectedInstallationId = null;
+    public string $operationalContext = '';
+    public string $notes = '';
     public string $currentReading = '';
     public string $billingPeriod = '';
     public string $readingDate = '';
@@ -35,6 +39,7 @@ new class extends Component
                 ->whereHas('meterInstallations', fn ($query) => $query->whereNull('removed_at'))
                 ->find((int) $connectionId);
             $this->selectedConnectionId = $connection?->id;
+            $this->selectedInstallationId = $connection?->meterInstallations()->whereNull('removed_at')->value('id');
         }
 
         $readingDate = $this->queryDate($query['readingDate'] ?? null);
@@ -79,6 +84,10 @@ new class extends Component
         $this->successMessage = null;
         $this->billNumber = null;
         $this->selectedConnectionId = $connectionId;
+        $this->selectedInstallationId = Connection::findOrFail($connectionId)->meterInstallations()->whereNull('removed_at')->value('id');
+        $this->currentReading = '';
+        $this->operationalContext = '';
+        $this->notes = '';
     }
 
     public function clearSelection(): void
@@ -87,6 +96,10 @@ new class extends Component
         $this->successMessage = null;
         $this->billNumber = null;
         $this->selectedConnectionId = null;
+        $this->selectedInstallationId = null;
+        $this->currentReading = '';
+        $this->operationalContext = '';
+        $this->notes = '';
     }
 
     public function recordReading(ReadingService $readingService): void
@@ -116,7 +129,7 @@ new class extends Component
 
     private function readingForm(): array
     {
-        return [$this->selectedConnectionId, $this->readingPurpose, $this->billingPeriod, $this->readingDate, $this->currentReading];
+        return [$this->selectedConnectionId, $this->selectedInstallationId, $this->readingPurpose, $this->billingPeriod, $this->readingDate, $this->currentReading, $this->operationalContext, $this->notes];
     }
 
     private function saveReading(ReadingService $readingService, ?int $confirmedReadingId = null): void
@@ -130,10 +143,12 @@ new class extends Component
             'currentReading' => ['required', 'numeric', 'min:0', 'max:99999999.9999'],
             'billingPeriod' => [$this->readingPurpose === 'BILLING' ? 'required' : 'nullable', 'date'],
             'readingDate' => ['required', 'date'],
+            'operationalContext' => ['nullable', 'in:FINAL,VERIFICATION,INVESTIGATION'],
+            'notes' => ['nullable', 'string', 'max:5000'],
         ]);
 
         $connection = Connection::query()->with('meterInstallations')->findOrFail($this->selectedConnectionId);
-        $installation = $connection->meterInstallations->firstWhere('removed_at', null);
+        $installation = $connection->meterInstallations->firstWhere('id', $this->selectedInstallationId);
         if (! $installation) {
             $this->pendingConfirmation = [];
             $this->addError('currentReading', 'This connection does not have an active meter.');
@@ -147,8 +162,11 @@ new class extends Component
                 Carbon::parse($this->readingDate),
                 $this->currentReading,
                 Auth::user(),
+                notes: $this->notes === '' ? null : $this->notes,
                 readingPurpose: $this->readingPurpose,
                 confirmedSameDayReadingId: $confirmedReadingId,
+                operationalContext: $this->operationalContext === '' ? null : $this->operationalContext,
+                expectedConnectionId: $this->selectedConnectionId,
             );
             if ($bill) {
                 $creditApplied = (string) $bill->paymentAllocations()->sum('amount');
@@ -199,7 +217,7 @@ new class extends Component
                     'customer',
                     'meterInstallations.meter',
                 ])
-                ->where('status', 'ACTIVE')
+                ->when(Auth::user()->role !== 'ADMIN', fn ($query) => $query->where('status', 'ACTIVE'))
                 ->where(function ($query) use ($search) {
                     $query
                         ->where('connection_number', 'ilike', "%{$search}%")
@@ -232,7 +250,7 @@ new class extends Component
             if ($selectedConnection) {
                 $activeInstallation = $selectedConnection
                     ->meterInstallations
-                    ->firstWhere('removed_at', null);
+                    ->firstWhere('id', $this->selectedInstallationId);
 
                 if ($activeInstallation) {
                     $previousReading = $activeInstallation
@@ -270,6 +288,14 @@ new class extends Component
             Search for a customer, connection or meter.
         </flux:text>
     </div>
+
+    @if (! $activeInstallation)
+        @error('currentReading')
+            <div role="alert" class="rounded-lg border p-3 text-sm text-red-600">
+                {{ $message }}
+            </div>
+        @enderror
+    @endif
 
     @if (! $selectedConnection)
 
@@ -420,6 +446,16 @@ new class extends Component
     <flux:text>
         {{ $readingPurpose === 'BILLING' ? 'Records the reading and generates the bill for the selected billing month.' : 'Records the reading for tracking. No bill will be generated or changed.' }}
     </flux:text>
+
+    @if (Auth::user()->role === 'ADMIN')
+        <flux:select wire:model="operationalContext" label="Operational context (Monitoring only)">
+            <flux:select.option value="">Ordinary reading</flux:select.option>
+            <flux:select.option value="FINAL">Final</flux:select.option>
+            <flux:select.option value="VERIFICATION">Verification</flux:select.option>
+            <flux:select.option value="INVESTIGATION">Investigation</flux:select.option>
+        </flux:select>
+    @endif
+    <flux:textarea wire:model="notes" label="Reason / notes (required for operational readings)" />
 
     <div class="grid gap-4 md:grid-cols-2">
         @if ($readingPurpose === 'BILLING')

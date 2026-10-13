@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon $billing_period
  * @property Carbon $reading_date
  * @property numeric-string $reading_value
+ * @property string|null $operational_context
  */
 class MeterReading extends Model
 {
@@ -21,6 +22,7 @@ class MeterReading extends Model
         'reading_date',
         'reading_value',
         'reading_purpose',
+        'operational_context',
         'recorded_by',
         'notes',
     ];

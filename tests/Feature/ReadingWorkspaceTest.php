@@ -197,7 +197,7 @@ it('preserves selection of nonactive connections with an active installation', f
         ->assertSee('METER-INTENDED')->assertHasNoErrors();
 });
 
-it('loads query values only once and does not override subsequent form edits', function () {
+it('loads query values only once and preserves edited dates but clears readings across meters', function () {
     ($this->watchWrites)();
     Livewire::withQueryParams($this->prefill)
         ->test('meter-readings.record-reading')
@@ -206,11 +206,12 @@ it('loads query values only once and does not override subsequent form edits', f
         ->set('currentReading', '120.0000')
         ->call('clearSelection')
         ->assertSet('selectedConnectionId', null)
+        ->assertSet('currentReading', '')
         ->call('selectConnection', $this->connections->first()->id)
         ->assertSet('selectedConnectionId', $this->connections->first()->id)
         ->assertSet('readingDate', '2026-10-10')
         ->assertSet('billingPeriod', '2026-10-01')
-        ->assertSet('currentReading', '120.0000')
+        ->assertSet('currentReading', '')
         ->assertHasNoErrors();
 });
 

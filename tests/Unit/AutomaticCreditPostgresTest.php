@@ -102,7 +102,9 @@ class AutomaticCreditPostgresTest extends TestCase
             foreach ($workers as $worker) {
                 $this->finishWorker($worker);
             }
-            self::assertSame(['80.00', '20.00'], array_column($results, 'applied'));
+            // The first customer-wide pass allocates 80 + 20 in FIFO order,
+            // but each helper reports only NEW credit on its supplied bill.
+            self::assertSame(['80.00', '0.00'], array_column($results, 'applied'));
             foreach ($results as $result) {
                 self::assertSame('0.00', $result['retry']);
                 self::assertSame(0, $result['retry_writes']);
@@ -110,6 +112,7 @@ class AutomaticCreditPostgresTest extends TestCase
             }
             $allocations = DB::table('payment_allocations')->whereIn('bill_id', $fixture['bills'])->get();
             self::assertCount(2, $allocations);
+            self::assertSame(['80.00', '20.00'], $allocations->sortBy('bill_id')->values()->pluck('amount')->all());
             $total = (string) DB::table('payment_allocations')->whereIn('bill_id', $fixture['bills'])->sum('amount');
             self::assertLessThanOrEqual(0, Decimal::compare($total, '100.00'));
             self::assertSame('100.00', Decimal::normalize($total));
@@ -200,9 +203,13 @@ class AutomaticCreditPostgresTest extends TestCase
             foreach ([0, 1, 10, 100, 205] as $available) {
                 $fixture = $this->fixtures([
                     Decimal::multiply((string) max(1, $available), '0.01'),
-                    Decimal::multiply((string) max(1, $exhausted), '0.01'),
+                    Decimal::multiply((string) $exhausted, '0.01'),
                 ], $available, $exhausted, '0.01');
                 try {
+                    if ($exhausted === 0) {
+                        // Keep only the measured bill eligible in both algorithms.
+                        DB::table('bills')->where('id', $fixture['bills'][1])->update(['status' => 'PAID']);
+                    }
                     $bill = Bill::query()->findOrFail($fixture['bills'][0]);
                     // Same committed rows, connection, statistics and work in both paths. Every
                     // sample rolls back its writes/locks; sequences are intentionally not compared.
@@ -493,7 +500,10 @@ class AutomaticCreditPostgresTest extends TestCase
 
     private function paymentBatches(array $queries): array
     {
-        return array_values(array_filter($queries, fn ($query) => str_contains($query['query'], 'as "allocated_amount"')));
+        // Eligible-charge UNIONs also expose allocated_amount; only the top-level
+        // payment scan represents a keyset batch.
+        return array_values(array_filter($queries, fn ($query) => preg_match('/^select "payments"\.\*, /i', $query['query'])
+            && str_contains($query['query'], 'as "allocated_amount" from "payments"')));
     }
 
     private function creditSample(Closure $apply, Bill $bill, int $available, int $exhausted, bool $before): array
@@ -651,8 +661,9 @@ class AutomaticCreditPostgresTest extends TestCase
 
     private function historyScan(PaymentService $service): Closure
     {
-        // Freeze the pre-optimization FIFO method, while sharing the REAL private allocation,
-        // status and audit helpers. Binding avoids a production flag or reflection per allocation.
+        // Legacy single-bill history scan, on fixtures with only one eligible bill.
+        // Keep its cached-balance writes frozen here: production targeting/audit
+        // helpers now implement richer customer-wide policy and are not this baseline.
         return Closure::bind(function (Bill $bill): string {
             return DB::transaction(function () use ($bill) {
                 $connectionId = Bill::query()->whereKey($bill->id)->value('connection_id');
@@ -686,8 +697,20 @@ class AutomaticCreditPostgresTest extends TestCase
                             continue;
                         }
                         $amount = Decimal::compare($available, $remaining) < 0 ? $available : $remaining;
-                        $allocationId = $this->allocateLocked($payment, $bill, $amount, true, $available, $remaining);
-                        $this->recordAllocationOperation((string) Str::uuid(), $payment, $bill, $amount, $allocationId);
+                        $allocation = $payment->allocations()->where('bill_id', $bill->id)->lockForUpdate()->first();
+                        if ($allocation) {
+                            $allocation->update(['amount' => Decimal::add((string) $allocation->amount, $amount)]);
+                        } else {
+                            $allocation = $payment->allocations()->create(['bill_id' => $bill->id, 'amount' => $amount]);
+                        }
+                        DB::table('payment_allocation_operations')->insert([
+                            'operation_key' => (string) Str::uuid(),
+                            'payload_hash' => hash('sha256', json_encode([
+                                'payment' => $payment->id, 'bill' => $bill->id, 'amount' => $amount,
+                            ], JSON_THROW_ON_ERROR)),
+                            'payment_allocation_id' => $allocation->id, 'amount' => $amount,
+                            'allocation_mode' => 'FIFO', 'created_at' => now(), 'updated_at' => now(),
+                        ]);
                         $applied = Decimal::add($applied, $amount);
                         $remaining = Decimal::subtract($remaining, $amount);
                         if (Decimal::compare($remaining, '0') === 0) {

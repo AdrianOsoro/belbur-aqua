@@ -18,8 +18,10 @@ class DataHealthService
             'bill_reading_mismatch' => ['label' => 'Bill reading or arithmetic mismatch', 'description' => 'Bill ownership, period, readings, consumption, rate or charges disagree with the linked reading or original tariff. The stored standing fee is preserved.', 'severity' => 'error'],
             'billing_baseline_mismatch' => ['label' => 'Billing baseline mismatch', 'description' => 'The previous reading differs from the preceding billing-period reading on the same installation, or its initial reading. Monitoring is excluded.', 'severity' => 'error'],
             'bill_overallocated' => ['label' => 'Overallocated bills', 'description' => 'Payment allocations exceed bill charges.', 'severity' => 'error'],
-            'payment_overallocated' => ['label' => 'Overallocated payments', 'description' => 'Bill allocations exceed the payment amount.', 'severity' => 'error'],
-            'allocation_customer_mismatch' => ['label' => 'Allocation customer mismatch', 'description' => 'The payment customer differs from the customer owning the allocated bill.', 'severity' => 'error'],
+            'payment_overallocated' => ['label' => 'Overallocated payments', 'description' => 'Charge allocations exceed the payment amount.', 'severity' => 'error'],
+            'reconnection_overallocated' => ['label' => 'Overallocated reconnection fees', 'description' => 'Payment allocations exceed reconnection fees.', 'severity' => 'error'],
+            'adjustment_overallocated' => ['label' => 'Invalid adjustment allocations', 'description' => 'Allocations exceed debit adjustments, or target an accounting credit.', 'severity' => 'error'],
+            'allocation_customer_mismatch' => ['label' => 'Allocation customer mismatch', 'description' => 'The payment customer differs from the customer owning the allocated charge.', 'severity' => 'error'],
             'bill_status_mismatch' => ['label' => 'Bill status mismatch', 'description' => 'Bill status disagrees with total charges and current allocations: zero-total or fully allocated bills are PAID, unallocated bills UNPAID, and others PARTIALLY_PAID.', 'severity' => 'error'],
             'active_installation_conflict' => ['label' => 'Conflicting active installations', 'description' => 'An unremoved installation shares its connection or meter with another unremoved installation. Each installation is reported once.', 'severity' => 'error'],
             'active_connection_without_meter' => ['label' => 'Active connections without meters', 'description' => 'Active connections without an unremoved installation. This can be valid before installation and needs review, not automatic repair.', 'severity' => 'warning'],
@@ -73,16 +75,34 @@ class DataHealthService
             return $this->columns($query, 'p.id', 'p.payment_number', 'NULL', 'Allocations exceed payment amount.', 'p.amount', 'allocated.amount');
         }
 
+        if ($check === 'reconnection_overallocated' || $check === 'adjustment_overallocated') {
+            $fee = $check === 'reconnection_overallocated';
+            $table = $fee ? 'reconnection_requests' : 'account_adjustments';
+            $key = $fee ? 'reconnection_request_id' : 'account_adjustment_id';
+            $amount = $fee ? 't.fee_amount' : "CASE WHEN t.type = 'CREDIT_ADJUSTMENT' THEN 0 ELSE t.amount END";
+            $reference = $fee ? 't.request_number' : "COALESCE(t.reference, CONCAT('ADJ-', t.id))";
+            $query = DB::table($table.' as t')
+                ->join('customers as customer', 'customer.id', '=', 't.customer_id')
+                ->joinSub($this->allocationTotals($key), 'allocated', 'allocated.'.$key, '=', 't.id')
+                ->whereRaw("allocated.amount > ({$amount})");
+
+            return $this->columns($query, 't.id', $reference, 'NULL',
+                'Allocations exceed eligible charge amount; accounting credits cannot receive allocations.', $amount, 'allocated.amount');
+        }
+
         if ($check === 'allocation_customer_mismatch') {
+            $owner = 'COALESCE(c.customer_id, fee.customer_id, adjustment.customer_id)';
             $query = DB::table('payment_allocations as a')
                 ->join('payments as p', 'p.id', '=', 'a.payment_id')
-                ->join('bills as b', 'b.id', '=', 'a.bill_id')
-                ->join('connections as c', 'c.id', '=', 'b.connection_id')
-                ->join('customers as customer', 'customer.id', '=', 'c.customer_id')
-                ->whereColumn('p.customer_id', '<>', 'c.customer_id');
+                ->leftJoin('bills as b', 'b.id', '=', 'a.bill_id')
+                ->leftJoin('connections as c', 'c.id', '=', 'b.connection_id')
+                ->leftJoin('reconnection_requests as fee', 'fee.id', '=', 'a.reconnection_request_id')
+                ->leftJoin('account_adjustments as adjustment', 'adjustment.id', '=', 'a.account_adjustment_id')
+                ->join('customers as customer', fn ($join) => $join->whereRaw("customer.id = {$owner}"))
+                ->whereRaw("p.customer_id <> {$owner}");
 
-            return $this->columns($query, 'a.id', "CONCAT(p.payment_number, ' / ', b.bill_number)", 'b.meter_reading_id',
-                'Payment and bill belong to different customers. Customer link identifies the bill owner.', 'c.customer_id', 'p.customer_id');
+            return $this->columns($query, 'a.id', "CONCAT(p.payment_number, ' / ', COALESCE(b.bill_number, fee.request_number, adjustment.reference, CONCAT('ADJ-', adjustment.id)))", 'b.meter_reading_id',
+                'Payment and charge belong to different customers. Customer link identifies the charge owner.', $owner, 'p.customer_id');
         }
 
         if ($check === 'active_connection_without_meter') {

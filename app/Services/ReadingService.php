@@ -27,10 +27,18 @@ class ReadingService
         ?string $notes = null,
         string $readingPurpose = 'BILLING',
         ?int $confirmedSameDayReadingId = null,
+        ?string $operationalContext = null,
+        ?int $expectedConnectionId = null,
     ): ?Bill {
+        if ($readingDate->toDateString() > now()->toDateString()) {
+            throw ValidationException::withMessages(['readingDate' => 'The actual reading date cannot be in the future.']);
+        }
+        if ($billingPeriod->copy()->startOfMonth()->toDateString() > now()->startOfMonth()->toDateString()) {
+            throw ValidationException::withMessages(['billingPeriod' => 'The billing month cannot be in the future.']);
+        }
         $billingPeriod = ($readingPurpose === 'MONITORING' ? $readingDate : $billingPeriod)->copy()->startOfMonth();
 
-        return DB::transaction(function () use ($installation, $billingPeriod, $readingDate, $readingValue, $recordedBy, $notes, $readingPurpose, $confirmedSameDayReadingId) {
+        return DB::transaction(function () use ($installation, $billingPeriod, $readingDate, $readingValue, $recordedBy, $notes, $readingPurpose, $confirmedSameDayReadingId, $operationalContext, $expectedConnectionId) {
             // All financial writers acquire the customer lock before subordinate locks.
             $storedInstallation = MeterInstallation::query()->whereKey($installation->id)->firstOrFail();
             $storedConnection = Connection::query()->whereKey($storedInstallation->connection_id)->firstOrFail();
@@ -38,15 +46,31 @@ class ReadingService
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             $installation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
 
-            if ($connection->customer_id !== $customer->id || $installation->connection_id !== $connection->id) {
+            if ($connection->customer_id !== $customer->id || $installation->connection_id !== $connection->id
+                || ($expectedConnectionId !== null && $connection->id !== $expectedConnectionId)) {
                 throw ValidationException::withMessages(['currentReading' => 'Meter ownership changed while recording the reading. Please retry.']);
             }
 
+            $recordedBy = User::query()->whereKey($recordedBy->id)->sharedLock()->firstOrFail();
+            if (! $recordedBy->active || ! in_array($recordedBy->role, ['ADMIN', 'METER_AGENT'], true)) {
+                throw ValidationException::withMessages(['readingPurpose' => 'Only active administrators and meter agents may record readings.']);
+            }
             if (! in_array($readingPurpose, ['BILLING', 'MONITORING'], true)) {
                 throw ValidationException::withMessages(['readingPurpose' => 'Choose a valid reading purpose.']);
             }
+            if ($operationalContext !== null && (
+                ! in_array($operationalContext, ['FINAL', 'VERIFICATION', 'INVESTIGATION'], true)
+                || $readingPurpose !== 'MONITORING'
+                || $recordedBy->role !== 'ADMIN'
+                || trim($notes ?? '') === ''
+            )) {
+                throw ValidationException::withMessages(['operationalContext' => 'Operational readings require an administrator, Monitoring purpose, a valid context and a reason.']);
+            }
+            if ($connection->status !== 'ACTIVE' && ($readingPurpose !== 'MONITORING' || $operationalContext === null)) {
+                throw ValidationException::withMessages(['readingPurpose' => 'Non-active connections require an explicit administrator operational monitoring reading with a reason.']);
+            }
             if ($installation->removed_at !== null) {
-                throw ValidationException::withMessages(['currentReading' => 'Cannot record a reading for a removed meter installation.']);
+                throw ValidationException::withMessages(['currentReading' => 'The selected meter has been retired or replaced. Reselect the connection and enter the reading for that meter.']);
             }
             try {
                 $normalizedReading = Decimal::normalize($readingValue, 4);
@@ -95,7 +119,7 @@ class ReadingService
                 throw ValidationException::withMessages(['sameDayConfirmation' => 'A reading already exists for this meter on the selected date. Review it and confirm before saving another reading.']);
             }
 
-            $reading = MeterReading::create([
+            $reading = new MeterReading([
                 'meter_installation_id' => $installation->id,
                 'billing_period' => $billingPeriod->toDateString(),
                 'reading_date' => $readingDate->toDateString(),
@@ -104,6 +128,7 @@ class ReadingService
                 'recorded_by' => $recordedBy->id,
                 'notes' => $notes,
             ]);
+            $reading->forceFill(['operational_context' => $operationalContext])->save();
 
             return $readingPurpose === 'MONITORING' ? null : $this->billingService->createBill($reading, $previousReading);
         });

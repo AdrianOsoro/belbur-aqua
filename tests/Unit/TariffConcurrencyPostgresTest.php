@@ -65,8 +65,8 @@ class TariffConcurrencyPostgresTest extends TestCase
     public static function overlappingPeriods(): array
     {
         return [
-            'different starts overlapping within the period' => [5],
-            'different starts sharing the inclusive endpoint' => [9],
+            'different month starts overlapping within the period' => [1],
+            'different starts sharing the inclusive endpoint' => [2],
             'duplicate start date' => [0],
         ];
     }
@@ -77,9 +77,9 @@ class TariffConcurrencyPostgresTest extends TestCase
         $fixture = $this->fixtures();
         $workers = [];
         try {
-            $workers[] = $first = $this->startWorker($fixture, 'first', 0, 9, true);
+            $workers[] = $first = $this->startWorker($fixture, 'first', 0, 2, true, endAtMonthStart: true);
             $holding = $this->event($first, 'holding');
-            $workers[] = $second = $this->startWorker($fixture, 'second', $secondStart, 19, false, true);
+            $workers[] = $second = $this->startWorker($fixture, 'second', $secondStart, 3, false, true);
             $prechecked = $this->event($second, 'prechecked');
             $this->assertIndependentBackends($holding['pid'], $prechecked['pid']);
             $this->assertInsertBlockedBy($prechecked['pid'], $holding['pid']);
@@ -109,14 +109,14 @@ class TariffConcurrencyPostgresTest extends TestCase
         }
     }
 
-    public function test_adjacent_next_day_periods_commit_without_waiting_for_the_first_transaction(): void
+    public function test_adjacent_next_month_periods_commit_without_waiting_for_the_first_transaction(): void
     {
         $fixture = $this->fixtures();
         $workers = [];
         try {
-            $workers[] = $first = $this->startWorker($fixture, 'first', 0, 9, true);
+            $workers[] = $first = $this->startWorker($fixture, 'first', 0, 1, true);
             $holding = $this->event($first, 'holding');
-            $workers[] = $second = $this->startWorker($fixture, 'second', 10, 19, false);
+            $workers[] = $second = $this->startWorker($fixture, 'second', 2, 3, false);
             $prechecked = $this->event($second, 'prechecked');
             $this->assertIndependentBackends($holding['pid'], $prechecked['pid']);
             // The disjoint insert must finish while the first transaction is still open.
@@ -143,9 +143,9 @@ class TariffConcurrencyPostgresTest extends TestCase
         $fixture = $this->fixtures();
         $workers = [];
         try {
-            $workers[] = $first = $this->startWorker($fixture, 'first', 0, 9, true);
+            $workers[] = $first = $this->startWorker($fixture, 'first', 0, 2, true);
             $holding = $this->event($first, 'holding');
-            $workers[] = $second = $this->startWorker($fixture, 'second', 5, 19, false);
+            $workers[] = $second = $this->startWorker($fixture, 'second', 1, 3, false);
             $prechecked = $this->event($second, 'prechecked');
             $this->assertIndependentBackends($holding['pid'], $prechecked['pid']);
             $this->assertInsertBlockedBy($prechecked['pid'], $holding['pid']);
@@ -178,7 +178,7 @@ class TariffConcurrencyPostgresTest extends TestCase
             ]);
             // Stay before every existing schedule, including open-ended ones; never alter shared fixtures.
             $earliest = DB::table('tariff_schedules')->min('effective_from') ?? '2027-01-01';
-            $base = CarbonImmutable::parse($earliest)->subDays(60);
+            $base = CarbonImmutable::parse($earliest)->startOfMonth()->subMonths(8);
 
             return compact('marker', 'actor', 'base');
         });
@@ -240,17 +240,18 @@ class TariffConcurrencyPostgresTest extends TestCase
         }
     }
 
-    private function startWorker(array $fixture, string $label, int $from, int $to, bool $hold, bool $recover = false): stdClass
+    private function startWorker(array $fixture, string $label, int $from, int $to, bool $hold, bool $recover = false, bool $endAtMonthStart = false): stdClass
     {
+        $end = $fixture['base']->addMonths($to);
         $request = [
             'connection' => $this->connection, 'actor' => $fixture['actor'], 'marker' => $fixture['marker'],
-            'label' => $label, 'from' => $fixture['base']->addDays($from)->toDateString(),
-            'to' => $fixture['base']->addDays($to)->toDateString(), 'hold' => $hold,
+            'label' => $label, 'from' => $fixture['base']->addMonths($from)->toDateString(),
+            'to' => ($endAtMonthStart ? $end : $end->endOfMonth())->toDateString(), 'hold' => $hold,
         ];
         if ($recover) {
             $request['recovery'] = [
-                'from' => $fixture['base']->addDays(30)->toDateString(),
-                'to' => $fixture['base']->addDays(39)->toDateString(),
+                'from' => $fixture['base']->addMonths(5)->toDateString(),
+                'to' => $fixture['base']->addMonths(5)->endOfMonth()->toDateString(),
             ];
         }
         $input = json_encode($request, JSON_THROW_ON_ERROR)."\n";

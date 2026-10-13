@@ -24,7 +24,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->health = app(DataHealthService::class);
-    $this->admin = User::factory()->create();
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->tariff = TariffSchedule::create([
         'name' => 'Exact decimal tariff', 'effective_from' => '2026-01-01',
         'standing_fee' => '0.20', 'due_days' => 15, 'created_by' => $this->admin->id,
@@ -67,7 +67,8 @@ it('provides metadata and zero counts for a clean dataset', function () {
     $checks = $this->health->checks();
     expect(array_keys($checks))->toBe([
         'billing_without_bill', 'monitoring_with_bill', 'bill_reading_mismatch', 'billing_baseline_mismatch',
-        'bill_overallocated', 'payment_overallocated', 'allocation_customer_mismatch', 'bill_status_mismatch',
+        'bill_overallocated', 'payment_overallocated', 'reconnection_overallocated', 'adjustment_overallocated',
+        'allocation_customer_mismatch', 'bill_status_mismatch',
         'active_installation_conflict', 'active_connection_without_meter',
     ])->and($this->health->summary())->toBe(array_fill_keys(array_keys($checks), 0));
     foreach ($checks as $key => $metadata) {
@@ -239,8 +240,8 @@ it('has no false positives for valid billing, monitoring, tariff history, roundi
     $second = $record('2026-04-01', '1.4500'); // whole-consumption second bracket
     $third = $record('2026-05-01', '1.5500');
     $payment = ($this->payment)('1.00'); // unallocated credit is valid
-    app(PaymentService::class)->allocate($payment, $first, '0.22');
-    app(PaymentService::class)->allocate($payment, $second, '0.10');
+    app(PaymentService::class)->allocate($payment, $first, '0.22', actor: $this->admin);
+    app(PaymentService::class)->allocate($payment, $second, '0.10', actor: $this->admin);
     // A changed schedule standing fee must not invalidate bills' stored standing fees.
     $this->tariff->update(['effective_to' => '2026-05-31', 'standing_fee' => '9.00']);
     $newTariff = TariffSchedule::create([
@@ -249,7 +250,8 @@ it('has no false positives for valid billing, monitoring, tariff history, roundi
     ]);
     $newTariff->brackets()->create(['min_consumption' => '0.0000', 'max_consumption' => null, 'rate_per_m3' => '0.00']);
     $zero = $record('2026-06-01', '1.5500');
-    PaymentAllocation::create(['bill_id' => $third->id, 'payment_id' => $payment->id, 'amount' => '0.00']);
+    $zeroAllocationPayment = ($this->payment)('0.01');
+    PaymentAllocation::create(['bill_id' => $third->id, 'payment_id' => $zeroAllocationPayment->id, 'amount' => '0.00']);
     expect($zero->status)->toBe('PAID')->and($this->health->summary())->toBe(array_fill_keys(array_keys($this->health->checks()), 0));
 });
 

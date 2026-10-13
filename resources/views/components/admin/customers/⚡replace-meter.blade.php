@@ -11,13 +11,22 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 new class extends Component
 {
+    #[Locked]
     public int $connectionId;
 
+    #[Locked]
     public int $installationId;
+
+    #[Locked]
+    public ?int $customerId = null;
+
+    #[Locked]
+    public ?string $replacementToken = null;
 
     public bool $showForm = false;
 
@@ -34,14 +43,21 @@ new class extends Component
     public ?string $successMessage = null;
 
 
+    public function mount(bool $openOnMount = false): void
+    {
+        if ($openOnMount) {
+            $this->openForm();
+        }
+    }
+
     public function openForm(): void
     {
         /*
          * Verify that the connection exists.
          */
-        $connection = Connection::query()->findOrFail(
-            $this->connectionId
-        );
+        $connection = Connection::query()
+            ->when($this->customerId !== null, fn ($query) => $query->where('customer_id', $this->customerId))
+            ->findOrFail($this->connectionId);
 
         /*
          * Verify that the installation belongs
@@ -82,6 +98,12 @@ new class extends Component
         $this->showForm = false;
 
         $this->resetValidation();
+
+        if ($this->customerId !== null) {
+            $this->dispatch('meter-replacement-cancelled',
+                customerId: $this->customerId, installationId: $this->installationId,
+                replacementToken: $this->replacementToken);
+        }
     }
 
 
@@ -125,9 +147,9 @@ new class extends Component
         ]);
 
 
-        $connection = Connection::query()->findOrFail(
-            $this->connectionId
-        );
+        $connection = Connection::query()
+            ->when($this->customerId !== null, fn ($query) => $query->where('customer_id', $this->customerId))
+            ->findOrFail($this->connectionId);
 
 
         $installation =
@@ -184,7 +206,9 @@ new class extends Component
          * that its meter information is now stale.
          */
         $this->dispatch(
-            'meter-replaced'
+            'meter-replaced',
+            customerId: $this->customerId, installationId: $this->installationId,
+            replacementToken: $this->replacementToken,
         );
     }
 
@@ -257,7 +281,8 @@ new class extends Component
     @if (! $showForm)
 
         @if (
-            $installation
+            $customerId === null
+            && $installation
             && $installation->removed_at === null
         )
 

@@ -80,13 +80,19 @@ class AccountAdjustmentService
                     }
                 }
 
-                return AccountAdjustment::create([
+                $adjustment = AccountAdjustment::create([
                     'customer_id' => $customer->id, 'connection_id' => $connection?->id,
                     'type' => $type, 'amount' => $amount, 'adjustment_date' => $date,
                     'reference' => $reference, 'reason' => $reason, 'created_by' => $createdBy->id,
                     'operation_key' => $operationKey,
                     'operation_payload_hash' => $operationKey === null ? null : $hash,
                 ]);
+
+                if ($type !== 'CREDIT_ADJUSTMENT') {
+                    app(PaymentService::class)->applyCustomerCredit($customer);
+                }
+
+                return $adjustment;
             });
         } catch (UniqueConstraintViolationException $e) {
             return $this->existingOperation($operationKey, $hash) ?? throw $e;

@@ -98,12 +98,17 @@ it('bounds oldest-first bills and aggregates allocations without per-bill querie
             && $page[1]->outstanding_amount === '0.00' && $page[2]->outstanding_amount === '100.10');
     $queries = collect(DB::getQueryLog())->pluck('query');
     DB::disableQueryLog();
-    expect($queries->filter(fn ($sql) => str_contains($sql, 'payment_allocations')))->toHaveCount(1);
+    $allocationReads = $queries->filter(fn ($sql) => str_contains($sql, 'payment_allocations'));
+    // One bill-page aggregate and one bounded eligible fee/debit union, never a query per bill.
+    expect($allocationReads)->toHaveCount(2);
+    expect($allocationReads->every(fn ($sql) => str_contains(strtolower($sql), 'sum(')))->toBeTrue();
+    expect($queries->filter(fn ($sql) => str_starts_with($sql, 'select * from "payment_allocations"')))->toHaveCount(0);
     expect($queries->contains(fn ($sql) => str_contains($sql, 'ilike')))->toBeFalse();
     $component->call('setPage', 2, 'billsPage')
         ->assertViewHas('outstandingBills', fn ($page) => $page->count() === 5 && $page->first()->id === $bills[20]->id)
         ->call('selectBill', $bills[20]->id)->assertSet('amount', '100.10')
         ->call('setPage', 1, 'billsPage')->assertSet('selectedBillId', $bills[20]->id)
+        ->set('allocationReason', 'ADMIN directs this receipt to the selected bill for the pagination test.')
         ->call('recordPayment')->assertHasNoErrors()->assertSet('selectedBillId', null)->assertSet('amount', '');
     expect($bills[20]->fresh()->status)->toBe('PAID');
     $component->call('setPage', 2, 'billsPage')->call('clearSelection')

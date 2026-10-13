@@ -20,6 +20,8 @@ class ConnectionStatusEvent extends Model
         'reconnection_fee',
         'notes',
         'created_by',
+        'operation_key',
+        'operation_payload_hash',
     ];
 
     protected function casts(): array

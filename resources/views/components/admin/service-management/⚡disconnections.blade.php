@@ -5,13 +5,22 @@ use App\Services\AccountService;
 use App\Services\ConnectionStatusService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 new class extends Component
 {
     public string $search = '';
 
+    #[Locked]
     public ?int $selectedConnectionId = null;
+
+    #[Locked]
+    public ?int $expectedStatusEventId = null;
+
+    #[Locked]
+    public ?string $operationKey = null;
 
     public string $effectiveDate = '';
 
@@ -36,6 +45,9 @@ new class extends Component
 
         $this->selectedConnectionId = $connection->id;
 
+        $this->expectedStatusEventId = $connection->statusEvents()->orderByDesc('id')->value('id');
+        $this->operationKey = (string) Str::uuid();
+
         $this->effectiveDate = now()->toDateString();
 
         $this->reason = 'Non-payment of bills';
@@ -51,6 +63,9 @@ new class extends Component
     public function clearSelection(): void
     {
         $this->selectedConnectionId = null;
+
+        $this->expectedStatusEventId = null;
+        $this->operationKey = null;
 
         $this->effectiveDate = now()->toDateString();
 
@@ -68,6 +83,7 @@ new class extends Component
         ConnectionStatusService $service
     ): void {
         $this->validate([
+            'operationKey' => ['required', 'uuid'],
             'selectedConnectionId' => [
                 'required',
                 'integer',
@@ -106,19 +122,14 @@ new class extends Component
             $this->reason,
             Auth::user(),
             $this->notes ?: null,
+            $this->operationKey,
+            $this->expectedStatusEventId,
         );
 
 
-        $this->selectedConnectionId = null;
-
-        $this->effectiveDate = now()->toDateString();
-
-        $this->reason = 'Non-payment of bills';
-
-        $this->notes = '';
-
+        $currentStatus = $connection->fresh()->status;
         $this->successMessage =
-            "{$customerName}'s connection was disconnected successfully.";
+            "Disconnection recorded for {$customerName}. Current service status: {$currentStatus}. Replaying this action does not change the current status.";
     }
 
 

@@ -20,6 +20,8 @@ new class extends Component
 
     public array $brackets = [];
 
+    public string $supersedeId = '';
+
     public ?string $successMessage = null;
 
 
@@ -112,6 +114,8 @@ new class extends Component
                 'max:255',
             ],
 
+            'supersedeId' => ['nullable', 'integer', 'exists:tariff_schedules,id'],
+
             'effectiveFrom' => [
                 'required',
                 'date',
@@ -183,7 +187,7 @@ new class extends Component
                 ->all();
 
 
-        $tariff = $service->create(
+        $arguments = [
             $this->name,
             Carbon::parse($this->effectiveFrom),
             $this->effectiveTo !== ''
@@ -193,7 +197,10 @@ new class extends Component
             $this->dueDays,
             $normalisedBrackets,
             Auth::user(),
-        );
+        ];
+        $tariff = $this->supersedeId === ''
+            ? $service->create(...$arguments)
+            : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...$arguments);
 
 
         $this->successMessage =
@@ -203,6 +210,8 @@ new class extends Component
         $this->name = '';
 
         $this->effectiveTo = '';
+
+        $this->supersedeId = '';
 
         $this->resetValidation();
     }
@@ -440,7 +449,8 @@ new class extends Component
                 </flux:heading>
 
                 <flux:text class="mt-1">
-                    New tariffs preserve previous pricing for historical bills.
+                    Rates do not change automatically each month. Each bill uses the tariff effective
+                    on the first day of its billing month, for the whole month's consumption.
                 </flux:text>
 
 
@@ -448,6 +458,13 @@ new class extends Component
                     wire:submit="createTariff"
                     class="mt-5 space-y-5"
                 >
+
+                    <flux:select wire:model.live="supersedeId" label="Create independently or supersede an ongoing tariff">
+                        <flux:select.option value="">Create an independent schedule</flux:select.option>
+                        @foreach ($tariffs->whereNull('effective_to') as $ongoing)
+                            <flux:select.option value="{{ $ongoing->id }}">Supersede {{ $ongoing->name }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
 
                     <flux:input
                         wire:model="name"
@@ -460,7 +477,7 @@ new class extends Component
 
                         <flux:input
                             wire:model="effectiveFrom"
-                            label="Effective From"
+                            label="Effective From (first day of month)"
                             type="date"
                         />
 
@@ -594,7 +611,9 @@ new class extends Component
                     <div
                         class="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800"
                     >
-                        Existing bills are not changed when a new tariff is created.
+                        Superseding closes the old schedule on the day before the successor starts.
+                        Old rates, issued bills and original-tariff corrections are preserved.
+                        The successor cannot start in or before any already issued old-tariff billing month.
                     </div>
 
 
@@ -603,8 +622,9 @@ new class extends Component
                         <flux:button
                             type="submit"
                             variant="primary"
+                            wire:loading.attr="disabled"
                         >
-                            Create Tariff
+                            {{ $supersedeId === '' ? 'Create Tariff' : 'Supersede Tariff' }}
                         </flux:button>
 
                     </div>

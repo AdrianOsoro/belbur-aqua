@@ -16,6 +16,7 @@ use App\Services\DataHealthService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Support\Decimal;
 use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -27,6 +28,7 @@ use Livewire\Livewire;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-10-11')->startOfDay());
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->customer = Customer::create([
         'customer_number' => 'AUTO-CUSTOMER', 'name' => 'Automatic credit customer', 'status' => 'ACTIVE',
@@ -81,6 +83,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    $this->travelBack();
     $health = app(DataHealthService::class);
     foreach ($health->summary() as $check => $count) {
         if ($health->checks()[$check]['severity'] === 'error') {
@@ -176,7 +179,7 @@ it('splits credit FIFO by paid_at then id rather than insertion order alone', fu
 
 it('uses credit from another connection of the same customer but excludes another customer and all prior allocations', function () {
     $otherConnection = $this->customer->connections()->create([
-        'connection_number' => 'AUTO-SECOND-CONNECTION', 'status' => 'PENDING',
+        'connection_number' => 'AUTO-SECOND-CONNECTION', 'status' => 'ACTIVE',
     ]);
     $meter = Meter::create(['meter_number' => 'AUTO-SECOND-METER', 'status' => 'INSTALLED']);
     $installation = MeterInstallation::create([
@@ -184,8 +187,9 @@ it('uses credit from another connection of the same customer but excludes anothe
         'installed_at' => '2026-01-01', 'initial_reading' => '100.0000', 'created_by' => $this->admin->id,
     ]);
     $oldBill = ($this->record)('2026-09-01', '110.0000', installation: $installation);
+    $otherConnection->update(['status' => 'DISCONNECTED']);
     $used = ($this->payment)('1000.00', '2026-09-02', $otherConnection);
-    app(PaymentService::class)->allocate($used, $oldBill, '1000.00');
+    app(PaymentService::class)->allocate($used, $oldBill, '1000.00', actor: $this->admin);
     $oldBillBefore = $oldBill->fresh()->getAttributes();
     $available = ($this->payment)('500.00', '2026-09-03', $otherConnection);
     $otherCustomer = Customer::create([
@@ -214,7 +218,7 @@ it('subtracts partially allocated money on another connection before spending th
         'connection_number' => 'AUTO-CREDIT-SOURCE', 'status' => 'PENDING',
     ]);
     $payment = ($this->payment)('1500.00', connection: $otherConnection);
-    app(PaymentService::class)->allocate($payment, $oldBill, '1000.00');
+    app(PaymentService::class)->allocate($payment, $oldBill, '1000.00', actor: $this->admin);
 
     $bill = ($this->record)('2026-10-01', '118.0000');
 
@@ -294,14 +298,17 @@ it('discovers stored bill ownership and locks customer connection bill and payme
     expect(app(PaymentService::class)->applyAvailableCredit($bill))->toBe('500.00');
 
     $locks = array_values(array_filter($queries, fn ($query) => str_contains(strtolower($query[0]), 'for update')));
+    $previous = -1;
     foreach (['customers', 'connections', 'bills', 'payments'] as $index => $table) {
-        expect($locks[$index][0])->toContain('"'.$table.'"')
-            ->and($locks[$index][1])->toContain([$this->customer->id, $this->connection->id, $bill->id, $this->customer->id][$index])
-            ->and($locks[$index][2])->toBeGreaterThan(0);
+        $position = array_find_key($locks, fn ($query) => str_contains($query[0], 'from "'.$table.'"'));
+        expect($position)->toBeGreaterThan($previous)
+            ->and($locks[$position][1])->toContain([$this->customer->id, $this->connection->id, $bill->id, $this->customer->id][$index])
+            ->and($locks[$position][2])->toBeGreaterThan(0);
+        $previous = $position;
     }
     $paymentLock = array_find_key($queries, fn ($query) => str_contains($query[0], '"payments"') && str_contains($query[0], 'for update'));
-    $paymentSums = array_filter($queries, fn ($query) => str_contains(strtolower($query[0]), 'sum(')
-        && str_contains($query[0], '"payment_id"'));
+    $paymentSums = array_filter($queries, fn ($query) => str_contains($query[0], 'from "payments"')
+        && str_contains($query[0], '"allocated_amount"') && str_contains($query[0], 'for update'));
     expect($paymentLock)->not->toBeNull()
         ->and($paymentSums)->toHaveCount(1)
         ->and($queries[$paymentLock][0])->toContain('"allocated_amount"', 'SUM(', 'for update')
@@ -337,14 +344,14 @@ it('tops up a retained zero allocation with a UUID operation for only newly appl
 });
 
 it('advances bounded FIFO batches past exhausted payments with constant aggregate and parent lock work', function () {
-    $oldBill = ($this->record)('2026-08-01', '110.0000');
+    $oldBill = ($this->record)('2026-08-01', '100.0105');
     // More than one batch, with identical timestamps: ID is essential to cursor progression.
     for ($i = 0; $i < 105; $i++) {
         $payment = ($this->payment)('0.01', '2026-08-04');
         $payment->allocations()->create(['bill_id' => $oldBill->id, 'amount' => '0.01']);
     }
-    $oldBill->update(['status' => 'PARTIALLY_PAID']);
-    $bill = ($this->record)('2026-09-01', '118.0000');
+    $oldBill->update(['status' => 'PAID']);
+    $bill = ($this->record)('2026-09-01', '108.0105');
     for ($i = 0; $i < 105; $i++) {
         ($this->payment)('0.01', '2026-08-04');
     }
@@ -356,7 +363,8 @@ it('advances bounded FIFO batches past exhausted payments with constant aggregat
     });
     expect(app(PaymentService::class)->applyAvailableCredit($bill))->toBe('1.05');
     $captured = $queries;
-    $batches = array_values(array_filter($captured, fn ($sql) => str_contains($sql, '"allocated_amount"')));
+    $batches = array_values(array_filter($captured, fn ($sql) => str_contains($sql, 'from "payments"')
+        && str_contains($sql, '"allocated_amount"') && str_contains($sql, 'for update')));
     expect($batches)->toHaveCount(2);
     foreach ($batches as $index => $sql) {
         expect($sql)->toContain('limit 100', 'for update')->not->toContain('offset');
@@ -364,9 +372,11 @@ it('advances bounded FIFO batches past exhausted payments with constant aggregat
             expect($sql)->toContain('"paid_at" >', '"id" >');
         }
     }
-    expect(array_filter($captured, fn ($sql) => str_contains(strtolower($sql), 'sum(')))->toHaveCount(3);
+    // Count actual receipt batches, not aggregate aliases inside the eligible-charge union.
+    expect(array_filter($captured, fn ($sql) => str_contains($sql, 'from "payments"')
+        && str_contains(strtolower($sql), 'sum(') && str_contains($sql, 'for update')))->toHaveCount(2);
     foreach (['customers', 'connections', 'bills'] as $table) {
-        expect(array_filter($captured, fn ($sql) => str_contains($sql, 'from "'.$table.'"') && str_contains($sql, 'for update')))->toHaveCount(1);
+        expect(array_filter($captured, fn ($sql) => str_contains($sql, 'from "'.$table.'"') && str_contains($sql, 'for update')))->toHaveCount(2);
     }
     expect(array_filter($captured, fn ($sql) => str_starts_with($sql, 'update "bills"')))->toHaveCount(1);
     expect(($this->charges)($bill))->toBe($beforeCharges)
@@ -375,17 +385,77 @@ it('advances bounded FIFO batches past exhausted payments with constant aggregat
     ($this->assertAutomaticOperations)($bill, 105);
 });
 
-it('does not reconcile older unpaid bills when generating a new monthly bill', function () {
+it('locks existing allocations once per FIFO batch while preserving missing zero and nonzero top-ups', function (int $paymentCount) {
+    $bill = ($this->record)('2026-09-01', '108.0000');
+    $charges = ($this->charges)($bill);
+    $expectedApplied = '0.00';
+    $payments = [];
+    $existingIds = [];
+    $available = [];
+    for ($i = 0; $i < $paymentCount; $i++) {
+        $payment = ($this->payment)('0.03');
+        $payments[$payment->id] = $payment->fresh()->getAttributes();
+        $alreadyAllocated = $i % 3 === 1 ? '0.01' : '0.00';
+        if ($i % 3 !== 2) {
+            $existingIds[$payment->id] = $payment->allocations()->create([
+                'bill_id' => $bill->id, 'amount' => $alreadyAllocated,
+            ])->id;
+        }
+        $available[$payment->id] = Decimal::subtract('0.03', $alreadyAllocated);
+        $expectedApplied = Decimal::add($expectedApplied, $available[$payment->id]);
+    }
+    $balance = app(AccountService::class)->accountBalance($this->customer);
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+    try {
+        $applied = app(PaymentService::class)->applyAvailableCredit($bill);
+        $queries = collect(DB::getQueryLog())->pluck('query');
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+    $allocationReads = $queries->filter(fn ($sql) => str_starts_with($sql, 'select * from "payment_allocations"'));
+    expect($allocationReads)->toHaveCount((int) ceil($paymentCount / 100));
+    foreach ($allocationReads as $sql) {
+        expect($sql)->toContain('"payment_id" in (', 'order by "id" asc', 'for update')
+            ->not->toContain('limit 1');
+    }
+    expect($applied)->toBe($expectedApplied)
+        ->and(($this->charges)($bill))->toBe($charges)
+        ->and(app(AccountService::class)->accountBalance($this->customer))->toBe($balance)
+        ->and($bill->fresh()->status)->toBe('PARTIALLY_PAID');
+    $allocations = $bill->paymentAllocations()->get()->keyBy('payment_id');
+    $operations = DB::table('payment_allocation_operations')->whereIn('payment_allocation_id', $allocations->pluck('id'))->get();
+    expect($allocations)->toHaveCount($paymentCount)->and($operations)->toHaveCount($paymentCount)
+        ->and($operations->pluck('operation_key')->unique())->toHaveCount($paymentCount);
+    foreach (Payment::query()->whereIn('id', array_keys($payments))->get() as $payment) {
+        $allocation = $allocations->get($payment->id);
+        $operation = $operations->firstWhere('payment_allocation_id', $allocation->id);
+        expect($payment->getAttributes())->toBe($payments[$payment->id])
+            ->and($allocation->amount)->toBe('0.03')
+            ->and($operation->amount)->toBe($available[$payment->id])
+            ->and(Str::isUuid($operation->operation_key))->toBeTrue()
+            ->and($operation->payload_hash)->toBe(hash('sha256', json_encode([
+                'payment' => $payment->id, 'bill' => $bill->id, 'amount' => $available[$payment->id],
+            ], JSON_THROW_ON_ERROR)));
+        if (isset($existingIds[$payment->id])) {
+            expect($allocation->id)->toBe($existingIds[$payment->id]);
+        }
+    }
+})->with([1, 10, 100, 105, 205]);
+
+it('settles older unpaid bills before a new monthly bill', function () {
     $old = ($this->record)('2026-09-01', '110.0000');
-    $before = $old->fresh()->getAttributes();
+    $before = ($this->charges)($old);
     ($this->payment)('500.00');
     expect($old->paymentAllocations()->count())->toBe(0);
     $new = ($this->record)('2026-10-01', '118.0000');
-    expect($old->fresh()->getAttributes())->toBe($before)
-        ->and($old->paymentAllocations()->count())->toBe(0)
-        ->and($new->paymentAllocations()->sole()->amount)->toBe('500.00')
+    expect(($this->charges)($old))->toBe($before)
+        ->and($old->fresh()->status)->toBe('PARTIALLY_PAID')
+        ->and($old->paymentAllocations()->sole()->amount)->toBe('500.00')
+        ->and($new->paymentAllocations()->count())->toBe(0)
         ->and(app(AccountService::class)->accountBalance($this->customer))->toBe('1300.00');
-    ($this->assertAutomaticOperations)($new, 1);
+    ($this->assertAutomaticOperations)($old, 1);
 });
 
 it('keeps credit adjustments distinct from unallocated payment credit', function () {

@@ -14,6 +14,8 @@ class PaymentAllocation extends Model
     protected $fillable = [
         'payment_id',
         'bill_id',
+        'reconnection_request_id',
+        'account_adjustment_id',
         'amount',
     ];
 
@@ -34,6 +36,18 @@ class PaymentAllocation extends Model
     public function bill(): BelongsTo
     {
         return $this->belongsTo(Bill::class);
+    }
+
+    /** @return BelongsTo<ReconnectionRequest, $this> */
+    public function reconnectionRequest(): BelongsTo
+    {
+        return $this->belongsTo(ReconnectionRequest::class);
+    }
+
+    /** @return BelongsTo<AccountAdjustment, $this> */
+    public function accountAdjustment(): BelongsTo
+    {
+        return $this->belongsTo(AccountAdjustment::class);
     }
 
     /** @return HasMany<PaymentAllocationAdjustment, $this> */

@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -175,9 +176,9 @@ it('preserves status eligibility search fields the trimmed threshold ordering an
     }
 });
 
-it('preserves direct selected fallback outside the worklist without adding status restrictions', function (string $scenario) {
+it('preserves a server-selected review outside the worklist after search or external status changes', function (string $scenario) {
     $status = in_array($scenario, ['ACTIVE', 'PENDING', 'CLOSED'], true) ? $scenario : 'DISCONNECTED';
-    $connection = ($this->makeConnection)('ZZ-SELECTED', $status);
+    $connection = ($this->makeConnection)('ZZ-SELECTED');
     $latest = ($this->mixedHistory)($connection);
 
     if ($scenario === 'limit') {
@@ -186,12 +187,15 @@ it('preserves direct selected fallback outside the worklist without adding statu
         }
     }
 
-    $component = Livewire::test('admin.service-management.reconnections');
+    $component = Livewire::test('admin.service-management.reconnections')
+        ->call('selectConnection', $connection->id);
+    // Simulate another operator changing service state while this review remains open.
+    $connection->update(['status' => $status]);
     if ($scenario === 'search') {
         $component->set('search', 'no matching connection');
     }
 
-    $component->set('selectedConnectionId', $connection->id)
+    $component->call('$refresh')
         ->assertViewHas('connections', fn ($rows) => ! $rows->contains('id', $connection->id))
         ->assertViewHas('selectedConnection', fn ($selected) => $selected?->id === $connection->id
             && $selected->relationLoaded('customer')
@@ -209,16 +213,15 @@ it('preserves direct selected fallback outside the worklist without adding statu
         ->toBe($component->viewData('selectedConnection')->latestDisconnection);
 })->with(['search', 'limit', 'ACTIVE', 'PENDING', 'CLOSED']);
 
-it('preserves the empty review panel for a missing directly selected connection', function () {
+it('rejects selection of a missing connection and client tampering with the locked selection', function () {
     $connection = ($this->makeConnection)('REMOVED');
     $id = $connection->id;
     $connection->delete();
 
-    Livewire::test('admin.service-management.reconnections')
-        ->set('selectedConnectionId', $id)
-        ->assertViewHas('selectedConnection', fn ($selected) => $selected === null)
-        ->assertViewHas('lastDisconnection', fn ($event) => $event === null)
-        ->assertSee('Select a connection');
+    $component = Livewire::test('admin.service-management.reconnections');
+    $component->call('selectConnection', $id)->assertNotFound();
+    expect(fn () => Livewire::test('admin.service-management.reconnections')->set('selectedConnectionId', $id))
+        ->toThrow(CannotUpdateLockedPropertyException::class);
 });
 
 it('bounds event hydration and uses one query per relation regardless of worklist size or selected history', function (int $count, bool $selectWithoutHistory) {
@@ -232,7 +235,8 @@ it('bounds event hydration and uses one query per relation regardless of worklis
         }
     }
     $selected = $selectWithoutHistory ? $connections->last() : $connections->first();
-    $component = Livewire::test('admin.service-management.reconnections');
+    $component = Livewire::test('admin.service-management.reconnections')
+        ->call('selectConnection', $selected->id);
     $retrievedEvent = 'eloquent.retrieved: '.ConnectionStatusEvent::class;
 
     Event::fakeFor(function () use ($component, $count, $selected, $latestIds, $retrievedEvent) {
@@ -240,7 +244,7 @@ it('bounds event hydration and uses one query per relation regardless of worklis
         DB::flushQueryLog();
 
         try {
-            $component->set('selectedConnectionId', $selected->id);
+            $component->call('$refresh');
             $queries = collect(DB::getQueryLog())->pluck('query');
         } finally {
             DB::disableQueryLog();

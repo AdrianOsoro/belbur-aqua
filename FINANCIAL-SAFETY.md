@@ -32,27 +32,45 @@ Payment accounting dates and ledger sort timestamps use UTC independently of the
 
 Financial writers discover ownership from persisted records and lock the customer before subordinate connection, installation, reading, bill, payment, fee, and allocation records. Successful nested operations retain locks until the outermost transaction ends. PostgreSQL rollback to a savepoint releases locks acquired after that savepoint; never reuse cached financial totals after a failed operation on the assumption its locks remain held. New writers must follow this protocol; querying an allocation sum without the corresponding customer lock cannot enforce aggregate limits under concurrency. Concurrency verification exercises PostgreSQL READ COMMITTED; the services do not impose or verify stronger isolation for an enclosing caller transaction.
 
+Fresh staff authorization uses `FOR SHARE` on the user row. This prevents role/active changes during the transaction without conflicting with creator/recorder foreign-key `KEY SHARE` locks. Do not upgrade that actor lock by writing profile or last-login fields inside a financial transaction. Tariff supersession checks the actor before locking the predecessor; bill issuance locks tariff selection and retries a fresh READ COMMITTED selection after a supersession handoff.
+
 ## Billing corrections
 
 A monthly correction recalculates its bill and the immediate following billing reading's bill on the same installation. Monitoring readings are not billing baselines. Each affected bill uses its original tariff schedule and existing standing fee; bill identity, billing period, and due date remain unchanged. A missing dependent bill blocks the correction rather than silently leaving an inconsistent chain.
 
 Payments are never reduced. Excess allocations are released newest first, retaining allocation rows (even at zero) and writing allocation adjustment history. Released amounts become unallocated customer credit and can cover a subsequently generated monthly bill. Corrections do not automatically redistribute credit to existing bills. Growing bills may become partially paid or unpaid.
 
-Before/after bill snapshots are linked to the reading correction in `bill_revisions`. Old corrections predate these snapshots. This remains a recalculation workflow, not a closed-period accounting system. Before production, decide when corrections must instead create debit/credit notes; do not edit historical tariff definitions after issuing bills without a versioning policy.
+Before/after bill snapshots are linked to the reading correction in `bill_revisions`. Old corrections predate these snapshots. This remains a recalculation workflow, not a closed-period accounting system. The approved future policy distinguishes consumption billing months from accounting posting periods: closed-period corrections must preserve originals and post audited differences to an open period. Accounting-period closure and that adjustment workflow are not implemented by this change. Do not use the existing correction action as closed-books protection.
 
 **Retired meters:** an installation with `removed_at` set has an immutable retirement final reading. A missing `final_reading` blocks every correction pending explicit reconciliation; a corrected value above it is rejected. The latest BILLING reading on the retired installation cannot change, even when later MONITORING readings exist. Earlier billing readings can still be corrected within the preceding/following billing bounds and final reading, using the usual bill revisions and allocation reconciliation. Monitoring corrections remain non-financial and must stay within the inclusive initial-to-final range. Active-meter behavior is unchanged. Historical retirement mismatches are not silently repaired.
 
 ## Automatic payment credit
 
-Generating a monthly bill automatically applies the customer's available unallocated payment credit inside the reading/bill transaction. Full charges are retained; allocations reduce outstanding, not consumption or bill totals. Bills become PAID or PARTIALLY_PAID when covered, or remain UNPAID when no credit exists. Excess credit remains available for later bills.
+Unassigned receipts settle the customer's oldest outstanding eligible charges across water bills, reconnection fees and opening/debit adjustments. Charge ordering is charge date, target type, then ID; receipts are spent by paid_at then ID. Recording receipts, generating bills, assessing reconnection fees and creating positive adjustments apply available credit within their customer-locked transaction. Full charges are retained; allocations reduce outstanding, not consumption or bill totals. Excess after eligible charges are settled remains unallocated customer credit.
 
 Credit is customer-wide, including payments associated with another connection owned by that customer. Payments are used oldest first by paid_at, then ID. Availability subtracts all existing allocations, and customer/bill/payment locks prevent concurrent spending. Automatic transfers use the existing allocation-operation ledger with UUID operation keys. Repeating applyAvailableCredit() without new available funds makes no financial writes.
 
-Only received payment credit is consumed. CREDIT_ADJUSTMENT entries are distinct accounting credits and are not turned into payment allocations. Zero-charge bills and monitoring readings consume no credit. Existing unpaid bills are not automatically backfilled or reprioritized by this change.
+Only received payment credit is consumed. CREDIT_ADJUSTMENT entries are distinct accounting credits and are not turned into payment allocations. Zero-charge bills receive no allocations; monitoring readings create no bill and do not initiate receipt allocation. Older unpaid eligible charges now take precedence over newly generated bills. Existing historical allocations are not reassigned by migration.
 
 Credit selection filters for positive available payment credit in SQL before locking, hydrating, and limiting candidates to 100-row FIFO keyset batches. Exhausted payments no longer occupy candidate batches, but PostgreSQL still evaluates their correlated allocation sums; this is not constant-time history selection. The fetch size bounds each batch, not total work or transaction locks: successful work accumulates locks across batches until the outermost transaction ends. Rollback to a service savepoint can release that operation's locks earlier.
 
-An internal locked allocation path reuses balances calculated under the customer lock, retaining allocation-operation history and updating bill status once at the end. Do not reuse those cached balances outside the locked transaction.
+Existing allocations to every target are fetched and locked once per payment batch, including retained zero-value rows. Exactly one bill, reconnection request or debit/opening adjustment is required per allocation by a database check; each payment/target pair is unique. All targets consume the same receipt availability, so fee payments cannot be reused as water credit. Missing pairs are stabilized by parent locks, not by locks on nonexistent rows.
+
+Active administrators may target a receipt to a specific eligible charge. Transfers record the administrator, target, amount, allocation mode and reason in allocation history. Receipt excess then follows FIFO before becoming credit. The legacy explicit-amount `allocate()` API is an exact, audited transfer of existing credit, not a new-receipt command. Automatic transfers reuse locked balances/rows and update each changed bill once. Do not reuse cached financial state outside its transaction.
+
+`VOID` bills are quarantined from receipt allocation, including manual targets. A status-only change is not an implemented cancellation/reversal workflow: historical charges remain in account statements and balances until explicitly reconciled. This release must not silently forgive historical debt based on that flag.
+
+## Consolidated reconnection charges and eligibility
+
+The configurable reconnection fee defaults to KES 1,000. `reconnection_requests` is the authoritative financial charge; its eventual status event is operational history, not another debit. Water totals remain water-only, while account balances, directory balances and statements include reconnection charges. Existing arrears are carried by existing entries, never charged again.
+
+The existing active `ADMIN` role assesses a fee, approves the request, and confirms actual reconnection. Assessment and approval leave the connection DISCONNECTED. Standard approval requires water arrears and the applicable fee to be settled. Independent water-arrears and unpaid-fee exceptions require an approval reason; append-only approval records retain the administrator, exact outstanding amounts, flags and timestamp. Confirmation rechecks eligibility, ownership and operational state. Neither approval nor confirmation reduces or writes off debt.
+
+Assessment binds a selected disconnection-event identity and stable UUID. Delayed actions from an older cycle and historical confirmation replays cannot create a new fee or reactivate service; calendar date alone is insufficient for same-day cycles. Fee settlement follows the charge's snapshotted customer; restoring service separately verifies the connection's current customer.
+
+The disconnection UI also binds a selected latest status-event identity and UUID. A keyed replay returns its original event without changing the current service state; unseen stale intents and changed payloads reject. Success messages distinguish an historical audit event from the actual current status. Legacy direct unkeyed `disconnect()` calls remain supported for trusted callers, but are not replay protected.
+
+The new financial migration does not backfill old reconnection logs: collection history cannot be inferred safely. Reconcile any legacy fees deliberately. Rollback is refused before destructive DDL once the new financial/audit structures have been used; use a reviewed forward migration or verified backup instead.
 
 ## Lifecycle and authorization safeguards
 
@@ -61,6 +79,8 @@ Inactive user accounts cannot authenticate or access authenticated application r
 Customer edits, deactivation, connection creation, and reconnection share customer-first transactional locking. An inactive customer cannot receive new active service; customers with active connections cannot be deactivated. Existing service can still be disconnected to resolve that situation.
 
 Connection status effective dates cannot precede the connection date or latest status event, or lie in the future. Same-day transitions are allowed. Future-dated service creation and meter replacement are also rejected; these workflows do not implement scheduling.
+
+Ordinary readings require an ACTIVE connection and fresh active staff authorization. Only an ADMIN may explicitly record non-active-service operational MONITORING with FINAL, VERIFICATION or INVESTIGATION context and a reason. Such readings are not monthly bills. The form binds the selected installation identity; replacement or ownership drift requires reselection, never silent reassignment to a new meter. Actual reading dates and supplied billing months cannot be in the future; legitimate late entry across month boundaries remains supported.
 
 ## Meter replacement reconciliation
 
@@ -79,6 +99,8 @@ Direct bill creation validates its supplied baseline against persisted prior bil
 New/edited tariff brackets must cover consumption from zero through an unlimited final bracket. Inclusive scale-four boundaries are contiguous when the next minimum equals the preceding maximum plus `0.0001`. Existing tariffs are not rewritten automatically.
 
 Tariff schedule periods are globally non-overlapping, including inactive schedules. A PostgreSQL GiST exclusion constraint enforces this for inserts and updates, including direct database writers and races beyond the service precheck. Start/end dates are inclusive; schedules sharing an endpoint overlap, and a `NULL` end is unbounded. A following period must start after the preceding period's end. The service translates only the named overlap/duplicate-start database conflicts into validation errors after rollback; unrelated database failures are not masked.
+
+New schedules start on the first day of a calendar month. Each monthly bill uses the schedule effective on that month's first day and one whole-consumption bracket; there is no automatic monthly rate change or mid-month proration. Active ADMIN supersession closes an ongoing schedule and creates its successor atomically, preserving old rates and issued bills. A boundary in/before an already issued predecessor billing month is rejected. Legacy mid-month starts are not silently rewritten.
 
 ## Concurrency and performance verification
 
