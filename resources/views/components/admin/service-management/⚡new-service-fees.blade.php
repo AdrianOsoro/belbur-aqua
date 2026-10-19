@@ -239,6 +239,7 @@ new class extends Component
         } catch (ValidationException $e) {
             foreach ($e->errors() as $field => $messages) {
                 $property = match ($field) {
+                    'customer' => 'customer',
                     'method' => 'paymentMethod',
                     'transaction_reference' => 'transactionReference',
                     'notes' => 'paymentNotes',
@@ -532,6 +533,18 @@ new class extends Component
         </div>
     @endif
 
+
+    @error('customer')
+        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+            {{ $message }}
+        </div>
+    @else
+        @if ($selectedConnection?->customer?->migration_hold)
+            <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                This customer is on migration hold. Customer-specific service and financial operations are unavailable. Releasing the hold is not available in this phase.
+            </div>
+        @endif
+    @enderror
 
     <div class="grid gap-6 {{ $selectedConnection ? 'lg:grid-cols-[340px_minmax(0,1fr)]' : 'lg:grid-cols-[260px_minmax(0,1fr)]' }}">
 

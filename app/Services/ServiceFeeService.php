@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\ServiceFee;
 use App\Models\ServiceFeePayment;
 use App\Models\User;
+use App\Support\CustomerMigrationHold;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -48,6 +49,7 @@ class ServiceFeeService
         ) {
             $storedConnection = Connection::query()->whereKey($connection->id)->firstOrFail();
             $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
+            CustomerMigrationHold::assertClear($customer);
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             if ($connection->customer_id !== $customer->id) {
                 throw ValidationException::withMessages(['connection' => 'Connection ownership changed while assessing the fee. Please retry.']);
@@ -204,10 +206,11 @@ class ServiceFeeService
                 if ($connection->customer_id !== $customer->id || $serviceFee->connection_id !== $connection->id) {
                     throw ValidationException::withMessages(['amount' => 'Service fee ownership changed while recording the payment. Please retry.']);
                 }
-                // Replays must succeed even when this payment has already settled the fee.
+                // An exact receipt replay is read-only, including after settlement or a migration hold.
                 if ($existing = $this->existingPaymentOperation($operationKey, $hash)) {
                     return $existing;
                 }
+                CustomerMigrationHold::assertClear($customer);
 
                 $balance = $this->balance($serviceFee);
 

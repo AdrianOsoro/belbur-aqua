@@ -100,6 +100,14 @@ jobs:
       - name: Run PHP tests
         run: vendor/bin/pest --configuration=phpunit.xml
 
+      - name: Install native PostgreSQL tools for isolated identity races
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql
+
+      - name: Run isolated identity executor races without schema resets
+        run: python3 -B tests/Support/isolated_postgres.py --timeout 180 tests/Unit/CustomerIdentityExecutionPostgresTest.php --compact --fail-on-skipped
+
       # RefreshDatabase and the PostgreSQL worker tests share this schema. Never run these suites concurrently.
       - name: Run real browser tests
         run: npm run test:browser

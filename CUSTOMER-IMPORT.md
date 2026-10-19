@@ -1,6 +1,6 @@
-# Customer import — Phase 1 preview only
+# Customer import — preview, identity planning and gated A.2a execution
 
-Phase 1 uploads, validates and stages an immutable customer preview. It writes **only preview audit records and private source files**. It does not execute an import, overwrite existing records, or create/change customers, connections, meters, installations, readings, status events or financial records. There is no executor, confirmation-to-import action, background import job or financial import feature.
+Phase 1 uploads, validates and stages a customer preview. Stage A.1 independently assesses customer identities and saves immutable, reviewable **disabled identity plans**. The real-data workspace remains preview/planning-only: these workflows write only private source files and audit records. Stage A.2a adds an identity-only executor and outcome review, but it is **hard-gated to explicitly enabled CLI synthetic tests**, not the website, development or production database. No real import was executed. It never creates service or financial records or releases a hold. See `CUSTOMER-IDENTITY-EXECUTION.md` for approval, transaction/resumption semantics, test evidence, remaining risks and the exact separately approved first-import sequence.
 
 ## Modules and workspace
 
@@ -8,6 +8,9 @@ Phase 1 uploads, validates and stages an immutable customer preview. It writes *
 - `App\Imports\Customers\CustomerImportNormalizer`: exact-string normalization, validation diagnostics and operational/financial holds; no domain writes.
 - `App\Imports\Customers\CustomerImportPreview`: authoritative upload validation, fresh authorization, current-database conflict checks, policy-bound fingerprints and preview audit persistence.
 - `App\Models\CustomerImportBatch` / `CustomerImportRow`: `customer_import_batches` / `customer_import_rows`; not operational customer tables.
+- `App\Imports\Customers\CustomerIdentityReadiness`: pure identity-only classification from source evidence and supplied target snapshots; never writes to a database.
+- `App\Imports\Customers\CustomerIdentityPlanning`: verifies Phase 1 evidence, checks current target conflicts in batches and atomically persists a disabled identity plan, encrypted items and an audit event.
+- `App\Support\CustomerMigrationHold`: domain-level account-wide safety guard; see `MIGRATION-HOLD-AUDIT.md` for all protected/allowed operations and the future release design.
 
 Open **Customer Management → Import customers**, or the adjacent overview shortcut. The GET route is `/admin/customers/import`, named `admin.customers.import`. Only active `ADMIN` users are authorized: persistent middleware protects Livewire requests, and fresh persisted-user checks protect component boot and actions, including direct component access and mid-session revocation.
 
@@ -93,4 +96,118 @@ php artisan test --filter='CustomerImport(Preview|Workspace)Test'
 php artisan test
 ```
 
-Phase 2 still requires verified physical meter/installation facts and baseline dates/readings, a stable connection identity/key, explicit readiness and cutover rules, conflict revalidation and separately approved execution semantics. Accounting/cutover reconciliation and financial migration require separate approval and design. **Finance remains hard-disabled; Phase 1 provides no mechanism to enable or execute it.**
+Stage A.2a implements synthetic-only identity execution; real-execution promotion, Stage B service migration and Stage C billing enablement require separate approval. Service migration still requires verified physical meter/installation facts and baseline dates/readings, a stable connection identity/key, explicit readiness and cutover rules, and conflict revalidation. Accounting/cutover reconciliation and financial migration require separate approval and design. **Finance remains disabled; neither Phase 1 nor A.1 provides a mechanism to import balances or execute financial migration.**
+
+## Stage A.1 — independent identity readiness
+
+Select a saved preview batch, explicitly choose a **proposed** customer status (ACTIVE or INACTIVE), then use **Prepare identity plan**. This does not create customers or change their status. Every proposed future payload includes `migration_hold=true`; source connection Status never determines customer account status. Reviewing an old plan does not change that plan or apply the current status selection.
+
+| Identity state | Meaning |
+| --- | --- |
+| `READY` | Identity evidence is valid and current target checks found no conflict. Data eligibility only; not approval or permission to execute. |
+| `REVIEW_REQUIRED` | Target has a possible case-folded-name/exact-phone match, a matching prior binding, or target checks have not been performed. No automatic adoption or merge. |
+| `BLOCKED` | Invalid identity, repeated canonical source ID, existing unbound legacy ID, inconsistent binding or current target drift. All duplicate-ID source occurrences are retained for review. |
+
+Only CustomerID, Name and Phone affect the identity fingerprint. Meter assignments, service status/dates, historical OpeningReading and OpeningArrears cannot poison or authorize identity readiness. Phone is optional; shared phones do not merge or block otherwise unrelated identities. Full Unicode name case folding is consistent between the classifier and the bounded target lookup. Target phone candidates are indexed and bounded; an excessive context requires manual review rather than silently truncating matches.
+
+The workspace shows identity readiness alongside the **unchanged original Phase 1 service snapshot category**, proposed status/hold, and locked billing. Identity items have separate 25-row pagination. The selected plan is a locked UUID scoped to the selected batch, with the latest 10 plan metadata records available for review. Neither source payloads nor an approval/execution flag are browser-authoritative.
+
+### Evidence and retry semantics
+
+Before planning, the service reloads the original preview and verifies its supported policy, private generated path, original file checksum, worksheet/header, exact retained raw values/cell types, row fingerprints, category summary and original manifest. It verifies rather than reclassifies dated Phase 1 service evidence. The Phase 1 v1 manifest verifier reconstructs its original issue-key serialization, including the differently ordered IDENTICAL_PREVIEW diagnostic; no existing manifest or row is rewritten.
+
+- **Identity fingerprint:** namespace + identity policy + canonical CustomerID/Name/Phone. Independent of service fields and proposed account status.
+- **Payload hash:** identity policy + intended identity/status/hold payload. A different explicit status changes this hash, not the source identity fingerprint.
+- **Operation key:** stable source namespace + exact canonical legacy ID, independent of file, row and payload. Missing/unbounded IDs have no executable key. No key executes anything in A.1.
+- **Plan hash:** deterministic content hash binding source checksum/manifest, identity policy, proposed status, source-row references, classified items and diagnostics. Repeated planning of unchanged evidence/target conditions creates a new audit run with the same plan hash; prior evidence is never replaced.
+
+Initial fresh administrator authorization occurs before validation. The final fresh actor check holds FOR SHARE while the run, bounded item inserts and audit event commit together. Failure rolls back the entire new plan; prior plans, Phase 1 rows and frozen sources are left untouched. No operational domain writer, queue job or binding insertion is called.
+
+Target checks describe observations at plan time, **not reservations or an execution-safe transaction snapshot**. A later separately approved executor must revalidate the source, policy, authorization, binding/legacy uniqueness and current target under appropriate locks. A matching binding is not permission to create another customer or restore an edited identity. No-overwrite remains mandatory.
+
+### Additive schema and deployment boundary
+
+`database/migrations/2026_10_19_000001_create_customer_identity_plans.php` adds:
+
+- `customers.migration_hold NOT NULL DEFAULT false` and a phone-lookup index, plus a structural composite index on Phase 1 rows; no source evidence or domain history is rewritten.
+- `customer_import_runs`: immutable actor/source/policy/status/checksum/manifest/plan hash and identity counts; database checks require IDENTITY / PLANNED, execution disabled and target checks recorded.
+- `customer_import_run_items`: encrypted intended identity payload, source references, readiness/issues, identity/payload hashes, stable operation key and original service category; execution state is constrained to NOT_ENABLED.
+- `customer_identity_bindings`: reserved successful-import provenance with unique source identity, operation key and target customer, but **insertion is database-disabled in A.1**. A separately approved A.2 forward migration/executor must explicitly enable and constrain its use.
+- `customer_import_events`: append-only actor-linked planning events with counts/hashes, not customer PII or private paths.
+
+Composite foreign keys enforce run/batch and source-row/batch ownership, and audit references restrict deletion. READY operation keys are unique within a plan; blocked duplicate rows remain reviewable. Models reject normal audit updates/deletes; PostgreSQL triggers also reject raw updates, deletes and truncation. Rollback refuses to remove nonempty planning evidence or migration protection while held customers exist.
+
+The migration was tested **only on `belbur_aqua_test`**. It has **not** been applied to the website's development database. Confirm the intended target, backup/restore plan and deployment window before applying it elsewhere. The indexes/DDL can block writers; rehearse in staging. Serve this code only after its approved additive migration. Never use a database reset to deploy it. Production runtime roles should not own the schema or retain DROP/ALTER/TRUNCATE privileges; triggers are not protection against a database owner deliberately disabling them.
+
+A.1 cannot clear an existing hold through ORM or raw UPDATE. See `MIGRATION-HOLD-AUDIT.md` for account-wide finance versus per-connection billing readiness, legitimate disconnected services, zero/multiple connections and the proposed audited release conditions. These are future design prerequisites, not implemented release behavior.
+
+### Existing workbook assessment — 19 October 2026
+
+The frozen local reference was reassessed read-only using the **same PHP source reader and identity classifier used by production planning**, without staging a real-data batch, creating a plan, booting Laravel or applying a development migration.
+
+- Checksum: `1b84ceb96c79ad175ad4e9a8aeb2e1dd2b38f670bb866c261637a147d549e9b6`.
+- Customers header row 3; **112 actual records**, rows 4–115.
+- **Source-only:** 112 source-valid identities, 0 blocked. Without target checks the public classification is deliberately 112 REVIEW_REQUIRED / 0 READY, not 112 creation-ready customers.
+- **Verified local development target:** REPEATABLE READ / READ ONLY on `belbur_aqua_dev`, with 512 existing customers and no identity-binding table yet: **112 READY, 0 REVIEW_REQUIRED, 0 BLOCKED**. This is not a production-target check or a reservation.
+- **Warnings:** exact numeric-ID conversion on 112 rows; one preserved nine-digit phone at source row 42. No identifier or phone was automatically padded or repaired. Exact source tokens cannot prove that earlier spreadsheet edits never lost leading zeroes.
+- Original Phase 1 service snapshot: **110 DEFERRED / 2 CONFLICT**. Duplicate meter source rows **25–26 remain manual service-review conflicts**, even though their distinct customer identities are eligible for planning. No meter was merged or reassigned.
+
+This report contains only counts, source-row references and the checksum, not customer identities or financial amounts. The real workbook remains local/ignored; tests contain synthetic fixtures only. Refresh the frozen export and repeat all checks for the actual deployment target and cutover.
+
+### Stage A.1 validation and remaining approvals
+
+- Combined identity/readiness/planning/workspace/hold and Phase 1 regressions: **664 passed, 5,611 assertions**.
+- Full PHP suite: **1,596 passed, 2 expected registration skips, 44,702 assertions**.
+- PHPStan passed, scoped Pint passed, asset build passed. No new production dependency or Python runtime was added.
+- No browser E2E run is claimed for this stage.
+
+Remaining decisions: approval of A.2 identity execution and its transaction/recovery contract; final proposed customer-status policy; stable connection keys and verified service/meter facts; cutover/billing boundaries; separately approved accounting reconciliation; explicit hold-release/billing-readiness authorization and any independent-approver requirement. Existing A.1 plans must remain immutable even when execution is later designed—record results/retries/recovery as separate append-only evidence. **A.1 remains immutable historical planning evidence. A.2a has since been implemented with real execution disabled; see `CUSTOMER-IDENTITY-EXECUTION.md`.**
+
+### Stage A.1 changed-file inventory
+
+New files:
+
+```text
+app/Imports/Customers/Concerns/ImmutableImportPlan.php
+app/Imports/Customers/CustomerIdentityPlanning.php
+app/Imports/Customers/CustomerIdentityReadiness.php
+app/Models/CustomerIdentityBinding.php
+app/Models/CustomerImportEvent.php
+app/Models/CustomerImportRun.php
+app/Models/CustomerImportRunItem.php
+app/Support/CustomerMigrationHold.php
+database/migrations/2026_10_19_000001_create_customer_identity_plans.php
+tests/Feature/CustomerIdentityPlanningTest.php
+tests/Feature/CustomerIdentityWorkspaceTest.php
+tests/Feature/CustomerMigrationHoldTest.php
+tests/Feature/CustomerMigrationHoldUiTest.php
+tests/Unit/CustomerIdentityReadinessTest.php
+MIGRATION-HOLD-AUDIT.md
+```
+
+Updated files:
+
+```text
+app/Models/Customer.php
+app/Services/AccountAdjustmentService.php
+app/Services/BillingService.php
+app/Services/CustomerConnectionLifecycleService.php
+app/Services/MeterReadingCorrectionService.php
+app/Services/MeterService.php
+app/Services/PaymentService.php
+app/Services/ReadingService.php
+app/Services/ReconnectionService.php
+app/Services/ServiceFeeService.php
+resources/views/components/admin/billing/⚡record-account-adjustment.blade.php
+resources/views/components/admin/customers/⚡customer-connections.blade.php
+resources/views/components/admin/customers/⚡import-customers.blade.php
+resources/views/components/admin/customers/⚡manage-customers.blade.php
+resources/views/components/admin/customers/⚡replace-meter.blade.php
+resources/views/components/admin/payments/⚡record-payment.blade.php
+resources/views/components/admin/readings/⚡correct-reading.blade.php
+resources/views/components/admin/service-management/⚡new-service-fees.blade.php
+resources/views/components/admin/service-management/⚡reconnections.blade.php
+resources/views/components/meter-readings/⚡record-reading.blade.php
+CUSTOMER-IMPORT.md
+FINANCIAL-SAFETY.md
+```

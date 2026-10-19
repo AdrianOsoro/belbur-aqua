@@ -64,11 +64,26 @@ Prerequisites: installed Composer dependencies, built frontend assets (`npm run 
 
 The runner copies the current source, installed PHP dependencies and built assets into a private directory under the ignored `storage/framework/testing`. Allow space for that copy. It does not copy environment files, existing application storage, bootstrap caches, or `public/storage`. A new empty, private `.env` is created only in that disposable checkout; existing credentials are never imported. It uses its own PHP configuration, test-only credentials/key, memory-backed cache/mail/sessions, an ephemeral loopback port and a private PostgreSQL socket. The server's data-directory identity is checked before database creation, guarded migrations and tests. The normal Herd database connection and application files are left untouched.
 
+After normal migrations create the new schema, the isolated `Tests\TestCase` hook verifies the owned PostgreSQL data directory, marks that schema prepared for `RefreshDatabase`, and installs a pre-execution guard rejecting TRUNCATE and DROP TABLE/SCHEMA/DATABASE. Feature fixtures still use transactions; the runner no longer wipes the prepared schema a second time. This no-reset behavior applies only to the verified isolated checkout, not ordinary persistent-database tests. The audit-truncation test verifies both the installed PostgreSQL trigger and the no-reset SQL guard in this mode.
+
 The current runner starts with `Isolated runner: piped-stdio-v2 (failure logs enabled).` Child stdout/stderr are piped through the parent to avoid inheriting terminal-specific stream behavior. A temporary JUnit report verifies actual test execution. Failure exit statuses are preserved, with issue-event diagnostics printed before cleanup. Early setup/migration failures also print bounded, credential-redacted tails from that run's private PHP/PostgreSQL/Laravel logs before deleting its directory; original application logs and environment files are never inspected. Adding `--fail-on-warning` enables a strict policy and can produce a nonzero exit even when assertions pass; existing PHP warnings are not suppressed. Caches, logs and benchmark artifacts stay in the disposable checkout. The **300-second total timeout** covers preparation, startup, migrations and tests; `--timeout` can increase it. On completion, failure, timeout, Ctrl-C or SIGTERM, the runner stops owned processes and removes its private directory only after confirming a clean PostgreSQL shutdown, with an additional bounded shutdown grace period. If shutdown cannot be confirmed, it retains the directory and reports its path rather than deleting potentially live data. SIGKILL or a host crash cannot guarantee cleanup; do not delete a leftover cluster directory while its PostgreSQL processes are still running.
 
 The runner accepts selections under `tests/Unit` and `tests/Feature`, not browser/parallel runs or alternate PHPUnit configuration/bootstrap paths. It refuses a stale `public/hot` rather than deleting it; stop Vite before using this command. See `python3 -B tests/Support/isolated_postgres.py --help` for supported options. If a required PHP extension cannot be loaded without user/Herd ini hooks, it fails with an actionable error rather than importing those hooks.
 
 `composer test:isolated` runs migrations and Pest, **not** formatting, PHPStan or browser tests. The ordinary `composer test`, `php artisan test`, direct Pest and browser commands use a separately configured test database, such as the persistent local setup above; CI's existing PostgreSQL setup is unchanged.
+
+## Stage A.2a identity executor tests
+
+The identity executor is disabled by default and hard-gated to CLI/testing/actual `belbur_aqua_test`. Only synthetic fixtures opt in within their test process. Neither production `.env` changes nor real workbooks are needed.
+
+```sh
+composer test:isolated -- --timeout 300 \
+  tests/Unit/CustomerIdentityExecutionIntegrationTest.php \
+  tests/Unit/CustomerIdentityExecutionWorkspaceTest.php \
+  tests/Unit/CustomerIdentityExecutionPostgresTest.php --compact --fail-on-skipped
+```
+
+The PostgreSQL executor race class is deliberately excluded from default `phpunit.xml` discovery. Its committed append-only audit fixtures must remain intact, so it runs by explicit file selection in its **own disposable cluster**, also as a separate CI step. Explicit selection still runs all five races; missing worker support must not become a skipped pass. Do not run this class on an existing/shared database, disable audit triggers, or delete audit rows for cleanup. The new integration/UI classes use DatabaseTransactions only; no reset is needed. See `CUSTOMER-IDENTITY-EXECUTION.md` for detailed coverage and the implementation boundary.
 
 ## Choose a test database
 

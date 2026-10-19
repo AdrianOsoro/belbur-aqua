@@ -8,6 +8,7 @@ use Livewire\Component;
 use Livewire\Attributes\Locked;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 new class extends Component
 {
@@ -81,6 +82,8 @@ new class extends Component
                 reference: filled($validated['reference'] ?? null) ? $validated['reference'] : null,
                 operationKey: $this->operationKey,
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (QueryException $e) {
             report($e);
             $this->addError('amount', 'Unable to record adjustment. Please try again.');
@@ -128,6 +131,12 @@ new class extends Component
         correction to this customer's account.
     </flux:text>
 
+
+    @error('customer')
+        <div role="alert" class="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+            {{ $message }}
+        </div>
+    @enderror
 
     <form
         wire:submit="save"

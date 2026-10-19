@@ -10,6 +10,7 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
+use App\Support\CustomerMigrationHold;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -35,6 +36,7 @@ class PaymentService
             $connectionId = Bill::query()->whereKey($bill->id)->value('connection_id');
             $customerId = Connection::query()->whereKey($connectionId)->value('customer_id');
             $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+            CustomerMigrationHold::assertClear($customer);
             $bill = $this->lockBill($bill, $customer, 'Bill ownership changed while applying credit. Please retry.');
             $before = $this->outstanding($bill);
             $this->applyCustomerCredit($customer);
@@ -80,6 +82,7 @@ class PaymentService
     {
         DB::transaction(function () use ($customer) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            CustomerMigrationHold::assertClear($customer);
             // Lock connection parents before charge rows, even when the customer has no water bills.
             Connection::query()->where('customer_id', $customer->id)->orderBy('id')->lockForUpdate()->get();
             $charges = $this->eligibleCharges($customer)->get();
@@ -243,6 +246,7 @@ class PaymentService
             DB::transaction(function () use ($payment, $request, $amount, $actor, $reason, $operationKey, $hash) {
                 $customerId = Payment::query()->whereKey($payment->id)->value('customer_id');
                 $customer = Customer::query()->lockForUpdate()->findOrFail((int) $customerId);
+                CustomerMigrationHold::assertClear($customer);
                 $actor = $this->assertAdmin($actor);
                 // Revalidate ownership even on replay.
                 $stored = ReconnectionRequest::query()->findOrFail($request->id);
@@ -263,7 +267,7 @@ class PaymentService
                 $this->applyCustomerCredit($customer);
             });
         } catch (UniqueConstraintViolationException $e) {
-            if (! $this->existingAllocationOperation($operationKey, $hash)) {
+            if (! $this->existingAllocationOperationAfterRollback($payment, $operationKey, $hash)) {
                 throw $e;
             }
         }
@@ -286,6 +290,7 @@ class PaymentService
                 // Discover ownership from storage, never from a caller's stale model.
                 $customerId = Payment::query()->whereKey($payment->id)->value('customer_id');
                 $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+                CustomerMigrationHold::assertClear($customer);
                 $bill = $this->lockBill($bill, $customer, 'Payment and bill belong to different customers.');
                 $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
                 $actor = $this->assertAdmin($actor);
@@ -302,10 +307,26 @@ class PaymentService
             });
         } catch (UniqueConstraintViolationException $e) {
             // Resolve global key races only after rolling back allocation and status changes.
-            if (! $this->existingAllocationOperation($operationKey, $hash)) {
+            if (! $this->existingAllocationOperationAfterRollback($payment, $operationKey, $hash)) {
                 throw $e;
             }
         }
+    }
+
+    private function existingAllocationOperationAfterRollback(Payment $payment, ?string $key, string $hash): bool
+    {
+        // Savepoint rollback can release the original lock; never acknowledge a held-source command.
+        return DB::transaction(function () use ($payment, $key, $hash) {
+            $customerId = Payment::query()->whereKey($payment->id)->value('customer_id');
+            $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+            CustomerMigrationHold::assertClear($customer);
+            $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+            if ($payment->customer_id !== $customer->id) {
+                throw new RuntimeException('Payment ownership changed. Please retry.');
+            }
+
+            return $this->existingAllocationOperation($key, $hash);
+        });
     }
 
     private function existingAllocationOperation(?string $key, string $hash): bool
@@ -471,9 +492,11 @@ class PaymentService
                 } else {
                     $connectionId = $customer->connections()->where('status', 'ACTIVE')->orderBy('id')->lockForUpdate()->first()?->id;
                 }
+                // An exact receipt replay only returns the original receipt; it never reapplies credit.
                 if ($existing = $this->existingOperation($operationKey, $hash)) {
                     return $existing;
                 }
+                CustomerMigrationHold::assertClear($customer);
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,

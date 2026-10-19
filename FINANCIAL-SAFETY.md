@@ -82,6 +82,14 @@ Connection status effective dates cannot precede the connection date or latest s
 
 Ordinary readings require an ACTIVE connection and fresh active staff authorization. Only an ADMIN may explicitly record non-active-service operational MONITORING with FINAL, VERIFICATION or INVESTIGATION context and a reason. Such readings are not monthly bills. The form binds the selected installation identity; replacement or ownership drift requires reselection, never silent reassignment to a new meter. Actual reading dates and supplied billing months cannot be in the future; legitimate late entry across month boundaries remains supported.
 
+## Customer migration holds (Stage A.1)
+
+`customers.migration_hold` is an independent, account-wide safety state, defaulting to false for native customers. Guarded services recheck the fresh persisted owning customer under the existing customer-first lock before new customer-specific service or financial mutations. ACTIVE status, an existing connection or administrator financial exception cannot bypass a true hold. No release workflow exists in A.1; both ORM saves and a database trigger reject clearing true.
+
+A hold blocks new receipts/allocations, opening/debit/credit adjustments, service/reconnection fees, reconnection approval/restoration, connections, readings, billing, corrections and meter replacement. Exact existing-receipt retries may return their original read-only result without allocating again. Ordinary contact/account-status edits and genuine nonfinancial safety disconnection remain available; activating an account neither clears its hold nor reconnects service.
+
+The hold is account-wide because receipt credit/FIFO and financial liabilities span connections. Future billing eligibility must be separately verified per connection, including legitimately disconnected services; one ready connection cannot authorize the rest of a held account. See `MIGRATION-HOLD-AUDIT.md` for the complete entry-point audit, rollback/retry semantics, test coverage and proposed **unimplemented** audited release prerequisites.
+
 ## Meter replacement reconciliation
 
 Replacement does not implicitly issue a bill, rewrite a bill, or carry consumption forward. Before replacement, the final reading must equal the latest billing reading (or installation initial reading if there are no billing readings), and the linked billing history must be consistent. Monitoring readings alone do not reconcile consumption. Outstanding bills do not need to be paid.
@@ -136,7 +144,7 @@ Administrator seeding reads `config('seeding.admin.*')`. If configuration is cac
 
 Use a separate, empty production database rather than selectively deleting linked demo financial records. Back up and rehearse migrations/imports in staging. Do not run destructive fresh-migration commands against a database containing real data.
 
-Spreadsheet importing is not implemented by this hardening. The importer needs preview/validation, stable external IDs and operation keys, relationship mapping, audit batches, and balance reconciliation. A cutover baseline plus opening balances is distinct from a full historical migration; never import both the historical debt and an opening balance representing that same debt.
+Customer spreadsheet upload/preview, immutable identity planning and a **synthetic-test-only identity executor** are available. Real identity execution is disabled; service/financial migration and hold release are not implemented. See `CUSTOMER-IDENTITY-EXECUTION.md` for the exact approval/enablement boundary and per-item atomic provenance. See `CUSTOMER-IMPORT.md` for Phase 1/A.1 evidence, private storage, independent readiness and deployment constraints. Execution still needs separately approved identity/relationship handling and reconciliation. A verified cutover baseline plus opening balances is distinct from a full historical migration; never import both historical debt and an opening balance representing that same debt.
 
 ## Existing-data review
 

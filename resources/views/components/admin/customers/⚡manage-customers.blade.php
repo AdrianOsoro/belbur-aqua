@@ -323,15 +323,10 @@ new class extends Component
     public function reactivateCustomer(
         int $customerId
     ): void {
-        $customer =
-            Customer::findOrFail(
-                $customerId
-            );
-
-
-        $customer->update([
-            'status' => 'ACTIVE',
-        ]);
+        $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
+            $customerId,
+            ['status' => 'ACTIVE'],
+        );
 
 
         $this->selectedCustomerId =
@@ -1030,6 +1025,13 @@ new class extends Component
 
     @endif
 
+
+    @if ($selectedCustomer?->migration_hold)
+        <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            <p>This customer is on migration hold. Customer-specific service and financial operations are unavailable. Releasing the hold is not available in this phase.</p>
+            <p class="mt-2">Contact and account-status edits and genuine disconnection remain available. Activating the customer account does not release this hold or reconnect service.</p>
+        </div>
+    @endif
 
     {{-- =====================================================
          Create / edit customer form

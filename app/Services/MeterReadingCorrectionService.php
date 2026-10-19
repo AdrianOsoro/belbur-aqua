@@ -12,6 +12,7 @@ use App\Models\MeterReadingCorrection;
 use App\Models\PaymentAllocationAdjustment;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Support\CustomerMigrationHold;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -49,6 +50,7 @@ class MeterReadingCorrectionService
             $storedInstallation = MeterInstallation::query()->findOrFail($storedReading->meter_installation_id);
             $storedConnection = Connection::query()->findOrFail($storedInstallation->connection_id);
             $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
+            CustomerMigrationHold::assertClear($customer);
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             $installation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
             $reading = MeterReading::query()->whereKey($storedReading->id)->lockForUpdate()->firstOrFail();

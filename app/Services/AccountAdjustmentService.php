@@ -6,6 +6,7 @@ use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\User;
+use App\Support\CustomerMigrationHold;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -70,6 +71,7 @@ class AccountAdjustmentService
         try {
             return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+                CustomerMigrationHold::assertClear($customer);
                 if ($existing = $this->existingOperation($operationKey, $hash)) {
                     return $existing;
                 }
@@ -95,7 +97,13 @@ class AccountAdjustmentService
                 return $adjustment;
             });
         } catch (UniqueConstraintViolationException $e) {
-            return $this->existingOperation($operationKey, $hash) ?? throw $e;
+            // Rollback releases locks; recheck the source hold before acknowledging a command replay.
+            return DB::transaction(function () use ($customer, $operationKey, $hash, $e) {
+                $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+                CustomerMigrationHold::assertClear($customer);
+
+                return $this->existingOperation($operationKey, $hash) ?? throw $e;
+            });
         }
     }
 }

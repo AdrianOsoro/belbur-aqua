@@ -289,6 +289,18 @@ new class extends Component
         </flux:text>
     </div>
 
+    @error('customer')
+        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+            {{ $message }}
+        </div>
+    @else
+        @if ($selectedConnection?->customer?->migration_hold)
+            <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                This customer is on migration hold. Customer-specific service and financial operations are unavailable. Releasing the hold is not available in this phase.
+            </div>
+        @endif
+    @enderror
+
     @if (! $activeInstallation)
         @error('currentReading')
             <div role="alert" class="rounded-lg border p-3 text-sm text-red-600">

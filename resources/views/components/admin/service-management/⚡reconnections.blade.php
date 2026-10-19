@@ -155,6 +155,11 @@ new class extends Component
     @if ($successMessage)
         <div class="rounded-lg border p-4">{{ $successMessage }}</div>
     @endif
+    @if ($selectedConnection?->customer?->migration_hold && ! $errors->has('customer'))
+        <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            This customer is on migration hold. Customer-specific service and financial operations are unavailable. Releasing the hold is not available in this phase.
+        </div>
+    @endif
     <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" />
     <div class="grid gap-6 lg:grid-cols-2">
         <div class="space-y-3">
@@ -212,7 +217,7 @@ new class extends Component
                 @endif
                 <p class="text-sm">Approval does not activate service, waive water debt or pay the fee. Only confirmed actual reconnection activates service.</p>
                 @foreach ($errors->all() as $message)
-                    <p class="text-sm text-red-600">{{ $message }}</p>
+                    <p role="alert" class="text-sm text-red-600">{{ $message }}</p>
                 @endforeach
             @else
                 <flux:heading>Select a connection</flux:heading>

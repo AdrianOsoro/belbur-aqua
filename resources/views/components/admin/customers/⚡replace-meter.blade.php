@@ -11,6 +11,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
@@ -179,6 +180,8 @@ new class extends Component
                 Auth::user(),
                 $validated['replacementReason'],
             );
+        } catch (ValidationException $exception) {
+            throw $exception;
         } catch (QueryException $exception) {
             report($exception);
             $this->addError('replacement', 'We could not replace the meter. Please try again, or contact support if this continues.');
@@ -277,6 +280,12 @@ new class extends Component
 
     @endif
 
+
+    @error('customer')
+        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+            {{ $message }}
+        </div>
+    @enderror
 
     @if (! $showForm)
 
