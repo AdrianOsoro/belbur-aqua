@@ -12,6 +12,64 @@ The browser runner defaults to the same test database and `postgres` role, but h
 
 Do not run PHPUnit/Pest and Playwright concurrently against this shared schema. Do not run two browser invocations concurrently: they also share the private fixture manifest and authentication state. CI runs them sequentially, and Playwright uses one worker with no automatic test retries. PostgreSQL lock/concurrency behavior is covered by the PHP integration tests; simultaneous browser retry requests are not a substitute for those tests.
 
+## Standard local Herd command: persistent test database
+
+`php artisan test` uses the connection defaults in `phpunit.xml`: PostgreSQL at `127.0.0.1:5432`, database `belbur_aqua_test`, and login `postgres`. This database is separate from the website database and is **disposable test data only**, even while the website itself contains fake development customers.
+
+On this development machine, the local `postgres` login is a **non-superuser test-only role** with no role/database-creation, replication or row-security-bypass privileges. It owns the test database and its public schema objects; it is not the website's database owner. The existing PostgreSQL server listens on localhost and uses local trust authentication. No application `.env`, application records, authentication rules or PostgreSQL service configuration need to change.
+
+```sh
+# Uses the persistent dedicated test database; no special shell exports needed
+# when the local connection matches phpunit.xml.
+php artisan test
+```
+
+For a **new localhost-only development installation using trust authentication**, a PostgreSQL administrator can create the missing login/database with:
+
+```sql
+CREATE ROLE postgres WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD NULL;
+CREATE DATABASE belbur_aqua_test OWNER postgres;
+```
+
+Only run those creation statements when the role/database do not already exist. Do not alter an existing `postgres` role or use these passwordless settings on a production/shared server. For password-authenticated test servers, use test-only credentials through the exported variables described below. Existing test-schema objects must also be owned by the intended test role; any ownership repair must target **only** `belbur_aqua_test`, never cluster-wide ownership reassignment.
+
+Before the first standard run, and whenever schema migrations change, prepare the dedicated test schema explicitly:
+
+```sh
+APP_ENV=testing APP_KEY='base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' \
+DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 \
+DB_DATABASE=belbur_aqua_test DB_USERNAME=postgres DB_PASSWORD='' DB_URL='' \
+CACHE_STORE=array MAIL_MAILER=array SESSION_DRIVER=array QUEUE_CONNECTION=sync \
+php tests/Browser/setup.php migrate
+```
+
+PHPUnit sets a **512 MiB per-process memory limit** in `phpunit.xml`, matching the disposable runner. This gives the full Laravel/Livewire test suite a consistent budget instead of the CLI's default 128 MiB. It applies only to test processes; it does not change Herd, website/production PHP settings, or customer data. A memory exhaustion reported in a compiled Blade file identifies where an allocation failed, not necessarily the source of excessive memory use; do not edit generated views to address it.
+
+Do not run this standard workflow concurrently with browser tests against the same test database. The disposable workflow below remains available when a persistent test database is not wanted.
+
+## Quick local run with Herd: disposable PostgreSQL
+
+For local PHP tests, you do not need to create a `postgres` role on Herd's database server or change the application's `.env`:
+
+```sh
+# Run all PHP suites against a new, disposable PostgreSQL instance.
+composer test:isolated
+
+# Run selected tests, forwarding ordinary Pest filters/groups as needed.
+composer test:isolated -- tests/Feature/Settings/ProfileUpdateTest.php tests/Unit/AuthenticationRateLimitingTest.php
+composer test:isolated -- --timeout 600 tests/Feature/Settings --filter=password
+```
+
+Prerequisites: installed Composer dependencies, built frontend assets (`npm run build`), Python 3.9+, and native PostgreSQL server/client tools (`initdb`, `postgres`, `psql`, `createdb`). The runner supports macOS/Linux as a non-root user. It discovers PostgreSQL tools on `PATH`, then through `pg_config --bindir`; `PG_BINDIR` can explicitly select an installed PostgreSQL bin directory. PostgreSQL does **not** need to be running beforehand, and no service or system role is installed or changed.
+
+The runner copies the current source, installed PHP dependencies and built assets into a private directory under the ignored `storage/framework/testing`. Allow space for that copy. It does not copy environment files, existing application storage, bootstrap caches, or `public/storage`. A new empty, private `.env` is created only in that disposable checkout; existing credentials are never imported. It uses its own PHP configuration, test-only credentials/key, memory-backed cache/mail/sessions, an ephemeral loopback port and a private PostgreSQL socket. The server's data-directory identity is checked before database creation, guarded migrations and tests. The normal Herd database connection and application files are left untouched.
+
+The current runner starts with `Isolated runner: piped-stdio-v2 (failure logs enabled).` Child stdout/stderr are piped through the parent to avoid inheriting terminal-specific stream behavior. A temporary JUnit report verifies actual test execution. Failure exit statuses are preserved, with issue-event diagnostics printed before cleanup. Early setup/migration failures also print bounded, credential-redacted tails from that run's private PHP/PostgreSQL/Laravel logs before deleting its directory; original application logs and environment files are never inspected. Adding `--fail-on-warning` enables a strict policy and can produce a nonzero exit even when assertions pass; existing PHP warnings are not suppressed. Caches, logs and benchmark artifacts stay in the disposable checkout. The **300-second total timeout** covers preparation, startup, migrations and tests; `--timeout` can increase it. On completion, failure, timeout, Ctrl-C or SIGTERM, the runner stops owned processes and removes its private directory only after confirming a clean PostgreSQL shutdown, with an additional bounded shutdown grace period. If shutdown cannot be confirmed, it retains the directory and reports its path rather than deleting potentially live data. SIGKILL or a host crash cannot guarantee cleanup; do not delete a leftover cluster directory while its PostgreSQL processes are still running.
+
+The runner accepts selections under `tests/Unit` and `tests/Feature`, not browser/parallel runs or alternate PHPUnit configuration/bootstrap paths. It refuses a stale `public/hot` rather than deleting it; stop Vite before using this command. See `python3 -B tests/Support/isolated_postgres.py --help` for supported options. If a required PHP extension cannot be loaded without user/Herd ini hooks, it fails with an actionable error rather than importing those hooks.
+
+`composer test:isolated` runs migrations and Pest, **not** formatting, PHPStan or browser tests. The ordinary `composer test`, `php artisan test`, direct Pest and browser commands use a separately configured test database, such as the persistent local setup above; CI's existing PostgreSQL setup is unchanged.
+
 ## Choose a test database
 
 For an isolated local PostgreSQL container (optional; Docker must already be installed):
@@ -110,6 +168,9 @@ Covered browser regressions:
 Useful commands:
 
 ```sh
+# Isolated-runner safety checks: stdlib Python, no database access.
+python3 -B -m unittest discover -s tests/Support -p test_isolated_postgres.py
+
 # Pure ownership/cookie safety checks: no Laravel bootstrap or database access.
 php tests/Browser/cleanup-safety.php
 
@@ -137,3 +198,9 @@ CI uploads only `test-results/` and `report/` on failure, with seven-day retenti
 
 
 When several agents are working in this checkout, the parent/coordinator must schedule database tests, builds and browser runs. Dependency installation, syntax checks, negative safety-guard checks and Playwright `--list` can be done independently. Full CI/browser execution is not established by those static checks; run the commands above only after the shared database/assets are available and other schema-changing tests have finished.
+
+## Moving from fake development data to real customers
+
+Keep development, test and production data separate throughout the project. Tests create their own fixtures and may rebuild the dedicated test schema; never put manually entered or real customer records into `belbur_aqua_test`.
+
+For deployment, prefer a fresh production database with reviewed migrations, a separate least-privileged application login, an independent application key, `APP_ENV=production`, and `APP_DEBUG=false`. Do not copy development/test users, sessions, passkeys or fake financial records into it. Never run destructive test/reset commands such as `migrate:fresh`, `db:wipe`, or development seeders against production. Run the PHP and browser suites in development/CI before deployment, and establish backups before entering real customer/payment data.

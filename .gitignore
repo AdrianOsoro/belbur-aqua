@@ -38,3 +38,7 @@ yarn-error.log
 /opencode.json
 /opencode.jsonc
 /storage/framework/testing/
+
+# PHP CS Fixer configuration
+/.php-cs-fixer.cache
+/.php-cs-fixer.php

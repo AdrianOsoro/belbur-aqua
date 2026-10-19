@@ -76,6 +76,10 @@
             "@types:check",
             "@php artisan test"
         ],
+        "test:isolated": [
+            "Composer\\Config::disableProcessTimeout",
+            "python3 -B tests/Support/isolated_postgres.py"
+        ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"
