@@ -7,6 +7,10 @@
  */
 
 declare(strict_types=1);
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
+use Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables;
+use Illuminate\Support\Env;
 
 ini_set('display_errors', '0');
 ini_set('display_startup_errors', '0');
@@ -19,11 +23,11 @@ function backupReply(array $response): void
     while (ob_get_level() > 0) {
         ob_end_clean();
     }
-    $encoded = json_encode($response, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE)."\n";
+    $encoded = json_encode($response, JSON_THROW_ON_ERROR)."\n";
     for ($offset = 0, $length = strlen($encoded); $offset < $length;) {
         $written = fwrite(STDOUT, substr($encoded, $offset));
         if ($written === false || $written === 0) {
-            throw new RuntimeException();
+            throw new RuntimeException;
         }
         $offset += $written;
     }
@@ -42,11 +46,11 @@ function backupRequest(): array
 {
     $line = fgets(STDIN, 4097);
     if ($line === false || ! str_ends_with($line, "\n")) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $request = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
     if (! is_array($request) || ($request['protocol'] ?? null) !== 'customer-import-backup/v1') {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
 
     return $request;
@@ -55,16 +59,16 @@ function backupRequest(): array
 function backupInside(string $root, string $path): void
 {
     if (! str_starts_with($path, $root.'/') || str_contains($path, "\0")) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $current = $root;
     foreach (explode('/', substr($path, strlen($root) + 1)) as $part) {
         if ($part === '' || $part === '.' || $part === '..') {
-            throw new RuntimeException();
+            throw new RuntimeException;
         }
         $current .= '/'.$part;
         if (is_link($current)) {
-            throw new RuntimeException();
+            throw new RuntimeException;
         }
     }
 }
@@ -72,7 +76,7 @@ function backupInside(string $root, string $path): void
 function backupText(mixed $value, bool $empty = false): string
 {
     if (! is_string($value) || (! $empty && $value === '') || preg_match('/[\x00-\x1f\x7f]/', $value)) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
 
     return $value;
@@ -91,7 +95,7 @@ SELECT json_build_object(
     'database_oid', (SELECT oid::text FROM pg_database WHERE datname = current_database()),
     'session_user', session_user,
     'current_user', current_user,
-    'server_address', inet_server_addr()::text,
+    'server_address', host(inet_server_addr()),
     'server_port', inet_server_port(),
     'server_version_num', current_setting('server_version_num')::int,
     'system_identifier', (SELECT system_identifier::text FROM pg_control_system()),
@@ -122,7 +126,7 @@ $pdo = null;
 
 try {
     if (PHP_SAPI !== 'cli' || ! backupPipe(STDIN) || ! backupPipe(STDOUT) || $argc !== 1) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $request = backupRequest();
     if (($request['action'] ?? null) === 'probe') {
@@ -130,43 +134,45 @@ try {
         exit(0);
     }
     if (($request['action'] ?? null) !== 'snapshot') {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $timeout = $request['timeout_seconds'] ?? null;
     $statementTimeout = $request['statement_timeout_ms'] ?? null;
     if (! is_int($timeout) || $timeout < 1 || $timeout > 86400
         || ! is_int($statementTimeout) || $statementTimeout < 1000 || $statementTimeout > 86400000) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $root = dirname(__DIR__, 2);
     require $root.'/vendor/autoload.php';
 
     // Deliberately NOT bootstrap/app.php, Artisan, a kernel, RegisterProviders or BootProviders.
-    $app = new Illuminate\Foundation\Application($root);
+    $app = new Application($root);
     backupInside($root, $app->getCachedConfigPath());
     backupInside($root, $root.'/.env');
-    $initialEnv = Illuminate\Support\Env::get('APP_ENV');
+    $initialEnv = Env::get('APP_ENV');
     if ($initialEnv !== null) {
         if ($initialEnv !== 'local') {
-            throw new RuntimeException();
+            throw new RuntimeException;
         }
         backupInside($root, $root.'/.env.local');
     }
-    (new Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables())->bootstrap($app);
+    (new LoadEnvironmentVariables)->bootstrap($app);
     backupInside($root, $app->environmentFilePath());
-    $rawEnv = Illuminate\Support\Env::get('APP_ENV');
+    backupInside($root, $app->getCachedConfigPath());
+    backupInside($root, $app->configPath());
+    $rawEnv = Env::get('APP_ENV');
     if ($rawEnv !== null && $rawEnv !== 'local') {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
-    (new Illuminate\Foundation\Bootstrap\LoadConfiguration())->bootstrap($app);
+    (new LoadConfiguration)->bootstrap($app);
     $config = $app['config'];
     if ($app->isBooted() || $app->environment() !== 'local' || $config->get('app.env') !== 'local'
         || $config->get('database.default') !== 'pgsql') {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     foreach (['DB_URL', 'DATABASE_URL'] as $name) {
-        if (! in_array(Illuminate\Support\Env::get($name), [null, ''], true)) {
-            throw new RuntimeException();
+        if (! in_array(Env::get($name), [null, ''], true)) {
+            throw new RuntimeException;
         }
     }
     $connection = $config->get('database.connections.pgsql');
@@ -178,33 +184,33 @@ try {
         || ! in_array($connection['url'] ?? null, [null, ''], true)
         || ($connection['prefix'] ?? '') !== '') {
         // Unknown options, read/write replicas, multi-host routing and PDO options fail closed.
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $host = backupText($connection['host'] ?? null);
     if (! in_array($host, ['127.0.0.1', '::1', 'localhost'], true)) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     // Never resolve localhost using DNS or a libpq service/socket fallback.
     $host = $host === 'localhost' ? '127.0.0.1' : $host;
     $port = $connection['port'] ?? null;
     if ((! is_int($port) && ! is_string($port)) || ! ctype_digit((string) $port)
         || (int) $port < 1 || (int) $port > 65535) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $username = backupText($connection['username'] ?? null);
     $password = $connection['password'] ?? '';
     if (! is_string($password) || str_contains($password, "\0")) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $sslmode = $connection['sslmode'] ?? 'prefer';
     if (! in_array($sslmode, ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'], true)
         || ! in_array(strtolower((string) ($connection['charset'] ?? 'utf8')), ['utf8', 'utf-8'], true)) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $key = backupText($config->get('app.key'));
     $rawKey = str_starts_with($key, 'base64:') ? base64_decode(substr($key, 7), true) : $key;
     if (! is_string($rawKey) || strlen($rawKey) !== 32) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
 
     $options = '-c default_transaction_read_only=on -c statement_timeout='.$statementTimeout
@@ -226,7 +232,7 @@ try {
         || $identity['transaction_read_only'] !== 'on'
         || $identity['transaction_isolation'] !== 'repeatable read' || $identity['encoding'] !== 'UTF8'
         || intdiv($identity['server_version_num'], 10000) !== 18) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $unsafe = $pdo->query(<<<'SQL'
 SELECT EXISTS (SELECT 1 FROM pg_foreign_server)
@@ -240,12 +246,12 @@ SELECT EXISTS (SELECT 1 FROM pg_foreign_server)
                 'pg_trgm', 'unaccent', 'intarray', 'ltree'))
 SQL)->fetchColumn();
     if ($unsafe === true || $unsafe === 't' || $unsafe === '1' || $unsafe === 1) {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $tables = json_decode($pdo->query(backupTablesSql())->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
     foreach ($tables as $table) {
         if ($table['kind'] === 'f') {
-            throw new RuntimeException();
+            throw new RuntimeException;
         }
         // Retain ACCESS SHARE locks until rollback, preventing concurrent DROP/ALTER of inventoried relations.
         $pdo->query('SELECT 1 FROM ONLY '.backupIdentifier($table['schema']).'.'
@@ -270,7 +276,7 @@ SQL)->fetchColumn(), true, 32, JSON_THROW_ON_ERROR);
     // Pipe EOF (including parent death) rolls back; the parent bounds this entire subprocess lifetime.
     $finish = backupRequest();
     if (($finish['action'] ?? null) !== 'finish') {
-        throw new RuntimeException();
+        throw new RuntimeException;
     }
     $pdo->exec('ROLLBACK');
     $pdo = null;
