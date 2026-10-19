@@ -57,9 +57,11 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
         self::assertFalse(CustomerIdentityExecutionGate::available());
         $plan = $this->plan();
         $component = $this->workspace($plan)
-            ->assertSeeText('Stage A.2a is locked. Identity execution is testing-only and disabled by default.')
-            ->assertSeeText('Execution is not available in Stage A.1.')
-            ->assertSeeText('Stage A.1: identity assessment and planning only; no identities created; holds cannot be released')
+            ->assertSeeText('Customer import is not enabled for this environment.')
+            ->assertSeeText('Ready means eligible for review, not approved.')
+            ->assertSeeText('Imported customers remain on migration hold with billing locked; holds cannot be released here.')
+            ->assertDontSeeText('Phase 1')->assertDontSeeText('Stage A.1')->assertDontSeeText('Stage A.2a')
+            ->assertDontSeeText('testing-only')->assertDontSeeText('testing only')
             ->assertSeeHtml('wire:submit="prepareIdentityPlan"')
             ->assertDontSeeHtml('wire:submit="approveIdentityPlan"')
             ->assertDontSeeHtml('wire:click="executeIdentityChunk"')
@@ -84,7 +86,7 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
             self::assertFalse(CustomerIdentityExecutionGate::available());
             $this->workspace($plan)->assertDontSeeHtml('wire:submit="approveIdentityPlan"')
                 ->assertDontSeeHtml('wire:click="executeIdentityChunk"')
-                ->assertSeeText('Stage A.2a is locked.');
+                ->assertSeeText('Customer import is not enabled for this environment.');
             foreach (['approveIdentityPlan', 'executeIdentityChunk'] as $action) {
                 $this->workspace($plan)->call($action)->assertForbidden();
             }
@@ -129,6 +131,13 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
         $reason = str_pad('Synthetic testing-only identity approval.', 1000, 'x');
         $component = $this->workspace($plan)->assertSet('expectedHash', '')
             ->assertSet('approvalReason', '')->assertSet('identityAcknowledged', false)
+            ->assertSeeText('Customer identity import is enabled for this environment. A saved plan still requires approval.')
+            ->assertSeeText('Identity import review')->assertSeeText('Approve identity plan')
+            ->assertSeeText('Approval does not start the import.')
+            ->assertSeeText('retains migration holds and keeps billing locked.')
+            ->assertDontSeeText('Phase 1')->assertDontSeeText('Stage A.1')->assertDontSeeText('Stage A.2a')
+            ->assertDontSeeText('testing-only')->assertDontSeeText('testing only')
+            ->assertDontSeeText('Customer import is not enabled for this environment.')
             ->assertSeeHtml('wire:submit="approveIdentityPlan"')
             ->assertDontSeeHtml('wire:click="executeIdentityChunk"');
         $this->confirmation($component, $plan, $reason)->call('approveIdentityPlan')->assertHasNoErrors();
@@ -142,6 +151,8 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
         self::assertStringNotContainsString($reason, $approval->getRawOriginal('reason'));
         self::assertSame(0, CustomerIdentityOutcome::query()->where('run_id', $plan->id)->count());
         $component->assertSeeText($approval->id)->assertSeeHtml('wire:click="executeIdentityChunk"')
+            ->assertSeeText('Import next group · up to 25')
+            ->assertSeeText('Each request imports up to 25 identities under the current approval.')
             ->assertDontSeeText($reason);
         $public = array_keys(get_object_vars($component->instance()));
         foreach (['approvalId', 'identityApproval', 'identityExecutionAvailable', 'identityExecutionSummary', 'identityOutcomes', 'identity_payload', 'source_values', 'normalized_values'] as $serverOnly) {
@@ -326,7 +337,7 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
         ]);
         config(['customer-imports.identity_execution_enabled' => false]);
 
-        $component = $this->workspace($plan)->assertSeeText('Stage A.2a is locked.')
+        $component = $this->workspace($plan)->assertSeeText('Customer import is not enabled for this environment.')
             ->assertDontSeeHtml('wire:submit="approveIdentityPlan"')->assertDontSeeHtml('wire:click="executeIdentityChunk"')
             ->assertSeeText('This identity was skipped. No service or financial records were applied.')
             ->assertSeeText('Additional outcome details require review. Raw diagnostics are not displayed.')
@@ -468,7 +479,7 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
             ->andThrow(new RuntimeException('synthetic-private-query-and-customer-details'));
         Log::spy();
 
-        $this->workspace($plan)->assertSeeText('Execution review is unavailable. Saved planning and Phase 1 evidence remain available.')
+        $this->workspace($plan)->assertSeeText('Import results are unavailable. The saved plan and preview remain available.')
             ->assertDontSeeText('synthetic-private-query-and-customer-details')
             ->assertDontSeeHtml('wire:submit="approveIdentityPlan"')->assertDontSeeHtml('wire:click="executeIdentityChunk"')
             ->assertViewHas('identityItems', fn ($items) => $items->total() === 1)

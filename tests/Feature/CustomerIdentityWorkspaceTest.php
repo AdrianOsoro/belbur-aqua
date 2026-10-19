@@ -87,14 +87,19 @@ it('plans distinct identities despite duplicate meter conflicts without changing
     $component = Livewire::test('admin.customers.import-customers')
         ->call('selectExistingBatch', $batch->id)->assertSet('proposedCustomerStatus', '')
         ->set('proposedCustomerStatus', 'INACTIVE')->call('prepareIdentityPlan')->assertHasNoErrors()
-        ->assertSeeText('Stage A.1: identity assessment and planning only; no identities created; holds cannot be released')
-        ->assertSeeText('Ready — data-eligible candidates, not approvals')
+        ->assertSeeText('Preparing or reviewing a plan creates no customers.')
+        ->assertSeeText('Ready means eligible for review, not approved.')
+        ->assertSeeText('Ready — eligible for review, not approved')
         ->assertSeeText('Snapshot captured — not a reservation')
-        ->assertSeeText('Identity readiness')->assertSeeText('Service snapshot category')->assertSeeText('Billing')
+        ->assertSeeText('Identity readiness')->assertSeeText('Service assessment')->assertSeeText('Billing after import')
+        ->assertSeeText('Service assessments are unchanged and separate from identity readiness.')
         ->assertSeeText('CONFLICT')->assertSeeText('Conflict — review required')->assertSeeText('DUPLICATE_METER')
-        ->assertSeeText('Ready — staged identity only')->assertSeeText('Source vs normalized · all fields')
+        ->assertSeeText('Ready — preview only')->assertSeeText('Source vs normalized · all fields')
         ->assertSeeText('OpeningArrears')->assertSeeText('41.4256')->assertSeeText('-20.00')
-        ->assertSeeText('Migration hold: true')->assertSeeText('Locked')->assertSeeText('NOT_ENABLED')
+        ->assertSeeText('Migration hold: Required')->assertSeeText('Cannot be released here.')
+        ->assertSeeText('Locked while on hold')->assertSeeText('Customer import is not enabled for this environment.')
+        ->assertDontSeeText('Phase 1')->assertDontSeeText('Stage A.1')->assertDontSeeText('Stage A.2a')
+        ->assertDontSeeText('No execution action is available.')
         ->assertViewHas('identityItems', fn ($items) => $items instanceof LengthAwarePaginator
             && $items->total() === 2 && $items->perPage() === 25 && $items->getPageName() === 'identityPage'
             && $items->every(fn ($item) => $item->identity_readiness === 'READY' && $item->service_category === 'CONFLICT'));
@@ -113,7 +118,8 @@ it('plans distinct identities despite duplicate meter conflicts without changing
         ->and($plan->summary['review_required'])->toBe(0)->and($plan->summary['blocked'])->toBe(0)
         ->and($plan->summary['source_ready'])->toBe(2);
     $component->assertSeeText($plan->id)->assertSeeText($plan->plan_hash)->assertSeeText($plan->policy_version)
-        ->assertSeeText('Administrator #'.$this->admin->id)->assertSeeText('IDENTITY / PLANNED')
+        ->assertSeeText('Administrator #'.$this->admin->id)->assertSeeText('Plan status')->assertSeeText('PLANNED')
+        ->assertSeeText('Technical details')->assertDontSeeText('Stage / plan status')
         ->assertSeeText('Saved proposed customer status')->assertSeeText('INACTIVE')
         ->assertSeeText($plan->source_manifest_hash)->assertSeeText($plan->created_at->format('j M Y H:i:s T'));
 
@@ -428,7 +434,8 @@ it('offers assessment and review controls but no approval execution import or ho
         ->assertSeeText('Choose ACTIVE or INACTIVE')->assertSeeText('Source Status is service evidence')
         ->set('proposedCustomerStatus', 'ACTIVE')->call('prepareIdentityPlan')->assertHasNoErrors()
         ->assertSeeText('Prepare identity plan')->assertSeeText('Review identity plan')
-        ->assertSeeText('Execution is not available in Stage A.1.');
+        ->assertSeeText('Customer import is not enabled for this environment.')
+        ->assertSeeText('Required for imported customers; cannot be released here.');
     $html = $component->html();
     expect(preg_match('/wire:(?:click|submit)="(?:approve|execute|import|release|enable)/i', $html))->toBe(0);
     preg_match_all('/<(?:button|a)\b[^>]*>(.*?)<\/(?:button|a)>/is', $html, $buttons);

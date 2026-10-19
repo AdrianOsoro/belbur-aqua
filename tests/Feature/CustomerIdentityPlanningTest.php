@@ -815,7 +815,7 @@ final class CustomerIdentityPlanningTest extends TestCase
         ]), '23503');
         self::assertSame(0, $firstEmptyRun->items()->count());
         self::assertSame(0, $secondEmptyRun->items()->count());
-        $this->assertDatabaseRejected(fn () => DB::table('customer_import_rows')->where('id', $firstItem->source_row_id)->delete(), '23001');
+        $this->assertDatabaseRejected(fn () => DB::table('customer_import_rows')->where('id', $firstItem->source_row_id)->delete(), '23503');
     }
 
     public function test_ready_operation_keys_are_unique_only_within_a_run_and_blocked_duplicates_remain_insertable(): void

@@ -295,8 +295,13 @@ it('links the directory and overview to the active administrator preview workspa
     $url = route('admin.customers.import');
     $this->get(route('admin.customers.index'))->assertOk()->assertSee($url, false)->assertSeeText('Import customers');
     $this->get(route('dashboard'))->assertOk()->assertSee($url, false)->assertSeeText('Manage customers');
-    $this->get($url)->assertOk()->assertSeeText('Import customers')
-        ->assertSeeText('Operational and financial import not available in Phase 1');
+    $this->get($url)->assertOk()->assertSeeText('Import customers')->assertSeeText('Manage customers')
+        ->assertSeeText('Identity-only customer import')
+        ->assertSeeText('Only customer identities can be imported. Service and financial records are excluded.')
+        ->assertSeeText('Imported customers remain on migration hold with billing locked; holds cannot be released here.')
+        ->assertSeeText('Customer import is not enabled for this environment.')
+        ->assertDontSeeText('Phase 1')->assertDontSeeText('Stage A.1')->assertDontSeeText('Stage A.2a')
+        ->assertDontSeeText('testing-only')->assertDontSeeText('testing only');
 });
 
 it('forbids agents and inactive users at the import route', function (string $role, bool $active) {
@@ -400,10 +405,13 @@ it('renders every category all diagnostics and escaped source versus normalized 
     $batch = customerImportWorkspaceSavedBatch($this->admin, CustomerImportPreview::CATEGORIES, ['source_name' => $filename]);
     $this->actingAs($this->admin);
     $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
-        ->assertSeeText('Ready — staged identity only')->assertSeeText('Deferred — verification required')
+        ->assertSeeText('Ready — preview only')->assertSeeText('Deferred — verification required')
         ->assertSeeText('Conflict — review required')->assertSeeText('Identical retry — previous identical preview')
-        ->assertSeeText('not already imported')->assertSeeText('Finance is excluded')
-        ->assertSeeText('OpeningReading is also unverified')->assertSeeText('Source vs normalized · all fields')
+        ->assertSeeText('An identical preview does not mean customers were imported.')
+        ->assertSeeText('Service and financial records are excluded.')
+        ->assertSeeText('Source OpeningReading and OpeningArrears are unverified.')
+        ->assertSeeText('They are not approved meter baselines or opening balances.')
+        ->assertSeeText('Source vs normalized · all fields')->assertSeeText('Technical details')
         ->assertSeeText('Source values (unverified)')->assertSeeText('Normalized preview values (not applied)')
         ->assertSeeText('SYNTHETIC_FIRST')->assertSeeText('SYNTHETIC_SECOND')->assertSeeText('SYNTHETIC_THIRD')
         ->assertSeeText('41.4256')->assertSeeText('-20.00')->assertSeeText('DisconnectedNote')
@@ -415,7 +423,7 @@ it('renders every category all diagnostics and escaped source versus normalized 
         ->assertDontSeeHtml('<script>untrusted-message</script>')
         ->assertDontSeeHtml('<b>synthetic retained note</b>');
 
-    expect(substr_count($component->html(), '<details'))->toBe(4);
+    expect(substr_count($component->html(), '<details'))->toBe(5);
     foreach (['ready', 'deferred', 'conflict', 'identical_retry'] as $category) {
         expect($batch->summary[$category])->toBe(1);
     }
@@ -527,7 +535,9 @@ it('provides an accessible bounded-preview form and only a blank fifteen-column 
         ->assertSeeHtml('wire:submit="stage"')->assertSeeHtml('accept=".xlsx,.csv"')
         ->assertSeeHtml('x-on:livewire-upload-start')->assertSeeHtml('x-bind:disabled="uploading"')
         ->assertSeeHtml('wire:loading.attr="disabled"')->assertSeeHtml('role="status"')
-        ->assertSeeText('Maximum upload: 5 MiB')->assertSeeText('There is no import execution action in Phase 1.');
+        ->assertSeeText('Maximum upload: 5 MiB')->assertSeeText('Previewing does not import customers.')
+        ->assertSeeText('Source files contain personal data. Share them only with authorized administrators.')
+        ->assertSeeText('Source readings and arrears are unverified, not approved meter baselines or opening balances.');
     expect(substr_count($component->html(), 'wire:submit='))->toBe(1);
     expect($component->html())->not->toContain('wire:click="execute', 'wire:submit="execute', 'wire:click="import', 'wire:submit="import');
     $component->call('downloadTemplate')->assertFileDownloaded('customer-import-template.csv');

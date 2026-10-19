@@ -370,7 +370,7 @@ new class extends Component
 <div class="space-y-6">
     @php
         $categoryLabels = [
-            'READY' => 'Ready — staged identity only',
+            'READY' => 'Ready — preview only',
             'DEFERRED' => 'Deferred — verification required',
             'CONFLICT' => 'Conflict — review required',
             'IDENTICAL_RETRY' => 'Identical retry — previous identical preview',
@@ -397,33 +397,19 @@ new class extends Component
     <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
             <flux:heading size="xl">Import customers</flux:heading>
-            <flux:text class="mt-2">Phase 1 · Upload, validate and review an immutable customer preview. Nothing is imported into operational records.</flux:text>
+            <flux:text class="mt-2">Upload a customer file, review the preview and prepare an identity-only import plan.</flux:text>
         </div>
         <flux:button :href="route('admin.customers.index')" wire:navigate>Manage customers</flux:button>
     </div>
 
-    <section aria-labelledby="import-phase-notice" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-        <h2 id="import-phase-notice" class="font-semibold">Operational and financial import not available in Phase 1</h2>
-        <p class="text-sm">This workspace only stores preview audit batches and rows. It does not create or change customers, connections, meters, installations, readings, status events, bills, payments, fees, allocations or balances.</p>
-        <p class="text-sm">Finance is excluded: OpeningArrears is unverified source evidence, not an approved opening balance. OpeningReading is also unverified and must not be treated as an installation or billing baseline. Most workbook rows will be deferred until their operational baseline is verified.</p>
-        <p class="text-sm">Ready means staged identity only, not permission to import. Identical retry means a previous identical preview, <strong>not already imported</strong>.</p>
-    </section>
-
-    <section aria-labelledby="identity-stage-notice" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-        <h2 id="identity-stage-notice" class="font-semibold">Stage A.1: identity assessment and planning only; no identities created; holds cannot be released</h2>
-        <p class="text-sm">An identity plan is immutable audit evidence, not approval or an import. Ready means a data-eligible candidate only. Every planned future customer has migration_hold=true; billing remains locked.</p>
-        <p class="text-sm">Database checks are a captured snapshot, not a reservation. Identity readiness is separate from the original Phase 1 service snapshot category: a duplicate meter can remain CONFLICT while distinct identities are READY. The saved Phase 1 rows and diagnostics are not changed.</p>
-    </section>
-
-    <section aria-labelledby="identity-execution-gate" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-        <h2 id="identity-execution-gate" class="font-semibold">Stage A.2a · testing-only identity execution</h2>
-        <p class="text-sm">The Phase 1 and Stage A.1 notices describe preview and planning evidence. This separate A.2a notice reports the actual server execution gate for this request.</p>
+    <section aria-labelledby="import-safety-notice" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+        <h2 id="import-safety-notice" class="font-semibold">Identity-only customer import</h2>
+        <p class="text-sm">Only customer identities can be imported. Service and financial records are excluded. Imported customers remain on migration hold with billing locked; holds cannot be released here.</p>
         @if ($identityExecutionAvailable)
-            <p role="status" class="text-sm font-medium">The testing-only identity execution gate is open for this request. No plan is approved automatically.</p>
+            <p role="status" class="text-sm font-medium">Customer identity import is enabled for this environment. A saved plan still requires approval.</p>
         @else
-            <p role="status" class="text-sm font-medium">Stage A.2a is locked. Identity execution is testing-only and disabled by default. Approval and execution controls are absent unless the server explicitly allows execution in testing.</p>
+            <p role="status" class="text-sm font-medium">Customer import is not enabled for this environment.</p>
         @endif
-        <p class="text-sm">Saved execution summaries and outcomes remain read-only and reviewable while locked. Identity execution retains migration_hold=true; holds cannot be released here. Connections, meters, readings, service history, billing, balances and all financial records remain excluded.</p>
         @error('identity_execution')<p role="alert" class="text-sm text-red-600">{{ $message }}</p>@enderror
     </section>
 
@@ -434,7 +420,9 @@ new class extends Component
         x-on:livewire-upload-cancel="uploading = false"
         class="space-y-4 rounded-xl border p-5">
         <flux:heading size="lg">Prepare a preview</flux:heading>
-        <flux:text>Choose a frozen .xlsx workbook (Customers worksheet) or a .csv customer export. Maximum upload: {{ $maxUploadMiB }} MiB. The preview service enforces file and row limits.</flux:text>
+        <flux:text>Choose a frozen .xlsx workbook (Customers worksheet) or a .csv customer export. Maximum upload: {{ $maxUploadMiB }} MiB. File and row limits apply.</flux:text>
+        <p class="text-sm text-zinc-500">Source files contain personal data. Share them only with authorized administrators.</p>
+        <p class="text-sm text-zinc-500">Source readings and arrears are unverified, not approved meter baselines or opening balances.</p>
         <flux:input type="file" wire:model="upload" accept=".xlsx,.csv" label="Customer workbook or CSV" wire:loading.attr="disabled" />
         <div class="flex flex-wrap gap-3">
             <flux:button type="submit" variant="primary" x-bind:disabled="uploading" wire:loading.attr="disabled">Prepare preview</flux:button>
@@ -468,7 +456,7 @@ new class extends Component
         <section aria-labelledby="selected-import-batch" class="space-y-5 rounded-xl border p-5">
             <div>
                 <flux:heading id="selected-import-batch" size="lg">Saved preview</flux:heading>
-                <flux:text class="mt-1">The source and policy below identify this immutable preview. Upload a new file to create another batch.</flux:text>
+                <flux:text class="mt-1">This saved preview is unchanged. Upload a new file to create another batch.</flux:text>
             </div>
             @if ($batch->status === 'FAILED')
                 <div role="alert" class="space-y-1 rounded-lg border border-red-300 p-4 text-red-700 dark:text-red-300">
@@ -479,11 +467,16 @@ new class extends Component
             <dl class="grid gap-4 text-sm sm:grid-cols-2">
                 <div><dt class="font-medium">Source filename</dt><dd class="break-all">{{ $batch->source_name }}</dd></div>
                 <div><dt class="font-medium">Source type / preview status</dt><dd>{{ $batch->source_type }} / {{ $batch->status }}</dd></div>
-                <div><dt class="font-medium">Batch UUID</dt><dd class="break-all font-mono">{{ $batch->id }}</dd></div>
                 <div><dt class="font-medium">Created by / timestamp</dt><dd>Administrator #{{ $batch->created_by }} · {{ $batch->created_at?->format('j M Y H:i:s T') ?? '—' }}</dd></div>
-                <div><dt class="font-medium">Source checksum (SHA-256)</dt><dd class="break-all font-mono">{{ $batch->source_checksum }}</dd></div>
-                <div><dt class="font-medium">Preview policy version</dt><dd>{{ $batch->policy_version }} · Current policy: {{ $policyVersion }}</dd></div>
             </dl>
+            <details class="rounded-lg border p-3">
+                <summary class="cursor-pointer font-medium">Technical details</summary>
+                <dl class="mt-3 grid gap-4 text-sm sm:grid-cols-2">
+                    <div><dt class="font-medium">Batch UUID</dt><dd class="break-all font-mono">{{ $batch->id }}</dd></div>
+                    <div><dt class="font-medium">Source checksum (SHA-256)</dt><dd class="break-all font-mono">{{ $batch->source_checksum }}</dd></div>
+                    <div><dt class="font-medium">Preview policy version</dt><dd>{{ $batch->policy_version }} · Current policy: {{ $policyVersion }}</dd></div>
+                </dl>
+            </details>
             <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <div class="rounded-lg border p-3"><dt class="text-sm">Total source rows</dt><dd class="mt-1 text-xl font-semibold">{{ number_format($batch->summary['total'] ?? 0) }}</dd></div>
                 @foreach ($categories as $category)
@@ -496,7 +489,7 @@ new class extends Component
             <div class="space-y-4 border-b p-5">
                 <div>
                     <flux:heading id="import-preview-rows" size="lg">Preview rows</flux:heading>
-                    <flux:text class="mt-1">Identifiers below are source evidence. Expand a row to compare all retained source fields with all normalized preview fields; neither is applied to operational records.</flux:text>
+                    <flux:text class="mt-1">Review source values and their normalized preview. Ready is not approval. An identical preview does not mean customers were imported.</flux:text>
                 </div>
                 <div class="flex flex-wrap items-end justify-between gap-4">
                     <flux:select wire:model.live="categoryFilter" label="Preview category" class="max-w-sm" wire:loading.attr="disabled">
@@ -541,7 +534,7 @@ new class extends Component
                                     <details class="rounded-lg border p-3">
                                         <summary class="cursor-pointer font-medium">Source vs normalized · all fields</summary>
                                         <div class="mt-3 space-y-3">
-                                            <p>Source OpeningReading and OpeningArrears are unverified evidence only. No baseline or financial balance is approved by this preview.</p>
+                                            <p>Source OpeningReading and OpeningArrears are unverified. They are not approved meter baselines or opening balances.</p>
                                             <div><h3 class="font-medium">Source values (unverified)</h3><pre class="mt-1 max-w-xl whitespace-pre-wrap break-words text-xs">{{ json_encode($source, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) }}</pre></div>
                                             <div><h3 class="font-medium">Normalized preview values (not applied)</h3><pre class="mt-1 max-w-xl whitespace-pre-wrap break-words text-xs">{{ json_encode($row->normalized_values ?? [], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) }}</pre></div>
                                             <p class="break-all text-xs">Row fingerprint: {{ $row->fingerprint }}</p>
@@ -561,7 +554,7 @@ new class extends Component
         <section aria-labelledby="identity-planning" class="space-y-5 rounded-xl border p-5">
             <div>
                 <flux:heading id="identity-planning" size="lg">Identity assessment and planning</flux:heading>
-                <flux:text class="mt-1">Prepare a saved identity-only plan for this batch. No customers, bindings, service records or financial records are created or changed. Current identity policy: {{ $identityPolicyVersion }}.</flux:text>
+                <flux:text class="mt-1">Prepare an identity-only plan for this batch. Preparing a plan creates no customers and changes no service or financial records.</flux:text>
             </div>
             <form wire:submit="prepareIdentityPlan" class="space-y-4">
                 <flux:select wire:model="proposedCustomerStatus" label="Proposed customer status" class="max-w-sm" required wire:loading.attr="disabled">
@@ -582,7 +575,7 @@ new class extends Component
                         <li wire:key="recent-identity-plan-{{ $recentPlan->id }}" class="flex flex-wrap items-center justify-between gap-3 py-3">
                             <div class="min-w-0 space-y-1">
                                 <p class="break-all font-mono">{{ $recentPlan->id }}</p>
-                                <p class="text-sm text-zinc-500">{{ $recentPlan->status }} · Proposed status: {{ $recentPlan->proposed_customer_status }} · {{ $recentPlan->policy_version }} · Administrator #{{ $recentPlan->created_by }} · {{ $recentPlan->created_at?->format('j M Y H:i:s T') ?? '—' }}</p>
+                                <p class="text-sm text-zinc-500">{{ $recentPlan->status }} · Proposed status: {{ $recentPlan->proposed_customer_status }} · Administrator #{{ $recentPlan->created_by }} · {{ $recentPlan->created_at?->format('j M Y H:i:s T') ?? '—' }}</p>
                             </div>
                             <flux:button type="button" size="sm" wire:click="selectIdentityPlan('{{ $recentPlan->id }}')" wire:loading.attr="disabled" aria-pressed="{{ $identityPlanId === (string) $recentPlan->id ? 'true' : 'false' }}">Review identity plan</flux:button>
                         </li>
@@ -597,25 +590,29 @@ new class extends Component
             <section aria-labelledby="selected-identity-plan" class="space-y-5 rounded-xl border p-5">
                 <div>
                     <flux:heading id="selected-identity-plan" size="lg">Saved identity plan</flux:heading>
-                    <flux:text class="mt-1">Ready is data eligibility, not approval. This immutable plan records database checks at its creation time, not a reservation or permission to create an identity. Execution is not available in Stage A.1.</flux:text>
+                    <flux:text class="mt-1">Ready means eligible for review, not approved. Preparing or reviewing a plan creates no customers. Database checks reflect when the plan was prepared; they do not reserve identities.</flux:text>
                 </div>
                 <dl class="grid gap-4 text-sm sm:grid-cols-2">
-                    <div><dt class="font-medium">Plan UUID</dt><dd class="break-all font-mono">{{ $identityPlan->id }}</dd></div>
-                    <div><dt class="font-medium">Stage / plan status</dt><dd>{{ $identityPlan->stage }} / {{ $identityPlan->status }}</dd></div>
-                    <div><dt class="font-medium">Plan hash (SHA-256)</dt><dd class="break-all font-mono">{{ $identityPlan->plan_hash }}</dd></div>
-                    <div><dt class="font-medium">Identity policy version</dt><dd>{{ $identityPlan->policy_version }} · Current policy: {{ $identityPolicyVersion }}</dd></div>
+                    <div><dt class="font-medium">Plan status</dt><dd>{{ $identityPlan->status }}</dd></div>
                     <div><dt class="font-medium">Plan created by / timestamp</dt><dd>Administrator #{{ $identityPlan->created_by }} · {{ $identityPlan->created_at?->format('j M Y H:i:s T') ?? '—' }}</dd></div>
                     <div><dt class="font-medium">Saved proposed customer status</dt><dd>{{ $identityPlan->proposed_customer_status }}</dd></div>
-                    <div><dt class="font-medium">Source system</dt><dd>{{ $identityPlan->source_system }}</dd></div>
-                    <div><dt class="font-medium">Plan source checksum (SHA-256)</dt><dd class="break-all font-mono">{{ $identityPlan->source_checksum }}</dd></div>
-                    <div><dt class="font-medium">Source manifest hash (SHA-256)</dt><dd class="break-all font-mono">{{ $identityPlan->source_manifest_hash }}</dd></div>
                     <div><dt class="font-medium">Database checks</dt><dd>{{ $identityPlan->database_checked ? 'Snapshot captured — not a reservation' : 'Not captured' }}</dd></div>
-                    <div><dt class="font-medium">Execution enabled</dt><dd>{{ $identityPlan->execution_enabled ? 'true' : 'false' }} · No execution action is available.</dd></div>
-                    <div><dt class="font-medium">Future customer migration hold</dt><dd>true · Cannot be released in Stage A.1.</dd></div>
+                    <div><dt class="font-medium">Migration hold</dt><dd>Required for imported customers; cannot be released here.</dd></div>
                 </dl>
+                <details class="rounded-lg border p-3">
+                    <summary class="cursor-pointer font-medium">Technical details</summary>
+                    <dl class="mt-3 grid gap-4 text-sm sm:grid-cols-2">
+                        <div><dt class="font-medium">Plan UUID</dt><dd class="break-all font-mono">{{ $identityPlan->id }}</dd></div>
+                        <div><dt class="font-medium">Plan hash (SHA-256)</dt><dd class="break-all font-mono">{{ $identityPlan->plan_hash }}</dd></div>
+                        <div><dt class="font-medium">Identity policy version</dt><dd>{{ $identityPlan->policy_version }} · Current policy: {{ $identityPolicyVersion }}</dd></div>
+                        <div><dt class="font-medium">Source system</dt><dd>{{ $identityPlan->source_system }}</dd></div>
+                        <div><dt class="font-medium">Plan source checksum (SHA-256)</dt><dd class="break-all font-mono">{{ $identityPlan->source_checksum }}</dd></div>
+                        <div><dt class="font-medium">Source manifest hash (SHA-256)</dt><dd class="break-all font-mono">{{ $identityPlan->source_manifest_hash }}</dd></div>
+                    </dl>
+                </details>
                 <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                     <div class="rounded-lg border p-3"><dt class="text-sm">Total assessed identities</dt><dd class="mt-1 text-xl font-semibold">{{ number_format($identityPlan->summary['total'] ?? 0) }}</dd></div>
-                    <div class="rounded-lg border p-3"><dt class="text-sm">Ready — data-eligible candidates, not approvals</dt><dd class="mt-1 text-xl font-semibold">{{ number_format($identityPlan->summary['ready'] ?? 0) }}</dd></div>
+                    <div class="rounded-lg border p-3"><dt class="text-sm">Ready — eligible for review, not approved</dt><dd class="mt-1 text-xl font-semibold">{{ number_format($identityPlan->summary['ready'] ?? 0) }}</dd></div>
                     <div class="rounded-lg border p-3"><dt class="text-sm">Review required</dt><dd class="mt-1 text-xl font-semibold">{{ number_format($identityPlan->summary['review_required'] ?? 0) }}</dd></div>
                     <div class="rounded-lg border p-3"><dt class="text-sm">Blocked</dt><dd class="mt-1 text-xl font-semibold">{{ number_format($identityPlan->summary['blocked'] ?? 0) }}</dd></div>
                     <div class="rounded-lg border p-3"><dt class="text-sm">Source-ready identity evidence</dt><dd class="mt-1 text-xl font-semibold">{{ number_format($identityPlan->summary['source_ready'] ?? 0) }}</dd></div>
@@ -625,21 +622,21 @@ new class extends Component
             <section aria-labelledby="identity-plan-items" class="overflow-hidden rounded-xl border">
                 <div class="space-y-3 border-b p-5">
                     <flux:heading id="identity-plan-items" size="lg">Identity readiness</flux:heading>
-                    <flux:text>Identity candidates below come from this saved plan, not browser-supplied payloads. The service snapshot category remains original Phase 1 evidence. Billing is locked for every row.</flux:text>
+                    <flux:text>These candidates come from the saved plan. Service assessments are unchanged and separate from identity readiness.</flux:text>
                     <p role="status" aria-live="polite" class="text-sm text-zinc-500">Showing {{ $identityItems->firstItem() ?? 0 }}–{{ $identityItems->lastItem() ?? 0 }} of {{ number_format($identityItems->total()) }} assessed identities · 25 per page</p>
                     <p wire:loading wire:target="gotoPage,nextPage,previousPage" role="status" aria-live="polite" class="text-sm">Loading saved identity assessments…</p>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="min-w-full text-left text-sm">
-                        <caption class="sr-only">Identity planning only: readiness is not approval, all future customers remain on migration hold, service evidence is unchanged and billing is locked.</caption>
+                        <caption class="sr-only">Saved identity plan: readiness is not approval. Imported customers remain on migration hold with billing locked; service evidence is unchanged.</caption>
                         <thead class="bg-zinc-50 dark:bg-zinc-800">
                             <tr>
                                 <th scope="col" class="p-4">Source row</th>
                                 <th scope="col" class="p-4">Legacy ID / identity</th>
                                 <th scope="col" class="p-4">Identity readiness</th>
-                                <th scope="col" class="p-4">Service snapshot category</th>
-                                <th scope="col" class="p-4">Planned status / hold</th>
-                                <th scope="col" class="p-4">Billing</th>
+                                <th scope="col" class="p-4">Service assessment</th>
+                                <th scope="col" class="p-4">Proposed status / hold</th>
+                                <th scope="col" class="p-4">Billing after import</th>
                                 <th scope="col" class="p-4">Identity diagnostics</th>
                             </tr>
                         </thead>
@@ -650,15 +647,15 @@ new class extends Component
                                     <th scope="row" class="p-4 font-medium">{{ $item->source_row }}</th>
                                     <td class="max-w-xs break-words p-4"><p class="font-mono">{{ $identityPayload['CustomerID'] ?? $item->legacy_customer_id ?? '—' }}</p><p class="mt-1">{{ $identityPayload['Name'] ?? '—' }}</p><p class="mt-1">Phone: {{ $identityPayload['Phone'] ?? '—' }}</p></td>
                                     <td class="p-4"><flux:badge :color="$identityColors[$item->identity_readiness] ?? 'zinc'">{{ $item->identity_readiness }} · {{ $identityLabels[$item->identity_readiness] ?? 'Unrecognized assessment — review required' }}</flux:badge></td>
-                                    <td class="p-4">{{ $item->service_category }} · {{ $categoryLabels[$item->service_category] ?? 'Original Phase 1 evidence' }}</td>
-                                    <td class="min-w-48 space-y-2 p-4"><p>{{ $identityPayload['customer_status'] ?? '—' }}</p><p>Migration hold: {{ ($identityPayload['migration_hold'] ?? null) === true ? 'true' : 'Not confirmed' }}</p><p>Cannot be released in Stage A.1.</p></td>
-                                    <td class="min-w-40 space-y-2 p-4"><p class="font-medium">Locked</p><p>Execution: {{ $item->execution_state }}</p></td>
+                                    <td class="p-4">{{ $item->service_category }} · {{ $categoryLabels[$item->service_category] ?? 'Saved service assessment' }}</td>
+                                    <td class="min-w-48 space-y-2 p-4"><p>{{ $identityPayload['customer_status'] ?? '—' }}</p><p>Migration hold: {{ ($identityPayload['migration_hold'] ?? null) === true ? 'Required' : 'Not confirmed' }}</p><p>Cannot be released here.</p></td>
+                                    <td class="min-w-40 p-4">Locked while on hold</td>
                                     <td class="min-w-80 p-4">
                                         <ul class="space-y-2">
                                             @forelse ($item->issues ?? [] as $identityIssue)
                                                 <li class="break-words"><span class="font-medium">{{ $identityIssue['severity'] ?? 'notice' }} · {{ $identityIssue['code'] ?? '' }}{{ filled($identityIssue['field'] ?? null) ? ' · '.$identityIssue['field'] : '' }}</span><p>{{ $identityIssue['message'] ?? '' }}</p></li>
                                             @empty
-                                                <li>No identity diagnostics. Readiness is not approval; no identity has been created.</li>
+                                                <li>No identity diagnostics. Readiness is not approval.</li>
                                             @endforelse
                                         </ul>
                                     </td>
@@ -674,11 +671,11 @@ new class extends Component
 
             <section aria-labelledby="identity-execution-review" wire:key="identity-execution-{{ $identityPlan->id }}" class="space-y-5 rounded-xl border p-5">
                 <div class="space-y-2">
-                    <flux:heading id="identity-execution-review" size="lg">Identity execution review · Stage A.2a</flux:heading>
-                    <flux:text>These counts and outcomes are loaded from the server for this saved plan only, including after a reload. Pending items require another explicit chunk request; there are no automatic loops, jobs or background execution.</flux:text>
+                    <flux:heading id="identity-execution-review" size="lg">Identity import review</flux:heading>
+                    <flux:text>Review saved counts and outcomes for this plan. Each import request processes up to 25 identities; nothing runs automatically.</flux:text>
                 </div>
                 @if ($identityExecutionReviewUnavailable)
-                    <p role="alert" class="text-sm">Execution review is unavailable. Saved planning and Phase 1 evidence remain available. Reload or contact support.</p>
+                    <p role="alert" class="text-sm">Import results are unavailable. The saved plan and preview remain available. Reload or contact support.</p>
                 @else
                     <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         @foreach ($executionCountLabels as $countKey => $countLabel)
@@ -687,29 +684,35 @@ new class extends Component
                     </dl>
                     @if ($identityApproval)
                         <dl class="grid gap-4 text-sm sm:grid-cols-2">
-                            <div><dt class="font-medium">Current matching approval UUID</dt><dd class="break-all font-mono">{{ $identityApproval->id }}</dd></div>
-                            <div><dt class="font-medium">Approval plan hash</dt><dd class="break-all font-mono">{{ $identityApproval->plan_hash }}</dd></div>
-                            <div><dt class="font-medium">Approval administrator / execution policy</dt><dd>Administrator #{{ $identityApproval->approved_by }} · {{ $identityApproval->execution_policy_version }}</dd></div>
+                            <div><dt class="font-medium">Approving administrator</dt><dd>Administrator #{{ $identityApproval->approved_by }}</dd></div>
                             <div><dt class="font-medium">Approved / expires</dt><dd>{{ $identityApproval->approved_at?->format('j M Y H:i:s T') ?? '—' }} / {{ $identityApproval->expires_at?->format('j M Y H:i:s T') ?? '—' }}</dd></div>
                         </dl>
+                        <details class="rounded-lg border p-3">
+                            <summary class="cursor-pointer font-medium">Technical details</summary>
+                            <dl class="mt-3 grid gap-4 text-sm sm:grid-cols-2">
+                                <div><dt class="font-medium">Current matching approval UUID</dt><dd class="break-all font-mono">{{ $identityApproval->id }}</dd></div>
+                                <div><dt class="font-medium">Approval plan hash</dt><dd class="break-all font-mono">{{ $identityApproval->plan_hash }}</dd></div>
+                                <div><dt class="font-medium">Execution policy version</dt><dd>{{ $identityApproval->execution_policy_version }}</dd></div>
+                            </dl>
+                        </details>
                     @else
-                        <p class="text-sm">No current matching approval for this exact plan hash. Expired approvals cannot execute another chunk.</p>
+                        <p class="text-sm">This plan has no current approval. Expired approvals cannot be used to import more identities.</p>
                     @endif
                     @if ($identityExecutionAvailable)
                         <form wire:submit="approveIdentityPlan" class="space-y-4 border-t pt-5">
                             <flux:input wire:model="expectedHash" label="Type the exact saved plan hash (SHA-256)" maxlength="64" autocomplete="off" spellcheck="false" required wire:loading.attr="disabled" />
                             <flux:textarea wire:model="approvalReason" label="Identity approval reason (maximum 1,000 characters)" rows="3" maxlength="1000" required wire:loading.attr="disabled" />
-                            <flux:checkbox wire:model="identityAcknowledged" label="I acknowledge identity-only execution, retained migration holds and locked billing, all saved warnings, and the exclusion of every service and financial field." wire:loading.attr="disabled" />
-                            <p class="text-sm text-zinc-500">Type the hash yourself after reviewing the saved plan and warnings. Approval does not execute any items. The service rechecks authorization, evidence, warnings, policy and expiry.</p>
-                            <flux:button type="submit" variant="primary" wire:loading.attr="disabled">Approve identity plan · testing only</flux:button>
+                            <flux:checkbox wire:model="identityAcknowledged" label="I acknowledge that this imports customer identities only, retains migration holds and keeps billing locked. I have reviewed the saved warnings; service and financial records are excluded." wire:loading.attr="disabled" />
+                            <p class="text-sm text-zinc-500">Enter the saved plan hash after reviewing the plan and warnings. Approval does not start the import. Access, evidence, warnings, policy and approval expiry are checked again before import.</p>
+                            <flux:button type="submit" variant="primary" wire:loading.attr="disabled">Approve identity plan</flux:button>
                         </form>
                         @if ($identityApproval)
                             <div class="space-y-2 border-t pt-5">
-                                <flux:button type="button" wire:click="executeIdentityChunk" wire:loading.attr="disabled" :disabled="(int) ($identityExecutionSummary['pending'] ?? 0) === 0">Execute next identity chunk · up to 25</flux:button>
-                                <p class="text-sm text-zinc-500">One request processes at most 25 items using the current server-selected approval. Review the persisted counts before requesting another chunk.</p>
+                                <flux:button type="button" wire:click="executeIdentityChunk" wire:loading.attr="disabled" :disabled="(int) ($identityExecutionSummary['pending'] ?? 0) === 0">Import next group · up to 25</flux:button>
+                                <p class="text-sm text-zinc-500">Each request imports up to 25 identities under the current approval. Review the results before continuing.</p>
                             </div>
                         @endif
-                        <p wire:loading wire:target="approveIdentityPlan,executeIdentityChunk" role="status" aria-live="polite" class="text-sm">Processing one testing-only identity action. Migration holds stay in place; service and finance are excluded.</p>
+                        <p wire:loading wire:target="approveIdentityPlan,executeIdentityChunk" role="status" aria-live="polite" class="text-sm">Processing this identity request. Holds remain in place; service and financial records are excluded.</p>
                     @endif
 
                     <div class="space-y-3 border-t pt-5">
@@ -717,12 +720,12 @@ new class extends Component
                         <p role="status" aria-live="polite" class="text-sm text-zinc-500">Showing {{ $identityOutcomes->firstItem() ?? 0 }}–{{ $identityOutcomes->lastItem() ?? 0 }} of {{ number_format($identityOutcomes->total()) }} outcomes · 25 per page, separate from preview and identity assessment pages</p>
                         <div class="overflow-x-auto">
                             <table aria-labelledby="identity-execution-outcomes" class="min-w-full text-left text-sm">
-                                <caption class="sr-only">Persisted identity-only outcomes for this saved plan. Diagnostics use controlled descriptions, never raw service errors.</caption>
+                                <caption class="sr-only">Saved identity-only import results for this plan. Private error details are not displayed.</caption>
                                 <thead class="bg-zinc-50 dark:bg-zinc-800">
                                     <tr>
                                         <th scope="col" class="p-4">Plan item</th>
                                         <th scope="col" class="p-4">Outcome</th>
-                                        <th scope="col" class="p-4">Controlled diagnostic</th>
+                                        <th scope="col" class="p-4">Details</th>
                                         <th scope="col" class="p-4">Approval / customer reference</th>
                                         <th scope="col" class="p-4">Recorded at</th>
                                     </tr>
@@ -737,7 +740,7 @@ new class extends Component
                                             <td class="p-4">{{ $outcome->created_at?->format('j M Y H:i:s T') ?? '—' }}</td>
                                         </tr>
                                     @empty
-                                        <tr><td colspan="5" class="p-6 text-center text-zinc-500">No saved outcomes on this plan page. Pending is not permission to execute.</td></tr>
+                                        <tr><td colspan="5" class="p-6 text-center text-zinc-500">No saved outcomes on this plan page. Pending does not mean approved.</td></tr>
                                     @endforelse
                                 </tbody>
                             </table>
@@ -748,6 +751,6 @@ new class extends Component
             </section>
         @endif
     @else
-        <flux:text>Upload a file or select a recent batch to review its saved preview. There is no import execution action in Phase 1.</flux:text>
+        <flux:text>Upload a file or select a recent batch to review its saved preview. Previewing does not import customers.</flux:text>
     @endif
 </div>
