@@ -55,6 +55,11 @@ Route::middleware([
     )->name('payments.record');
 
     Route::livewire(
+        '/customers/import',
+        'admin.customers.import-customers'
+    )->name('customers.import');
+
+    Route::livewire(
         '/customers',
         'admin.customers.manage-customers'
     )->name('customers.index');

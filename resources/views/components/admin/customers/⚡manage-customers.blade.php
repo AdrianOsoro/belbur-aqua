@@ -980,12 +980,21 @@ new class extends Component
         </div>
 
 
-        <flux:button
-            variant="primary"
-            wire:click="createCustomer"
-        >
-            Add Customer
-        </flux:button>
+        <div class="flex flex-wrap items-center gap-3">
+            <flux:button
+                :href="route('admin.customers.import')"
+                wire:navigate
+            >
+                Import customers
+            </flux:button>
+
+            <flux:button
+                variant="primary"
+                wire:click="createCustomer"
+            >
+                Add Customer
+            </flux:button>
+        </div>
 
     </div>
 

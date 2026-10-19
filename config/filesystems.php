@@ -30,6 +30,20 @@ return [
 
     'disks' => [
 
+        'customer-imports' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/customer-imports'),
+            'serve' => false,
+            'visibility' => 'private',
+            'directory_visibility' => 'private',
+            'permissions' => [
+                'file' => ['public' => 0644, 'private' => 0600],
+                'dir' => ['public' => 0755, 'private' => 0700],
+            ],
+            'throw' => true,
+            'report' => false,
+        ],
+
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),

@@ -77,13 +77,23 @@
         </div>
 
 
-        <a
-            class="ba-primary"
-            href="{{ route('admin.customers.index') }}"
-            wire:navigate
-        >
-            ＋ &nbsp; Manage customers
-        </a>
+        <div class="flex flex-wrap items-center gap-3">
+            <a
+                class="ba-primary"
+                href="{{ route('admin.customers.index') }}"
+                wire:navigate
+            >
+                ＋ &nbsp; Manage customers
+            </a>
+
+            <a
+                class="ba-link"
+                href="{{ route('admin.customers.import') }}"
+                wire:navigate
+            >
+                Import customers →
+            </a>
+        </div>
 
     </div>
 
