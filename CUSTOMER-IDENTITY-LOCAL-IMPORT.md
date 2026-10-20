@@ -127,7 +127,8 @@ All database tests used synthetic data in disposable clusters, never the website
 
 | Check | Actual result |
 | --- | --- |
-| Final full isolated default suite | **1,990 passed; 2 expected registration skips; 53,533 assertions** |
+| Final full isolated default suite after migration-replay regression | **1,992 passed; 2 expected registration skips; 53,557 assertions** |
+| Full ordinary CI-style schema-refresh lifecycle, local PostgreSQL 18.6 | **1,956 passed; 38 expected skips; 52,855 assertions; table rebuild verified** |
 | Separate original executor PostgreSQL races | **5 passed; 101 assertions; no skips or issue events** |
 | Committed local PostgreSQL interruption/native-writer races | **3 passed; 519 assertions** |
 | Backup manifest/fingerprint focused suite | **216 passed; 6,447 assertions; no issue events** |
@@ -137,6 +138,8 @@ All database tests used synthetic data in disposable clusters, never the website
 | PHPStan / full Pint / `git diff --check` | Passed |
 | Frontend asset build / Composer validation and platform requirements | Passed |
 | Live pre/post schema checks and read-only workbook rehearsal | Passed; no real import |
+
+The CI replay fix changes all 12 newly introduced PostgreSQL helper definitions to `CREATE OR REPLACE FUNCTION`, preserving signatures, bodies, OIDs and safeguards when Laravel's table-only refresh leaves functions behind. `CustomerIdentityMigrationReplayTest.php` reproduced the duplicate-function error before this change and now checks replay/data/proof preservation in both definition groups. No website migration, database reset or real import was needed for the fix. See `TESTING.md` for the difference between ordinary CI refresh and prepared-schema reuse; a passing isolated run alone previously missed that difference. The hosted PostgreSQL 17 result remains subject to its actual push/rerun.
 
 The final default suite includes the local transactional tests in the owned runner; committed race classes are deliberately excluded from default discovery and run separately. CI now explicitly runs both local-path safeguards and committed local races so shared-service skips cannot masquerade as local coverage.
 
@@ -162,6 +165,6 @@ New runtime files: `app/Imports/Customers/CustomerIdentityImportSnapshot.php`, `
 
 Updated runtime/configuration: existing identity execution/gate/planning services, `CustomerIdentityBinding`, concise `Customer`/`CustomerMigrationHold` messages, the import SFC, seven operational views containing that message, `config/customer-imports.php`, `routes/console.php`. Existing domain migration-hold behavior was preserved.
 
-New testing/operator files: `tests/Unit/CustomerIdentityLocalImportTest.php`, `CustomerIdentityLocalEvidenceTest.php`, `CustomerIdentityLocalPostgresTest.php`, `CustomerIdentityLocalWorker.php`, `CustomerIdentityPilotWorkspaceTest.php`, `CustomerImportBackupVerificationTest.php`, `CustomerImportDatabaseFingerprintTest.php`; `tests/Feature/CustomerIdentityRehearsalTest.php`; `tests/Browser/customer-import.spec.js`; `tests/Support/CustomerIdentityOwnedLocalDatabase.php`, `CustomerImportDatabaseFingerprint.php`, `customer_identity_schema.php`, `customer_import_backup_tests.py`.
+New testing/operator files: `tests/Unit/CustomerIdentityLocalImportTest.php`, `CustomerIdentityLocalEvidenceTest.php`, `CustomerIdentityLocalPostgresTest.php`, `CustomerIdentityLocalWorker.php`, `CustomerIdentityPilotWorkspaceTest.php`, `CustomerImportBackupVerificationTest.php`, `CustomerImportDatabaseFingerprintTest.php`, `CustomerIdentityMigrationReplayTest.php`; `tests/Feature/CustomerIdentityRehearsalTest.php`; `tests/Browser/customer-import.spec.js`; `tests/Support/CustomerIdentityOwnedLocalDatabase.php`, `CustomerImportDatabaseFingerprint.php`, `customer_identity_schema.php`, `customer_import_backup_tests.py`.
 
 Updated testing/operator/configuration: existing `tests/Support/customer_import_backup.py` and `customer_import_backup_config.php`; focused planning/hold assertions; `phpunit.xml`, `.github/workflows/tests.yml`, `.gitignore`. Documentation: this file, `CUSTOMER-IMPORT.md`, `CUSTOMER-IDENTITY-EXECUTION.md`, `TESTING.md`. Private evidence and temporary operator/analysis scripts are ignored and contain no committed customer data. No Git commit or branch was created.

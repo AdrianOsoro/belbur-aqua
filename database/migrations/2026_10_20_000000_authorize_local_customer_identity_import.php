@@ -366,8 +366,10 @@ return new class extends Migration
 
     private function createEvidenceValidators(): void
     {
+        // PostgreSQL functions survive the table-only rebuild used by RefreshDatabase.
+        // Replace their definitions in place, preserving OIDs and constraint dependencies.
         DB::unprepared(<<<'SQL'
-            CREATE FUNCTION customer_identity_item_ids_valid(ids jsonb) RETURNS boolean AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_item_ids_valid(ids jsonb) RETURNS boolean AS $$
             DECLARE
                 item jsonb;
                 previous_id bigint := 0;
@@ -387,7 +389,7 @@ return new class extends Migration
             END;
             $$ LANGUAGE plpgsql IMMUTABLE;
 
-            CREATE FUNCTION customer_identity_report_valid(document jsonb) RETURNS boolean AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_report_valid(document jsonb) RETURNS boolean AS $$
             DECLARE
                 counts jsonb;
                 hashes jsonb;
@@ -424,7 +426,7 @@ return new class extends Migration
             -- These serializers accept only the controlled ASCII keys/hashes, integer IDs/counts,
             -- UUIDs and policy constants used below. Compact separators and C key order match
             -- PHP json_encode(canonical(...)) exactly; jsonb::text alone adds different whitespace.
-            CREATE FUNCTION customer_identity_evidence_json(document jsonb) RETURNS text AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_evidence_json(document jsonb) RETURNS text AS $$
             BEGIN
                 IF jsonb_typeof(document) = 'object' THEN
                     RETURN '{' || COALESCE((SELECT string_agg(to_json(entry.key)::text || ':' ||
@@ -438,11 +440,11 @@ return new class extends Migration
             END;
             $$ LANGUAGE plpgsql IMMUTABLE STRICT;
 
-            CREATE FUNCTION customer_identity_evidence_hash(document jsonb) RETURNS text AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_evidence_hash(document jsonb) RETURNS text AS $$
                 SELECT encode(sha256(convert_to(customer_identity_evidence_json(document), 'UTF8')), 'hex');
             $$ LANGUAGE sql IMMUTABLE STRICT;
 
-            CREATE FUNCTION customer_identity_selection_hash(plan_hash text, purpose text, ids jsonb, pilot_id uuid) RETURNS text AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_selection_hash(plan_hash text, purpose text, ids jsonb, pilot_id uuid) RETURNS text AS $$
                 SELECT customer_identity_evidence_hash(jsonb_build_array(
                     'customer-identity-local-import-v1', plan_hash, purpose, ids, pilot_id
                 )) WHERE customer_identity_item_ids_valid(ids);
@@ -453,7 +455,7 @@ return new class extends Migration
     private function createEvidenceProofs(): void
     {
         DB::unprepared(<<<'SQL'
-            CREATE FUNCTION customer_identity_source_failed(source_name text, checksum text) RETURNS boolean AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_source_failed(source_name text, checksum text) RETURNS boolean AS $$
                 SELECT EXISTS (
                     SELECT 1 FROM customer_identity_reconciliations AS receipt
                     JOIN customer_identity_permits AS permit ON permit.id = receipt.permit_id
@@ -463,7 +465,7 @@ return new class extends Migration
                 );
             $$ LANGUAGE sql STABLE;
 
-            CREATE FUNCTION customer_identity_verified_bindings(requested_run_id uuid)
+            CREATE OR REPLACE FUNCTION customer_identity_verified_bindings(requested_run_id uuid)
             RETURNS TABLE(item_id bigint, binding_id uuid, customer_id bigint, approval_id uuid) AS $$
                 SELECT item.id, binding.id, customer.id, binding.approval_id
                 FROM customer_import_runs AS run
@@ -492,7 +494,7 @@ return new class extends Migration
                 WHERE run.id = requested_run_id AND origin.identity_readiness = 'READY';
             $$ LANGUAGE sql STABLE;
 
-            CREATE FUNCTION customer_identity_pilot_proven(requested_permit_id uuid) RETURNS boolean AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_pilot_proven(requested_permit_id uuid) RETURNS boolean AS $$
                 SELECT COALESCE((SELECT permit.purpose = 'PILOT' AND jsonb_array_length(permit.item_ids) = 5
                     AND NOT customer_identity_source_failed(run.source_system, run.source_checksum)
                     AND (SELECT count(*) FROM customer_identity_outcomes WHERE approval_id = approval.id) = 5
@@ -507,7 +509,7 @@ return new class extends Migration
                     WHERE permit.id = requested_permit_id), false);
             $$ LANGUAGE sql STABLE;
 
-            CREATE FUNCTION customer_identity_passed_pilot(receipt_id uuid, requested_run_id uuid, requested_selection_hash text) RETURNS boolean AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_passed_pilot(receipt_id uuid, requested_run_id uuid, requested_selection_hash text) RETURNS boolean AS $$
                 SELECT COALESCE((SELECT receipt.status = 'PASSED' AND pilot.purpose = 'PILOT'
                     AND pilot.selection_hash = requested_selection_hash AND customer_identity_pilot_proven(pilot.id)
                     AND receipt.report_hash = customer_identity_evidence_hash(receipt.report)
@@ -534,7 +536,7 @@ return new class extends Migration
                     WHERE receipt.id = receipt_id), false);
             $$ LANGUAGE sql STABLE;
 
-            CREATE FUNCTION customer_identity_local_grant_allowed(authorization_id uuid, checksum text) RETURNS boolean AS $$
+            CREATE OR REPLACE FUNCTION customer_identity_local_grant_allowed(authorization_id uuid, checksum text) RETURNS boolean AS $$
             DECLARE
                 starts_at timestamptz;
                 ends_at timestamptz;
@@ -559,7 +561,7 @@ return new class extends Migration
             END;
             $$ LANGUAGE plpgsql;
 
-            CREATE FUNCTION enforce_customer_identity_permit_evidence() RETURNS trigger AS $$
+            CREATE OR REPLACE FUNCTION enforce_customer_identity_permit_evidence() RETURNS trigger AS $$
             DECLARE
                 evidence record;
                 grant_row customer_identity_local_authorizations%ROWTYPE;
@@ -651,7 +653,7 @@ return new class extends Migration
             CREATE TRIGGER customer_identity_permits_insert_proof BEFORE INSERT ON customer_identity_permits
                 FOR EACH ROW EXECUTE FUNCTION enforce_customer_identity_permit_evidence();
 
-            CREATE FUNCTION enforce_customer_identity_reconciliation_evidence() RETURNS trigger AS $$
+            CREATE OR REPLACE FUNCTION enforce_customer_identity_reconciliation_evidence() RETURNS trigger AS $$
             DECLARE
                 evidence record;
                 outcomes record;

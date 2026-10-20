@@ -72,6 +72,18 @@ The runner accepts selections under `tests/Unit` and `tests/Feature`, not browse
 
 `composer test:isolated` runs migrations and Pest, **not** formatting, PHPStan or browser tests. The ordinary `composer test`, `php artisan test`, direct Pest and browser commands use a separately configured test database, such as the persistent local setup above; CI's existing PostgreSQL setup is unchanged.
 
+## PostgreSQL function replay and CI schema refresh
+
+CI first runs the guarded `migrate` setup and then ordinary Pest. The first `RefreshDatabase` test calls Laravel's `migrate:fresh`: its PostgreSQL table rebuild does **not** remove standalone helper functions or invoke migration `down()` methods. Function definitions in replayed migrations must therefore use `CREATE OR REPLACE FUNCTION` with stable signatures, rather than unconditional `CREATE FUNCTION`. Dropping helpers with `CASCADE` or skipping failing tests is not the fix.
+
+`tests/Unit/CustomerIdentityMigrationReplayTest.php` replays all 12 A.2b validator/proof functions twice, checks that their OIDs/definitions and trigger safeguards remain intact, and verifies that customer/audit data is unchanged. It reproduces surviving-function collisions without wiping tables, so it runs even in the no-reset isolated suite:
+
+```sh
+composer test:isolated -- tests/Unit/CustomerIdentityMigrationReplayTest.php --compact --fail-on-skipped
+```
+
+After the replay fix, both full paths were verified in newly owned disposable clusters: ordinary CI-style schema refresh (**1,956 passed, 38 expected skips**) and no-reset isolated execution (**1,992 passed, 2 expected registration skips**). In the ordinary path the customer-table OID changed and the validator-function OID stayed the same, establishing that the previously failing lifecycle actually ran. Its 36 local-only tests intentionally skip there and execute in the separate owned-cluster suite/CI step. Local verification used PostgreSQL 18.6; the hosted PostgreSQL 17 job still needs its normal push/rerun to establish the remote result. Never reproduce CI by resetting the website's `belbur_aqua_dev` database.
+
 ## Stage A.2a identity executor tests
 
 The identity executor is disabled by default and hard-gated to CLI/testing/actual `belbur_aqua_test`. Only synthetic fixtures opt in within their test process. Neither production `.env` changes nor real workbooks are needed.
