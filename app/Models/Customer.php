@@ -32,7 +32,7 @@ class Customer extends Model
     {
         static::updating(function (Customer $customer): void {
             if ($customer->getRawOriginal('migration_hold') && $customer->isDirty('migration_hold') && ! $customer->migration_hold) {
-                throw ValidationException::withMessages(['customer' => 'Migration hold release is unavailable in Stage A.1.']);
+                throw ValidationException::withMessages(['customer' => 'Migration holds cannot be released here.']);
             }
         });
 

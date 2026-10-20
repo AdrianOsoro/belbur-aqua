@@ -4,7 +4,7 @@
 
 CI uses PHP 8.4 (including `bcmath`, `mbstring`, `pdo_pgsql` and `pgsql`), Node 24, PostgreSQL 17, and the exact locked Playwright version **1.58.2**. Use Composer 2 and `npm ci`; do not run `composer setup` or `composer dev` for tests. Setup does not require `.env.example`, generate a deployment key, run application seeders, or start Vite/queue workers.
 
-**Only the dedicated `belbur_aqua_test` PostgreSQL database is allowed. It must contain no real/customer data.** PHP's `RefreshDatabase` tests can drop and rebuild its tables. Browser fixtures and browser form submissions also write to this database. Use a test-only PostgreSQL role/server, not production credentials. The database name is intentionally not configurable: existing PostgreSQL worker tests guard this exact name.
+**Ordinary tests allow only the dedicated `belbur_aqua_test` PostgreSQL database. It must contain no real/customer data.** The new isolated local-import suites are the sole exception: after verifying a runner-owned cluster/data directory and ephemeral port, they create a brand-new database named `belbur_aqua_dev` inside that disposable cluster. They never connect to the website database; see the local-import section below. PHP's `RefreshDatabase` tests can drop and rebuild its tables. Browser fixtures and browser form submissions also write to this database. Use a test-only PostgreSQL role/server, not production credentials. The database name is intentionally not configurable: existing PostgreSQL worker tests guard this exact name.
 
 `phpunit.xml` now uses `tests/Browser/bootstrap.php` to reject a non-testing environment, a different database/driver, a nonempty or unspecified `DB_URL`, missing connection settings, and cached Laravel configuration **before Laravel boots**. PostgreSQL credentials in the XML are defaults, not forced overrides; existing exported `DB_HOST`, `DB_PORT`, `DB_USERNAME` and `DB_PASSWORD` take precedence, including for worker PHPUnit tests. The existing worker's explicit database guard remains unchanged.
 
@@ -84,6 +84,30 @@ composer test:isolated -- --timeout 300 \
 ```
 
 The PostgreSQL executor race class is deliberately excluded from default `phpunit.xml` discovery. Its committed append-only audit fixtures must remain intact, so it runs by explicit file selection in its **own disposable cluster**, also as a separate CI step. Explicit selection still runs all five races; missing worker support must not become a skipped pass. Do not run this class on an existing/shared database, disable audit triggers, or delete audit rows for cleanup. The new integration/UI classes use DatabaseTransactions only; no reset is needed. See `CUSTOMER-IDENTITY-EXECUTION.md` for detailed coverage and the implementation boundary.
+
+## Local identity import tests
+
+A.2b supports local authorization, but real imports remain disabled pending explicit owner confirmation and administrator approval. Tests need neither real workbook data nor website credentials. Run the normal regression suite with `composer test:isolated -- --timeout 1200 --compact`.
+
+```sh
+# Synthetic local-path, approval and UI coverage; safe new owned dev-named database.
+composer test:isolated -- --timeout 300 \
+  tests/Unit/CustomerIdentityLocalImportTest.php \
+  tests/Unit/CustomerIdentityPilotWorkspaceTest.php \
+  tests/Unit/CustomerIdentityLocalEvidenceTest.php \
+  tests/Feature/CustomerIdentityRehearsalTest.php --compact --fail-on-skipped --fail-on-warning
+
+# Committed local process-loss/native-writer races: its OWN fresh cluster.
+composer test:isolated -- --timeout 180 \
+  tests/Unit/CustomerIdentityLocalPostgresTest.php --compact --fail-on-skipped --fail-on-warning
+
+# Pure backup tooling, no database or customer data.
+python3 -B -m unittest discover -s tests/Support -p customer_import_backup_tests.py
+```
+
+Never select the committed local race class together with `CustomerIdentityLocalImportTest.php`: each deliberately refuses ownership of a same-named database created by the other suite. Both committed identity race classes are excluded from default discovery and explicitly selected in separate CI steps. The normal shared-service CI skips the transactional local backend suite; its required separate isolated CI step runs it without skips. No resets or audit-evidence deletion are used for committed fixtures.
+
+`CustomerImportBackupVerificationTest.php` tests signed synthetic manifests without a Laravel/database bootstrap. `CustomerImportDatabaseFingerprintTest.php` validates exact COPY framing, migration guards and read-only native-COPY parity. The real backup/schema tools are operator-only and are never invoked by the synthetic suite against the website. See [CUSTOMER-IDENTITY-LOCAL-IMPORT.md](CUSTOMER-IDENTITY-LOCAL-IMPORT.md) for current test totals, the actual schema-preparation evidence and mandatory pre-import stop point.
 
 ## Choose a test database
 

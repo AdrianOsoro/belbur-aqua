@@ -6,6 +6,8 @@ use App\Models\Customer;
 use App\Models\CustomerIdentityApproval;
 use App\Models\CustomerIdentityBinding;
 use App\Models\CustomerIdentityOutcome;
+use App\Models\CustomerIdentityPermit;
+use App\Models\CustomerIdentityReconciliation;
 use App\Models\CustomerImportEvent;
 use App\Models\CustomerImportRun;
 use App\Models\CustomerImportRunItem;
@@ -68,10 +70,37 @@ class CustomerIdentityExecution
     }
 
     /** @return Counts */
-    public function execute(CustomerIdentityApproval $approval, User $actor, int $limit = 25): array
+    public function execute(CustomerIdentityApproval $approval, User $actor, int $limit = 25, ?CustomerIdentityPermit $permit = null): array
+    {
+        if (app()->environment('local') || $permit !== null) {
+            throw new AuthorizationException('Local identity execution must use the controlled import workflow.');
+        }
+
+        return $this->executeChunk($approval, $actor, $limit);
+    }
+
+    public function executeLocal(CustomerIdentityPermit $permit, User $actor, int $limit = 25): CustomerIdentityReconciliation
+    {
+        if (! app()->environment('local')) {
+            throw new AuthorizationException('Local identity execution requires the authorized local environment.');
+        }
+
+        // The only local entrance to the private chunk executor always performs locking,
+        // baseline preflight and durable reconciliation, even when called outside Livewire.
+        return app(CustomerIdentityLocalImport::class)->controlExecution(
+            $permit, $actor, $limit,
+            fn (CustomerIdentityApproval $approval, CustomerIdentityPermit $saved) => $this->executeChunk($approval, $actor, $limit, $saved),
+        );
+    }
+
+    /** @return Counts */
+    private function executeChunk(CustomerIdentityApproval $approval, User $actor, int $limit, ?CustomerIdentityPermit $permit = null): array
     {
         $actor = CustomerImportPreview::assertAdministrator($actor);
         CustomerIdentityExecutionGate::assertAvailable();
+        if (app()->environment('local') && $permit === null) {
+            throw new AuthorizationException('Local identity execution requires a scoped permit.');
+        }
         if ($limit < 1 || $limit > 100) {
             throw CustomerIdentityPlanVerifier::invalid();
         }
@@ -79,8 +108,20 @@ class CustomerIdentityExecution
         $plan = $this->verifier->verify(CustomerImportRun::query()->findOrFail($approval->run_id));
         $this->assertApproval($approval, $plan);
         // Even an already completed chunk must freshly authorize its executor and approver.
-        DB::transaction(fn () => $this->lockAdministrators($actor->id, $approval->approved_by));
-        $items = $plan->items()->whereNotExists(function ($query) use ($approval): void {
+        if ($permit !== null) {
+            $permit = CustomerIdentityPermit::query()->findOrFail($permit->id);
+        }
+        DB::transaction(function () use ($actor, $approval, $permit): void {
+            $this->lockAdministrators($actor->id, $approval->approved_by);
+            if ($permit !== null) {
+                app(CustomerIdentityLocalImport::class)->assertPermit($permit, $approval);
+            }
+        });
+        $itemsQuery = $plan->items();
+        if ($permit !== null) {
+            $itemsQuery->whereIn('customer_import_run_items.id', $permit->item_ids);
+        }
+        $items = $itemsQuery->whereNotExists(function ($query) use ($approval): void {
             $query->selectRaw('1')->from('customer_identity_outcomes')
                 ->whereColumn('customer_identity_outcomes.run_item_id', 'customer_import_run_items.id')
                 ->where('customer_identity_outcomes.approval_id', $approval->id);
@@ -90,9 +131,13 @@ class CustomerIdentityExecution
             // A native writer need not take import advisory locks. A uniqueness race must
             // roll back the new customer before resolving the fresh conflict in a new transaction.
             try {
-                $this->executeItem($plan, $approval, $item, $actor->id);
+                $this->executeItem($plan, $approval, $item, $actor->id, $permit);
             } catch (UniqueConstraintViolationException) {
-                $this->executeItem($plan, $approval, $item, $actor->id);
+                $this->executeItem($plan, $approval, $item, $actor->id, $permit);
+            }
+            if ($permit !== null && CustomerIdentityOutcome::query()->where('approval_id', $approval->id)
+                ->where('run_item_id', $item->id)->whereIn('outcome', ['CONFLICT', 'SKIPPED'])->exists()) {
+                break;
             }
         }
 
@@ -117,9 +162,9 @@ class CustomerIdentityExecution
         return $counts;
     }
 
-    private function executeItem(CustomerImportRun $plan, CustomerIdentityApproval $approval, CustomerImportRunItem $item, int $actorId): void
+    private function executeItem(CustomerImportRun $plan, CustomerIdentityApproval $approval, CustomerImportRunItem $item, int $actorId, ?CustomerIdentityPermit $permit = null): void
     {
-        DB::transaction(function () use ($plan, $approval, $item, $actorId): void {
+        DB::transaction(function () use ($plan, $approval, $item, $actorId, $permit): void {
             CustomerIdentityExecutionGate::assertAvailable();
             $payload = $item->identity_payload;
             // Coordinate competing import plans, including absent identities and folded pairs.
@@ -134,6 +179,12 @@ class CustomerIdentityExecution
             }
             $this->lockAdministrators($actorId, $approval->approved_by);
             $this->assertApproval($approval, $plan);
+            if (app()->environment('local') && $permit === null) {
+                throw new AuthorizationException('Local identity execution requires a scoped permit.');
+            }
+            if ($permit !== null) {
+                app(CustomerIdentityLocalImport::class)->assertPermit($permit, $approval, $item->id);
+            }
             $item = CustomerImportRunItem::query()->where('run_id', $plan->id)->whereKey($item->id)->lockForUpdate()->firstOrFail();
             if (CustomerIdentityOutcome::query()->where('approval_id', $approval->id)->where('run_item_id', $item->id)->exists()) {
                 return;
@@ -160,7 +211,8 @@ class CustomerIdentityExecution
                 }
                 $customer = Customer::query()->whereKey($binding->customer_id)->lockForUpdate()->firstOrFail();
                 if ($customer->legacy_customer_id !== $payload['CustomerID'] || $customer->name !== $payload['Name']
-                    || $customer->phone !== $payload['Phone'] || $customer->status !== $payload['customer_status'] || ! $customer->migration_hold) {
+                    || $customer->phone !== $payload['Phone'] || $customer->status !== $payload['customer_status'] || ! $customer->migration_hold
+                                        || ($permit !== null && $binding->customer_number !== $customer->customer_number)) {
                     $this->outcome($plan, $approval, $item, $actorId, 'CONFLICT', 'DRIFT_REVIEW');
 
                     return;
@@ -197,6 +249,7 @@ class CustomerIdentityExecution
                 'source_system' => $plan->source_system, 'legacy_customer_id' => $item->legacy_customer_id,
                 'operation_key' => $item->operation_key, 'identity_fingerprint' => $item->identity_fingerprint,
                 'payload_hash' => $item->payload_hash, 'customer_id' => $customer->id,
+                'customer_number' => $customer->customer_number,
                 'run_item_id' => $item->id, 'run_id' => $plan->id, 'approval_id' => $approval->id,
                 'created_by' => $actorId, 'applied_at' => now(),
             ]);

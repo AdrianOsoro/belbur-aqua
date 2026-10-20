@@ -9,6 +9,7 @@
             <directory>tests/Unit</directory>
             <!-- Append-only worker fixtures need their own disposable cluster, not the shared suite. -->
             <exclude>tests/Unit/CustomerIdentityExecutionPostgresTest.php</exclude>
+            <exclude>tests/Unit/CustomerIdentityLocalPostgresTest.php</exclude>
         </testsuite>
         <testsuite name="Feature">
             <directory>tests/Feature</directory>

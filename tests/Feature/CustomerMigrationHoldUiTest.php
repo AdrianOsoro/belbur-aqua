@@ -22,7 +22,7 @@ use Livewire\Livewire;
 
 function migrationHoldUiMessage(): string
 {
-    return 'This customer is on migration hold. Customer-specific service and financial operations are unavailable. Releasing the hold is not available in this phase.';
+    return 'This customer is on migration hold. Customer-specific service and financial operations are unavailable. Migration holds cannot be released here.';
 }
 
 function migrationHoldUiCapture(Closure $action): array

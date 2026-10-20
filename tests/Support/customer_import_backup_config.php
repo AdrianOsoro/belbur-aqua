@@ -245,7 +245,7 @@ SELECT EXISTS (SELECT 1 FROM pg_foreign_server)
                ('plpgsql', 'pgcrypto', 'uuid-ossp', 'citext', 'hstore', 'btree_gist', 'btree_gin',
                 'pg_trgm', 'unaccent', 'intarray', 'ltree'))
 SQL)->fetchColumn();
-    if ($unsafe === true || $unsafe === 't' || $unsafe === '1' || $unsafe === 1) {
+    if (! in_array($unsafe, [false, 'f', '0', 0], true)) {
         throw new RuntimeException;
     }
     $tables = json_decode($pdo->query(backupTablesSql())->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);

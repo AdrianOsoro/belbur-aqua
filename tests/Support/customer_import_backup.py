@@ -20,7 +20,22 @@ keep them private and retain the APP_KEY separately to authenticate manifests.
 The backup tree is 0700, files 0600, exclusively created without following symlinks.
 Existing ancestors are never chmodded, reset or removed. A dump without a complete,
 valid signed manifest is NOT verified; failed/partial dumps deliberately remain.
+Schema diagnostics share that same private backup directory and unique filename stem:
+.schema-source.copy, .schema-restored.copy, .schema-diff.json, and .failed.json.
+The two captures are at most 1,500,000 bytes each; diff/failure JSON at most
+500,000 bytes each (4,000,000 bytes aggregate). Capture truncation never truncates
+the verification hash. Incomplete captures cannot justify canonical equivalence. Only SCHEMA_COPY_SQL
+catalog metadata is captured, never table COPY output, Laravel config, credentials or
+APP_KEY; treat DDL literals as sensitive and do not paste raw captures into logs.
+The private diff contains keys, counts, changed field labels and record hashes, not
+DDL definitions. Name-only candidates, including PG18 NOT NULL names, are diagnostic
+hints only: no constraint, trigger, name or state is excluded from verification.
+.failed.json is UNSIGNED, explicitly failed, and includes the archive SHA256 observed
+at dump completion if available. It never authorizes migrations. It is written before
+cluster cleanup, so mismatch evidence survives even a clean cluster removal.
 An uncertain cluster shutdown retains its exclusively owned /private/tmp/cib-* tree.
+Cleanup has a separate 30-second deadline; expiry retains the remaining owned tree
+(possibly partially cleaned after a confirmed shutdown), without retrying deletion.
 No command output, SQL errors, exception messages, credentials or row values are
 forwarded to the terminal or logs. The owned server's output is discarded, not logged.
 
@@ -43,8 +58,10 @@ Audit / limitations:
   writers. Pause application writes/jobs AND schema changes before running this gate
   and keep them paused until parent migrations finish. PostgreSQL sequence counters
   are NOT MVCC; table hashes do not attest sequence counters or large-object bytes.
-  The complete archive still restores those objects, owners, ACLs, indexes,
-  constraints and triggers; no restore sections or ownership/ACLs are skipped.
+  The archive still restores those objects, schema-object owners/ACLs, indexes,
+  constraints and triggers; no schema/data sections or ownership/ACL options are
+  skipped. The new database has the source owner and locale, but database-level
+  settings/ACLs and cluster-role memberships/passwords are not cloned or attested.
 * Hash format v1 is ordered PostgreSQL JSONB text in COPY text framing, UTF8, UTC,
   ISO dates, postgres intervals, hex bytea, extra_float_digits=3, C sort collation.
   COPY escapes embedded newlines, so each physical line is exactly one row. Duplicate
@@ -52,7 +69,20 @@ Audit / limitations:
   zero physical rows, leaves are verified separately. Materialized views are also
   hashed; their normal pg_restore refresh must reproduce the same contents.
 * Constraint/trigger definitions and enabled/validation states get an additional
-  streaming fingerprint. This is not a formal comparison of every schema object.
+  streaming fingerprint. Raw-identical streams pass directly. Otherwise, complete
+  captures must match byte-for-byte after ONE versioned CHECK-only rule: distribute
+  an unconstrained builtin varchar literal-array -> text[] cast over its elements
+  inside ANY. Only quoted [A-Za-z0-9_]+ literals and exact builtin cast spellings are
+  admitted; no values/order, names, states, other definitions or triggers may change.
+  There is no whitespace normalization or SQL execution. Collation, escaped/NULL/
+  non-ASCII literals, element functions/domains/typmods and quoted-code lookalikes
+  are outside this rule. SQL strings/identifiers are scanned, not regex-rewritten.
+  The approved private capture pair 20261019T141618134472Z-a002... demonstrated
+  this pg_dump/parser round-trip representation artifact in 16 CHECKs (17 arrays).
+  Only source whole-array -> restored per-element casts are admitted, not the
+  inverse transformation. V2 success manifests retain BOTH raw hashes, report raw
+  inequality, and sign the rule version, canonical hashes and matched-CHECK count.
+  This is not a formal comparison of every schema object.
   PostgreSQL extensions, config PHP, type-output functions and archived DDL must be
   trusted local code. An isolated cluster is NOT an OS sandbox for malicious SQL.
 * Source passwords travel in a private PHP->Python pipe and source libpq child
@@ -71,6 +101,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -100,6 +131,23 @@ PHP_EXTENSIONS = ("bcmath", "ctype", "dom", "fileinfo", "filter", "hash", "iconv
 TARGET_DB = "customer_import_backup_verify"
 SOCKET_PORT = 65432
 MAX_CAPTURE = 16 * 1024 * 1024
+# Four diagnostic artifacts together cannot exceed 4 MB (archive/pass manifest excluded).
+MAX_DIAGNOSTIC_BYTES = 4_000_000
+MAX_SCHEMA_STREAM_BYTES = MAX_DIAGNOSTIC_BYTES * 3 // 8
+MAX_SCHEMA_DIFF_BYTES = MAX_DIAGNOSTIC_BYTES // 8
+MAX_FAILURE_BYTES = MAX_DIAGNOSTIC_BYTES // 8
+SCHEMA_FIELDS = {
+    "constraint": ("constraint_type", "validated", "deferrable", "initially_deferred", "definition"),
+    "trigger": ("enabled", "definition"),
+}
+SCHEMA_EQUIVALENCE_RULE = "pg18-check-varchar-literal-array-to-text/v1"
+SCHEMA_CANONICAL_FORMAT = "postgres-jsonb-copy-text/check-array-casts/v1"
+_VARCHAR_LITERAL = r"'[A-Za-z0-9_]+'::character varying"
+_CHECK_ANY_ARRAY = re.compile(
+    r"ANY \(\(ARRAY\[(?P<items>" + _VARCHAR_LITERAL + r"(?:, " + _VARCHAR_LITERAL + r")*)\]\)::text\[\]\)",
+    re.ASCII,
+)
+CLEANUP_SECONDS = 30
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 IDENTITY_SQL = """
@@ -108,7 +156,7 @@ SELECT json_build_object(
     'database_oid', (SELECT oid::text FROM pg_database WHERE datname = current_database()),
     'session_user', session_user,
     'current_user', current_user,
-    'server_address', inet_server_addr()::text,
+    'server_address', host(inet_server_addr()),
     'server_port', inet_server_port(),
     'server_version_num', current_setting('server_version_num')::int,
     'system_identifier', (SELECT system_identifier::text FROM pg_control_system()),
@@ -161,6 +209,31 @@ class CleanupUnconfirmed(Exception):
     pass
 
 
+class CleanupTimedOut(TimeoutError):
+    pass
+
+
+class CleanupDeadline:
+    def __init__(self, seconds):
+        require(0 < seconds <= 86400)
+        self.end = time.monotonic() + seconds
+        self.expired = False
+
+    def remaining(self, limit):
+        remaining = min(limit, self.end - time.monotonic())
+        if self.expired or remaining <= 0:
+            self.expired = True
+            raise CleanupTimedOut()
+        return remaining
+
+    def check(self):
+        self.remaining(86400)
+
+    def alarm(self, signum, frame):
+        self.expired = True
+        raise CleanupTimedOut()
+
+
 def require(condition):
     if not condition:
         raise SafetyError()
@@ -192,11 +265,15 @@ def verify_manifest(document, key):
     """Pure helper for parent audit; caller must also rehash the referenced archive."""
     if not isinstance(document, dict) or set(document) != {"payload", "signature"}:
         return False
-    expected = signed_manifest(document["payload"], key)["signature"]
+    try:
+        expected = signed_manifest(document["payload"], key)["signature"]
+    except (TypeError, ValueError, OverflowError):
+        return False
     actual = document["signature"]
     return (isinstance(actual, dict) and set(actual) == set(expected)
             and actual.get("algorithm") == expected["algorithm"] and actual.get("domain") == expected["domain"]
-            and isinstance(actual.get("value"), str) and hmac.compare_digest(actual["value"], expected["value"]))
+            and isinstance(actual.get("value"), str) and re.fullmatch(r"[0-9a-f]{64}", actual["value"]) is not None
+            and hmac.compare_digest(actual["value"], expected["value"]))
 
 
 def identifier(value):
@@ -254,8 +331,8 @@ SET LOCAL standard_conforming_strings = on;
 
 def table_copy_sql(table):
     name = identifier(table["schema"]) + "." + identifier(table["table"])
-    return ("COPY (SELECT to_jsonb(r)::text FROM ONLY " + name + " AS r "
-            "ORDER BY (to_jsonb(r)::text) COLLATE \"C\") "
+    return ("COPY (SELECT to_jsonb(r.*)::text FROM ONLY " + name + " AS r "
+            "ORDER BY (to_jsonb(r.*)::text) COLLATE \"C\") "
             "TO STDOUT WITH (FORMAT text, ENCODING 'UTF8');")
 
 
@@ -275,6 +352,318 @@ class StreamHash:
     def result(self):
         require(self.last in (None, 10))
         return {"rows": self.rows, "sha256": self.hash.hexdigest()}
+
+
+class SchemaCapture:
+    """Tee ONLY schema metadata; always hash the full stream even if capture is capped."""
+    def __init__(self, stream, filename, limit=MAX_SCHEMA_STREAM_BYTES):
+        require(0 <= limit <= MAX_SCHEMA_STREAM_BYTES)
+        self.stream, self.filename, self.limit = stream, safe_leaf(filename), limit
+        self.digest, self.captured_hash = StreamHash(), hashlib.sha256()
+        self.captured_bytes, self.truncated, self.finished = 0, False, False
+
+    def write(self, chunk):
+        self.digest.write(chunk)
+        saved = chunk[:max(0, self.limit - self.captured_bytes)]
+        if saved:
+            write_file_bytes(self.stream, saved)
+            self.captured_hash.update(saved)
+            self.captured_bytes += len(saved)
+        self.truncated = self.truncated or len(saved) != len(chunk)
+
+    def finish(self):
+        result = self.digest.result()
+        self.finished = True
+        return result
+
+    def summary(self):
+        return {"filename": self.filename, "rows": self.digest.rows,
+                "sha256": self.digest.hash.hexdigest(), "hash_complete": self.finished,
+                "captured_bytes": self.captured_bytes, "captured_sha256": self.captured_hash.hexdigest(),
+                "truncated": self.truncated, "complete": self.finished and not self.truncated}
+
+    def record_lines(self):
+        require(self.finished and not self.truncated)
+        self.stream.seek(0)
+        data = self.stream.read(self.limit + 1)
+        require(len(data) == self.captured_bytes <= self.limit
+                and hashlib.sha256(data).hexdigest() == self.captured_hash.hexdigest())
+        if not data:
+            return []
+        require(data.endswith(b"\n"))
+        lines = data[:-1].split(b"\n")
+        require(len(lines) == self.digest.rows)
+        return lines
+
+    def records(self):
+        return [decode_schema_copy_line(line) for line in self.record_lines()]
+
+
+def decode_schema_copy_line(line):
+    """Decode the one non-NULL JSONB::text field, not arbitrary COPY/table data.
+
+    JSONB already escapes JSON controls; COPY text additionally doubles every
+    backslash. Require that exact framing rather than using unicode_escape, which
+    would corrupt UTF8 and JSON backslash/quote escapes.
+    """
+    require(b"\t" not in line and b"\r" not in line and b"\n" not in line)
+    decoded = line.replace(b"\\\\", b"\\")
+    require(decoded.replace(b"\\", b"\\\\") == line)
+    record = json.loads(decoded)
+    require(isinstance(record, list) and len(record) >= 4 and record[0] in SCHEMA_FIELDS)
+    require(all(isinstance(value, str) and value and "\x00" not in value for value in record[:4]))
+    require(len(record) == 4 + len(SCHEMA_FIELDS[record[0]]) and isinstance(record[-1], str))
+    if record[0] == "constraint":
+        require(isinstance(record[4], str) and len(record[4]) == 1 and all(type(value) is bool for value in record[5:8]))
+    else:
+        require(isinstance(record[4], str) and len(record[4]) == 1)
+    return record
+
+
+def canonical_check_definition(definition):
+    """The single approved ANY-array cast rewrite; never normalize general SQL.
+
+    For a 1-D, nonempty array of the admitted varchar constants, conversion to
+    builtin text[] is exactly elementwise varchar->text with the same bounds,
+    order and values. These unconstrained builtin casts cannot truncate values
+    or invoke domain checks/functions. Keep all surrounding SQL exactly intact.
+    """
+    if not definition.startswith("CHECK (") or "\\" in definition:
+        return definition, 0
+    pieces, cursor, index, rewrites = [], 0, 0, 0
+    while index < len(definition):
+        char = definition[index]
+        if definition.startswith(("--", "/*"), index) or char == "$":
+            return definition, 0
+        if char in ("'", '"'):
+            quote = char
+            index += 1
+            while index < len(definition):
+                if definition[index] == quote:
+                    if index + 1 < len(definition) and definition[index + 1] == quote:
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                index += 1
+            else:
+                return definition, 0
+            continue
+        if char.isalpha() or char == "_":
+            end = index + 1
+            while end < len(definition) and (definition[end].isalnum() or definition[end] in "_$"):
+                end += 1
+            word = definition[index:end]
+            if word.upper() == "COLLATE" or (end < len(definition) and definition[end] == "'"):
+                return definition, 0
+            match = _CHECK_ANY_ARRAY.match(definition, index) if word == "ANY" else None
+            if match is not None:
+                items = match["items"].split(", ")
+                replacement = "ANY (ARRAY[" + ", ".join("(" + item + ")::text" for item in items) + "])"
+                pieces.extend((definition[cursor:index], replacement))
+                cursor = index = match.end()
+                rewrites += 1
+                continue
+            index = end
+            continue
+        index += 1
+    if not rewrites:
+        return definition, 0
+    return "".join(pieces) + definition[cursor:], rewrites
+
+
+def canonical_schema_line(line, definition, canonical):
+    if definition == canonical:
+        return line
+
+    def suffix(value):
+        # Native JSONB string spelling, then COPY backslash framing. Matching
+        # this suffix preserves EVERY byte outside the final definition field.
+        return json.dumps(value, ensure_ascii=False).encode("utf-8").replace(b"\\", b"\\\\") + b"]"
+
+    original = suffix(definition)
+    require(line.endswith(original))
+    return line[:-len(original)] + suffix(canonical)
+
+
+def compare_schema_record_lines(source, restored):
+    """Pure byte-preserving proof; key order/multiplicity and all non-CHECKs exact."""
+    require(len(source) == len(restored))
+    source_hash, restored_hash = StreamHash(), StreamHash()
+    seen, matched_checks, source_rewrites = set(), 0, 0
+    for left_line, right_line in zip(source, restored):
+        left, right = decode_schema_copy_line(left_line), decode_schema_copy_line(right_line)
+        key = tuple(left[:4])
+        require(key == tuple(right[:4]) and key not in seen)
+        seen.add(key)
+        if left_line != right_line and left[0] == "constraint" and left[4] == "c":
+            require(left[:-1] == right[:-1])
+            left_definition, left_count = canonical_check_definition(left[-1])
+            require(left_count > 0 and left_definition == right[-1])
+            matched_checks += 1
+            source_rewrites += left_count
+            left_line = canonical_schema_line(left_line, left[-1], left_definition)
+        require(left_line == right_line)
+        source_hash.write(left_line + b"\n")
+        restored_hash.write(right_line + b"\n")
+    return {"records_compared": len(source), "record_keys_and_order_exact": True,
+            "constraint_names_types_states_exact": True, "triggers_byte_exact": True,
+            "matched_normalized_checks": matched_checks, "source_array_rewrites": source_rewrites,
+            "restored_array_rewrites": 0, "canonical_format": SCHEMA_CANONICAL_FORMAT,
+            "canonical_source": source_hash.result(), "canonical_restored": restored_hash.result()}
+
+
+def compare_schema_captures(source, restored):
+    require(source.finished and restored.finished)
+    left, right = source.digest.result(), restored.digest.result()
+    result = {"format": "customer-import-schema-proof/v2", "rule_version": SCHEMA_EQUIVALENCE_RULE,
+              "rule_direction": "source-whole-array-to-restored-elements", "mode": "raw-exact", "raw_schemas_identical": left == right,
+              "source_raw": left, "restored_raw": right, "matched_normalized_checks": 0,
+              "source_array_rewrites": 0, "restored_array_rewrites": 0,
+              "canonical_source": None, "canonical_restored": None}
+    if left == right:
+        return result
+    # A truncated capture can never justify an exception to the raw fingerprint.
+    proof = compare_schema_record_lines(source.record_lines(), restored.record_lines())
+    require(proof["matched_normalized_checks"] > 0)
+    result.update(proof, mode="narrow-check-array-cast-equivalence")
+    return result
+
+
+def schema_record_hash(records):
+    # Preserve duplicate multiplicity; this is a diagnostic hash, never the proof.
+    return hashlib.sha256(b"\n".join(sorted(canonical_json(record) for record in records))).hexdigest()
+
+
+def schema_difference(source, restored):
+    def index(records):
+        result = {}
+        for record in records:
+            result.setdefault(tuple(record[:4]), []).append(record)
+        return result
+
+    def key_fields(key):
+        return dict(zip(("kind", "schema", "table", "name"), key))
+
+    def entry(key, records):
+        return {"key": key_fields(key), "occurrences": len(records),
+                "record_multiset_sha256": schema_record_hash(records),
+                "types_or_enabled_states": sorted({record[4] for record in records})}
+
+    def counts(records):
+        return dict(sorted(Counter(record[0] + ":" + record[4] for record in records).items()))
+
+    left, right = index(source), index(restored)
+    left_only, right_only = sorted(left.keys() - right.keys()), sorted(right.keys() - left.keys())
+    changed = []
+    for key in sorted(left.keys() & right.keys()):
+        if schema_record_hash(left[key]) == schema_record_hash(right[key]):
+            continue
+        fields = [field for offset, field in enumerate(SCHEMA_FIELDS[key[0]], 4)
+                  if sorted(canonical_json(record[offset]) for record in left[key])
+                  != sorted(canonical_json(record[offset]) for record in right[key])]
+        if len(left[key]) != len(right[key]):
+            fields.insert(0, "occurrences")
+        changed.append({"key": key_fields(key), "changed_fields": fields or ["field_association"],
+                        "source": entry(key, left[key]), "restored": entry(key, right[key])})
+
+    def name_groups(indexed, keys):
+        result = {}
+        for key in keys:
+            # Compare ALL selected state/definition fields; remove ONLY the name
+            # to suggest evidence for review, never to normalize the gate's hash.
+            records = [record[:3] + record[4:] for record in indexed[key]]
+            group = key[:3] + (schema_record_hash(records),)
+            result.setdefault(group, []).append(key)
+        return result
+
+    left_groups, right_groups = name_groups(left, left_only), name_groups(right, right_only)
+    candidates = []
+    for group in sorted(left_groups.keys() & right_groups.keys()):
+        candidates.append({"kind": group[0], "schema": group[1], "table": group[2],
+                           "source_names": [key[3] for key in left_groups[group]],
+                           "restored_names": [key[3] for key in right_groups[group]],
+                           "types_or_enabled_states": sorted({record[4] for key in left_groups[group] for record in left[key]}),
+                           "state_and_definition_sha256": group[3], "diagnostic_only": True})
+    return {"complete": True, "source_rows": len(source), "restored_rows": len(restored),
+            "source_type_counts": counts(source), "restored_type_counts": counts(restored),
+            "source_duplicate_key_count": sum(len(records) > 1 for records in left.values()),
+            "restored_duplicate_key_count": sum(len(records) > 1 for records in right.values()),
+            "only_in_source_count": len(left_only), "only_in_restored_count": len(right_only),
+            "changed_key_count": len(changed), "name_only_candidate_count": len(candidates),
+            "name_only_candidates_are_not_accepted_as_equal": True,
+            "record_multisets_equal": not left_only and not right_only and not changed,
+            "details": {"only_in_source": [entry(key, left[key]) for key in left_only],
+                        "only_in_restored": [entry(key, right[key]) for key in right_only],
+                        "changed": changed, "name_only_candidates": candidates}}
+
+
+def bound_schema_report(document, limit=MAX_SCHEMA_DIFF_BYTES):
+    require(0 < limit <= MAX_SCHEMA_DIFF_BYTES)
+    document = dict(document, comparison=dict(document["comparison"]))
+    comparison = document["comparison"]
+    details = {key: list(values) for key, values in comparison.get("details", {}).items()}
+    comparison["details"] = details
+    comparison["details_truncated"] = False
+    while True:
+        comparison["details_returned"] = {key: len(values) for key, values in details.items()}
+        if len(canonical_json(document)) + 1 <= limit:
+            return document
+        require(any(details.values()))
+        comparison["details_truncated"] = True
+        # Halving all categories bounds serialization work instead of removing
+        # one object per pass. Full counts/hashes and raw captures remain intact.
+        details = {key: values[:len(values) // 2] for key, values in details.items()}
+        comparison["details"] = details
+
+
+def archive_diagnostic(filename, archive):
+    result = {"filename": safe_leaf(filename), "hash_complete": archive is not None,
+              "sha256_observed_at": "dump_completion" if archive is not None else None}
+    if archive is not None:
+        require(type(archive["bytes"]) is int and archive["bytes"] > 5
+                and isinstance(archive["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", archive["sha256"]))
+        result.update(bytes=archive["bytes"], sha256=archive["sha256"])
+    return result
+
+
+def emit_schema_mismatch(store, stem, source, restored, dump_name, archive):
+    require(source.digest.result() != restored.digest.result())
+    source_summary, restored_summary = source.summary(), restored.summary()
+    store.attest_file(source.filename, source.stream)
+    store.attest_file(restored.filename, restored.stream)
+    if source_summary["complete"] and restored_summary["complete"]:
+        comparison = schema_difference(source.records(), restored.records())
+    else:
+        comparison = {"complete": False, "reason": "schema_capture_truncated_or_incomplete"}
+    document = bound_schema_report({
+        "format": "customer-import-schema-diagnostic/v1", "diagnostic_only": True,
+        "verification_passed": False, "exact_schema_streams_match": False,
+        "created_utc": utc_now(), "archive": archive_diagnostic(dump_name, archive),
+        "source": source_summary, "restored": restored_summary, "comparison": comparison,
+    })
+    name = safe_leaf(stem + ".schema-diff.json")
+    store.save_diagnostic(name, document, MAX_SCHEMA_DIFF_BYTES)
+    print(f"Schema mismatch: source_count={source_summary['rows']} restored_count={restored_summary['rows']}", file=sys.stderr, flush=True)
+    if comparison["complete"]:
+        print(f"Schema differing keys: source_only={comparison['only_in_source_count']} "
+              f"restored_only={comparison['only_in_restored_count']} changed={comparison['changed_key_count']} "
+              f"name_only_candidates={comparison['name_only_candidate_count']} (diagnostic only)", file=sys.stderr, flush=True)
+    for filename in (source.filename, restored.filename, name):
+        print("Private schema diagnostic: " + str(store.path / filename), file=sys.stderr, flush=True)
+    return name
+
+
+def failure_diagnostic(stage, error, dump_name, archive, source=None, restored=None, schema_diff=None):
+    # Explicit allowlist: never serialize exception messages, response/config,
+    # connection environments, table rows, credentials or APP_KEY.
+    return {"format": "customer-import-backup-failure/v1", "status": "failed",
+            "diagnostic_only": True, "verification_passed": False, "migration_authorized": False,
+            "created_utc": utc_now(), "failure": {"action": stage, "error_class": type(error).__name__},
+            "archive": archive_diagnostic(dump_name, archive),
+            "schema_source": source.summary() if source is not None else None,
+            "schema_restored": restored.summary() if restored is not None else None,
+            "schema_diff": schema_diff}
 
 
 def open_directory(path, sticky_parent=False):
@@ -364,6 +753,11 @@ class BackupStore:
             self.attest_file(name, stream)
         os.fsync(self.fd)
 
+    def save_diagnostic(self, name, document, limit):
+        require(0 < limit <= MAX_FAILURE_BYTES and len(canonical_json(document)) + 1 <= limit)
+        # This is only a bounded private JSON write, NOT an HMAC success attestation.
+        self.save_manifest(name, document)
+
     def close(self):
         os.close(self.fd)
 
@@ -374,14 +768,25 @@ class OwnedRuntime:
         self.parent_fd = open_directory(parent, sticky_parent=True)
         self.name = "cib-" + uuid.uuid4().hex[:20]
         self.path = parent / self.name
-        os.mkdir(self.name, 0o700, dir_fd=self.parent_fd)
-        self.fd = os.open(self.name, DIR_FLAGS, dir_fd=self.parent_fd)
-        self.identity = private_directory(self.fd)
-        for name in ("home", "tmp", "empty", "socket"):
-            os.mkdir(name, 0o700, dir_fd=self.fd)
-        self.data = self.path / "data"
-        self.data_identity = None
-        require(len(os.fsencode(self.path / "socket" / f".s.PGSQL.{SOCKET_PORT}")) < 104)
+        self.fd = None
+        created = False
+        try:
+            require(len(os.fsencode(self.path / "socket" / f".s.PGSQL.{SOCKET_PORT}")) < 104)
+            os.mkdir(self.name, 0o700, dir_fd=self.parent_fd)
+            created = True
+            self.fd = os.open(self.name, DIR_FLAGS, dir_fd=self.parent_fd)
+            self.identity = private_directory(self.fd)
+            for name in ("home", "tmp", "empty", "socket"):
+                os.mkdir(name, 0o700, dir_fd=self.fd)
+            self.data = self.path / "data"
+            self.data_identity = None
+        except BaseException:
+            if self.fd is not None:
+                os.close(self.fd)
+            os.close(self.parent_fd)
+            if created:
+                print("RETAINED incomplete private runtime allocation: " + str(self.path), file=sys.stderr, flush=True)
+            raise
 
     def verify(self):
         require(inode(os.stat(self.name, dir_fd=self.parent_fd, follow_symlinks=False)) == self.identity)
@@ -404,10 +809,25 @@ class OwnedRuntime:
         finally:
             os.close(fd)
 
-    def remove(self):
+    def remove(self, cleanup):
+        cleanup.check()
         self.verify()
+        cleanup.check()
         require(shutil.rmtree.avoids_symlink_attacks)
-        shutil.rmtree(self.name, dir_fd=self.parent_fd)
+        # Keep the owned root until every child is removed within the deadline.
+        # The cleanup alarm also interrupts a long individual rmtree traversal.
+        for name in os.listdir(self.fd):
+            cleanup.check()
+            info = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+            cleanup.check()
+            if stat.S_ISDIR(info.st_mode):
+                shutil.rmtree(name, dir_fd=self.fd)
+            else:
+                os.unlink(name, dir_fd=self.fd)
+            cleanup.check()
+        require(inode(os.stat(self.name, dir_fd=self.parent_fd, follow_symlinks=False)) == self.identity)
+        cleanup.check()
+        os.rmdir(self.name, dir_fd=self.parent_fd)
 
     def close(self):
         os.close(self.fd)
@@ -420,7 +840,7 @@ def clean_environment(runtime, inherited_path):
         "TMPDIR": str(runtime.path / "tmp"), "TMP": str(runtime.path / "tmp"), "TEMP": str(runtime.path / "tmp"),
         "LANG": "C", "LC_ALL": "C", "TZ": "UTC",
         "PGCONNECT_TIMEOUT": "5", "PGPASSFILE": str(runtime.path / "empty/no-pgpass"),
-        "PGSYSCONFDIR": str(runtime.path / "empty"), "PGCLIENTENCODING": "UTF8", "PGTZ": "UTC",
+        "PGSYSCONFDIR": str(runtime.path / "empty"), "PGCLIENTENCODING": "UTF8", "PGTZ": "UTC", "PGGSSENCMODE": "disable",
         "PHP_INI_SCAN_DIR": str(runtime.path / "empty"), "XDEBUG_MODE": "off",
     }
 
@@ -468,14 +888,22 @@ def deferred_signals():
 
 
 @contextmanager
-def cleanup_signals():
-    saved = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)}
-    signal.setitimer(signal.ITIMER_REAL, 0)
+def cleanup_signals(seconds=CLEANUP_SECONDS):
+    cleanup = CleanupDeadline(seconds)
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)}
     try:
-        yield
+        with deferred_signals():
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(signal.SIGALRM, cleanup.alarm)
+            signal.setitimer(signal.ITIMER_REAL, cleanup.remaining(seconds))
+        yield cleanup
     finally:
-        for sig, handler in saved.items():
-            signal.signal(sig, handler)
+        with deferred_signals():
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
 
 
 @contextmanager
@@ -495,7 +923,12 @@ def bounded_signals(seconds):
 
 
 def stop_command(process):
+    # Single-threaded ownership: poll() returning None leaves the direct child
+    # unreaped, reserving its PID/PGID even if it exits just before killpg().
+    # Never signal after wait()/poll() reaps it: that numeric PGID may be reused.
     for sig, grace in ((signal.SIGTERM, 1), (signal.SIGKILL, 2)):
+        if process.poll() is not None:
+            break
         try:
             os.killpg(process.pid, sig)
         except ProcessLookupError:
@@ -503,7 +936,8 @@ def stop_command(process):
         try:
             process.wait(timeout=grace)
         except subprocess.TimeoutExpired:
-            pass
+            continue
+        break
     require(process.poll() is not None)
     for pipe in (process.stdin, process.stdout, process.stderr):
         if pipe is not None:
@@ -599,12 +1033,18 @@ class Commands:
             if process is not None:
                 self.reap(process)
 
-    def close(self):
+    def close(self, cleanup=None):
         for child in tuple(self.children):
+            if cleanup is not None:
+                cleanup.check()
             try:
                 self.reap(child)
+            except CleanupTimedOut:
+                raise
             except BaseException:
                 self.cleanup_uncertain = True
+        if cleanup is not None:
+            cleanup.check()
         require(not self.children and not self.cleanup_uncertain)
 
 
@@ -719,6 +1159,17 @@ def stream_digest(commands, pg, env, sql, seconds, snapshot=None):
     digest = StreamHash()
     commands.run(psql_arguments(pg), env, seconds, data=read_transaction(sql, snapshot), sink=digest)
     return digest.result()
+
+
+def capture_schema_digest(commands, pg, env, seconds, store, capture, snapshot=None):
+    # Deliberately fixed SQL: table COPY streams must never reach diagnostic files.
+    try:
+        commands.run(psql_arguments(pg), env, seconds,
+                     data=read_transaction(SCHEMA_COPY_SQL, snapshot), sink=capture)
+        return capture.finish()
+    finally:
+        os.fsync(capture.stream.fileno())
+        store.attest_file(capture.filename, capture.stream)
 
 
 def write_file_bytes(stream, data):
@@ -860,28 +1311,74 @@ class Cluster:
         self.commands.run(psql_arguments(self.pg), env, 30, data=sql.encode("utf-8"))
         self.verify(TARGET_DB)
 
-    def shutdown(self):
+    def shutdown(self, cleanup):
+        cleanup.check()
         if not self.init_started:
             return
         require(self.initialized)
         self.runtime.verify()
+        cleanup.check()
         if self.child is not None:
             self.commands.watched.discard(self.child)
             if self.child.poll() is None:
                 self.child.send_signal(signal.SIGINT)  # PostgreSQL fast, clean shutdown; never group-kill a server.
-            require(self.child.wait(timeout=12) == 0)
+            require(self.child.wait(timeout=cleanup.remaining(12)) == 0)
+        cleanup.check()
         require(not os.path.lexists(self.runtime.data / "postmaster.pid"))
-        cleanup = Commands(ROOT, time.monotonic() + 8)
+        controls = Commands(ROOT, min(cleanup.end, time.monotonic() + 8))
         try:
-            state, _ = self.control(cleanup)
+            state, _ = self.control(controls)
+            cleanup.check()
             require(state == "shut down")
         finally:
-            cleanup.close()
+            controls.close(cleanup=cleanup)
+
+
+def cleanup_owned(runtime, commands, cluster):
+    cleanup_ok = True
+    try:
+        with cleanup_signals() as cleanup:
+            if commands is not None:
+                try:
+                    cleanup.check()
+                    commands.close(cleanup=cleanup)
+                    cleanup.check()
+                except BaseException as error:
+                    cleanup_ok = False
+                    print(f"FAILED [owned command cleanup]: {type(error).__name__}", file=sys.stderr, flush=True)
+            if cluster is not None:
+                try:
+                    cleanup.check()
+                    cluster.shutdown(cleanup)
+                    cleanup.check()
+                except BaseException as error:
+                    cleanup_ok = False
+                    print(f"FAILED [owned clean shutdown]: {type(error).__name__}", file=sys.stderr, flush=True)
+            if runtime is not None and cleanup_ok:
+                try:
+                    cleanup.check()
+                    runtime.remove(cleanup)
+                    cleanup.check()
+                except BaseException as error:
+                    cleanup_ok = False
+                    print(f"FAILED [owned directory cleanup]: {type(error).__name__}", file=sys.stderr, flush=True)
+    except BaseException as error:
+        cleanup_ok = False
+        print(f"FAILED [cleanup deadline]: {type(error).__name__}", file=sys.stderr, flush=True)
+    finally:
+        if runtime is not None:
+            if not cleanup_ok:
+                print("RETAINED remaining owned runtime (cleanup/shutdown uncertain): " + str(runtime.path), file=sys.stderr, flush=True)
+            runtime.close()
+    return cleanup_ok
 
 
 def validate_source(response):
     require(set(response) == {"ok", "config", "identity", "database", "tables", "roles", "snapshot"})
     config, identity = response["config"], response["identity"]
+    require(config["app_env"] == "local" and config["driver"] == "pgsql" and config["database"] == "belbur_aqua_dev"
+            and config["host"] in ("127.0.0.1", "::1") and type(config["port"]) is int
+            and 1 <= config["port"] <= 65535 and type(config["configuration_cached"]) is bool)
     require(identity["database"] == "belbur_aqua_dev" and identity["session_user"] == config["username"]
             and identity["current_user"] == config["username"] and identity["server_address"] == config["host"]
             and identity["server_port"] == config["port"] and identity["in_recovery"] is False
@@ -899,7 +1396,9 @@ def run_backup(timeout, statement_seconds, inherited):
     runtime = commands = store = helper = cluster = dump = None
     source_env = None
     stage, succeeded, cleanup_ok = "preflight", False, True
-    payload = key = dump_name = manifest_name = None
+    payload = key = dump_name = manifest_name = stem = archive = schema_diff_name = None
+    source_capture = restored_capture = None
+    deadline = time.monotonic() + timeout
     try:
         require(sys.version_info >= (3, 11) and os.geteuid() != 0)
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -910,7 +1409,7 @@ def run_backup(timeout, statement_seconds, inherited):
         with deferred_signals():
             runtime = OwnedRuntime()
         clean = clean_environment(runtime, inherited.get("PATH", os.defpath))
-        commands = Commands(ROOT, time.monotonic() + timeout)
+        commands = Commands(ROOT, deadline)
         stage = "binary discovery"
         php, pg = discover(commands, clean, inherited)
         stage = "private PHP configuration"
@@ -940,7 +1439,7 @@ def run_backup(timeout, statement_seconds, inherited):
         dump = store.create(dump_name)
         print("Backup archive (retained even on failure): " + str(store.path / dump_name), flush=True)
         stage = "snapshot custom-format dump"
-        commands.run([pg["pg_dump"], "--format=custom", "--no-password", "--file=-", "--lock-wait-timeout=5000",
+        commands.run([pg["pg_dump"], "--format=custom", "--no-password", "--lock-wait-timeout=5000",
                       "--snapshot=" + response["snapshot"]], source_env, statement_seconds, sink=DumpWriter(dump))
         os.fsync(dump.fileno())
         store.attest_file(dump_name, dump)
@@ -951,7 +1450,8 @@ def run_backup(timeout, statement_seconds, inherited):
             digest = stream_digest(commands, pg, source_env, table_copy_sql(table), statement_seconds, response["snapshot"])
             source_tables.append(dict(table, **digest))
         stage = "source snapshot constraint and trigger fingerprint"
-        schema_digest = stream_digest(commands, pg, source_env, SCHEMA_COPY_SQL, statement_seconds, response["snapshot"])
+        source_capture = SchemaCapture(store.create(stem + ".schema-source.copy"), stem + ".schema-source.copy")
+        schema_digest = capture_schema_digest(commands, pg, source_env, statement_seconds, store, source_capture, response["snapshot"])
         stage = "release source read-only snapshot"
         helper.finish()
         helper = None
@@ -966,9 +1466,9 @@ def run_backup(timeout, statement_seconds, inherited):
         stage = "guarded isolated database creation"
         cluster.prepare_database(response["roles"], response["database"])
         stage = "guarded full archive restore"
-        cluster.verify(TARGET_DB)  # Fail closed immediately before pg_restore, never use source connection settings.
         store.attest_file(dump_name, dump)
         require(archive_digest(dump, commands) == archive)
+        cluster.verify(TARGET_DB)  # Immediately before pg_restore, after the potentially long archive rehash.
         restore_env = owned_pg_environment(clean, runtime, TARGET_DB, milliseconds=statement_seconds * 1000)
         commands.run([pg["pg_restore"], "--no-password", "--exit-on-error", "--single-transaction", "--dbname=" + TARGET_DB],
                      restore_env, statement_seconds, input_file=dump)
@@ -984,67 +1484,85 @@ def run_backup(timeout, statement_seconds, inherited):
             name = json.dumps([expected["schema"], expected["table"]], ensure_ascii=True)
             print(f"Verified table {name}: count={digest['rows']} sha256={digest['sha256']}", flush=True)
         stage = "restored constraint and trigger fingerprint"
-        require(stream_digest(commands, pg, readonly, SCHEMA_COPY_SQL, statement_seconds) == schema_digest)
+        restored_capture = SchemaCapture(store.create(stem + ".schema-restored.copy"), stem + ".schema-restored.copy")
+        restored_schema_digest = capture_schema_digest(commands, pg, readonly, statement_seconds, store, restored_capture)
+        store.attest_file(source_capture.filename, source_capture.stream)
+        store.attest_file(restored_capture.filename, restored_capture.stream)
+        try:
+            schema_comparison = compare_schema_captures(source_capture, restored_capture)
+        except BaseException:
+            if restored_schema_digest != schema_digest:
+                try:
+                    schema_diff_name = emit_schema_mismatch(store, stem, source_capture, restored_capture, dump_name, archive)
+                except BaseException as diagnostic_error:
+                    print(f"FAILED [private schema diagnostics]: {type(diagnostic_error).__name__}", file=sys.stderr, flush=True)
+            raise
+        if not schema_comparison["raw_schemas_identical"]:
+            print(f"Schema canonical comparison: rule={SCHEMA_EQUIVALENCE_RULE} "
+                  f"matched_normalized_checks={schema_comparison['matched_normalized_checks']} raw_schemas_identical=false", flush=True)
         store.attest_file(dump_name, dump)
         require(archive_digest(dump, commands) == archive)
         payload = {
-            "format": "customer-import-backup/v1", "app_env": "local", "source_database": "belbur_aqua_dev",
+            "format": "customer-import-backup/v2", "app_env": "local", "source_database": "belbur_aqua_dev",
             "configuration_cached": response["config"]["configuration_cached"],
             "source_snapshot_exported_utc": snapshot_started, "target_identity": response["identity"],
             "archive": dict(archive, filename=dump_name, format="pg_dump-custom"),
             "table_hash_format": "postgres-jsonb-copy-text-v1/ONLY/UTF8/UTC/C",
-            "tables": source_tables, "constraints_triggers": schema_digest,
+            "tables": source_tables,
+            "constraints_triggers": {"source_raw": schema_digest, "restored_raw": restored_schema_digest,
+                                     "comparison": schema_comparison},
+            "schema_captures": {"source": source_capture.summary(), "restored": restored_capture.summary()},
             "restore": {"passed": True, "passed_utc": utc_now(), "identity": restored_identity,
-                        "full_archive": True, "ownership_and_acl_restored": True,
+                        "full_schema_and_data": True, "schema_ownership_and_acl_restored": True,
                         "existing_table_triggers_disabled": False},
         }
         succeeded = True
     except BaseException as error:
         print(f"FAILED [{stage}]: {type(error).__name__}", file=sys.stderr, flush=True)
+        if archive is not None:
+            print("Archive SHA256 at dump completion (diagnostic only): " + archive["sha256"], file=sys.stderr, flush=True)
+        if store is not None and stem is not None and dump_name is not None:
+            try:
+                commands.remaining(5)
+                failure_name = stem + ".failed.json"
+                record = failure_diagnostic(stage, error, dump_name, archive, source_capture, restored_capture, schema_diff_name)
+                store.save_diagnostic(failure_name, record, MAX_FAILURE_BYTES)
+                print("Unsigned failed-backup diagnostic: " + str(store.path / failure_name), file=sys.stderr, flush=True)
+            except BaseException as diagnostic_error:
+                print(f"FAILED [private failure diagnostic]: {type(diagnostic_error).__name__}", file=sys.stderr, flush=True)
         raise
     finally:
-        # Cleanup has its own finite budget; source errors/SQL/credentials are never printed.
-        with cleanup_signals():
-            if source_env is not None:
-                source_env.clear()
-            if commands is not None:
+        # No deletion runs outside the separate, latched cleanup deadline.
+        if source_env is not None:
+            source_env.clear()
+        cleanup_ok = cleanup_owned(runtime, commands, cluster)
+        for capture in (source_capture, restored_capture):
+            if capture is not None:
                 try:
-                    commands.close()  # Includes the private helper: pipe close/disconnect releases source snapshot.
-                except BaseException as error:
+                    capture.stream.close()
+                except BaseException as close_error:
                     cleanup_ok = False
-                    print(f"FAILED [owned command cleanup]: {type(error).__name__}", file=sys.stderr, flush=True)
-            if cluster is not None:
-                try:
-                    cluster.shutdown()
-                except BaseException as error:
-                    cleanup_ok = False
-                    print(f"FAILED [owned clean shutdown]: {type(error).__name__}", file=sys.stderr, flush=True)
+                    print(f"FAILED [private schema capture close]: {type(close_error).__name__}", file=sys.stderr, flush=True)
+        if not succeeded or not cleanup_ok:
             if dump is not None:
                 dump.close()
-            if runtime is not None:
-                if cleanup_ok:
-                    try:
-                        runtime.remove()
-                    except BaseException as error:
-                        cleanup_ok = False
-                        print(f"FAILED [owned directory cleanup]: {type(error).__name__}", file=sys.stderr, flush=True)
-                if not cleanup_ok:
-                    print("RETAINED owned runtime (shutdown/ownership uncertain): " + str(runtime.path), file=sys.stderr, flush=True)
-                runtime.close()
-            if not succeeded or not cleanup_ok:
-                if store is not None:
-                    store.close()
+            if store is not None:
+                store.close()
     require(succeeded)
     if not cleanup_ok:
         raise CleanupUnconfirmed()
     try:
-        # Publish a success attestation only AFTER all comparisons and confirmed clean shutdown.
-        payload["restore"]["clean_shutdown_confirmed"] = True
-        payload["completed_utc"] = utc_now()
-        store.save_manifest(manifest_name, signed_manifest(payload, key))
-        print("Verified backup manifest: " + str(store.path / manifest_name), flush=True)
-        print("PASS: backup, all table hashes, full restore and clean shutdown verified; parent may review before migrations.", flush=True)
+        # Cleanup disabled the work alarm; publication must still fit the original work deadline.
+        with bounded_signals(commands.remaining(86400)):
+            store.attest_file(dump_name, dump)
+            require(archive_digest(dump, commands) == archive)
+            payload["restore"]["clean_shutdown_confirmed"] = True
+            payload["completed_utc"] = utc_now()
+            store.save_manifest(manifest_name, signed_manifest(payload, key))
+            print("Verified backup manifest: " + str(store.path / manifest_name), flush=True)
+            print("PASS: backup, all table hashes, full restore and clean shutdown verified; parent may review before migrations.", flush=True)
     finally:
+        dump.close()
         store.close()
     return 0
 

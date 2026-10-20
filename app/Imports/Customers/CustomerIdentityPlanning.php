@@ -19,15 +19,19 @@ use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
- * Append-only planning, never execution. Target checks are advisory, not reservations.
+ * Read-only rehearsal or append-only planning, never execution. Target checks are advisory, not reservations.
  * A future executor must revalidate authorization, evidence and the live target under locks.
  *
  * @phpstan-import-type CustomerContext from CustomerIdentityReadiness
  * @phpstan-import-type BindingContext from CustomerIdentityReadiness
  * @phpstan-import-type IdentityRow from CustomerIdentityReadiness
+ * @phpstan-import-type IdentityIssue from CustomerIdentityReadiness
  *
  * @phpstan-type SourceRow array{row_number:int,values:array<string,?string>,types:array<string,string>}
  * @phpstan-type EvidenceRow array{id:int,source_row:int,category:string,source:SourceRow}
+ * @phpstan-type IdentitySummary array{total:int,ready:int,review_required:int,blocked:int,source_ready:int}
+ * @phpstan-type DraftItem array{batch_id:string,source_row_id:int,source_row:int,legacy_customer_id:?string,identity_readiness:string,identity_fingerprint:string,payload_hash:string,operation_key:?string,identity_payload:array{CustomerID:?string,Name:?string,Phone:?string,customer_status:string,migration_hold:bool},issues:list<IdentityIssue>,service_category:string,execution_state:string}
+ * @phpstan-type Draft array{batch:CustomerImportBatch,source_checksum:string,source_manifest_hash:string,plan_hash:string,summary:IdentitySummary,proposed_status:string,items:list<DraftItem>}
  */
 class CustomerIdentityPlanning
 {
@@ -39,6 +43,29 @@ class CustomerIdentityPlanning
         private readonly CustomerSourceReader $reader,
         private readonly CustomerIdentityReadiness $readiness,
     ) {}
+
+    /**
+     * Internal rehearsal only: no audit, authorization, reservations or persistence.
+     * The caller owns transaction isolation; this also works in a read-only snapshot.
+     * Items contain plaintext identity evidence and must remain private, never routed.
+     *
+     * @return Draft
+     */
+    public function draft(CustomerImportBatch $batch, string $proposedStatus): array
+    {
+        if (! in_array($proposedStatus, ['ACTIVE', 'INACTIVE'], true)) {
+            throw $this->invalidPlan();
+        }
+
+        $budget = new ReaderMemoryBudget;
+        [$batch, $evidence] = $this->verifiedEvidence($batch, $budget);
+        $source = array_column($evidence, 'source');
+        $sourceAssessment = $this->readiness->assess($source);
+        [$customers, $bindings] = $this->targetContext($sourceAssessment['rows'], $budget);
+        $assessment = $this->readiness->assess($source, $customers, $bindings, databaseChecked: true);
+
+        return $this->buildDraft($batch, $evidence, $assessment, $proposedStatus, $budget);
+    }
 
     public function prepare(CustomerImportBatch $batch, User $actor, string $proposedStatus): CustomerImportRun
     {
@@ -60,42 +87,16 @@ class CustomerIdentityPlanning
 
             [$customers, $bindings] = $this->targetContext($sourceAssessment['rows'], $budget);
             $assessment = $this->readiness->assess($source, $customers, $bindings, databaseChecked: true);
-            $items = [];
-            $manifest = hash_init('sha256');
-            hash_update($manifest, json_encode([
-                self::POLICY_VERSION, CustomerIdentityReadiness::SOURCE_SYSTEM,
-                $batch->source_checksum, $batch->manifest_hash, $proposedStatus,
-            ], JSON_THROW_ON_ERROR));
-
-            foreach ($assessment['rows'] as $index => $row) {
-                $budget->assertAvailable(1024 * 1024);
-                $payload = $row['identity'] + ['customer_status' => $proposedStatus, 'migration_hold' => true];
-                $legacy = $row['identity']['CustomerID'];
-                $legacy = $legacy !== null && mb_strlen($legacy) <= 50 ? $legacy : null;
-                $item = [
-                    'batch_id' => $batch->id, 'source_row_id' => $evidence[$index]['id'],
-                    'source_row' => $row['source_row'], 'legacy_customer_id' => $legacy,
-                    'identity_readiness' => $row['identity_readiness'],
-                    'identity_fingerprint' => $row['identity_fingerprint'],
-                    'payload_hash' => hash('sha256', json_encode([self::POLICY_VERSION, $payload], JSON_THROW_ON_ERROR)),
-                    // A namespace + exact canonical ID, deliberately independent of file, row and payload.
-                    'operation_key' => $legacy === null ? null : hash('sha256', json_encode([CustomerIdentityReadiness::SOURCE_SYSTEM, $legacy], JSON_THROW_ON_ERROR)),
-                    'identity_payload' => $payload, 'issues' => $row['issues'],
-                    'service_category' => $evidence[$index]['category'], 'execution_state' => 'NOT_ENABLED',
-                ];
-                hash_update($manifest, json_encode($item, JSON_THROW_ON_ERROR));
-                $items[] = $item;
-            }
-            $planHash = hash_final($manifest);
+            $draft = $this->buildDraft($batch, $evidence, $assessment, $proposedStatus, $budget);
             $run = CustomerImportRun::query()->create([
                 'batch_id' => $batch->id, 'created_by' => $lockedActor->id,
                 'stage' => 'IDENTITY', 'status' => 'PLANNED', 'execution_enabled' => false,
                 'database_checked' => true, 'source_system' => CustomerIdentityReadiness::SOURCE_SYSTEM,
                 'policy_version' => self::POLICY_VERSION, 'source_checksum' => $batch->source_checksum,
-                'source_manifest_hash' => $batch->manifest_hash, 'plan_hash' => $planHash,
-                'proposed_customer_status' => $proposedStatus, 'summary' => $assessment['summary'],
+                'source_manifest_hash' => $batch->manifest_hash, 'plan_hash' => $draft['plan_hash'],
+                'proposed_customer_status' => $proposedStatus, 'summary' => $draft['summary'],
             ]);
-            foreach (array_chunk($items, 100) as $chunk) {
+            foreach (array_chunk($draft['items'], 100) as $chunk) {
                 $budget->assertAvailable(2 * 1024 * 1024);
                 $attributes = [];
                 foreach ($chunk as $item) {
@@ -110,14 +111,55 @@ class CustomerIdentityPlanning
                 'run_id' => $run->id, 'batch_id' => $batch->id, 'actor_id' => $lockedActor->id,
                 'event_type' => 'IDENTITY_PLAN_PREPARED',
                 'metadata' => [
-                    'policy_version' => self::POLICY_VERSION, 'plan_hash' => $planHash,
-                    'source_checksum' => $batch->source_checksum, 'summary' => $assessment['summary'],
+                    'policy_version' => self::POLICY_VERSION, 'plan_hash' => $draft['plan_hash'],
+                    'source_checksum' => $batch->source_checksum, 'summary' => $draft['summary'],
                     'execution_enabled' => false,
                 ],
             ]);
 
             return $run;
         });
+    }
+
+    /**
+     * @param  list<EvidenceRow>  $evidence
+     * @param  array{rows:list<IdentityRow>,summary:IdentitySummary,database_checked:bool}  $assessment
+     * @return Draft
+     */
+    private function buildDraft(CustomerImportBatch $batch, array $evidence, array $assessment, string $proposedStatus, ReaderMemoryBudget $budget): array
+    {
+        $items = [];
+        $manifest = hash_init('sha256');
+        hash_update($manifest, json_encode([
+            self::POLICY_VERSION, CustomerIdentityReadiness::SOURCE_SYSTEM,
+            $batch->source_checksum, $batch->manifest_hash, $proposedStatus,
+        ], JSON_THROW_ON_ERROR));
+
+        foreach ($assessment['rows'] as $index => $row) {
+            $budget->assertAvailable(1024 * 1024);
+            $payload = $row['identity'] + ['customer_status' => $proposedStatus, 'migration_hold' => true];
+            $legacy = $row['identity']['CustomerID'];
+            $legacy = $legacy !== null && mb_strlen($legacy) <= 50 ? $legacy : null;
+            $item = [
+                'batch_id' => $batch->id, 'source_row_id' => $evidence[$index]['id'],
+                'source_row' => $row['source_row'], 'legacy_customer_id' => $legacy,
+                'identity_readiness' => $row['identity_readiness'],
+                'identity_fingerprint' => $row['identity_fingerprint'],
+                'payload_hash' => hash('sha256', json_encode([self::POLICY_VERSION, $payload], JSON_THROW_ON_ERROR)),
+                // A namespace + exact canonical ID, deliberately independent of file, row and payload.
+                'operation_key' => $legacy === null ? null : hash('sha256', json_encode([CustomerIdentityReadiness::SOURCE_SYSTEM, $legacy], JSON_THROW_ON_ERROR)),
+                'identity_payload' => $payload, 'issues' => $row['issues'],
+                'service_category' => $evidence[$index]['category'], 'execution_state' => 'NOT_ENABLED',
+            ];
+            hash_update($manifest, json_encode($item, JSON_THROW_ON_ERROR));
+            $items[] = $item;
+        }
+
+        return [
+            'batch' => $batch, 'source_checksum' => $batch->source_checksum,
+            'source_manifest_hash' => $batch->manifest_hash, 'plan_hash' => hash_final($manifest),
+            'summary' => $assessment['summary'], 'proposed_status' => $proposedStatus, 'items' => $items,
+        ];
     }
 
     /** @return array{CustomerImportBatch,list<EvidenceRow>} */

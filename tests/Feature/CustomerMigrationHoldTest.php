@@ -61,7 +61,7 @@ function customerMigrationHoldReject(callable $operation): array
         throw new RuntimeException('Expected the customer migration hold to reject the command.');
     });
     expect($exception->errors())->toBe([
-        'customer' => ['This customer is on migration hold. Customer-specific service and financial operations are unavailable. Releasing the hold is not available in this phase.'],
+        'customer' => ['This customer is on migration hold. Customer-specific service and financial operations are unavailable. Migration holds cannot be released here.'],
     ])->and(customerMigrationHoldWrites($queries))->toBe([]);
 
     return $queries;

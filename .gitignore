@@ -39,6 +39,9 @@ yarn-error.log
 /opencode.jsonc
 /storage/framework/testing/
 
+# Private migration sources must never enter repository history.
+/import-reference/
+
 # PHP CS Fixer configuration
 /.php-cs-fixer.cache
 /.php-cs-fixer.php

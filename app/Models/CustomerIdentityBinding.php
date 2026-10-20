@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $identity_fingerprint
  * @property string $payload_hash
  * @property int $customer_id
+ * @property string|null $customer_number
  */
 class CustomerIdentityBinding extends Model
 {

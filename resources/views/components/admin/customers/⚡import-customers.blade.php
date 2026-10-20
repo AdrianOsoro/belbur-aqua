@@ -2,16 +2,21 @@
 
 use App\Imports\Customers\CustomerIdentityExecution;
 use App\Imports\Customers\CustomerIdentityExecutionGate;
+use App\Imports\Customers\CustomerIdentityImportSnapshot;
+use App\Imports\Customers\CustomerIdentityLocalImport;
 use App\Imports\Customers\CustomerIdentityPlanning;
 use App\Imports\Customers\CustomerImportPreview;
 use App\Models\CustomerIdentityApproval;
 use App\Models\CustomerIdentityOutcome;
+use App\Models\CustomerIdentityPermit;
+use App\Models\CustomerIdentityReconciliation;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportRun;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -37,6 +42,16 @@ new class extends Component
     public string $proposedCustomerStatus = '';
 
     public string $expectedHash = '';
+
+    public array $pilotItemIds = [];
+
+    public string $expectedSelectionHash = '';
+
+    #[Locked]
+    public string $executionPurpose = 'PILOT';
+
+    #[Locked]
+    public ?string $pilotReconciliationId = null;
 
     public string $approvalReason = '';
 
@@ -82,7 +97,7 @@ new class extends Component
             FileUploadConfiguration::storage()->delete(FileUploadConfiguration::path($this->upload->getFilename().'.json'));
         }
         $this->reset('upload', 'identityPlanId', 'proposedCustomerStatus');
-        $this->resetIdentityExecutionConfirmation();
+        $this->resetIdentityPilotScope();
         $this->categoryFilter = '';
         $this->resetPage();
         $this->resetPage('identityPage');
@@ -97,7 +112,7 @@ new class extends Component
 
         $this->batchId = (string) $batch->getKey();
         $this->reset('identityPlanId', 'proposedCustomerStatus');
-        $this->resetIdentityExecutionConfirmation();
+        $this->resetIdentityPilotScope();
         $this->categoryFilter = '';
         $this->resetPage();
         $this->resetPage('identityPage');
@@ -141,7 +156,7 @@ new class extends Component
         }
 
         $this->identityPlanId = (string) $plan->getKey();
-        $this->resetIdentityExecutionConfirmation();
+        $this->resetIdentityPilotScope();
         $this->resetPage('identityPage');
     }
 
@@ -154,9 +169,60 @@ new class extends Component
             ->where('stage', 'IDENTITY')->findOrFail($uuid);
 
         $this->identityPlanId = (string) $plan->getKey();
-        $this->resetIdentityExecutionConfirmation();
+        $this->resetIdentityPilotScope();
         $this->resetPage('identityPage');
         $this->resetValidation('identity_plan');
+    }
+
+    public function updatedPilotItemIds(): void
+    {
+        $this->administrator();
+        $this->resetIdentityExecutionConfirmation();
+        $this->resetValidation('pilotItemIds');
+        abort_unless(app()->environment('local'), 403);
+
+        $plan = $this->selectedIdentityExecutionPlan();
+        try {
+            if ($this->executionPurpose !== 'PILOT') {
+                $this->pilotItemIds = [];
+            } elseif (count($this->pilotItemIds) >= 5 && $this->pilotSelectionIds($plan) === null) {
+                $this->addError('pilotItemIds', 'Select exactly five ready identities from this saved plan.');
+            }
+        } catch (\Throwable $exception) {
+            $this->reportIdentityExecutionFailure($exception);
+            $this->addError('pilotItemIds', 'Unable to review this selection. Reload the saved plan or contact support.');
+        }
+    }
+
+    public function prepareRemainingIdentityPlan(CustomerIdentityPlanning $planning): void
+    {
+        $actor = $this->administrator();
+        abort_unless(app()->environment('local'), 403);
+        $plan = $this->selectedIdentityExecutionPlan();
+        $this->resetValidation('identity_execution');
+
+        try {
+            $scope = $this->localIdentityReview($plan, $this->savedIdentityApproval($plan));
+            if (! $scope['canPrepareRemainder']) {
+                $this->addError('identity_execution', 'A passed five-customer safety check for this saved pilot is required before preparing the remaining plan.');
+
+                return;
+            }
+            $batch = CustomerImportBatch::query()->findOrFail($plan->batch_id);
+            $remaining = $planning->prepare($batch, $actor, $plan->proposed_customer_status);
+        } catch (\Throwable $exception) {
+            $this->reportIdentityExecutionFailure($exception);
+            $this->addError('identity_execution', 'Unable to prepare the remaining plan. Review the saved pilot results, then try again or contact support.');
+
+            return;
+        }
+
+        $this->resetIdentityPilotScope();
+        $this->identityPlanId = (string) $remaining->id;
+        $this->proposedCustomerStatus = $remaining->proposed_customer_status;
+        $this->executionPurpose = 'REMAINDER';
+        $this->pilotReconciliationId = (string) $scope['reconciliation']->id;
+        $this->resetPage('identityPage');
     }
 
     public function approveIdentityPlan(): void
@@ -171,8 +237,38 @@ new class extends Component
             'identityAcknowledged' => ['accepted'],
         ]);
 
+        $scope = null;
+        if (app()->environment('local')) {
+            try {
+                $scope = $this->localIdentityReview($plan, $this->savedIdentityApproval($plan));
+            } catch (\Throwable $exception) {
+                $this->reportIdentityExecutionFailure($exception);
+                $this->addError('identity_execution', 'Unable to review this import scope. Reload the saved plan or contact support.');
+
+                return;
+            }
+            if (! $scope['canApprove']) {
+                if ($this->executionPurpose === 'PILOT' && $scope['itemIds'] === []) {
+                    $this->addError('pilotItemIds', 'Select exactly five ready identities from this saved plan.');
+                } else {
+                    $this->addError('identity_execution', 'A new scoped approval is unavailable. Review the saved plan and safety checks.');
+                }
+
+                return;
+            }
+            $this->validate([
+                'expectedSelectionHash' => ['required', 'string', 'size:64', 'regex:/\A[a-f0-9]{64}\z/', Rule::in([$scope['selectionHash']])],
+            ]);
+        }
+
         try {
-            app(CustomerIdentityExecution::class)->approve($plan, $actor, $this->expectedHash, $this->approvalReason, $this->identityAcknowledged);
+            if ($scope !== null && $scope['purpose'] === 'REMAINDER') {
+                app(CustomerIdentityLocalImport::class)->approveRemainder($plan, $actor, $this->expectedHash, $this->expectedSelectionHash, $this->pilotReconciliationId, $this->approvalReason, $this->identityAcknowledged);
+            } elseif ($scope !== null) {
+                app(CustomerIdentityLocalImport::class)->approvePilot($plan, $actor, $this->expectedHash, $this->expectedSelectionHash, $scope['itemIds'], $this->approvalReason, $this->identityAcknowledged);
+            } else {
+                app(CustomerIdentityExecution::class)->approve($plan, $actor, $this->expectedHash, $this->approvalReason, $this->identityAcknowledged);
+            }
         } catch (\Throwable $exception) {
             $this->reportIdentityExecutionFailure($exception);
             $this->addError('identity_execution', 'Unable to complete this identity action. Review the saved plan and approval, then try again or contact support.');
@@ -198,11 +294,49 @@ new class extends Component
                 return;
             }
 
-            // One explicit request, one bounded chunk; the service revalidates all evidence and authority.
-            app(CustomerIdentityExecution::class)->execute($approval, $actor, 25);
+            if (app()->environment('local')) {
+                $scope = $this->localIdentityReview($plan, $approval);
+                if (! $scope['canExecute']) {
+                    $this->resetIdentityExecutionConfirmation();
+                    $this->addError('identity_execution', 'Import is paused or has no pending identities under a current scoped approval. Review the saved safety checks.');
+
+                    return;
+                }
+                $permit = $scope['permit'];
+                $result = app(CustomerIdentityLocalImport::class)->execute($permit, $actor, $permit->purpose === 'PILOT' ? 5 : 25);
+                $this->showFailedIdentityCheck($result);
+            } else {
+                // Preserve the original explicitly enabled testing API and its bounded chunks.
+                app(CustomerIdentityExecution::class)->execute($approval, $actor, 25);
+            }
         } catch (\Throwable $exception) {
             $this->reportIdentityExecutionFailure($exception);
+            if (app()->environment('local')) {
+                $this->resetIdentityExecutionConfirmation();
+            }
             $this->addError('identity_execution', 'Unable to complete this identity action. Review the saved plan and approval, then try again or contact support.');
+        }
+    }
+
+    public function reconcileIdentityImport(): void
+    {
+        $actor = $this->administrator();
+        abort_unless(app()->environment('local') && $this->identityExecutionAvailable(), 403);
+        $plan = $this->selectedIdentityExecutionPlan();
+        $this->resetValidation('identity_execution');
+
+        try {
+            $approval = $this->savedIdentityApproval($plan);
+            $permit = $approval === null ? null : $this->identityPermitForApproval($approval);
+            if ($permit === null) {
+                $this->addError('identity_execution', 'This plan has no saved scoped approval to check.');
+
+                return;
+            }
+            $this->showFailedIdentityCheck(app(CustomerIdentityLocalImport::class)->reconcile($permit, $actor));
+        } catch (\Throwable $exception) {
+            $this->reportIdentityExecutionFailure($exception);
+            $this->addError('identity_execution', 'Unable to refresh the safety check. Review the saved results or contact support.');
         }
     }
 
@@ -284,7 +418,8 @@ new class extends Component
 
     private function identityExecutionAvailable(): bool
     {
-        return class_exists(CustomerIdentityExecutionGate::class) && CustomerIdentityExecutionGate::available();
+        return app()->environment('local', 'testing')
+            && class_exists(CustomerIdentityExecutionGate::class) && CustomerIdentityExecutionGate::available();
     }
 
     private function selectedIdentityExecutionPlan(): CustomerImportRun
@@ -306,11 +441,166 @@ new class extends Component
             ->orderByDesc('approved_at')->orderByDesc('id')->first();
     }
 
+    private function savedIdentityApproval(CustomerImportRun $plan): ?CustomerIdentityApproval
+    {
+        return CustomerIdentityApproval::query()->useWritePdo()
+            ->where('run_id', $plan->id)->where('plan_hash', $plan->plan_hash)->where('acknowledged', true)
+            ->orderByDesc('approved_at')->orderByDesc('id')->first();
+    }
+
+    private function identityPermitForApproval(CustomerIdentityApproval $approval): ?CustomerIdentityPermit
+    {
+        // Only the saved approval establishes a local permit, never a browser-provided permit ID.
+        return CustomerIdentityPermit::query()->useWritePdo()->where('approval_id', $approval->id)
+            ->select(['id', 'approval_id', 'purpose', 'item_ids', 'selection_hash', 'baseline_hash', 'pilot_reconciliation_id', 'approved_by', 'approved_at', 'expires_at'])
+            ->first();
+    }
+
+    private function latestIdentityReconciliation(CustomerIdentityPermit $permit): ?CustomerIdentityReconciliation
+    {
+        return CustomerIdentityReconciliation::query()->useWritePdo()->where('permit_id', $permit->id)
+            ->orderByDesc('recorded_at')->orderByDesc('id')->first();
+    }
+
+    /** @return list<int>|null */
+    private function pilotSelectionIds(CustomerImportRun $plan): ?array
+    {
+        if (count($this->pilotItemIds) !== 5 || ! array_is_list($this->pilotItemIds)) {
+            return null;
+        }
+        $ids = [];
+        foreach ($this->pilotItemIds as $id) {
+            if ((! is_int($id) && ! is_string($id)) || (string) (int) $id !== (string) $id || (int) $id < 1) {
+                return null;
+            }
+            $ids[] = (int) $id;
+        }
+        if (count(array_unique($ids)) !== 5
+            || $plan->items()->whereIn('id', $ids)->where('identity_readiness', 'READY')->count() !== 5) {
+            return null;
+        }
+        sort($ids, SORT_NUMERIC);
+
+        return $ids;
+    }
+
+    private function sourceIdentityImportPaused(CustomerImportRun $plan): bool
+    {
+        return CustomerIdentityReconciliation::query()->useWritePdo()
+            ->join('customer_identity_permits as permit', 'permit.id', '=', 'customer_identity_reconciliations.permit_id')
+            ->join('customer_identity_approvals as approval', 'approval.id', '=', 'permit.approval_id')
+            ->join('customer_import_runs as run', 'run.id', '=', 'approval.run_id')
+            ->where('run.source_system', $plan->source_system)->where('run.source_checksum', $plan->source_checksum)
+            ->where('customer_identity_reconciliations.status', 'FAILED')->exists();
+    }
+
+    private function identityPilotPassed(CustomerImportRun $plan, CustomerIdentityPermit $permit, ?CustomerIdentityReconciliation $receipt): bool
+    {
+        if ($permit->purpose !== 'PILOT' || count($permit->item_ids) !== 5 || $receipt?->status !== 'PASSED'
+            || $receipt->permit_id !== $permit->id
+            || ! hash_equals($receipt->report_hash, CustomerIdentityImportSnapshot::hash($receipt->report))) {
+            return false;
+        }
+        $counts = $receipt->report['counts'] ?? [];
+        foreach (['selected_total' => 5, 'created' => 5, 'held' => 5, 'identical_retry' => 0, 'pending' => 0,
+            'conflict' => 0, 'skipped' => 0, 'customer_mismatches' => 0, 'unexpected_domain_tables' => 0,
+            'unexpected_existing_customers' => 0] as $key => $expected) {
+            if (($counts[$key] ?? null) !== $expected) {
+                return false;
+            }
+        }
+
+        return ($receipt->report['hashes']['baseline'] ?? null) === $permit->baseline_hash
+            && ($receipt->report['hashes']['selection'] ?? null) === $permit->selection_hash
+            && ($receipt->report['hashes']['source'] ?? null) === $plan->source_checksum;
+    }
+
+    private function remainderPilotReceipt(CustomerImportRun $plan): ?CustomerIdentityReconciliation
+    {
+        if ($this->pilotReconciliationId === null || ! Str::isUuid($this->pilotReconciliationId)) {
+            return null;
+        }
+        $receipt = CustomerIdentityReconciliation::query()->useWritePdo()->find($this->pilotReconciliationId);
+        $permit = $receipt === null ? null : CustomerIdentityPermit::query()->useWritePdo()->find($receipt->permit_id);
+        $approval = $permit === null ? null : CustomerIdentityApproval::query()->useWritePdo()->find($permit->approval_id);
+        $pilot = $approval === null ? null : CustomerImportRun::query()->whereKey($approval->run_id)
+            ->where('batch_id', $plan->batch_id)->where('stage', 'IDENTITY')
+            ->where('plan_hash', $approval->plan_hash)->where('source_system', $plan->source_system)
+            ->where('source_checksum', $plan->source_checksum)->where('proposed_customer_status', $plan->proposed_customer_status)->first();
+        if ($pilot === null || $pilot->id === $plan->id || $this->latestIdentityReconciliation($permit)?->id !== $receipt->id
+            || ! $this->identityPilotPassed($pilot, $permit, $receipt)) {
+            return null;
+        }
+
+        return $receipt;
+    }
+
+    /** Saved receipts and bounded/count queries only; fresh baseline verification belongs to explicit actions. */
+    private function localIdentityReview(CustomerImportRun $plan, ?CustomerIdentityApproval $approval): array
+    {
+        $available = Schema::hasTable('customer_identity_permits') && Schema::hasTable('customer_identity_reconciliations');
+        $permit = $available && $approval !== null ? $this->identityPermitForApproval($approval) : null;
+        $receipt = $permit === null ? null : $this->latestIdentityReconciliation($permit);
+        $purpose = $permit?->purpose ?? $this->executionPurpose;
+        $pilotReceipt = $available && $permit === null && $purpose === 'REMAINDER' ? $this->remainderPilotReceipt($plan) : null;
+        $ids = $permit?->item_ids ?? ($purpose === 'REMAINDER'
+            ? $plan->items()->orderBy('id')->pluck('id')->map(fn ($id): int => (int) $id)->all()
+            : ($this->pilotSelectionIds($plan) ?? []));
+        $selectionHash = $permit?->selection_hash;
+        if ($permit === null && $ids !== [] && ($purpose === 'PILOT' || $pilotReceipt !== null)) {
+            $selectionHash = app(CustomerIdentityLocalImport::class)->selectionHash($plan, $ids, $purpose, $pilotReceipt?->id);
+        }
+        $counts = ['total' => count($ids), 'created' => 0, 'identical_retry' => 0, 'conflict' => 0, 'skipped' => 0, 'pending' => count($ids)];
+        $unrecognizedOutcome = false;
+        if ($permit !== null) {
+            foreach (CustomerIdentityOutcome::query()->useWritePdo()->where('approval_id', $permit->approval_id)->whereIn('run_item_id', $ids)
+                ->selectRaw('outcome, count(*) AS count')->groupBy('outcome')->toBase()->get() as $row) {
+                $key = strtolower($row->outcome);
+                if (in_array($key, ['created', 'identical_retry', 'conflict', 'skipped'], true)) {
+                    $counts[$key] = (int) $row->count;
+                    $counts['pending'] -= (int) $row->count;
+                } else {
+                    $unrecognizedOutcome = true;
+                }
+            }
+        }
+        $paused = ! $available || $unrecognizedOutcome || $this->sourceIdentityImportPaused($plan)
+            || $counts['conflict'] > 0 || $counts['skipped'] > 0 || $counts['pending'] < 0;
+        $sourceTotal = $plan->items()->count();
+        $active = $approval !== null && $permit !== null && $approval->approved_at->lte(now()) && $approval->expires_at->gt(now())
+            && $permit->approved_at->lte(now()) && $permit->expires_at->gt(now());
+
+        return [
+            'available' => $available, 'purpose' => $purpose, 'permit' => $permit, 'reconciliation' => $receipt,
+            'itemIds' => $ids, 'selectionHash' => $selectionHash, 'counts' => $counts,
+            'selectedCount' => $permit !== null || $purpose === 'REMAINDER' ? count($ids) : count($this->pilotItemIds),
+            'sourceTotal' => $sourceTotal, 'outsideScope' => max(0, $sourceTotal - count($ids)), 'paused' => $paused,
+            'canApprove' => $available && ! $paused && $approval === null && $selectionHash !== null,
+            'canExecute' => $active && ! $paused && $counts['pending'] > 0,
+            'canPrepareRemainder' => ! $paused && $permit !== null && $this->identityPilotPassed($plan, $permit, $receipt),
+        ];
+    }
+
     private function resetIdentityExecutionConfirmation(): void
     {
-        $this->reset('expectedHash', 'approvalReason', 'identityAcknowledged');
-        $this->resetValidation(['identity_execution', 'expectedHash', 'approvalReason', 'identityAcknowledged']);
+        $this->reset('expectedHash', 'expectedSelectionHash', 'approvalReason', 'identityAcknowledged');
+        $this->resetValidation(['identity_execution', 'expectedHash', 'expectedSelectionHash', 'approvalReason', 'identityAcknowledged']);
         $this->resetPage('identityOutcomePage');
+    }
+
+    private function resetIdentityPilotScope(): void
+    {
+        $this->reset('pilotItemIds', 'executionPurpose', 'pilotReconciliationId');
+        $this->resetValidation('pilotItemIds');
+        $this->resetIdentityExecutionConfirmation();
+    }
+
+    private function showFailedIdentityCheck(CustomerIdentityReconciliation $result): void
+    {
+        if ($result->status === 'FAILED') {
+            $this->resetIdentityExecutionConfirmation();
+            $this->addError('identity_execution', 'Import paused because the safety check failed. Review the saved results before continuing.');
+        }
     }
 
     private function reportIdentityExecutionFailure(\Throwable $exception): void
@@ -333,6 +623,8 @@ new class extends Component
             'identityExecutionSummary' => null,
             'identityOutcomes' => null,
             'identityExecutionReviewUnavailable' => false,
+            'identityLocalWorkspace' => app()->environment('local'),
+            'identityLocalReview' => null,
         ];
         if ($plan === null) {
             return $review;
@@ -348,10 +640,23 @@ new class extends Component
 
         try {
             // Read-only evidence is deliberately independent of the execution gate.
-            $review['identityExecutionSummary'] = app(CustomerIdentityExecution::class)->summary($plan);
-            $review['identityOutcomes'] = CustomerIdentityOutcome::query()->where('run_id', $plan->id)
-                ->orderBy('run_item_id')->orderBy('id')->paginate(25, ['*'], 'identityOutcomePage');
-            $review['identityApproval'] = $this->currentIdentityApproval($plan);
+            $outcomes = CustomerIdentityOutcome::query()->where('run_id', $plan->id);
+            if ($review['identityLocalWorkspace']) {
+                $review['identityApproval'] = $this->savedIdentityApproval($plan);
+                $scope = $this->localIdentityReview($plan, $review['identityApproval']);
+                $review['identityLocalReview'] = $scope;
+                $review['identityExecutionSummary'] = $scope['counts'];
+                $review['identityExecutionReviewUnavailable'] = ! $scope['available'];
+                if ($scope['permit'] === null) {
+                    $outcomes->whereRaw('1 = 0');
+                } else {
+                    $outcomes->where('approval_id', $scope['permit']->approval_id)->whereIn('run_item_id', $scope['itemIds']);
+                }
+            } else {
+                $review['identityExecutionSummary'] = app(CustomerIdentityExecution::class)->summary($plan);
+                $review['identityApproval'] = $this->currentIdentityApproval($plan);
+            }
+            $review['identityOutcomes'] = $outcomes->orderBy('run_item_id')->orderBy('id')->paginate(25, ['*'], 'identityOutcomePage');
         } catch (\Throwable $exception) {
             $this->reportIdentityExecutionFailure($exception);
             $review['identityExecutionReviewUnavailable'] = true;
@@ -619,6 +924,50 @@ new class extends Component
                 </dl>
             </section>
 
+            @if ($identityLocalWorkspace)
+                <section aria-labelledby="identity-import-scope" class="space-y-4 rounded-xl border p-5">
+                    <flux:heading id="identity-import-scope" size="lg">Import scope</flux:heading>
+                    @if ($identityLocalReview)
+                        @if ($identityLocalReview['purpose'] === 'PILOT')
+                            @if ($identityLocalReview['permit'])
+                                <p>This pilot authorizes only the five identities in its saved approval.</p>
+                            @else
+                                <p>Select exactly five ready identities using the row checkboxes. Selection is for review only; it does not approve or import customers.</p>
+                            @endif
+                            <p role="status" aria-live="polite" class="text-sm">Selected for pilot: {{ number_format($identityLocalReview['selectedCount']) }} of 5</p>
+                        @else
+                            <p>This is a new remaining plan for the same source and customer status. Its scope includes every saved plan item, including the five already imported identities, which must not be duplicated.</p>
+                            <p class="text-sm">The passed pilot does not approve this plan. A new plan hash, selection hash, reason and acknowledgment are required.</p>
+                        @endif
+                        <p class="text-sm">Source identities: {{ number_format($identityLocalReview['sourceTotal']) }} · Outside this scope: {{ number_format($identityLocalReview['outsideScope']) }} — not authorized by this scope.</p>
+                        @if ($identityLocalReview['permit'])
+                            <p class="text-sm">The approved selection is fixed. Browser selections cannot expand it.</p>
+                        @else
+                            <p class="text-sm">Review the saved plan and selection hashes before approving. Both confirmation fields start empty. Changing the selection clears all confirmations.</p>
+                        @endif
+                        @error('pilotItemIds')<p role="alert" class="text-sm text-red-600">{{ $message }}</p>@enderror
+                        @if ($identityLocalReview['selectionHash'])
+                            <details class="rounded-lg border p-3">
+                                <summary class="cursor-pointer font-medium">Technical details</summary>
+                                <dl class="mt-3 space-y-3 text-sm">
+                                    <div><dt class="font-medium">Selection hash (SHA-256)</dt><dd class="break-all font-mono">{{ $identityLocalReview['selectionHash'] }}</dd></div>
+                                    @if ($identityLocalReview['permit'])
+                                        <div><dt class="font-medium">Saved baseline hash</dt><dd class="break-all font-mono">{{ $identityLocalReview['permit']->baseline_hash }}</dd></div>
+                                    @endif
+                                    @if ($identityLocalReview['reconciliation'])
+                                        <div><dt class="font-medium">Saved safety check hash</dt><dd class="break-all font-mono">{{ $identityLocalReview['reconciliation']->report_hash }}</dd></div>
+                                    @endif
+                                </dl>
+                            </details>
+                        @else
+                            <p class="text-sm">A selection hash is available only for exactly five ready identities from this plan, or a separately prepared remaining plan.</p>
+                        @endif
+                    @else
+                        <p role="alert" class="text-sm">Import scope review is unavailable. Reload the saved plan or contact support.</p>
+                    @endif
+                </section>
+            @endif
+
             <section aria-labelledby="identity-plan-items" class="overflow-hidden rounded-xl border">
                 <div class="space-y-3 border-b p-5">
                     <flux:heading id="identity-plan-items" size="lg">Identity readiness</flux:heading>
@@ -632,6 +981,7 @@ new class extends Component
                         <thead class="bg-zinc-50 dark:bg-zinc-800">
                             <tr>
                                 <th scope="col" class="p-4">Source row</th>
+                                @if ($identityLocalWorkspace)<th scope="col" class="p-4">Pilot selection</th>@endif
                                 <th scope="col" class="p-4">Legacy ID / identity</th>
                                 <th scope="col" class="p-4">Identity readiness</th>
                                 <th scope="col" class="p-4">Service assessment</th>
@@ -645,6 +995,19 @@ new class extends Component
                                 @php($identityPayload = $item->identity_payload ?? [])
                                 <tr wire:key="identity-item-{{ $identityPlan->id }}-{{ $item->id }}" class="align-top">
                                     <th scope="row" class="p-4 font-medium">{{ $item->source_row }}</th>
+                                    @if ($identityLocalWorkspace)
+                                        <td class="min-w-48 p-4">
+                                            @if ($identityLocalReview && $identityLocalReview['purpose'] === 'PILOT' && $identityLocalReview['permit'] === null && $item->identity_readiness === 'READY')
+                                                <flux:checkbox wire:model.live="pilotItemIds" value="{{ $item->id }}" label="Select row {{ $item->source_row }} for pilot" wire:loading.attr="disabled" />
+                                            @elseif ($identityLocalReview && $identityLocalReview['permit'] && in_array((int) $item->id, $identityLocalReview['itemIds'], true))
+                                                Included in approved scope
+                                            @elseif ($identityLocalReview && $identityLocalReview['purpose'] === 'REMAINDER')
+                                                Included in remaining plan
+                                            @else
+                                                Not selected for pilot
+                                            @endif
+                                        </td>
+                                    @endif
                                     <td class="max-w-xs break-words p-4"><p class="font-mono">{{ $identityPayload['CustomerID'] ?? $item->legacy_customer_id ?? '—' }}</p><p class="mt-1">{{ $identityPayload['Name'] ?? '—' }}</p><p class="mt-1">Phone: {{ $identityPayload['Phone'] ?? '—' }}</p></td>
                                     <td class="p-4"><flux:badge :color="$identityColors[$item->identity_readiness] ?? 'zinc'">{{ $item->identity_readiness }} · {{ $identityLabels[$item->identity_readiness] ?? 'Unrecognized assessment — review required' }}</flux:badge></td>
                                     <td class="p-4">{{ $item->service_category }} · {{ $categoryLabels[$item->service_category] ?? 'Saved service assessment' }}</td>
@@ -661,7 +1024,7 @@ new class extends Component
                                     </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="7" class="p-6 text-center text-zinc-500">No identity assessments on this plan page.</td></tr>
+                                <tr><td colspan="{{ $identityLocalWorkspace ? 8 : 7 }}" class="p-6 text-center text-zinc-500">No identity assessments on this plan page.</td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -672,16 +1035,52 @@ new class extends Component
             <section aria-labelledby="identity-execution-review" wire:key="identity-execution-{{ $identityPlan->id }}" class="space-y-5 rounded-xl border p-5">
                 <div class="space-y-2">
                     <flux:heading id="identity-execution-review" size="lg">Identity import review</flux:heading>
-                    <flux:text>Review saved counts and outcomes for this plan. Each import request processes up to 25 identities; nothing runs automatically.</flux:text>
+                    @if ($identityLocalWorkspace)
+                        <flux:text>{{ ($identityLocalReview['purpose'] ?? $executionPurpose) === 'PILOT' ? 'The pilot covers only five selected identities. Other source identities are not authorized. Nothing runs automatically.' : 'This remaining plan needs its own approval. Each explicit request processes up to 25 saved plan items. Nothing runs automatically.' }}</flux:text>
+                    @else
+                        <flux:text>Review saved counts and outcomes for this plan. Each import request processes up to 25 identities; nothing runs automatically.</flux:text>
+                    @endif
                 </div>
                 @if ($identityExecutionReviewUnavailable)
                     <p role="alert" class="text-sm">Import results are unavailable. The saved plan and preview remain available. Reload or contact support.</p>
                 @else
                     <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         @foreach ($executionCountLabels as $countKey => $countLabel)
-                            <div class="rounded-lg border p-3"><dt class="text-sm">{{ $countLabel }}</dt><dd class="mt-1 text-xl font-semibold">{{ number_format((int) ($identityExecutionSummary[$countKey] ?? 0)) }}</dd></div>
+                            <div class="rounded-lg border p-3"><dt class="text-sm">{{ $identityLocalWorkspace && $countKey === 'total' ? 'Items in this scope' : ($identityLocalWorkspace && $countKey === 'pending' ? 'Pending in this scope' : $countLabel) }}</dt><dd class="mt-1 text-xl font-semibold">{{ number_format((int) ($identityExecutionSummary[$countKey] ?? 0)) }}</dd></div>
                         @endforeach
                     </dl>
+                    @if ($identityLocalWorkspace && $identityLocalReview)
+                        <div class="space-y-3 border-t pt-5">
+                            <flux:heading size="lg">Saved safety check</flux:heading>
+                            @if ($identityLocalReview['paused'])
+                                <p role="alert">Import paused. A saved safety check found a conflict or unexpected change for this source. Continuing and preparing the remaining plan are disabled.</p>
+                            @endif
+                            @if ($identityLocalReview['reconciliation'])
+                                @php($savedCheck = $identityLocalReview['reconciliation'])
+                                <p class="text-sm">{{ ['PASSED' => 'Passed — selected identities matched the saved baseline.', 'INCOMPLETE' => 'Incomplete — selected identities are still pending.', 'FAILED' => 'Failed — import is paused.'][$savedCheck->status] ?? 'Safety check requires review.' }}</p>
+                                <p class="text-sm text-zinc-500">Recorded {{ $savedCheck->recorded_at?->format('j M Y H:i:s T') ?? '—' }}. This is a saved result, not a fresh check.</p>
+                                <dl class="grid gap-3 text-sm sm:grid-cols-2">
+                                    <div><dt class="font-medium">Selected customers on hold</dt><dd>{{ number_format((int) ($savedCheck->report['counts']['held'] ?? 0)) }}</dd></div>
+                                    <div><dt class="font-medium">Source identities still pending at this check</dt><dd>{{ number_format((int) ($savedCheck->report['counts']['source_pending'] ?? 0)) }}</dd></div>
+                                    <div><dt class="font-medium">Customer identity differences</dt><dd>{{ number_format((int) ($savedCheck->report['counts']['customer_mismatches'] ?? 0)) }}</dd></div>
+                                    <div><dt class="font-medium">Unexpected service or financial changes</dt><dd>{{ number_format((int) ($savedCheck->report['counts']['unexpected_domain_tables'] ?? 0)) }}</dd></div>
+                                    <div><dt class="font-medium">Unexpected changes to existing customers</dt><dd>{{ number_format((int) ($savedCheck->report['counts']['unexpected_existing_customers'] ?? 0)) }}</dd></div>
+                                </dl>
+                            @elseif ($identityLocalReview['permit'])
+                                <p class="text-sm">A baseline was saved with this scoped approval. No import safety check has been recorded yet.</p>
+                            @else
+                                <p class="text-sm">No baseline or import safety check has been saved for this scope. Approval is required before import.</p>
+                            @endif
+                            @if ($identityApproval && ! $identityLocalReview['permit'])
+                                <p class="text-sm">This approval has no local import scope. Prepare a new saved plan before requesting local approval.</p>
+                            @endif
+                            @if ($identityLocalReview['canPrepareRemainder'])
+                                <flux:button type="button" wire:click="prepareRemainingIdentityPlan" wire:loading.attr="disabled">Prepare remaining plan</flux:button>
+                                <p class="text-sm text-zinc-500">This creates a new plan for the same source and customer status. It does not approve or import the remaining customers.</p>
+                                <p wire:loading wire:target="prepareRemainingIdentityPlan" role="status" aria-live="polite" class="text-sm">Preparing a new plan only. No customers will be imported.</p>
+                            @endif
+                        </div>
+                    @endif
                     @if ($identityApproval)
                         <dl class="grid gap-4 text-sm sm:grid-cols-2">
                             <div><dt class="font-medium">Approving administrator</dt><dd>Administrator #{{ $identityApproval->approved_by }}</dd></div>
@@ -699,20 +1098,33 @@ new class extends Component
                         <p class="text-sm">This plan has no current approval. Expired approvals cannot be used to import more identities.</p>
                     @endif
                     @if ($identityExecutionAvailable)
-                        <form wire:submit="approveIdentityPlan" class="space-y-4 border-t pt-5">
-                            <flux:input wire:model="expectedHash" label="Type the exact saved plan hash (SHA-256)" maxlength="64" autocomplete="off" spellcheck="false" required wire:loading.attr="disabled" />
-                            <flux:textarea wire:model="approvalReason" label="Identity approval reason (maximum 1,000 characters)" rows="3" maxlength="1000" required wire:loading.attr="disabled" />
-                            <flux:checkbox wire:model="identityAcknowledged" label="I acknowledge that this imports customer identities only, retains migration holds and keeps billing locked. I have reviewed the saved warnings; service and financial records are excluded." wire:loading.attr="disabled" />
-                            <p class="text-sm text-zinc-500">Enter the saved plan hash after reviewing the plan and warnings. Approval does not start the import. Access, evidence, warnings, policy and approval expiry are checked again before import.</p>
-                            <flux:button type="submit" variant="primary" wire:loading.attr="disabled">Approve identity plan</flux:button>
-                        </form>
-                        @if ($identityApproval)
+                        @if (! $identityLocalWorkspace || ($identityLocalReview['canApprove'] ?? false))
+                            <form wire:submit="approveIdentityPlan" class="space-y-4 border-t pt-5">
+                                <flux:input wire:model="expectedHash" label="Type the exact saved plan hash (SHA-256)" maxlength="64" autocomplete="off" spellcheck="false" required wire:loading.attr="disabled" />
+                                @if ($identityLocalWorkspace)
+                                    <flux:input wire:model="expectedSelectionHash" label="Type the exact selection hash (SHA-256)" maxlength="64" autocomplete="off" spellcheck="false" required wire:loading.attr="disabled" />
+                                @endif
+                                <flux:textarea wire:model="approvalReason" label="Identity approval reason (maximum 1,000 characters)" rows="3" maxlength="1000" required wire:loading.attr="disabled" />
+                                <flux:checkbox wire:model="identityAcknowledged" label="I acknowledge that this imports customer identities only, retains migration holds and keeps billing locked. I have reviewed the saved warnings; service and financial records are excluded." wire:loading.attr="disabled" />
+                                <p class="text-sm text-zinc-500">Enter the saved plan hash after reviewing the plan and warnings. Approval does not start the import. Access, evidence, warnings, policy and approval expiry are checked again before import.</p>
+                                <flux:button type="submit" variant="primary" wire:loading.attr="disabled">{{ $identityLocalWorkspace ? ($identityLocalReview['purpose'] === 'PILOT' ? 'Approve five-customer pilot' : 'Approve remaining plan') : 'Approve identity plan' }}</flux:button>
+                            </form>
+                        @endif
+                        @if ($identityApproval && (! $identityLocalWorkspace || ($identityLocalReview['permit'] ?? null)))
                             <div class="space-y-2 border-t pt-5">
-                                <flux:button type="button" wire:click="executeIdentityChunk" wire:loading.attr="disabled" :disabled="(int) ($identityExecutionSummary['pending'] ?? 0) === 0">Import next group · up to 25</flux:button>
-                                <p class="text-sm text-zinc-500">Each request imports up to 25 identities under the current approval. Review the results before continuing.</p>
+                                <flux:button type="button" wire:click="executeIdentityChunk" wire:loading.attr="disabled" :disabled="$identityLocalWorkspace ? ! $identityLocalReview['canExecute'] : (int) ($identityExecutionSummary['pending'] ?? 0) === 0">{{ $identityLocalWorkspace && $identityLocalReview['purpose'] === 'PILOT' ? 'Import selected five' : 'Import next group · up to 25' }}</flux:button>
+                                @if ($identityLocalWorkspace && $identityLocalReview['purpose'] === 'PILOT')
+                                    <p class="text-sm text-zinc-500">This request is limited to the five identities in the saved approval. It cannot import other source identities.</p>
+                                @else
+                                    <p class="text-sm text-zinc-500">Each request imports up to 25 identities under the current approval. Review the results before continuing.</p>
+                                @endif
                             </div>
                         @endif
-                        <p wire:loading wire:target="approveIdentityPlan,executeIdentityChunk" role="status" aria-live="polite" class="text-sm">Processing this identity request. Holds remain in place; service and financial records are excluded.</p>
+                        @if ($identityLocalWorkspace && ($identityLocalReview['permit'] ?? null))
+                            <flux:button type="button" wire:click="reconcileIdentityImport" wire:loading.attr="disabled">Refresh safety check</flux:button>
+                            <p class="text-sm text-zinc-500">Checks the saved baseline now and records a new result. It does not import customers.</p>
+                        @endif
+                        <p wire:loading wire:target="approveIdentityPlan,executeIdentityChunk,reconcileIdentityImport" role="status" aria-live="polite" class="text-sm">Processing this identity request. Holds remain in place; service and financial records are excluded.</p>
                     @endif
 
                     <div class="space-y-3 border-t pt-5">

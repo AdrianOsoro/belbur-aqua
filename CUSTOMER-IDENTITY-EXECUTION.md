@@ -1,4 +1,6 @@
-# Customer identity execution — Stage A.2a
+# Customer identity execution — Stage A.2a historical delivery
+
+> **Current local implementation:** Stage A.2b adds explicitly authorized local-only execution, scoped pilots and reconciliation. See [CUSTOMER-IDENTITY-LOCAL-IMPORT.md](CUSTOMER-IDENTITY-LOCAL-IMPORT.md) for the current gate, verified migrations/backup, test results and mandatory pre-import confirmation. The A.2a restrictions and deployment state below describe that earlier delivery, not the current local promotion. Production remains denied; no real identities have been imported.
 
 ## Delivery boundary
 

@@ -815,7 +815,10 @@ final class CustomerIdentityPlanningTest extends TestCase
         ]), '23503');
         self::assertSame(0, $firstEmptyRun->items()->count());
         self::assertSame(0, $secondEmptyRun->items()->count());
-        $this->assertDatabaseRejected(fn () => DB::table('customer_import_rows')->where('id', $firstItem->source_row_id)->delete(), '23503');
+        $failure = $this->assertDatabaseRejected(fn () => DB::table('customer_import_rows')->where('id', $firstItem->source_row_id)->delete());
+        // PostgreSQL versions distinguish RESTRICT violations from general FK violations.
+        self::assertContains($failure->errorInfo[0] ?? null, ['23001', '23503']);
+        self::assertStringContainsString('customer_import_run_items_source_row_id_batch_id_foreign', $failure->getMessage());
     }
 
     public function test_ready_operation_keys_are_unique_only_within_a_run_and_blocked_duplicates_remain_insertable(): void

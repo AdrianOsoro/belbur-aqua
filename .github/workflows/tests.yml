@@ -61,6 +61,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Prepare environment file
+        run: cp .env.example .env
+
       - name: Setup PHP
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
@@ -75,7 +78,7 @@ jobs:
           node-version: '24'
           cache: npm
 
-      # No composer setup, .env.example copy, key:generate, seeders or dev servers.
+      # Use the testing environment configured above; skip Composer scripts.
       - name: Install locked PHP dependencies
         run: composer install --no-interaction --prefer-dist --no-progress --no-scripts
 
@@ -107,6 +110,15 @@ jobs:
 
       - name: Run isolated identity executor races without schema resets
         run: python3 -B tests/Support/isolated_postgres.py --timeout 180 tests/Unit/CustomerIdentityExecutionPostgresTest.php --compact --fail-on-skipped
+
+      - name: Run isolated local import and approval safeguards
+        run: python3 -B tests/Support/isolated_postgres.py --timeout 300 tests/Unit/CustomerIdentityLocalImportTest.php tests/Unit/CustomerIdentityPilotWorkspaceTest.php --compact --fail-on-skipped --fail-on-warning
+
+      - name: Run committed local identity interruption and native-writer races
+        run: python3 -B tests/Support/isolated_postgres.py --timeout 180 tests/Unit/CustomerIdentityLocalPostgresTest.php --compact --fail-on-skipped --fail-on-warning
+
+      - name: Check backup tooling without real data
+        run: python3 -B -m unittest discover -s tests/Support -p customer_import_backup_tests.py
 
       # RefreshDatabase and the PostgreSQL worker tests share this schema. Never run these suites concurrently.
       - name: Run real browser tests
