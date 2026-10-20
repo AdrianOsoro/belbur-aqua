@@ -39,6 +39,10 @@ final class CustomerIdentityLocalEvidenceTest extends TestCase
         parent::setUp();
         self::assertTrue(app()->environment('testing'));
         self::assertSame('belbur_aqua_test', DB::selectOne('SELECT current_database() AS name')->name);
+        $address = DB::selectOne('SELECT host(inet_server_addr()) AS address')->address;
+        if (! in_array($address, ['127.0.0.1', '::1'], true)) {
+            $this->markTestSkipped('Local authorization SQL proofs require a loopback PostgreSQL server; the required isolated CI step runs these without skips.');
+        }
         config(['customer-imports.identity_execution_enabled' => true]);
         Storage::fake('customer-imports', config('filesystems.disks.customer-imports'));
         $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
