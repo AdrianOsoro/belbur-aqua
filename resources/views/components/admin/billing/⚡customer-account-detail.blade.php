@@ -108,14 +108,41 @@ new class extends Component
 
 
     {{-- =====================================================
-        ACCOUNT SUMMARY
+        TABS
     ====================================================== --}}
 
-    <livewire:admin.billing.account-summary
+    <div x-data="{ tab: 'summary' }" class="space-y-6">
+
+        <div class="flex flex-wrap gap-2 border-b border-zinc-200 pb-2">
+            <template x-for="item in [
+                { key: 'summary', label: 'Summary' },
+                { key: 'details', label: 'Details' },
+                { key: 'statement', label: 'Statement' },
+                { key: 'bills', label: 'Bills' },
+                { key: 'payments', label: 'Payments' },
+                { key: 'adjustments', label: 'Adjustments' },
+            ]" :key="item.key">
+                <button
+                    type="button"
+                    @click="tab = item.key"
+                    :class="tab === item.key
+                        ? 'bg-zinc-900 text-white'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'"
+                    class="rounded-full px-4 py-1.5 text-sm font-medium transition"
+                    x-text="item.label"
+                ></button>
+            </template>
+        </div>
+
+        <div x-show="tab === 'summary'" x-cloak>
+            <livewire:admin.billing.account-summary
         :customer-id="$customer->id"
         :key="'account-summary-'.$customer->id"
     />
 
+        </div>
+
+        <div x-show="tab === 'details'" x-cloak class="space-y-6">
 
     {{-- =====================================================
         CUSTOMER DETAILS
@@ -238,15 +265,25 @@ new class extends Component
                     </div>
 
 
-                    <span
-                        class="
-                            text-sm
-                            font-medium
-                            text-zinc-600
-                        "
-                    >
-                        {{ $connection->status }}
-                    </span>
+                    <div class="flex items-center gap-3">
+                        <span
+                            class="
+                                text-sm
+                                font-medium
+                                text-zinc-600
+                            "
+                        >
+                            {{ $connection->status }}
+                        </span>
+
+                        <a
+                            href="{{ route('readings.record') }}?connection={{ $connection->id }}"
+                            wire:navigate
+                            class="text-xs font-medium text-zinc-500 hover:text-zinc-900"
+                        >
+                            Record reading →
+                        </a>
+                    </div>
 
                 </div>
 
@@ -263,9 +300,13 @@ new class extends Component
     </div>
 
 
+        </div>
+
     {{-- =====================================================
         ACCOUNT ADJUSTMENTS
     ====================================================== --}}
+
+    <div x-show="tab === 'adjustments'" x-cloak>
 
     <livewire:admin.billing.record-account-adjustment
         :customer-id="$customer->id"
@@ -273,9 +314,13 @@ new class extends Component
     />
 
 
+        </div>
+
     {{-- =====================================================
         ACCOUNT STATEMENT / LEDGER
     ====================================================== --}}
+
+    <div x-show="tab === 'statement'" x-cloak>
 
     <livewire:admin.billing.account-statement
         :customer-id="$customer->id"
@@ -283,9 +328,13 @@ new class extends Component
     />
 
 
+        </div>
+
     {{-- =====================================================
         BILLS
     ====================================================== --}}
+
+    <div x-show="tab === 'bills'" x-cloak>
 
     <livewire:admin.billing.account-bills
         :customer-id="$customer->id"
@@ -293,13 +342,21 @@ new class extends Component
     />
 
 
+        </div>
+
     {{-- =====================================================
         PAYMENTS
     ====================================================== --}}
+
+    <div x-show="tab === 'payments'" x-cloak>
 
     <livewire:admin.billing.account-payments
         :customer-id="$customer->id"
         :key="'account-payments-'.$customer->id"
     />
+
+    </div>
+
+    </div>
 
 </div>

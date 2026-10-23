@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
@@ -355,6 +356,39 @@ final class CustomerIdentityLocalImportTest extends TestCase
         self::assertSame($before['domains'], app(CustomerIdentityImportSnapshot::class)->capture($plan, $permit->baseline)['domains']);
         self::assertSame($before['customers']['hash'], $result->report['hashes']['native_customers_after']);
         self::assertSame(1, CustomerIdentityPermit::query()->count()); // Never auto-approve the remainder.
+    }
+
+    public function test_reselecting_saved_remainder_recovers_only_the_verified_pilot_scope(): void
+    {
+        $pilot = $this->plan(8);
+        $permit = $this->pilot($pilot);
+        $receipt = $this->service()->execute($permit, $this->admin);
+        self::assertSame('PASSED', $receipt->status);
+        $remainder = app(CustomerIdentityPlanning::class)->prepare(
+            CustomerImportBatch::query()->findOrFail($pilot->batch_id), $this->admin, 'ACTIVE',
+        );
+        self::assertSame(5, $remainder->summary['review_required']);
+        self::assertSame(3, $remainder->summary['ready']);
+        $this->actingAs($this->admin);
+
+        $this->get(route('admin.customers.import', [
+            'batch' => $remainder->batch_id, 'plan' => $remainder->id, 'tab' => 'approval',
+        ]))->assertOk()->assertSee('No checkbox selection is needed.');
+
+        Livewire::test('admin.customers.import-customers')
+            ->call('selectExistingBatch', $remainder->batch_id)
+            ->call('selectIdentityPlan', $remainder->id)
+            ->assertSet('executionPurpose', 'REMAINDER')
+            ->assertSet('pilotReconciliationId', (string) $receipt->id)
+            ->assertSeeText('No checkbox selection is needed.')
+            ->assertSeeText('requiring review of their existing bindings')
+            ->assertViewHas('identityLocalReview', fn (array $scope): bool => $scope['purpose'] === 'REMAINDER'
+                && $scope['sourceTotal'] === 8 && $scope['outsideScope'] === 0
+                && $scope['selectedCount'] === 8 && $scope['canApprove']);
+
+        self::assertSame(1, CustomerIdentityApproval::query()->count());
+        self::assertSame(1, CustomerIdentityPermit::query()->count());
+        self::assertSame(5, CustomerIdentityBinding::query()->count());
     }
 
     public function test_report_is_pure_and_reconciliation_is_append_only_with_fresh_admin_authority(): void

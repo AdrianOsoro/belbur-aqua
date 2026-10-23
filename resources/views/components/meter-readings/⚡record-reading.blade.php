@@ -354,8 +354,9 @@ new class extends Component
 
                 @empty
 
-                    <div class="rounded-lg border p-4">
-                        No matching active connections found.
+                    <div class="ba-empty">
+                        <strong>No matching connections</strong>
+                        <span>Try a different name, customer number, connection or meter.</span>
                     </div>
 
                 @endforelse

@@ -65,12 +65,65 @@ function customerIdentityWorkspaceCopyPlan(CustomerImportRun $seed, array $attri
     return $plan;
 }
 
+it('shows a compact four-tab import workspace with no source rows until a batch is selected', function () {
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.customers.import-customers')
+        ->assertSeeHtml('aria-label="Import workspace sections"')
+        ->assertSeeHtml('id="customer-import-tab-batches"')
+        ->assertSeeHtml('id="customer-import-tab-preview"')
+        ->assertSeeHtml('id="customer-import-tab-plan"')
+        ->assertSeeHtml('id="customer-import-tab-approval"')
+        ->assertSeeHtml('id="customer-import-panel-batches"')
+        ->assertDontSeeHtml('id="customer-import-panel-preview"')
+        ->assertDontSeeHtml('id="customer-import-panel-plan"')
+        ->assertDontSeeHtml('id="customer-import-panel-approval"');
+});
+
 beforeEach(function () {
     Storage::fake('customer-imports', config('filesystems.disks.customer-imports'));
     Storage::fake('public');
     Storage::fake('local');
     Storage::fake('tmp-for-tests');
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+});
+
+it('keeps preview and identity records paginated in separate workspace tabs', function () {
+    $batch = customerIdentityWorkspaceStage($this->admin, array_fill(0, 55, []));
+    $plan = customerIdentityWorkspacePrepare($batch, $this->admin);
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.customers.import-customers')
+        ->call('selectExistingBatch', $batch->id)->assertDispatched('customer-import-tab', tab: 'preview')
+        ->call('selectIdentityPlan', $plan->id)->assertDispatched('customer-import-tab', tab: 'plan')
+        ->assertSeeHtml('id="customer-import-panel-preview"')
+        ->assertSeeHtml('id="customer-import-panel-plan"')
+        ->assertSeeHtml('id="customer-import-panel-approval"')
+        ->assertViewHas('rows', fn ($rows) => $rows->count() === 25 && $rows->total() === 55)
+        ->assertViewHas('identityItems', fn ($items) => $items->count() === 25 && $items->total() === 55)
+        ->assertSeeText('55 source rows')
+        ->assertSeeText('55 ready');
+});
+
+it('reopens an existing selected plan from a validated read-only URL', function () {
+    $batch = customerIdentityWorkspaceStage($this->admin);
+    $plan = customerIdentityWorkspacePrepare($batch, $this->admin);
+    $this->actingAs($this->admin)
+        ->get(route('admin.customers.import', ['batch' => $batch->id, 'plan' => $plan->id, 'tab' => 'approval']))
+        ->assertOk()->assertSee($plan->plan_hash)->assertSee('Approval &amp; progress', false);
+
+    expect(CustomerImportRun::query()->count())->toBe(1);
+});
+
+it('rejects URL plan selections belonging to a different preview batch', function () {
+    $batch = customerIdentityWorkspaceStage($this->admin);
+    $foreign = customerIdentityWorkspaceStage($this->admin, [[
+        'CustomerID' => 'SYNTHETIC-A1-FOREIGN-URL', 'Name' => 'Synthetic foreign identity', 'Phone' => '0700000099',
+    ]]);
+    $plan = customerIdentityWorkspacePrepare($foreign, $this->admin);
+    $this->actingAs($this->admin)
+        ->get(route('admin.customers.import', ['batch' => $batch->id, 'plan' => $plan->id]))
+        ->assertNotFound();
 });
 
 it('plans distinct identities despite duplicate meter conflicts without changing any Phase 1 evidence', function () {

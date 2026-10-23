@@ -89,6 +89,9 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
+    <a href="{{ route('dashboard') }}" wire:navigate class="inline-flex items-center gap-2 text-sm font-medium text-zinc-500 hover:text-zinc-900">
+        <flux:icon name="arrow-left" class="size-4" /> Back
+    </a>
     <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
             <flux:heading size="xl">Data Health</flux:heading>
@@ -111,7 +114,7 @@ new class extends Component
         <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             @foreach ($checks as $key => $metadata)
                 <button type="button" wire:key="health-check-{{ $key }}" wire:click="$set('check', '{{ $key }}')" aria-pressed="{{ $check === $key ? 'true' : 'false' }}"
-                    class="rounded-xl border p-4 text-left {{ $check === $key ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950' : 'border-zinc-200 dark:border-zinc-700' }}">
+                    class="rounded-xl border p-4 text-left transition {{ $check === $key ? 'border-blue-600 bg-blue-50 dark:bg-blue-950' : 'border-zinc-200 dark:border-zinc-700 hover:border-blue-300' }}">
                     <div class="flex items-start justify-between gap-3">
                         <span class="font-medium">{{ $metadata['label'] }}</span>
                         <span class="font-semibold">{{ number_format($counts[$key] ?? 0) }}</span>

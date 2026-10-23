@@ -1549,7 +1549,7 @@ new class extends Component
 
         <div
             class="grid gap-3 px-6 pb-5
-                   sm:grid-cols-2 lg:grid-cols-6"
+                   sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
         >
 
             <button
@@ -1569,7 +1569,8 @@ new class extends Component
                     )
                 "
                 class="rounded-xl border
-                       p-4 text-left"
+                       p-4 text-left
+                       min-w-0 overflow-hidden"
             >
 
                 <div
@@ -1600,7 +1601,8 @@ new class extends Component
                     )
                 "
                 class="rounded-xl border
-                       p-4 text-left"
+                       p-4 text-left
+                       min-w-0 overflow-hidden"
             >
 
                 <div
@@ -1632,7 +1634,8 @@ new class extends Component
                     )
                 "
                 class="rounded-xl border
-                       p-4 text-left"
+                       p-4 text-left
+                       min-w-0 overflow-hidden"
             >
 
                 <div
@@ -1664,7 +1667,8 @@ new class extends Component
                     )
                 "
                 class="rounded-xl border
-                       p-4 text-left"
+                       p-4 text-left
+                       min-w-0 overflow-hidden"
             >
 
                 <div
@@ -1696,7 +1700,8 @@ new class extends Component
                     )
                 "
                 class="rounded-xl border
-                       p-4 text-left"
+                       p-4 text-left
+                       min-w-0 overflow-hidden"
             >
 
                 <div
@@ -1732,7 +1737,8 @@ new class extends Component
                     )
                 "
                 class="rounded-xl border
-                       p-4 text-left"
+                       p-4 text-left
+                       min-w-0 overflow-hidden"
             >
 
                 <div
@@ -2024,10 +2030,11 @@ new class extends Component
                                             inline-flex
                                             rounded-full
                                             bg-emerald-50
+                                            border border-emerald-200
                                             px-2.5 py-1
                                             text-xs
-                                            font-medium
-                                            text-emerald-700
+                                            font-semibold
+                                            text-emerald-800
                                         "
                                     >
                                         Connected
@@ -2044,10 +2051,11 @@ new class extends Component
                                             inline-flex
                                             rounded-full
                                             bg-red-50
+                                            border border-red-200
                                             px-2.5 py-1
                                             text-xs
-                                            font-medium
-                                            text-red-700
+                                            font-semibold
+                                            text-red-800
                                         "
                                     >
                                         Disconnected
@@ -2064,10 +2072,11 @@ new class extends Component
                                             inline-flex
                                             rounded-full
                                             bg-amber-50
+                                            border border-amber-200
                                             px-2.5 py-1
                                             text-xs
-                                            font-medium
-                                            text-amber-700
+                                            font-semibold
+                                            text-amber-900
                                         "
                                     >
                                         Pending

@@ -1,14 +1,16 @@
 # Local customer identity import — Stage A.2b
 
-## Current checkpoint — 20 October 2026
+## Current checkpoint — 23 October 2026
 
-Implementation, isolated testing, backup/restore verification, approved additive schema preparation and read-only workbook rehearsal are complete. **No real customer identity has been imported. Stop before execution until the owner explicitly confirms the five-row pilot.** The immutable plan, its proposed customer status and its active-administrator approval must also be recorded before any customer creation.
+Implementation, testing, schema preparation and workbook rehearsal are complete. The separately approved five-customer pilot for source rows 4–8 was executed against `belbur_aqua_dev` with `ACTIVE` status and passed mandatory reconciliation. **Stop before the remaining 107 identities until the owner gives separate approval and a new immutable remainder plan is prepared and approved.**
 
-- Intended website target: Laravel `local`, PostgreSQL `belbur_aqua_dev`, `127.0.0.1:5432`, database OID `16384`.
-- All **512** existing customers are unchanged; zero are on migration hold.
-- Original preview: one batch, 112 rows, **110 service DEFERRED / 2 CONFLICT**.
-- Live identity plans, items, bindings, events, approvals, outcomes, local authorizations, permits and reconciliations: **zero**.
-- `CUSTOMER_IDENTITY_IMPORT_ENABLED` remains unset/off. The synthetic execution flag remains literal false outside test-process configuration. No `.env` change or environment grant was made.
+- Website target: Laravel `local`, PostgreSQL `belbur_aqua_dev`, `127.0.0.1:5432`, database OID `16384`.
+- Customer count is **517**: the original 512 plus five imported identities. Exactly five customers have `migration_hold=true`.
+- Original preview remains one batch, 112 rows, **110 service DEFERRED / 2 CONFLICT**.
+- The pilot has one immutable `ACTIVE` plan, one approval, one five-item permit, five CREATED outcomes, five authoritative bindings and one PASSED reconciliation. There are 107 source identities pending.
+- Pilot reconciliation recorded zero customer mismatches, zero unexpected existing-customer changes and zero operational/financial table changes. Imported customers have no connections, payments or adjustments.
+- The owner separately approved preparing the remainder. An `ACTIVE` remainder plan already exists (112 items: 107 READY, five REVIEW_REQUIRED due to pilot bindings); it has no approval or execution permit. The administrator workspace uses four navigable tabs and restores validated batch/plan selections from the URL. Reopening this saved remainder plan restores its purpose from the passed pilot evidence rather than asking for another five-row selection. A new scoped environment grant and authenticated administrator approval are still required before any remainder writes.
+- `CUSTOMER_IDENTITY_IMPORT_ENABLED` was returned to `false` after reconciliation. The pilot authorization/approval evidence remains immutable and expires normally; it cannot authorize a remainder plan.
 - Production is hard-denied even if configuration flags are true. This is not a production import rollout.
 
 Developer phase/stage descriptions have been removed from the administrator workspace. It now gives concise identity-only guidance, migration-hold/billing restrictions and the actual current gate state. Detailed checksums are available under technical details; important safety warnings were not removed.
@@ -55,15 +57,15 @@ Verified private artifacts:
 
 ```text
 storage/app/private/customer-import-backups/
-  20261019T235522876839Z-d716875213e7499fba54abe77b4e1d37.dump
-  20261019T235522876839Z-d716875213e7499fba54abe77b4e1d37.manifest.json
+  20261023T115511256384Z-19d70b42d74a4d0f8762c0fc6bbf0fba.dump
+  20261023T115511256384Z-19d70b42d74a4d0f8762c0fc6bbf0fba.manifest.json
 ```
 
-- Completed: **2026-10-19 23:55:27 UTC**.
-- Archive: 494,973 bytes; SHA256 `64e00c2a4bbbefd4c9cedfbebd6f086d678cd151ec886fb598a7a803d8c97918`.
+- Completed: **2026-10-23 11:55:16 UTC**.
+- Archive: 569,125 bytes; SHA256 `31f5b79b13ebfc773d91074e1c47ecee3ced47319d0f4aeedd6c2c2cac2c49df`.
 - Fully restored into a **new Unix-socket-only PostgreSQL 18.6 cluster**, with a different system identifier from the website server.
-- All 36 source table counts and streaming content hashes matched the restored database. Ownership/ACL restoration and a clean owned-server shutdown were verified.
-- Constraint/trigger comparison retained raw hashes. PostgreSQL's demonstrated varchar-array-to-text CHECK round-trip spelling was compared using the narrow recorded rule `pg18-check-varchar-literal-array-to-text/v1`; raw schemas were not represented as byte-identical. No constraint values or trigger states were waived.
+- All 41 source table counts and streaming content hashes matched the restored database. Ownership/ACL restoration and a clean owned-server shutdown were verified.
+- Constraint/trigger comparison retains raw hashes. PostgreSQL's demonstrated varchar-array-to-text CHECK round-trip spelling is compared using the narrow directional rule `pg18-check-varchar-literal-array-to-text/v2`; v2 additionally covers `ANY`/`ALL` arrays containing simple loopback-address and filename-sentinel literals required by the installed import constraints. It does not normalize general SQL, reverse rewrites, changed values/order, escaping, paths, collation, constraint metadata or triggers.
 - Backup directory mode 0700; dump/manifest mode 0600. Dumps contain personal data and are not encrypted by the manifest HMAC. Preserve application/decryption keys separately and protect/off-machine-copy backups under an approved policy.
 
 Before migration, `tests/Support/customer_identity_schema.php --check` independently authenticated the manifest/archive, verified actual server/database/role identity and matched all 36 live fingerprints against the backup.
@@ -106,7 +108,9 @@ storage/app/private/customer-import-reviews/
 
 The HTML contains the five exact proposed identities; open it locally, never serve it publicly or commit it. The JSON contains only metadata/counts/hashes. The original reference folder is now excluded by the shared `.gitignore`, in addition to the private storage rules. No customer rows, source workbook, backup, application key or credentials were added to Git.
 
-## Required separately approved pilot sequence
+## Approved pilot record and remaining execution sequence
+
+Steps 1–8 below were completed for the five-identity pilot on 23 October 2026. Step 9 is now the separately approved remainder workflow, subject to fresh scoped authorization and authenticated plan approval.
 
 1. Review the private five-row artifact and original admin preview. Proposed pilot: **source rows 4, 5, 6, 7 and 8**. It excludes the unusual phone and duplicate-meter rows.
 2. Obtain the owner's explicit confirmation of these rows, `belbur_aqua_dev` only, identity-only scope, retained holds and **ACTIVE or INACTIVE** as the intended customer status. Do not derive the choice from source service status.
@@ -135,7 +139,7 @@ All database tests used synthetic data in disposable clusters, never the website
 | Committed local PostgreSQL interruption/native-writer races | **3 passed; 519 assertions** |
 | Backup manifest/fingerprint focused suite | **216 passed; 6,447 assertions; no issue events** |
 | Python isolated-runner safety tests | **48 passed** |
-| Pure Python backup tests | **61 passed** |
+| Pure Python backup tests | **62 passed** |
 | Real Chromium browser suite | **9 passed; no skips, flaky results or failures; fixture cleanup verified** |
 | PHPStan / full Pint / `git diff --check` | Passed |
 | Frontend asset build / Composer validation and platform requirements | Passed |

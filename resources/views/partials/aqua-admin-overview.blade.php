@@ -53,7 +53,7 @@
 
 <link
     rel="stylesheet"
-    href="{{ asset('css/aqua-overview.css') }}"
+    href="{{ asset('css/aqua-overview.css') }}?v={{ filemtime(public_path('css/aqua-overview.css')) }}"
 >
 
 
@@ -552,25 +552,89 @@
 
                             <td>
 
-                                <span
-                                    class="ba-badge {{
-                                        $connection->status === 'PENDING'
-                                            ? 'pending'
-                                            : (
-                                                $connection->status === 'ACTIVE'
-                                                    ? ''
-                                                    : 'inactive'
+                                @php
+                                    $connectionStatus = strtoupper((string) $connection->status);
+                                @endphp
+
+                                @if ($connectionStatus === 'ACTIVE')
+
+                                    <span
+                                        class="
+                                            inline-flex
+                                            rounded-full
+                                            border
+                                            border-emerald-200
+                                            bg-emerald-50
+                                            px-2.5 py-1
+                                            text-xs
+                                            font-semibold
+                                            text-emerald-800
+                                        "
+                                    >
+                                        Active
+                                    </span>
+
+                                @elseif ($connectionStatus === 'DISCONNECTED')
+
+                                    <span
+                                        class="
+                                            inline-flex
+                                            rounded-full
+                                            border
+                                            border-red-200
+                                            bg-red-50
+                                            px-2.5 py-1
+                                            text-xs
+                                            font-semibold
+                                            text-red-800
+                                        "
+                                    >
+                                        Disconnected
+                                    </span>
+
+                                @elseif ($connectionStatus === 'PENDING')
+
+                                    <span
+                                        class="
+                                            inline-flex
+                                            rounded-full
+                                            border
+                                            border-amber-200
+                                            bg-amber-50
+                                            px-2.5 py-1
+                                            text-xs
+                                            font-semibold
+                                            text-amber-900
+                                        "
+                                    >
+                                        Pending
+                                    </span>
+
+                                @else
+
+                                    <span
+                                        class="
+                                            inline-flex
+                                            rounded-full
+                                            border
+                                            border-zinc-200
+                                            bg-zinc-50
+                                            px-2.5 py-1
+                                            text-xs
+                                            font-semibold
+                                            text-zinc-600
+                                        "
+                                    >
+                                        {{
+                                            ucfirst(
+                                                strtolower(
+                                                    $connection->status
+                                                )
                                             )
-                                    }}"
-                                >
-                                    {{
-                                        ucfirst(
-                                            strtolower(
-                                                $connection->status
-                                            )
-                                        )
-                                    }}
-                                </span>
+                                        }}
+                                    </span>
+
+                                @endif
 
                             </td>
 

@@ -21,12 +21,33 @@
 
     <link
         rel="stylesheet"
-        href="{{ asset('css/aqua-admin.css') }}"
+        href="{{ asset('css/aqua-admin.css') }}?v={{ filemtime(public_path('css/aqua-admin.css')) }}"
     >
 </head>
 
 
 <body class="ba-admin">
+
+    <input
+        type="checkbox"
+        id="ba-sidebar-toggle"
+        class="ba-sidebar-toggle"
+        hidden
+    >
+
+    <label
+        for="ba-sidebar-toggle"
+        class="ba-sidebar-button"
+        aria-label="Toggle navigation"
+    >
+        ☰
+    </label>
+
+    <label
+        for="ba-sidebar-toggle"
+        class="ba-sidebar-overlay"
+        aria-hidden="true"
+    ></label>
 
     {{-- =========================================================
         FIXED ADMIN SIDEBAR
@@ -508,6 +529,116 @@
             );
         </script>
 
+
+    {{-- Toast container --}}
+    <div id="ba-toast-container" class="ba-toast-container" aria-live="polite"></div>
+
+    {{-- Command palette --}}
+    <div id="ba-command-palette" class="ba-command-palette" hidden>
+        <div class="ba-command-palette__backdrop"></div>
+        <div class="ba-command-palette__panel">
+            <input
+                type="text"
+                id="ba-command-input"
+                placeholder="Search pages and actions…"
+                autocomplete="off"
+            >
+            <ul id="ba-command-list"></ul>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const palette = document.getElementById('ba-command-palette');
+            const input = document.getElementById('ba-command-input');
+            const list = document.getElementById('ba-command-list');
+
+            const commands = [
+                { label: 'Overview', url: '/dashboard', keys: 'O' },
+                { label: 'Customers', url: '/admin/customers', keys: 'C' },
+                { label: 'Customer accounts', url: '/admin/billing/accounts', keys: 'A' },
+                { label: 'Meter readings', url: '/readings', keys: 'R' },
+                { label: 'Reading corrections', url: '/admin/readings/corrections', keys: '' },
+                { label: 'Payments', url: '/admin/payments', keys: 'P' },
+                { label: 'Tariffs', url: '/admin/billing/tariffs', keys: '' },
+                { label: 'Data health', url: '/admin/reports/data-health', keys: '' },
+                { label: 'Import customers', url: '/admin/customers/import', keys: '' },
+                { label: 'New customer', url: '/admin/customers', keys: 'N' },
+            ];
+
+            function render(filter) {
+                const q = (filter || '').toLowerCase();
+                list.innerHTML = '';
+                commands
+                    .filter(c => c.label.toLowerCase().includes(q))
+                    .forEach(c => {
+                        const li = document.createElement('li');
+                        li.innerHTML = '<button type="button" data-url="' + c.url + '">' +
+                            c.label + (c.keys ? ' <kbd>' + c.keys + '</kbd>' : '') + '</button>';
+                        li.querySelector('button').addEventListener('click', () => {
+                            window.location.href = c.url;
+                        });
+                        list.appendChild(li);
+                    });
+            }
+
+            function openPalette() {
+                palette.hidden = false;
+                input.value = '';
+                render('');
+                setTimeout(() => input.focus(), 10);
+            }
+
+            function closePalette() {
+                palette.hidden = true;
+            }
+
+            document.addEventListener('keydown', (e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                    e.preventDefault();
+                    if (palette.hidden) openPalette(); else closePalette();
+                } else if (e.key === 'Escape') {
+                    closePalette();
+                } else if (!palette.hidden) {
+                    return;
+                } else if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
+                    return;
+                } else if (e.key.toLowerCase() === 'n') {
+                    window.location.href = '/admin/customers';
+                } else if (e.key.toLowerCase() === 'r') {
+                    window.location.href = '/readings';
+                }
+            });
+
+            input.addEventListener('input', (e) => render(e.target.value));
+            palette.querySelector('.ba-command-palette__backdrop').addEventListener('click', closePalette);
+        })();
+    </script>
+
+    <script>
+        (function () {
+            const container = document.getElementById('ba-toast-container');
+            window.baToast = function (message, type) {
+                type = type || 'success';
+                const toast = document.createElement('div');
+                toast.className = 'ba-toast ba-toast--' + type;
+                toast.textContent = message;
+                container.appendChild(toast);
+                requestAnimationFrame(() => toast.classList.add('is-visible'));
+                setTimeout(() => {
+                    toast.classList.remove('is-visible');
+                    setTimeout(() => toast.remove(), 250);
+                }, 3200);
+            };
+
+            document.addEventListener('livewire:init', () => {
+                Livewire.on('toast', (payload) => {
+                    const data = Array.isArray(payload) ? payload[0] : payload;
+                    window.baToast(data.message || data, data.type || 'success');
+                });
+            });
+        })();
+    </script>
 
     @fluxScripts
 

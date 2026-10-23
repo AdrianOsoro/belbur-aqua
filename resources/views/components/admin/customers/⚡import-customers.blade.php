@@ -66,6 +66,23 @@ new class extends Component
         $this->administrator();
     }
 
+    public function mount(): void
+    {
+        $batchId = request()->query('batch');
+        $planId = request()->query('plan');
+        if ($batchId !== null) {
+            abort_unless(is_string($batchId) && Str::isUuid($batchId), 404);
+            $this->batchId = (string) CustomerImportBatch::query()->findOrFail($batchId)->id;
+        }
+        if ($planId !== null) {
+            abort_unless($this->batchId !== null && is_string($planId) && Str::isUuid($planId), 404);
+            $plan = CustomerImportRun::query()->where('batch_id', $this->batchId)
+                ->where('stage', 'IDENTITY')->findOrFail($planId);
+            $this->identityPlanId = (string) $plan->id;
+            $this->restoreSavedRemainderScope($plan);
+        }
+    }
+
     public function stage(CustomerImportPreview $preview): void
     {
         $actor = $this->administrator();
@@ -101,6 +118,7 @@ new class extends Component
         $this->categoryFilter = '';
         $this->resetPage();
         $this->resetPage('identityPage');
+        $this->dispatch('customer-import-tab', tab: 'preview', batch: $this->batchId, plan: null);
     }
 
     public function selectExistingBatch(string $uuid): void
@@ -117,6 +135,7 @@ new class extends Component
         $this->resetPage();
         $this->resetPage('identityPage');
         $this->resetValidation();
+        $this->dispatch('customer-import-tab', tab: 'preview', batch: $this->batchId, plan: null);
     }
 
     public function prepareIdentityPlan(CustomerIdentityPlanning $planning): void
@@ -158,6 +177,7 @@ new class extends Component
         $this->identityPlanId = (string) $plan->getKey();
         $this->resetIdentityPilotScope();
         $this->resetPage('identityPage');
+        $this->dispatch('customer-import-tab', tab: 'plan', batch: $this->batchId, plan: $this->identityPlanId);
     }
 
     public function selectIdentityPlan(string $uuid): void
@@ -170,8 +190,10 @@ new class extends Component
 
         $this->identityPlanId = (string) $plan->getKey();
         $this->resetIdentityPilotScope();
+        $this->restoreSavedRemainderScope($plan);
         $this->resetPage('identityPage');
         $this->resetValidation('identity_plan');
+        $this->dispatch('customer-import-tab', tab: 'plan', batch: $this->batchId, plan: $this->identityPlanId);
     }
 
     public function updatedPilotItemIds(): void
@@ -223,6 +245,7 @@ new class extends Component
         $this->executionPurpose = 'REMAINDER';
         $this->pilotReconciliationId = (string) $scope['reconciliation']->id;
         $this->resetPage('identityPage');
+        $this->dispatch('customer-import-tab', tab: 'plan', batch: $this->batchId, plan: $this->identityPlanId);
     }
 
     public function approveIdentityPlan(): void
@@ -515,6 +538,50 @@ new class extends Component
             && ($receipt->report['hashes']['source'] ?? null) === $plan->source_checksum;
     }
 
+    private function restoreSavedRemainderScope(CustomerImportRun $plan): void
+    {
+        if (! app()->environment('local') || (int) ($plan->summary['review_required'] ?? 0) === 0) {
+            return;
+        }
+
+        // A saved plan with reviewed identities cannot become a fresh pilot merely
+        // because the administrator returned to this page. Never trust a browser receipt.
+        $this->executionPurpose = 'REMAINDER';
+        $approval = $this->savedIdentityApproval($plan);
+        $permit = $approval === null ? null : $this->identityPermitForApproval($approval);
+        if ($permit !== null) {
+            $this->pilotReconciliationId = $permit->purpose === 'REMAINDER' ? $permit->pilot_reconciliation_id : null;
+
+            return;
+        }
+
+        $candidates = CustomerIdentityReconciliation::query()->useWritePdo()
+            ->join('customer_identity_permits as permit', 'permit.id', '=', 'customer_identity_reconciliations.permit_id')
+            ->join('customer_identity_approvals as approval', 'approval.id', '=', 'permit.approval_id')
+            ->join('customer_import_runs as pilot', 'pilot.id', '=', 'approval.run_id')
+            ->where('customer_identity_reconciliations.status', 'PASSED')
+            ->where('pilot.batch_id', $plan->batch_id)->where('pilot.stage', 'IDENTITY')
+            ->where('pilot.source_system', $plan->source_system)->where('pilot.source_checksum', $plan->source_checksum)
+            ->where('pilot.proposed_customer_status', $plan->proposed_customer_status)
+            ->where('pilot.id', '!=', $plan->id)
+            ->where('pilot.created_at', '<=', $plan->created_at)
+            ->orderByDesc('customer_identity_reconciliations.recorded_at')
+            ->limit(10)
+            ->get(['customer_identity_reconciliations.id', 'pilot.id as pilot_run_id']);
+
+        foreach ($candidates as $candidate) {
+            $receipt = CustomerIdentityReconciliation::query()->useWritePdo()->find($candidate->id);
+            $pilotPermit = $receipt === null ? null : CustomerIdentityPermit::query()->useWritePdo()->find($receipt->permit_id);
+            $pilotPlan = CustomerImportRun::query()->find($candidate->pilot_run_id);
+            if ($pilotPermit !== null && $pilotPlan !== null && $this->identityPilotPassed($pilotPlan, $pilotPermit, $receipt)
+                && $this->latestIdentityReconciliation($pilotPermit)?->id === $receipt->id) {
+                $this->pilotReconciliationId = (string) $receipt->id;
+
+                return;
+            }
+        }
+    }
+
     private function remainderPilotReceipt(CustomerImportRun $plan): ?CustomerIdentityReconciliation
     {
         if ($this->pilotReconciliationId === null || ! Str::isUuid($this->pilotReconciliationId)) {
@@ -672,7 +739,32 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
+@php
+    $requestedTab = request()->query('tab');
+    $initialTab = is_string($requestedTab) && in_array($requestedTab, [
+        'batches', 'preview', 'plan', 'approval',
+    ], true) && ($requestedTab === 'batches' || $batch !== null)
+        && ($requestedTab !== 'approval' || $identityPlan !== null)
+            ? $requestedTab : ($identityPlan ? 'plan' : ($batch ? 'preview' : 'batches'));
+@endphp
+<div
+    class="space-y-6"
+    x-data="{
+        activeTab: @js($initialTab),
+        batchId: @js($batch?->id),
+        planId: @js($identityPlan?->id),
+        selectTab(tab) {
+            this.activeTab = tab;
+            const url = new URL(window.location.href);
+            for (const [key, value] of Object.entries({ batch: this.batchId, plan: this.planId, tab })) {
+                if (value) url.searchParams.set(key, value);
+                else url.searchParams.delete(key);
+            }
+            window.history.replaceState(window.history.state, '', url);
+        },
+    }"
+    x-on:customer-import-tab.window="batchId = $event.detail.batch; planId = $event.detail.plan; selectTab($event.detail.tab)"
+>
     @php
         $categoryLabels = [
             'READY' => 'Ready — preview only',
@@ -718,6 +810,50 @@ new class extends Component
         @error('identity_execution')<p role="alert" class="text-sm text-red-600">{{ $message }}</p>@enderror
     </section>
 
+    <nav class="sticky top-3 z-20 rounded-xl border bg-white/95 p-2 shadow-sm backdrop-blur dark:bg-zinc-900/95" aria-label="Customer import workspace">
+        <div class="grid grid-cols-2 gap-2 lg:grid-cols-4" role="tablist" aria-label="Import workspace sections">
+            @foreach ([
+                'batches' => ['Batches', 'Upload files and choose a saved batch'],
+                'preview' => ['Source preview', 'Review validation and source evidence'],
+                'plan' => ['Identity plan', 'Review readiness and immutable scope'],
+                'approval' => ['Approval & progress', 'Review authorization and results'],
+            ] as $tabKey => [$tabLabel, $tabDescription])
+                <button
+                    type="button"
+                    role="tab"
+                    id="customer-import-tab-{{ $tabKey }}"
+                    aria-controls="customer-import-panel-{{ $tabKey }}"
+                    @disabled(($tabKey !== 'batches' && ! $batch) || ($tabKey === 'approval' && ! $identityPlan))
+                    x-on:click="selectTab('{{ $tabKey }}')"
+                    x-on:keydown.right.prevent="$el.nextElementSibling?.focus()"
+                    x-on:keydown.left.prevent="$el.previousElementSibling?.focus()"
+                    x-bind:aria-selected="activeTab === '{{ $tabKey }}'"
+                    x-bind:tabindex="activeTab === '{{ $tabKey }}' ? 0 : -1"
+                    x-bind:class="activeTab === '{{ $tabKey }}' ? 'border-blue-600 bg-blue-50 text-blue-900 dark:bg-blue-950 dark:text-blue-100' : 'border-transparent hover:bg-zinc-50 dark:hover:bg-zinc-800'"
+                    class="rounded-lg border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    <span class="block font-semibold">{{ $tabLabel }}</span>
+                    <span class="mt-1 hidden text-xs text-zinc-500 sm:block">{{ $tabDescription }}</span>
+                </button>
+            @endforeach
+        </div>
+    </nav>
+
+    @if ($batch || $identityPlan)
+        <section class="rounded-xl border bg-zinc-50 p-4 text-sm dark:bg-zinc-900" aria-label="Current import context">
+            <div class="flex flex-wrap gap-x-8 gap-y-2">
+                @if ($batch)
+                    <p><span class="font-medium">Batch:</span> {{ number_format((int) ($batch->summary['total'] ?? 0)) }} source rows · {{ $batch->status }}</p>
+                @endif
+                @if ($identityPlan)
+                    <p><span class="font-medium">Plan:</span> {{ $identityPlan->proposed_customer_status }} · {{ number_format((int) ($identityPlan->summary['ready'] ?? 0)) }} ready · {{ number_format((int) ($identityPlan->summary['review_required'] ?? 0)) }} review required</p>
+                @endif
+                <p><span class="font-medium">Execution:</span> {{ $identityExecutionAvailable ? 'Enabled with scoped authorization' : 'Locked' }}</p>
+            </div>
+        </section>
+    @endif
+
+    <div id="customer-import-panel-batches" aria-labelledby="customer-import-tab-batches" x-show="activeTab === 'batches'" role="tabpanel" class="space-y-6">
     <form wire:submit="stage" x-data="{ uploading: false }"
         x-on:livewire-upload-start="uploading = true"
         x-on:livewire-upload-finish="uploading = false"
@@ -756,8 +892,10 @@ new class extends Component
             @endforelse
         </ul>
     </section>
+    </div>
 
     @if ($batch)
+        <div id="customer-import-panel-preview" aria-labelledby="customer-import-tab-preview" x-cloak x-show="activeTab === 'preview'" role="tabpanel" class="space-y-6">
         <section aria-labelledby="selected-import-batch" class="space-y-5 rounded-xl border p-5">
             <div>
                 <flux:heading id="selected-import-batch" size="lg">Saved preview</flux:heading>
@@ -855,7 +993,9 @@ new class extends Component
             </div>
             <div class="border-t p-5">{{ $rows->links() }}</div>
         </section>
+        </div>
 
+        <div id="customer-import-panel-plan" aria-labelledby="customer-import-tab-plan" x-cloak x-show="activeTab === 'plan'" role="tabpanel" class="space-y-6">
         <section aria-labelledby="identity-planning" class="space-y-5 rounded-xl border p-5">
             <div>
                 <flux:heading id="identity-planning" size="lg">Identity assessment and planning</flux:heading>
@@ -936,8 +1076,8 @@ new class extends Component
                             @endif
                             <p role="status" aria-live="polite" class="text-sm">Selected for pilot: {{ number_format($identityLocalReview['selectedCount']) }} of 5</p>
                         @else
-                            <p>This is a new remaining plan for the same source and customer status. Its scope includes every saved plan item, including the five already imported identities, which must not be duplicated.</p>
-                            <p class="text-sm">The passed pilot does not approve this plan. A new plan hash, selection hash, reason and acknowledgment are required.</p>
+                            <p>This remaining plan includes all {{ number_format((int) ($identityPlan->summary['total'] ?? 0)) }} saved identities automatically: {{ number_format((int) ($identityPlan->summary['ready'] ?? 0)) }} ready to create and {{ number_format((int) ($identityPlan->summary['review_required'] ?? 0)) }} requiring review of their existing bindings. No checkbox selection is needed.</p>
+                            <p class="text-sm">The five pilot identities must be verified as authoritative identical retries at execution; they must not be duplicated. The passed pilot does not approve this plan. A new plan hash, selection hash, reason and acknowledgment are required.</p>
                         @endif
                         <p class="text-sm">Source identities: {{ number_format($identityLocalReview['sourceTotal']) }} · Outside this scope: {{ number_format($identityLocalReview['outsideScope']) }} — not authorized by this scope.</p>
                         @if ($identityLocalReview['permit'])
@@ -1031,7 +1171,9 @@ new class extends Component
                 </div>
                 <div class="border-t p-5">{{ $identityItems->links() }}</div>
             </section>
+            </div>
 
+            <div id="customer-import-panel-approval" aria-labelledby="customer-import-tab-approval" x-cloak x-show="activeTab === 'approval'" role="tabpanel" class="space-y-6">
             <section aria-labelledby="identity-execution-review" wire:key="identity-execution-{{ $identityPlan->id }}" class="space-y-5 rounded-xl border p-5">
                 <div class="space-y-2">
                     <flux:heading id="identity-execution-review" size="lg">Identity import review</flux:heading>
@@ -1161,8 +1303,9 @@ new class extends Component
                     </div>
                 @endif
             </section>
+            </div>
+        @else
+            </div>
         @endif
-    @else
-        <flux:text>Upload a file or select a recent batch to review its saved preview. Previewing does not import customers.</flux:text>
     @endif
 </div>

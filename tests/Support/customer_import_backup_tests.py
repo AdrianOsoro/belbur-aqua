@@ -361,14 +361,24 @@ class SchemaEquivalenceTests(unittest.TestCase):
         changed = self.RESTORED.replace("('ACTIVE'::character varying)::text", "('ACTIVE'::character varying)::character varying")
         self.assert_rejected([self.check(self.SOURCE)], [self.check(changed)])
 
-    def test_null_escaped_non_ascii_or_non_alnum_literals_are_rejected(self):
-        for value in ("NULL", "E'ACTIVE'", "U&'ACTIVE'", "'A''CTIVE'", "'A\\CTIVE'", "'ÀCTIVE'", "''", "'ACTIVE VALUE'", "'ACTIVE-VALUE'"):
+    def test_loopback_and_filename_sentinel_literals_support_any_and_all(self):
+        for operator, values in (("ANY", ["127.0.0.1", "::1"]), ("ALL", ["", ".", ".."])):
+            source_items = ", ".join("'" + value + "'::character varying" for value in values)
+            restored_items = ", ".join("('" + value + "'::character varying)::text" for value in values)
+            source = "CHECK ((value)::text = " + operator + " ((ARRAY[" + source_items + "])::text[]))"
+            restored = "CHECK ((value)::text = " + operator + " (ARRAY[" + restored_items + "]))"
+            proof = self.compare([self.check(source)], [self.check(restored)])
+            self.assertEqual(proof["matched_normalized_checks"], 1)
+            self.assertEqual(proof["source_array_rewrites"], 1)
+
+    def test_null_escaped_non_ascii_or_unapproved_literals_are_rejected(self):
+        for value in ("NULL", "E'ACTIVE'", "U&'ACTIVE'", "'A''CTIVE'", "'A\\CTIVE'", "'ÀCTIVE'", "'ACTIVE VALUE'", "'ACTIVE-VALUE'", "'ACTIVE/VALUE'"):
             source = self.SOURCE.replace("'ACTIVE'::character varying", value + "::character varying")
             restored = self.RESTORED.replace("'ACTIVE'::character varying", value + "::character varying")
             with self.subTest(value=value):
                 self.assert_rejected([self.check(source)], [self.check(restored)])
-        source = self.SOURCE.replace("'ACTIVE'", "'_ACTIVE_19'")
-        restored = self.RESTORED.replace("'ACTIVE'", "'_ACTIVE_19'")
+        source = self.SOURCE.replace("'ACTIVE'", "'_ACTIVE.19::1'")
+        restored = self.RESTORED.replace("'ACTIVE'", "'_ACTIVE.19::1'")
         self.assertEqual(self.compare([self.check(source)], [self.check(restored)])["matched_normalized_checks"], 1)
 
     def test_collation_is_rejected_even_when_the_same_collation_is_on_both_sides(self):

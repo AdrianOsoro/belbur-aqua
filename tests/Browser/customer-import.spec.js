@@ -17,6 +17,11 @@ test('administrators can review the closed import workspace without developer-st
     );
     const main = page.locator('main');
     await expectContentHeading(main, 'Prepare a preview');
+    const tabs = main.getByRole('tablist', { name: 'Import workspace sections' });
+    await expect(tabs.getByRole('tab', { name: /Batches/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.getByRole('tab', { name: /Source preview/ })).toBeDisabled();
+    await expect(tabs.getByRole('tab', { name: /Identity plan/ })).toBeDisabled();
+    await expect(tabs.getByRole('tab', { name: /Approval & progress/ })).toBeDisabled();
     await expect(main.getByText('Customer import is not enabled for this environment.', { exact: true })).toBeVisible();
     await expect(main.getByText('No preview batches yet.', { exact: true })).toBeVisible();
     await expect(main).toContainText('Imported customers remain on migration hold with billing locked; holds cannot be released here.');

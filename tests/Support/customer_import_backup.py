@@ -72,14 +72,15 @@ Audit / limitations:
   streaming fingerprint. Raw-identical streams pass directly. Otherwise, complete
   captures must match byte-for-byte after ONE versioned CHECK-only rule: distribute
   an unconstrained builtin varchar literal-array -> text[] cast over its elements
-  inside ANY. Only quoted [A-Za-z0-9_]+ literals and exact builtin cast spellings are
-  admitted; no values/order, names, states, other definitions or triggers may change.
+  inside ANY/ALL. Only quoted [A-Za-z0-9_.:]* literals and exact builtin cast spellings
+  are admitted; no values/order, names, states, other definitions or triggers may change.
   There is no whitespace normalization or SQL execution. Collation, escaped/NULL/
   non-ASCII literals, element functions/domains/typmods and quoted-code lookalikes
   are outside this rule. SQL strings/identifiers are scanned, not regex-rewritten.
   The approved private capture pair 20261019T141618134472Z-a002... demonstrated
-  this pg_dump/parser round-trip representation artifact in 16 CHECKs (17 arrays).
-  Only source whole-array -> restored per-element casts are admitted, not the
+  this pg_dump/parser round-trip representation artifact. The post-import schema also
+  demonstrates it for loopback-address and filename-sentinel arrays. Only source
+  whole-array -> restored per-element casts are admitted, not the
   inverse transformation. V2 success manifests retain BOTH raw hashes, report raw
   inequality, and sign the rule version, canonical hashes and matched-CHECK count.
   This is not a formal comparison of every schema object.
@@ -140,11 +141,11 @@ SCHEMA_FIELDS = {
     "constraint": ("constraint_type", "validated", "deferrable", "initially_deferred", "definition"),
     "trigger": ("enabled", "definition"),
 }
-SCHEMA_EQUIVALENCE_RULE = "pg18-check-varchar-literal-array-to-text/v1"
-SCHEMA_CANONICAL_FORMAT = "postgres-jsonb-copy-text/check-array-casts/v1"
-_VARCHAR_LITERAL = r"'[A-Za-z0-9_]+'::character varying"
-_CHECK_ANY_ARRAY = re.compile(
-    r"ANY \(\(ARRAY\[(?P<items>" + _VARCHAR_LITERAL + r"(?:, " + _VARCHAR_LITERAL + r")*)\]\)::text\[\]\)",
+SCHEMA_EQUIVALENCE_RULE = "pg18-check-varchar-literal-array-to-text/v2"
+SCHEMA_CANONICAL_FORMAT = "postgres-jsonb-copy-text/check-array-casts/v2"
+_VARCHAR_LITERAL = r"'[A-Za-z0-9_.:]*'::character varying"
+_CHECK_SCALAR_ARRAY = re.compile(
+    r"(?P<operator>ANY|ALL) \(\(ARRAY\[(?P<items>" + _VARCHAR_LITERAL + r"(?:, " + _VARCHAR_LITERAL + r")*)\]\)::text\[\]\)",
     re.ASCII,
 )
 CLEANUP_SECONDS = 30
@@ -421,9 +422,9 @@ def decode_schema_copy_line(line):
 
 
 def canonical_check_definition(definition):
-    """The single approved ANY-array cast rewrite; never normalize general SQL.
+    """The single approved ANY/ALL-array cast rewrite; never normalize general SQL.
 
-    For a 1-D, nonempty array of the admitted varchar constants, conversion to
+    For a 1-D, nonempty array of the admitted simple varchar constants, conversion to
     builtin text[] is exactly elementwise varchar->text with the same bounds,
     order and values. These unconstrained builtin casts cannot truncate values
     or invoke domain checks/functions. Keep all surrounding SQL exactly intact.
@@ -456,10 +457,10 @@ def canonical_check_definition(definition):
             word = definition[index:end]
             if word.upper() == "COLLATE" or (end < len(definition) and definition[end] == "'"):
                 return definition, 0
-            match = _CHECK_ANY_ARRAY.match(definition, index) if word == "ANY" else None
+            match = _CHECK_SCALAR_ARRAY.match(definition, index) if word in ("ANY", "ALL") else None
             if match is not None:
                 items = match["items"].split(", ")
-                replacement = "ANY (ARRAY[" + ", ".join("(" + item + ")::text" for item in items) + "])"
+                replacement = match["operator"] + " (ARRAY[" + ", ".join("(" + item + ")::text" for item in items) + "])"
                 pieces.extend((definition[cursor:index], replacement))
                 cursor = index = match.end()
                 rewrites += 1

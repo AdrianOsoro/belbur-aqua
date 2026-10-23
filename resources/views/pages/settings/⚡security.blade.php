@@ -332,6 +332,7 @@ new #[Title('Security settings')] class extends Component {
                 <flux:button
                     variant="danger"
                     wire:click="deletePasskey"
+                    wire:confirm="Delete this passkey? This cannot be undone."
                 >
                     {{ __('Remove passkey') }}
                 </flux:button>
