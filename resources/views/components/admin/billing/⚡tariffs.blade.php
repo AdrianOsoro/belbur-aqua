@@ -249,6 +249,9 @@ new class extends Component
         <flux:heading size="xl">
             Tariffs
         </flux:heading>
+        <a href="{{ route('dashboard') }}" wire:navigate class="inline-flex items-center gap-2 text-sm font-medium text-zinc-500 hover:text-zinc-900 mt-1">
+            <flux:icon name="arrow-left" class="size-4" /> Back to overview
+        </a>
 
         <flux:text class="mt-1">
             Manage water consumption rates, standing fees and billing terms.

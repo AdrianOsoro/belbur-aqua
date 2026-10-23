@@ -1811,11 +1811,16 @@ new class extends Component
 
         {{-- Filters --}}
 
-        <div
-            class="grid gap-4 px-6 pb-6
-                   md:grid-cols-2
-                   lg:grid-cols-4"
-        >
+        <details class="px-6 pb-6" open>
+            <summary class="cursor-pointer text-sm font-medium text-zinc-600 hover:text-zinc-900 mb-3">
+                Filters
+            </summary>
+
+            <div
+                class="grid gap-4
+                       md:grid-cols-2
+                       lg:grid-cols-4"
+            >
 
             <flux:select
                 wire:model.live="
@@ -1953,11 +1958,17 @@ new class extends Component
 
         </div>
 
+        </details>
+
 
         {{-- Customer table --}}
 
-        <div class="ba-tablewrap">
-
+        <div class="ba-tablewrap" wire:loading.class="opacity-50">
+            <div wire:loading class="ba-skeleton-row">
+                <span class="ba-skeleton"></span>
+                <span class="ba-skeleton"></span>
+                <span class="ba-skeleton"></span>
+            </div>
             <table class="ba-table">
 
                 <thead>

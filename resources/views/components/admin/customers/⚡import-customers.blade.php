@@ -862,6 +862,7 @@ new class extends Component
         class="space-y-4 rounded-xl border p-5">
         <flux:heading size="lg">Prepare a preview</flux:heading>
         <flux:text>Choose a frozen .xlsx workbook (Customers worksheet) or a .csv customer export. Maximum upload: {{ $maxUploadMiB }} MiB. File and row limits apply.</flux:text>
+        <p class="text-sm text-zinc-500">Previewing does not import customers.</p>
         <p class="text-sm text-zinc-500">Source files contain personal data. Share them only with authorized administrators.</p>
         <p class="text-sm text-zinc-500">Source readings and arrears are unverified, not approved meter baselines or opening balances.</p>
         <flux:input type="file" wire:model="upload" accept=".xlsx,.csv" label="Customer workbook or CSV" wire:loading.attr="disabled" />

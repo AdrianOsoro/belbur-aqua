@@ -2,16 +2,16 @@
 
 ## Current checkpoint — 23 October 2026
 
-Implementation, testing, schema preparation and workbook rehearsal are complete. The separately approved five-customer pilot for source rows 4–8 was executed against `belbur_aqua_dev` with `ACTIVE` status and passed mandatory reconciliation. **Stop before the remaining 107 identities until the owner gives separate approval and a new immutable remainder plan is prepared and approved.**
+The owner-approved identity-only pilot and remainder have both been executed against local `belbur_aqua_dev` and reconciled. **All 112 source identities are imported and remain on migration hold. Service installation, billing/cutover, historical records, finances and hold release are not approved or implemented by this run.**
 
 - Website target: Laravel `local`, PostgreSQL `belbur_aqua_dev`, `127.0.0.1:5432`, database OID `16384`.
-- Customer count is **517**: the original 512 plus five imported identities. Exactly five customers have `migration_hold=true`.
-- Original preview remains one batch, 112 rows, **110 service DEFERRED / 2 CONFLICT**.
-- The pilot has one immutable `ACTIVE` plan, one approval, one five-item permit, five CREATED outcomes, five authoritative bindings and one PASSED reconciliation. There are 107 source identities pending.
-- Pilot reconciliation recorded zero customer mismatches, zero unexpected existing-customer changes and zero operational/financial table changes. Imported customers have no connections, payments or adjustments.
-- The owner separately approved preparing the remainder. An `ACTIVE` remainder plan already exists (112 items: 107 READY, five REVIEW_REQUIRED due to pilot bindings); it has no approval or execution permit. The administrator workspace uses four navigable tabs and restores validated batch/plan selections from the URL. Reopening this saved remainder plan restores its purpose from the passed pilot evidence rather than asking for another five-row selection. A new scoped environment grant and authenticated administrator approval are still required before any remainder writes.
-- `CUSTOMER_IDENTITY_IMPORT_ENABLED` was returned to `false` after reconciliation. The pilot authorization/approval evidence remains immutable and expires normally; it cannot authorize a remainder plan.
-- Production is hard-denied even if configuration flags are true. This is not a production import rollout.
+- Customer count is **624**: the 512 original customers plus 112 imported identities. Exactly 112 are on `migration_hold=true`, with `ACTIVE` status; original customers were unchanged.
+- Original preview remains one batch, 112 rows, **110 service DEFERRED / 2 CONFLICT**. The duplicate-meter conflicts remain for manual service review.
+- The separately approved five-row pilot created five identities. The separately authenticated remainder permit covered all 112 plan items and completed in five explicit groups of at most 25: **107 CREATED, five authoritative IDENTICAL_RETRY, zero conflicts/skips/pending**. All 112 have authoritative bindings and audit outcomes.
+- Final saved reconciliation `01a168f5-5b99-72c9-8b15-9aec526feac3` is **PASSED**. It reports 112 held, zero customer mismatches, zero unexpected original-customer changes and zero operational/financial table changes. An independent read-only check confirmed 624 customers, 112 distinct held/bound identities, valid generated numbers and zero connections, payments or adjustments linked to imported customers.
+- A fresh full restore-verified private backup (`20261023T132241707965Z-c1e1b12ded5846028c21140040b0d5df.manifest.json`) preceded remainder authorization. The source workbook and customer information remain private and uncommitted.
+- After final reconciliation the latest local authorization was **revoked** and `CUSTOMER_IDENTITY_IMPORT_ENABLED` returned to `false`; the execution gate is closed. Production remains hard-denied.
+- The administrator workspace uses four tabs and restores validated batch/plan selections from the URL. Saved import evidence is immutable. Future stages require separate scope, verification and approval.
 
 Developer phase/stage descriptions have been removed from the administrator workspace. It now gives concise identity-only guidance, migration-hold/billing restrictions and the actual current gate state. Detailed checksums are available under technical details; important safety warnings were not removed.
 
@@ -110,7 +110,7 @@ The HTML contains the five exact proposed identities; open it locally, never ser
 
 ## Approved pilot record and remaining execution sequence
 
-Steps 1–8 below were completed for the five-identity pilot on 23 October 2026. Step 9 is now the separately approved remainder workflow, subject to fresh scoped authorization and authenticated plan approval.
+Steps 1–10 below document the completed five-identity pilot and separately approved remainder workflow on 23 October 2026. They are a historical audit checklist, not instructions to run the import again.
 
 1. Review the private five-row artifact and original admin preview. Proposed pilot: **source rows 4, 5, 6, 7 and 8**. It excludes the unusual phone and duplicate-meter rows.
 2. Obtain the owner's explicit confirmation of these rows, `belbur_aqua_dev` only, identity-only scope, retained holds and **ACTIVE or INACTIVE** as the intended customer status. Do not derive the choice from source service status.
@@ -123,7 +123,7 @@ Steps 1–8 below were completed for the five-identity pilot on 23 October 2026.
 9. Present actual pilot reconciliation and request the owner's **separate approval for the remainder**. Only then prepare a new plan and administrator-approved remainder scope. Initially expect 107 new identities plus five authoritative retries; determine actual results from evidence, not that expectation.
 10. Process explicit groups of up to 25 with progress and checks; preserve prior commits across interruptions. After final reconciliation, revoke local authorization/turn the flag off, retain source/audit evidence, and stop with all imported identities held.
 
-After all 112 were actually imported without conflict, the expected global customer count would be 624, not 112 (the existing 512 are not replaced). This is only an expectation; no pilot or remainder has run.
+Final evidence confirms 624 customers: 512 original customers plus all 112 imported identities. The original customers were not replaced.
 
 ## Validation
 
@@ -157,7 +157,7 @@ The existing composite-FK test now accepts PostgreSQL's specific RESTRICT SQLSTA
 
 ## Remaining risks and decisions
 
-- The account-status choice, five exact identities and authenticated approver remain to be confirmed. Numeric conversion/source validity is not independent proof of real-world identity or of leading zeros before this frozen export.
+- The owner confirmed ACTIVE status and pilot rows 4–8; an active administrator separately approved the pilot and remainder. Numeric conversion/source validity does not independently prove real-world identity or leading zeros before this frozen export.
 - Native writers do not all participate in import advisory locks. Legacy-ID uniqueness prevents duplicate IDs; name/phone races with a different ID are not promised impossible. A quiet migration window is required. Conservative global fingerprints deliberately stop continuation even for unrelated legitimate native changes during that window.
 - Long processing, expired/revoked authority, stale source files, clock changes or network/process loss can interrupt a run. Do not automatically renew approvals or discard successful evidence. A failed reconciliation blocks this source cohort under the current policy.
 - PHP/global snapshot timing and memory at the 5,000-row ceiling need representative staging measurements before scaling. The 112-row synthetic test/rehearsal is not a high-volume throughput guarantee.

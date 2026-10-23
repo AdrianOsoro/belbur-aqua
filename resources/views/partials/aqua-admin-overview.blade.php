@@ -1,23 +1,21 @@
 @php
-    $totalCustomers = \App\Models\Customer::count();
+    use Illuminate\Support\Facades\Cache;
 
-    $activeConnections = \App\Models\Connection::where(
-        'status',
-        'ACTIVE'
-    )->count();
+    $cacheKey = 'belbur.overview.'.now()->format('Y-m');
 
-    $disconnectedConnections = \App\Models\Connection::where(
-        'status',
-        'DISCONNECTED'
-    )->count();
+    $aggregates = Cache::remember($cacheKey, 60, function () {
+        return [
+            'totalCustomers' => \App\Models\Customer::count(),
+            'activeConnections' => \App\Models\Connection::where('status', 'ACTIVE')->count(),
+            'disconnectedConnections' => \App\Models\Connection::where('status', 'DISCONNECTED')->count(),
+            'monthPayments' => \App\Models\Payment::whereBetween('paid_at', [now()->startOfMonth(), now()->endOfMonth()])->sum('amount'),
+        ];
+    });
 
-    $monthPayments = \App\Models\Payment::whereBetween(
-        'paid_at',
-        [
-            now()->startOfMonth(),
-            now()->endOfMonth(),
-        ]
-    )->sum('amount');
+    $totalCustomers = $aggregates['totalCustomers'];
+    $activeConnections = $aggregates['activeConnections'];
+    $disconnectedConnections = $aggregates['disconnectedConnections'];
+    $monthPayments = $aggregates['monthPayments'];
 
     $recentConnections = \App\Models\Connection::with('customer')
         ->latest()

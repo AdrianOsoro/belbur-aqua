@@ -2284,3 +2284,39 @@
 .ba-toast--error { background: #b91c1c; }
 .ba-toast--warning { background: #a16207; }
 .ba-toast--info { background: #1e40af; }
+
+.ba-skeleton-row {
+    display: none;
+    gap: 8px;
+    padding: 12px 24px;
+}
+
+.ba-skeleton-row .ba-skeleton {
+    flex: 1;
+    height: 14px;
+}
+
+/* ============================================================
+   SHORTCUTS LEGEND
+============================================================ */
+
+.ba-shortcuts { position: fixed; inset: 0; z-index: 65; display: flex; align-items: center; justify-content: center; }
+.ba-shortcuts[hidden] { display: none; }
+.ba-shortcuts__backdrop { position: absolute; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(2px); }
+.ba-shortcuts__panel { position: relative; background: #fff; border: 1px solid var(--ba-line); border-radius: 12px; padding: 24px; width: min(360px, 92vw); box-shadow: 0 20px 40px rgba(15,23,42,0.25); }
+.ba-shortcuts__panel h3 { margin: 0 0 12px; font-size: 16px; color: var(--ba-ink); }
+.ba-shortcuts__panel ul { list-style: none; margin: 0; padding: 0; }
+.ba-shortcuts__panel li { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; color: var(--ba-ink); border-bottom: 1px solid var(--ba-line); }
+.ba-shortcuts__panel li:last-child { border-bottom: none; }
+.ba-shortcuts__panel kbd { font-size: 11px; padding: 2px 8px; border: 1px solid var(--ba-line); border-radius: 4px; background: #f8faf7; color: var(--ba-muted); }
+
+/* ============================================================
+   MICRO-ANIMATIONS
+============================================================ */
+
+.ba-table tbody tr { animation: ba-fade-in 0.25s ease; }
+@keyframes ba-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+.ba-card, .ba-stat { animation: ba-fade-in 0.3s ease; }
+
+details.ba-nav-directory > div { transition: max-height 0.2s ease; }

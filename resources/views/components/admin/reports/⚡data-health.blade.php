@@ -162,7 +162,12 @@ new class extends Component
                                     </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="6" class="p-6 text-center text-zinc-500">No findings for this check.</td></tr>
+                                <tr><td colspan="6" class="p-0">
+                                    <div class="ba-empty">
+                                        <strong>No findings</strong>
+                                        <span>This check is clear. Select another category or refresh to re-scan.</span>
+                                    </div>
+                                </td></tr>
                             @endforelse
                         </tbody>
                     </table>

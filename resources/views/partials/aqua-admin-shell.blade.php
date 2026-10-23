@@ -58,7 +58,7 @@
         <a
             class="ba-brand"
             href="{{ route('dashboard') }}"
-            wire:navigate
+            wire:navigate.hover
         >
             <span class="ba-drop">
                 ≈
@@ -157,7 +157,7 @@
 
                     <a
                         href="{{ route($routeName) }}"
-                        wire:navigate
+                        wire:navigate.hover
                         
                         class="
                             ba-navitem
@@ -226,7 +226,7 @@
 
                         <a
                             href="{{ route('admin.service-fees.index') }}"
-                            wire:navigate
+                            wire:navigate.hover
                             class="
                                 ba-navitem
                                 {{
@@ -249,7 +249,7 @@
 
                         <a
                             href="{{ route('admin.disconnections.index') }}"
-                            wire:navigate
+                            wire:navigate.hover
                             class="
                                 ba-navitem
                                 {{
@@ -272,7 +272,7 @@
 
                         <a
                             href="{{ route('admin.reconnections.index') }}"
-                            wire:navigate
+                            wire:navigate.hover
                             class="
                                 ba-navitem
                                 {{
@@ -343,7 +343,7 @@
 
             <a
                 href="{{ route('profile.edit') }}"
-                wire:navigate
+                wire:navigate.hover
             >
                 <span class="ba-avatar">
                     {{ auth()->user()->initials() }}
@@ -518,7 +518,7 @@
 
 
             /*
-            * Runs after every Livewire wire:navigate navigation.
+            * Runs after every Livewire wire:navigate.hover navigation.
             */
             document.addEventListener(
                 'livewire:navigated',
@@ -532,6 +532,21 @@
 
     {{-- Toast container --}}
     <div id="ba-toast-container" class="ba-toast-container" aria-live="polite"></div>
+
+    {{-- Shortcuts legend --}}
+    <div id="ba-shortcuts" class="ba-shortcuts" hidden>
+        <div class="ba-shortcuts__backdrop"></div>
+        <div class="ba-shortcuts__panel">
+            <h3>Keyboard shortcuts</h3>
+            <ul>
+                <li><kbd>⌘K</kbd> Command palette</li>
+                <li><kbd>N</kbd> Customers</li>
+                <li><kbd>R</kbd> Record reading</li>
+                <li><kbd>?</kbd> This legend</li>
+                <li><kbd>Esc</kbd> Close</li>
+            </ul>
+        </div>
+    </div>
 
     {{-- Command palette --}}
     <div id="ba-command-palette" class="ba-command-palette" hidden>
@@ -637,6 +652,18 @@
                     window.baToast(data.message || data, data.type || 'success');
                 });
             });
+        })();
+    </script>
+
+    <script>
+        (function () {
+            const el = document.getElementById('ba-shortcuts');
+            document.addEventListener('keydown', (e) => {
+                if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+                if (e.key === '?') { e.preventDefault(); el.hidden = false; }
+                else if (e.key === 'Escape') { el.hidden = true; }
+            });
+            el.querySelector('.ba-shortcuts__backdrop').addEventListener('click', () => el.hidden = true);
         })();
     </script>
 

@@ -555,13 +555,33 @@ new class extends Component
                 class="mt-6 space-y-5"
             >
                 <flux:input
-                    wire:model="correctedValue"
+                    wire:model.live.debounce.150ms="correctedValue"
                     label="Corrected Reading"
                     type="number"
                     step="0.0001"
                     min="0"
                     required
                 />
+
+                @php
+                    $currentValue = (float) $selectedReading->reading_value;
+                    $newValue = is_numeric($correctedValue) ? (float) $correctedValue : null;
+                @endphp
+
+                <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm dark:border-zinc-700 dark:bg-zinc-800">
+                    <span class="text-zinc-500">Current:</span>
+                    <span class="font-medium text-zinc-700 dark:text-zinc-200">
+                        {{ number_format($currentValue, 4) }}
+                    </span>
+                    <span class="mx-2 text-zinc-400">→</span>
+                    <span class="text-zinc-500">Corrected:</span>
+                    <span class="font-semibold {{ $newValue !== null && $newValue < $currentValue ? 'text-red-600' : 'text-blue-600' }}">
+                        {{ $newValue !== null ? number_format($newValue, 4) : '—' }}
+                    </span>
+                    @if ($newValue !== null && $newValue < $currentValue)
+                        <span class="ml-2 text-xs text-red-600">(lower than current)</span>
+                    @endif
+                </div>
 
 
                 <flux:textarea
