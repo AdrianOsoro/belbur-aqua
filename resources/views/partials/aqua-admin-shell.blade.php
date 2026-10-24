@@ -366,7 +366,7 @@
             REPORTS
         ====================================================== --}}
 
-        <details class="ba-nav-directory">
+        <details class="ba-nav-directory" open>
 
         <summary class="ba-nav-directory-title ba-module-title">
 
