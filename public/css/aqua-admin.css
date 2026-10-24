@@ -2320,3 +2320,43 @@
 .ba-card, .ba-stat { animation: ba-fade-in 0.3s ease; }
 
 details.ba-nav-directory > div { transition: max-height 0.2s ease; }
+
+/* ============================================================
+   REDUCED MOTION
+============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+
+    .ba-table tbody tr,
+    .ba-card,
+    .ba-stat {
+        animation: none !important;
+    }
+}
+
+/* ============================================================
+   SKIP LINK
+============================================================ */
+
+.ba-skip-link {
+    position: absolute;
+    top: -40px;
+    left: 0;
+    background: #111827;
+    color: #ffffff;
+    padding: 8px 12px;
+    z-index: 100;
+    border-radius: 0 0 8px 0;
+    transition: top 0.2s;
+}
+
+.ba-skip-link:focus {
+    top: 0;
+}

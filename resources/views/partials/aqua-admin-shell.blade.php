@@ -28,6 +28,8 @@
 
 <body class="ba-admin">
 
+    <a href="#ba-main-content" class="ba-skip-link">Skip to content</a>
+
     <input
         type="checkbox"
         id="ba-sidebar-toggle"
@@ -113,23 +115,13 @@
                             'Customers',
                             'users'
                         ],
+                    ];
 
+                    $billingItems = [
                         [
                             'admin.billing.accounts',
                             'Customer accounts',
                             'banknotes'
-                        ],
-
-                        [
-                            'readings.record',
-                            'Meter readings',
-                            'clipboard-document-check'
-                        ],
-
-                        [
-                            'admin.readings.corrections',
-                            'Reading corrections',
-                            'pencil-square'
                         ],
 
                         [
@@ -143,11 +135,19 @@
                             'Tariffs',
                             'calculator'
                         ],
+                    ];
+
+                    $operationItems = [
+                        [
+                            'readings.record',
+                            'Meter readings',
+                            'clipboard-document-check'
+                        ],
 
                         [
-                            'admin.reports.data-health',
-                            'Data health',
-                            'shield-check'
+                            'admin.readings.corrections',
+                            'Reading corrections',
+                            'pencil-square'
                         ],
                     ];
                 @endphp
@@ -198,6 +198,67 @@
 
                 @endforeach
 
+            </div>
+
+        </details>
+
+
+        {{-- =====================================================
+            BILLING
+        ====================================================== --}}
+
+        <details class="ba-nav-directory" open>
+
+        <summary class="ba-nav-directory-title ba-module-title">
+
+        <span class="ba-directory-name">
+            <flux:icon name="banknotes" class="size-4" />
+            <span>BILLING</span>
+        </span>
+
+        <flux:icon name="chevron-right" class="ba-directory-chevron size-4" />
+
+        </summary>
+
+            <div class="ba-nav-directory-content">
+
+                @foreach ($billingItems as [$routeName, $label, $icon])
+                    <a href="{{ route($routeName) }}" wire:navigate.hover class="ba-navitem {{ request()->routeIs($routeName === 'admin.billing.accounts' ? 'admin.billing.accounts*' : $routeName) ? 'is-active' : '' }}" title="{{ $label }}">
+                        <flux:icon :name="$icon" class="size-5" />
+                        <span>{{ $label }}</span>
+                    </a>
+                @endforeach
+
+            </div>
+
+        </details>
+
+
+        {{-- =====================================================
+            OPERATIONS
+        ====================================================== --}}
+
+        <details class="ba-nav-directory" open>
+
+        <summary class="ba-nav-directory-title ba-module-title">
+
+        <span class="ba-directory-name">
+            <flux:icon name="wrench-screwdriver" class="size-4" />
+            <span>OPERATIONS</span>
+        </span>
+
+        <flux:icon name="chevron-right" class="ba-directory-chevron size-4" />
+
+        </summary>
+
+            <div class="ba-nav-directory-content">
+
+                @foreach ($operationItems as [$routeName, $label, $icon])
+                    <a href="{{ route($routeName) }}" wire:navigate.hover class="ba-navitem {{ request()->routeIs($routeName) ? 'is-active' : '' }}" title="{{ $label }}">
+                        <flux:icon :name="$icon" class="size-5" />
+                        <span>{{ $label }}</span>
+                    </a>
+                @endforeach
 
                 {{-- SERVICE MANAGEMENT SUBDIRECTORY --}}
 
@@ -296,6 +357,33 @@
 
                 </details>
 
+            </div>
+
+        </details>
+
+
+        {{-- =====================================================
+            REPORTS
+        ====================================================== --}}
+
+        <details class="ba-nav-directory">
+
+        <summary class="ba-nav-directory-title ba-module-title">
+
+        <span class="ba-directory-name">
+            <flux:icon name="shield-check" class="size-4" />
+            <span>REPORTS</span>
+        </span>
+
+        <flux:icon name="chevron-right" class="ba-directory-chevron size-4" />
+
+        </summary>
+
+            <div class="ba-nav-directory-content">
+                <a href="{{ route('admin.reports.data-health') }}" wire:navigate.hover class="ba-navitem {{ request()->routeIs('admin.reports.data-health') ? 'is-active' : '' }}" title="Data health">
+                    <flux:icon name="shield-check" class="size-5" />
+                    <span>Data health</span>
+                </a>
             </div>
 
         </details>
@@ -437,7 +525,7 @@
             All Admin pages now receive one predictable,
             full-width content container.
         ====================================================== --}}
-        <main class="ba-main">
+        <main class="ba-main" id="ba-main-content">
 
             {{ $slot }}
 
@@ -665,6 +753,19 @@
             });
             el.querySelector('.ba-shortcuts__backdrop').addEventListener('click', () => el.hidden = true);
         })();
+    </script>
+
+    <script>
+        function baUpdateAriaCurrent() {
+            document.querySelectorAll('.ba-navitem').forEach(el => {
+                el.removeAttribute('aria-current');
+                if (el.classList.contains('is-active')) {
+                    el.setAttribute('aria-current', 'page');
+                }
+            });
+        }
+        document.addEventListener('DOMContentLoaded', baUpdateAriaCurrent);
+        document.addEventListener('livewire:navigated', baUpdateAriaCurrent);
     </script>
 
     @fluxScripts

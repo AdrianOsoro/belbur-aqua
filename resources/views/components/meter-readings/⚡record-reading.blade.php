@@ -179,6 +179,9 @@ new class extends Component
             } else {
                 $this->successMessage = 'Monitoring reading saved. No bill was generated or changed.';
             }
+            if ($this->successMessage) {
+                $this->dispatch('toast', message: $this->successMessage, type: 'success');
+            }
             $this->billNumber = $bill?->bill_number;
             $this->pendingConfirmation = [];
             $this->currentReading = '';

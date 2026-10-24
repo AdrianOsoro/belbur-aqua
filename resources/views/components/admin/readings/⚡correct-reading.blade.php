@@ -785,7 +785,7 @@ new class extends Component
             </div>
 
 
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto" wire:loading.class="opacity-50" wire:target="search,readingDateFrom,readingDateTo,purposeFilter,perPage">
                 <table
                     class="min-w-full divide-y divide-zinc-200 text-sm dark:divide-zinc-700"
                 >

@@ -420,16 +420,9 @@ new class extends Component
 
             @empty
 
-                <div
-                    class="rounded-xl border border-dashed p-8 text-center"
-                >
-                    <flux:heading size="lg">
-                        No tariffs yet
-                    </flux:heading>
-
-                    <flux:text class="mt-2">
-                        Create the first Belbur water tariff using the form.
-                    </flux:text>
+                <div class="ba-empty">
+                    <strong>No tariffs yet</strong>
+                    <span>Create the first Belbur water tariff using the form.</span>
                 </div>
 
             @endforelse

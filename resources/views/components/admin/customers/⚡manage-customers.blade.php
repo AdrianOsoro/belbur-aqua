@@ -160,6 +160,7 @@ new class extends Component
                 ? 'Customer updated successfully.'
                 : 'Customer created successfully.';
 
+        $this->dispatch('toast', message: $this->successMessage, type: 'success');
 
         $this->actionError = null;
 
@@ -257,6 +258,8 @@ new class extends Component
                 'connection. Disconnect the active service '.
                 'before deactivating the customer account.';
 
+            $this->dispatch('toast', message: $this->actionError, type: 'error');
+
             $this->showDeactivateConfirmation = false;
             $this->deactivatingCustomerId = null;
 
@@ -316,6 +319,8 @@ new class extends Component
             'billing, payment and service records '.
             'have been preserved.';
 
+        $this->dispatch('toast', message: $this->successMessage, type: 'success');
+
         $this->actionError = null;
     }
 
@@ -335,6 +340,8 @@ new class extends Component
         $this->successMessage =
             $customer->name.
             ' has been reactivated.';
+
+        $this->dispatch('toast', message: $this->successMessage, type: 'success');
 
         $this->actionError = null;
     }
@@ -1028,8 +1035,14 @@ new class extends Component
 
     @if ($selectedCustomer?->migration_hold)
         <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-            <p>This customer is on migration hold. Customer-specific service and financial operations are unavailable. Migration holds cannot be released here.</p>
-            <p class="mt-2">Contact and account-status edits and genuine disconnection remain available. Activating the customer account does not release this hold or reconnect service.</p>
+            <p class="font-medium">This customer is on migration hold.</p>
+            <ul class="mt-2 list-disc pl-5 space-y-1">
+                <li>Customer-specific service and financial operations are unavailable.</li>
+                <li>Migration holds cannot be released here.</li>
+                <li>Contact and account-status edits remain available.</li>
+                <li>Genuine disconnection remains available.</li>
+                <li>Activating the customer account does not release this hold or reconnect service.</li>
+            </ul>
         </div>
     @endif
 
@@ -2262,19 +2275,12 @@ new class extends Component
                     @empty
 
                         <tr>
-
-                            <td
-                                colspan="6"
-                                style="
-                                    padding:35px;
-                                    text-align:center;
-                                    color:var(--ba-muted)
-                                "
-                            >
-                                No customers match
-                                these filters.
+                            <td colspan="6" class="p-0">
+                                <div class="ba-empty">
+                                    <strong>No customers match</strong>
+                                    <span>Try adjusting your search or filters.</span>
+                                </div>
                             </td>
-
                         </tr>
 
                     @endforelse
