@@ -223,7 +223,7 @@
             <div class="ba-nav-directory-content">
 
                 @foreach ($billingItems as [$routeName, $label, $icon])
-                    <a href="{{ route($routeName) }}" wire:navigate.hover class="ba-navitem {{ request()->routeIs($routeName === 'admin.billing.accounts' ? 'admin.billing.accounts*' : $routeName) ? 'is-active' : '' }}" title="{{ $label }}">
+                    <a href="{{ route($routeName) }}" wire:navigate class="ba-navitem {{ request()->routeIs($routeName === 'admin.billing.accounts' ? 'admin.billing.accounts*' : $routeName) ? 'is-active' : '' }}" title="{{ $label }}">
                         <flux:icon :name="$icon" class="size-5" />
                         <span>{{ $label }}</span>
                     </a>
@@ -254,7 +254,7 @@
             <div class="ba-nav-directory-content">
 
                 @foreach ($operationItems as [$routeName, $label, $icon])
-                    <a href="{{ route($routeName) }}" wire:navigate.hover class="ba-navitem {{ request()->routeIs($routeName) ? 'is-active' : '' }}" title="{{ $label }}">
+                    <a href="{{ route($routeName) }}" wire:navigate class="ba-navitem {{ request()->routeIs($routeName) ? 'is-active' : '' }}" title="{{ $label }}">
                         <flux:icon :name="$icon" class="size-5" />
                         <span>{{ $label }}</span>
                     </a>
@@ -380,7 +380,7 @@
         </summary>
 
             <div class="ba-nav-directory-content">
-                <a href="{{ route('admin.reports.data-health') }}" wire:navigate.hover class="ba-navitem {{ request()->routeIs('admin.reports.data-health') ? 'is-active' : '' }}" title="Data health">
+                <a href="{{ route('admin.reports.data-health') }}" wire:navigate class="ba-navitem {{ request()->routeIs('admin.reports.data-health') ? 'is-active' : '' }}" title="Data health">
                     <flux:icon name="shield-check" class="size-5" />
                     <span>Data health</span>
                 </a>
