@@ -1035,14 +1035,8 @@ new class extends Component
 
     @if ($selectedCustomer?->migration_hold)
         <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-            <p class="font-medium">This customer is on migration hold.</p>
-            <ul class="mt-2 list-disc pl-5 space-y-1">
-                <li>Customer-specific service and financial operations are unavailable.</li>
-                <li>Migration holds cannot be released here.</li>
-                <li>Contact and account-status edits remain available.</li>
-                <li>Genuine disconnection remains available.</li>
-                <li>Activating the customer account does not release this hold or reconnect service.</li>
-            </ul>
+            <p>This customer is on migration hold. Customer-specific service and financial operations are unavailable. Migration holds cannot be released here.</p>
+            <p class="mt-2">Contact and account-status edits and genuine disconnection remain available. Activating the customer account does not release this hold or reconnect service.</p>
         </div>
     @endif
 
