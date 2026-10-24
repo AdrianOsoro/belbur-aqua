@@ -77,13 +77,27 @@ export async function expectContentHeading(scope, name) {
 
 export async function wireNavigate(page, link, pathname, heading) {
     await expect(link).toHaveCount(1);
+
     const before = await page.evaluate(() => ({ ...window.__browserTest }));
-    expect(await link.getAttribute('wire:navigate'), 'Use the actual wire:navigate link').not.toBeNull();
+    const renderedLink = await link.evaluate(element => element.outerHTML);
+
+    expect(
+        await link.getAttribute('wire:navigate'),
+        `Expected wire:navigate on this rendered link:\n${renderedLink}`
+    ).not.toBeNull();
+
     await link.click();
     await expect(page).toHaveURL(`${baseURL}${pathname}`);
     await expectContentHeading(page.locator('main'), heading);
-    await expect.poll(() => page.evaluate(() => window.__browserTest.navigations)).toBeGreaterThan(before.navigations);
-    expect(await page.evaluate(() => window.__browserTest.documentId), 'wire:navigate must not perform a full document reload').toBe(before.documentId);
+
+    await expect.poll(() =>
+        page.evaluate(() => window.__browserTest.navigations)
+    ).toBeGreaterThan(before.navigations);
+
+    expect(
+        await page.evaluate(() => window.__browserTest.documentId),
+        'wire:navigate must not perform a full document reload'
+    ).toBe(before.documentId);
 }
 
 export async function navigateSidebar(page, label, pathname, heading) {

@@ -58,7 +58,7 @@
         <a
             class="ba-brand"
             href="{{ route('dashboard') }}"
-            wire:navigate.hover
+            wire:navigate
         >
             <span class="ba-drop">
                 ≈
@@ -157,7 +157,7 @@
 
                     <a
                         href="{{ route($routeName) }}"
-                        wire:navigate.hover
+                        wire:navigate
                         
                         class="
                             ba-navitem
@@ -226,7 +226,7 @@
 
                         <a
                             href="{{ route('admin.service-fees.index') }}"
-                            wire:navigate.hover
+                            wire:navigate
                             class="
                                 ba-navitem
                                 {{
@@ -249,7 +249,7 @@
 
                         <a
                             href="{{ route('admin.disconnections.index') }}"
-                            wire:navigate.hover
+                            wire:navigate
                             class="
                                 ba-navitem
                                 {{
@@ -272,7 +272,7 @@
 
                         <a
                             href="{{ route('admin.reconnections.index') }}"
-                            wire:navigate.hover
+                            wire:navigate
                             class="
                                 ba-navitem
                                 {{
@@ -343,7 +343,7 @@
 
             <a
                 href="{{ route('profile.edit') }}"
-                wire:navigate.hover
+                wire:navigate
             >
                 <span class="ba-avatar">
                     {{ auth()->user()->initials() }}
@@ -518,7 +518,7 @@
 
 
             /*
-            * Runs after every Livewire wire:navigate.hover navigation.
+            * Runs after every Livewire wire:navigate navigation.
             */
             document.addEventListener(
                 'livewire:navigated',
