@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /** @property bool $migration_hold
- *  @property string|null $customer_number
+ * @property string|null $customer_number
  */
 class Customer extends Model
 {
@@ -55,7 +55,7 @@ class Customer extends Model
             }
 
             do {
-                $customerNumber = 'CUS-' . Str::upper(Str::random(8));
+                $customerNumber = 'CUS-'.Str::upper(Str::random(8));
             } while (
                 static::where('customer_number', $customerNumber)->exists()
             );
