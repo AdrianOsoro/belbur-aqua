@@ -55,7 +55,7 @@ class Customer extends Model
             }
 
             do {
-                $customerNumber = 'CUS-' . Str::upper(Str::random(8));
+                $customerNumber = 'CUS-'.Str::upper(Str::random(8));
             } while (
                 static::where('customer_number', $customerNumber)->exists()
             );

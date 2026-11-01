@@ -26,7 +26,6 @@ Route::middleware([
         '/readings',
         'meter-readings.record-reading'
     )->name('readings.record');
-
 });
 
 /*
