@@ -9,7 +9,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
-/** @property bool $migration_hold */
+/** @property bool $migration_hold
+ *  @property string|null $customer_number
+ */
 class Customer extends Model
 {
     /** @use HasFactory<CustomerFactory> */
@@ -31,7 +33,11 @@ class Customer extends Model
     protected static function booted(): void
     {
         static::updating(function (Customer $customer): void {
-            if ($customer->getRawOriginal('migration_hold') && $customer->isDirty('migration_hold') && ! $customer->migration_hold) {
+            if (
+                $customer->getRawOriginal('migration_hold')
+                && $customer->isDirty('migration_hold')
+                && ! $customer->migration_hold
+            ) {
                 throw ValidationException::withMessages(['customer' => 'Migration holds cannot be released here.']);
             }
         });
@@ -49,20 +55,12 @@ class Customer extends Model
             }
 
             do {
-                $customerNumber =
-                    'CUS-'.Str::upper(
-                        Str::random(8)
-                    );
-
+                $customerNumber = 'CUS-' . Str::upper(Str::random(8));
             } while (
-                static::where(
-                    'customer_number',
-                    $customerNumber
-                )->exists()
+                static::where('customer_number', $customerNumber)->exists()
             );
 
-            $customer->customer_number =
-                $customerNumber;
+            $customer->customer_number = $customerNumber;
         });
     }
 
