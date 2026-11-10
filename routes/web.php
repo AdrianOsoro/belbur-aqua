@@ -58,7 +58,6 @@ Route::middleware([
         'admin.customers.import-customers'
     )->name('customers.import');
 
-
     Route::livewire(
         '/customers',
         'admin.customers.manage-customers'

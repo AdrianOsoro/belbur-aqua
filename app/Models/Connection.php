@@ -100,12 +100,6 @@ class Connection extends Model
         );
     }
 
-    /** @return HasMany<HistoricalConnectionCutoverRevision, $this> */
-    public function historicalCutoverRevisions(): HasMany
-    {
-        return $this->hasMany(HistoricalConnectionCutoverRevision::class, 'connection_id')->orderBy('revision_number');
-    }
-
     /** @return HasOne<ConnectionStatusEvent, $this> */
     public function latestDisconnection(): HasOne
     {

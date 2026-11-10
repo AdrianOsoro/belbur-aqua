@@ -7,7 +7,6 @@ use App\Imports\Customers\Readers\ReaderLimits;
 use App\Imports\Customers\Readers\ReaderMemoryBudget;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
-use App\Models\CustomerImportFinancialRow;
 use App\Models\CustomerImportRow;
 use App\Models\Meter;
 use App\Models\User;
@@ -15,7 +14,6 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -37,7 +35,6 @@ class CustomerImportPreview
     public function __construct(
         private readonly CustomerSourceReader $reader,
         private readonly CustomerImportNormalizer $normalizer,
-        private readonly FinancialSourceNormalizer $financialNormalizer,
     ) {}
 
     public static function assertAdministrator(?User $actor): User
@@ -82,10 +79,6 @@ class CustomerImportPreview
             $header = null;
             $error = null;
             $plan = [];
-            $financialPlan = [];
-            $financialSummary = ['policy_version' => FinancialSourceNormalizer::POLICY_VERSION, 'sheets' => [], 'total_rows' => 0];
-            $financialManifestContext = hash_init('sha256');
-            hash_update($financialManifestContext, FinancialSourceNormalizer::POLICY_VERSION.':'.$checksum);
             try {
                 $source = $this->reader->read($disk->path($path), $extension);
                 $sheet = $source['sheet'];
@@ -106,80 +99,6 @@ class CustomerImportPreview
                         'category' => '',
                     ];
                 }
-                if ($extension === 'xlsx') {
-                    foreach ($this->reader->availableFinancialWorksheets($disk->path($path)) as $financialSheet) {
-                        $budget->assertAvailable(1024 * 1024);
-                        $financialSource = $this->reader->readFinancialWorksheet($disk->path($path), $financialSheet);
-                        try {
-                            $normalizedSheet = $this->financialNormalizer->normalize($financialSheet, $financialSource['rows']);
-                            $financialSummary['sheets'][$financialSheet] = [
-                                'header_row' => $normalizedSheet['header_row'], 'rows' => count($normalizedSheet['rows']),
-                                'review_required' => count($normalizedSheet['rows']),
-                            ];
-                            foreach ($normalizedSheet['rows'] as $financialRow) {
-                                $budget->assertAvailable(65536);
-                                $financialPlan[] = [
-                                    'source_sheet' => $financialSheet,
-                                    'source_row' => $financialRow['row_number'],
-                                    'review_status' => 'REVIEW_REQUIRED',
-                                    'fingerprint' => '',
-                                    'source_values' => $financialRow['values'],
-                                    'source_types' => $financialRow['types'],
-                                    'normalized_values' => $financialRow['values'],
-                                    'issues' => $financialRow['issues'],
-                                ];
-                            }
-                            $financialSummary['total_rows'] += count($normalizedSheet['rows']);
-                        } catch (\InvalidArgumentException) {
-                            $financialSummary['sheets'][$financialSheet] = [
-                                'header_row' => null, 'rows' => 0, 'review_required' => 0, 'error' => 'UNRECOGNIZED_HEADERS',
-                            ];
-
-                        }
-                    }
-                }
-                $referenceCounts = [];
-                foreach ($financialPlan as $financialRow) {
-                    if ($financialRow['source_sheet'] !== 'Payments_Log') {
-                        continue;
-                    }
-                    $reference = $financialRow['normalized_values']['MpesaRef'] ?? null;
-                    if (is_string($reference) && trim($reference) !== '') {
-                        $key = hash('sha256', trim($reference));
-                        $referenceCounts[$key] = ($referenceCounts[$key] ?? 0) + 1;
-                    }
-                }
-                $duplicateReferences = count(array_filter($referenceCounts, static fn (int $count): bool => $count > 1));
-                $financialSummary['duplicate_payment_reference_groups'] = $duplicateReferences;
-                foreach ($financialPlan as &$financialRow) {
-                    $reference = $financialRow['source_sheet'] === 'Payments_Log'
-                        ? ($financialRow['normalized_values']['MpesaRef'] ?? null) : null;
-                    if (is_string($reference) && trim($reference) !== '' && ($referenceCounts[hash('sha256', trim($reference))] ?? 0) > 1) {
-                        $financialRow['issues'][] = 'DUPLICATE_PAYMENT_REFERENCE';
-                    }
-                    $financialRow['issues'] = array_values(array_unique($financialRow['issues']));
-                    $sourceRow = [
-                        'row_number' => $financialRow['source_row'], 'values' => $financialRow['normalized_values'],
-                        'types' => $financialRow['source_types'], 'issues' => $financialRow['issues'],
-                    ];
-                    $financialRow['fingerprint'] = hash('sha256', json_encode([
-                        FinancialSourceNormalizer::POLICY_VERSION, $financialRow['source_sheet'], $sourceRow,
-                    ], JSON_THROW_ON_ERROR));
-                }
-                unset($financialRow);
-                foreach ($financialSummary['sheets'] as $financialSheet => $summary) {
-                    hash_update($financialManifestContext, json_encode(['SHEET', $financialSheet, $summary], JSON_THROW_ON_ERROR));
-                    foreach ($financialPlan as $financialRow) {
-                        if ($financialRow['source_sheet'] !== $financialSheet) {
-                            continue;
-                        }
-                        $sourceRow = [
-                            'row_number' => $financialRow['source_row'], 'values' => $financialRow['normalized_values'],
-                            'types' => $financialRow['source_types'], 'issues' => $financialRow['issues'],
-                        ];
-                        hash_update($financialManifestContext, json_encode([$financialSheet, $sourceRow, $financialRow['fingerprint']], JSON_THROW_ON_ERROR));
-                    }
-                }
                 unset($source);
                 if ($plan === []) {
                     $error = 'EMPTY_SOURCE';
@@ -188,15 +107,9 @@ class CustomerImportPreview
                 // Failed attempts retain their original private evidence, never partial row plans.
                 $error = 'UNREADABLE_SOURCE';
                 $plan = [];
-                $financialPlan = [];
-                $financialSummary = ['policy_version' => FinancialSourceNormalizer::POLICY_VERSION, 'sheets' => [], 'total_rows' => 0];
-                $financialManifestContext = hash_init('sha256');
-                hash_update($financialManifestContext, FinancialSourceNormalizer::POLICY_VERSION.':'.$checksum);
             }
 
-            $financialManifestHash = hash_final($financialManifestContext);
-
-            return DB::transaction(function () use ($actor, $id, $path, $upload, $extension, $checksum, $sheet, $header, $error, $plan, $financialPlan, $financialSummary, $financialManifestHash, $budget): CustomerImportBatch {
+            return DB::transaction(function () use ($actor, $id, $path, $upload, $extension, $checksum, $sheet, $header, $error, $plan, $budget): CustomerImportBatch {
                 // Authorization must remain valid through audit commit, including FK creator locks.
                 $lockedActor = User::query()->whereKey($actor->id)->sharedLock()->first();
                 if (! $lockedActor instanceof User || ! $lockedActor->active || $lockedActor->role !== 'ADMIN') {
@@ -213,27 +126,14 @@ class CustomerImportPreview
                     hash_update($manifestContext, json_encode([$row['source_row'], $row['fingerprint'], $row['category'], $row['issues']], JSON_THROW_ON_ERROR));
                 }
                 $manifest = hash_final($manifestContext);
-                $hasFinancialStorage = Schema::hasTable('customer_import_financial_rows')
-                    && Schema::hasColumn('customer_import_batches', 'financial_manifest_hash')
-                    && Schema::hasColumn('customer_import_batches', 'financial_summary');
-                if (! $hasFinancialStorage && $financialSummary['sheets'] !== []) {
-                    throw ValidationException::withMessages([
-                        'upload' => 'This workbook contains financial worksheets, but the customer import preview migration is not applied to the active database. No preview was saved.',
-                    ]);
-                }
-                $batchAttributes = [
+                $batch = CustomerImportBatch::query()->create([
                     'id' => $id, 'created_by' => $lockedActor->id,
                     'source_name' => $this->sourceName($upload, $extension), 'source_type' => $extension,
                     'storage_path' => $path, 'source_checksum' => $checksum,
                     'policy_version' => self::POLICY_VERSION, 'status' => $error === null ? 'PREVIEWED' : 'FAILED',
                     'sheet_name' => $sheet, 'header_row' => $header, 'manifest_hash' => $manifest,
                     'summary' => $summary, 'error_code' => $error,
-                ];
-                if ($hasFinancialStorage) {
-                    $batchAttributes['financial_manifest_hash'] = $financialManifestHash;
-                    $batchAttributes['financial_summary'] = $financialSummary;
-                }
-                $batch = CustomerImportBatch::query()->create($batchAttributes);
+                ]);
 
                 // Bulk staging inserts are safe here: no operational model or domain writer is called.
                 foreach (array_chunk($plan, 100) as $chunk) {
@@ -255,18 +155,6 @@ class CustomerImportPreview
                         $attributes[] = $model->getAttributes();
                     }
                     CustomerImportRow::query()->insert($attributes);
-                }
-
-                foreach (array_chunk($financialPlan, 100) as $chunk) {
-                    $budget->assertAvailable(1024 * 1024);
-                    $attributes = [];
-                    foreach ($chunk as $row) {
-                        $model = new CustomerImportFinancialRow($row + ['batch_id' => $id]);
-                        $model->setCreatedAt(now());
-                        $model->setUpdatedAt(now());
-                        $attributes[] = $model->getAttributes();
-                    }
-                    CustomerImportFinancialRow::query()->insert($attributes);
                 }
 
                 return $batch;

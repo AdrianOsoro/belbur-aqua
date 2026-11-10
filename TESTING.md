@@ -76,62 +76,22 @@ The runner accepts selections under `tests/Unit` and `tests/Feature`, not browse
 
 CI first runs the guarded `migrate` setup and then ordinary Pest. The first `RefreshDatabase` test calls Laravel's `migrate:fresh`: its PostgreSQL table rebuild does **not** remove standalone helper functions or invoke migration `down()` methods. Function definitions in replayed migrations must therefore use `CREATE OR REPLACE FUNCTION` with stable signatures, rather than unconditional `CREATE FUNCTION`. Dropping helpers with `CASCADE` or skipping failing tests is not the fix.
 
-`tests/Unit/CustomerIdentityMigrationReplayTest.php` replays all 12 A.2b validator/proof functions twice, checks that their OIDs/definitions and trigger safeguards remain intact, and verifies that customer/audit data is unchanged. It reproduces surviving-function collisions without wiping tables, so it runs even in the no-reset isolated suite:
-
-```sh
-composer test:isolated -- tests/Unit/CustomerIdentityMigrationReplayTest.php --compact --fail-on-skipped
-```
-
-After the replay fix, both full paths were verified in newly owned disposable clusters: ordinary CI-style schema refresh (**1,956 passed, 38 expected skips**) and no-reset isolated execution (**1,992 passed, 2 expected registration skips**). In the ordinary path the customer-table OID changed and the validator-function OID stayed the same, establishing that the previously failing lifecycle actually ran. Its 36 local-only tests intentionally skip there and execute in the separate owned-cluster suite/CI step. Local verification used PostgreSQL 18.6; the hosted PostgreSQL 17 job still needs its normal push/rerun to establish the remote result. Never reproduce CI by resetting the website's `belbur_aqua_dev` database.
-
 ## CI gates, container networking and result reporting
 
-Before the full PHP suite, `.github/workflows/tests.yml` now runs an explicit fail-fast preflight: migration replay, non-loopback authorization rejection, read-only COPY/database-identity checks and a real `RefreshDatabase` service test. The preflight uses `--stop-on-error --stop-on-failure --fail-on-skipped --fail-on-warning`; it must not pass by omitting cases. It verifies both definitions left behind by a table refresh and the subsequent normal migration replay.
-
-A client endpoint is not the server's own address: GitHub connects to published `127.0.0.1:5432`, while its PostgreSQL container can report `172.18.0.2`. That is valid for read-only COPY tests, but **not** authorization for local customer imports. The fingerprint integration test verifies the actual test database, current/session role, valid server endpoint, read-only transaction and identical COPY contents instead of incorrectly equating both endpoints. Runtime local-import and backup target checks remain unchanged and strict.
-
-`CustomerIdentityLocalEvidenceTest.php` requires the actual backend to be numeric loopback. On a Docker bridge it skips before creating fixtures; CI explicitly includes the entire class in **Run isolated local import and approval safeguards**, where `--fail-on-skipped` makes omitted coverage a failure. `CustomerIdentityEnvironmentBoundaryTest.php` separately runs in the shared-service suite/preflight and proves that Docker/private/remote addresses cannot authorize local import. Do not relax production/local constraints just to make container fixtures pass.
+Before the full PHP suite, `.github/workflows/tests.yml` runs a fail-fast preflight (a real `RefreshDatabase` service test) with `--stop-on-error --stop-on-failure --fail-on-skipped --fail-on-warning`; it must not pass by omitting cases.
 
 Verification claims must distinguish ordinary hosted PostgreSQL 17 CI, local PostgreSQL 18.6, prepared-schema reuse, normal table refresh and translated-endpoint checks. A locally green suite is not a green GitHub run. Inspect the actual `tests` workflow for the exact pushed commit before calling hosted CI verified. Keep the explicit preflight and isolated suites enabled; changing helpers or migration infrastructure requires replay and database-environment coverage, not just a single business test.
 
 Repository policy: use pull requests and require the `ci` status check before merge wherever the repository plan supports private branch protection; avoid direct pushes to `main`. On 20 October 2026 GitHub returned HTTP 403 with its private-repository Pro-plan requirement when protection/ruleset metadata was queried. No protection or visibility settings were changed. Do not make customer/application sources public to work around that limitation. Until technical enforcement is available, a manual no-merge-on-red policy is a process rule, not a hard guarantee.
 
-## Stage A.2a identity executor tests
+## Customer import tests
 
-The identity executor is disabled by default and hard-gated to CLI/testing/actual `belbur_aqua_test`. Only synthetic fixtures opt in within their test process. Neither production `.env` changes nor real workbooks are needed.
-
-```sh
-composer test:isolated -- --timeout 300 \
-  tests/Unit/CustomerIdentityExecutionIntegrationTest.php \
-  tests/Unit/CustomerIdentityExecutionWorkspaceTest.php \
-  tests/Unit/CustomerIdentityExecutionPostgresTest.php --compact --fail-on-skipped
-```
-
-The PostgreSQL executor race class is deliberately excluded from default `phpunit.xml` discovery. Its committed append-only audit fixtures must remain intact, so it runs by explicit file selection in its **own disposable cluster**, also as a separate CI step. Explicit selection still runs all five races; missing worker support must not become a skipped pass. Do not run this class on an existing/shared database, disable audit triggers, or delete audit rows for cleanup. The new integration/UI classes use DatabaseTransactions only; no reset is needed. See `CUSTOMER-IDENTITY-EXECUTION.md` for detailed coverage and the implementation boundary.
-
-## Local identity import tests
-
-A.2b supports local authorization, but real imports remain disabled pending explicit owner confirmation and administrator approval. Tests need neither real workbook data nor website credentials. Run the normal regression suite with `composer test:isolated -- --timeout 1200 --compact`.
+The import uses synthetic CSV fixtures only; no real workbook or customer data is needed.
 
 ```sh
-# Synthetic local-path, approval and UI coverage; safe new owned dev-named database.
-composer test:isolated -- --timeout 300 \
-  tests/Unit/CustomerIdentityLocalImportTest.php \
-  tests/Unit/CustomerIdentityPilotWorkspaceTest.php \
-  tests/Unit/CustomerIdentityLocalEvidenceTest.php \
-  tests/Feature/CustomerIdentityRehearsalTest.php --compact --fail-on-skipped --fail-on-warning
-
-# Committed local process-loss/native-writer races: its OWN fresh cluster.
-composer test:isolated -- --timeout 180 \
-  tests/Unit/CustomerIdentityLocalPostgresTest.php --compact --fail-on-skipped --fail-on-warning
-
-# Pure backup tooling, no database or customer data.
-python3 -B -m unittest discover -s tests/Support -p customer_import_backup_tests.py
+php artisan test tests/Feature/CustomerImporterTest.php tests/Feature/CustomerImportPreviewTest.php \
+  tests/Unit/CustomerImportReaderTest.php tests/Unit/CustomerImportNormalizerTest.php
 ```
-
- Never select the committed local race class together with `CustomerIdentityLocalImportTest.php`: each deliberately refuses ownership of a same-named database created by the other suite. Both committed identity race classes are excluded from default discovery and explicitly selected in separate CI steps. The normal shared-service CI skips the transactional local backend suite and, on non-loopback backends such as Docker bridge networking, the local SQL-evidence suite. The required separate isolated CI step explicitly runs both, plus the pilot workspace tests, with skips and warnings treated as failures. No resets or audit-evidence deletion are used for committed fixtures.
-
-`CustomerImportBackupVerificationTest.php` tests signed synthetic manifests without a Laravel/database bootstrap. `CustomerImportDatabaseFingerprintTest.php` validates exact COPY framing, migration guards and read-only native-COPY parity. The real backup/schema tools are operator-only and are never invoked by the synthetic suite against the website. See [CUSTOMER-IDENTITY-LOCAL-IMPORT.md](CUSTOMER-IDENTITY-LOCAL-IMPORT.md) for current test totals, the actual schema-preparation evidence and mandatory pre-import stop point.
 
 ## Choose a test database
 

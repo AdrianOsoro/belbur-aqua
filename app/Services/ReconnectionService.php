@@ -7,7 +7,6 @@ use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
-use App\Support\CustomerMigrationHold;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Str;
@@ -24,7 +23,6 @@ class ReconnectionService
     public function request(Connection $connection, User $actor, ?string $notes = null, ?int $expectedDisconnectionId = null, ?string $operationKey = null): ReconnectionRequest
     {
         return $this->lifecycle->withLockedConnection($connection, function (Connection $connection, Customer $customer) use ($actor, $notes, $expectedDisconnectionId, $operationKey) {
-            CustomerMigrationHold::assertClear($customer);
             $actor = $this->admin($actor);
             $this->lifecycle->assertActiveCustomer($customer);
             $cycleId = $this->latestDisconnectionId($connection);
@@ -86,7 +84,6 @@ class ReconnectionService
     public function approve(ReconnectionRequest $request, User $actor, bool $allowWaterArrears = false, bool $allowUnpaidFee = false, ?string $reason = null): ReconnectionRequest
     {
         return $this->locked($request, function (ReconnectionRequest $request, Connection $connection, Customer $customer) use ($actor, $allowWaterArrears, $allowUnpaidFee, $reason) {
-            CustomerMigrationHold::assertClear($customer);
             $actor = $this->admin($actor);
             $this->disconnected($connection);
             $this->currentCycle($request, $connection);
@@ -115,7 +112,6 @@ class ReconnectionService
     public function confirm(ReconnectionRequest $request, CarbonInterface $effectiveDate, User $actor, ?string $notes = null): ConnectionStatusEvent
     {
         return $this->locked($request, function (ReconnectionRequest $request, Connection $connection, Customer $customer) use ($effectiveDate, $actor, $notes) {
-            CustomerMigrationHold::assertClear($customer);
             $actor = $this->admin($actor);
             $this->lifecycle->assertActiveCustomer($customer);
             $this->currentCycle($request, $connection);

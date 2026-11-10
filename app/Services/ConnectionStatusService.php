@@ -6,7 +6,6 @@ use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\User;
 use Carbon\CarbonInterface;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -70,10 +69,8 @@ class ConnectionStatusService
 
             $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
             $connection->update(['status' => 'DISCONNECTED']);
-            DB::select("SELECT set_config('belbur.held_customer_disconnect_connection_id', ?, true)", [(string) $connection->id]);
-            DB::select("SELECT set_config('belbur.held_customer_disconnect_actor_id', ?, true)", [(string) $createdBy->id]);
 
-            $event = ConnectionStatusEvent::create([
+            return ConnectionStatusEvent::create([
                 'connection_id' => $connection->id,
                 'event_type' => 'DISCONNECTION',
                 'effective_date' => $effectiveDate,
@@ -84,10 +81,6 @@ class ConnectionStatusService
                 'operation_key' => $operationKey,
                 'operation_payload_hash' => $hash,
             ]);
-            DB::select("SELECT set_config('belbur.held_customer_disconnect_connection_id', ?, true)", ['']);
-            DB::select("SELECT set_config('belbur.held_customer_disconnect_actor_id', ?, true)", ['']);
-
-            return $event;
         });
     }
 

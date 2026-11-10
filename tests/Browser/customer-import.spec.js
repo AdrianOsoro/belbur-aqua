@@ -7,7 +7,7 @@ const templateHeaders = [
     'DisconnectedReason', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote',
 ];
 
-test('administrators can review the closed import workspace without developer-stage notices or execution controls', async ({ page }) => {
+test('administrators can open the import page from the customer directory', async ({ page }) => {
     await page.goto('/admin/customers');
     await wireNavigate(
         page,
@@ -16,20 +16,11 @@ test('administrators can review the closed import workspace without developer-st
         'Import customers',
     );
     const main = page.locator('main');
-    await expectContentHeading(main, 'Prepare a preview');
-    const tabs = main.getByRole('tablist', { name: 'Import workspace sections' });
-    await expect(tabs.getByRole('tab', { name: /Batches/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(tabs.getByRole('tab', { name: /Source preview/ })).toBeDisabled();
-    await expect(tabs.getByRole('tab', { name: /Identity plan/ })).toBeDisabled();
-    await expect(tabs.getByRole('tab', { name: /Approval & progress/ })).toBeDisabled();
-    await expect(main.getByText('Customer import is not enabled for this environment.', { exact: true })).toBeVisible();
-    await expect(main.getByText('No preview batches yet.', { exact: true })).toBeVisible();
-    await expect(main).toContainText('Imported customers remain on migration hold with billing locked; holds cannot be released here.');
-    await expect(main).not.toContainText(/Phase 1|Stage A\.1|Stage A\.2a/);
+    await expectContentHeading(main, '1. Upload a file');
+    await expect(main.getByText('No uploads yet.', { exact: true })).toBeVisible();
+    await expect(main).not.toContainText(/Phase 1|Stage A\.1|Stage A\.2a|migration hold/);
     await expect(main.getByLabel('Customer workbook or CSV', { exact: true })).toHaveAttribute('accept', '.xlsx,.csv');
-    await expect(main.getByRole('button', { name: 'Prepare preview', exact: true })).toBeVisible();
-    await expect(main.locator('form[wire\\:submit="approveIdentityPlan"]')).toHaveCount(0);
-    await expect(main.locator('[wire\\:click="executeIdentityChunk"]')).toHaveCount(0);
+    await expect(main.getByRole('button', { name: 'Upload and check', exact: true })).toBeVisible();
     await wireNavigate(page, main.getByRole('link', { name: 'Manage customers', exact: true }), '/admin/customers', 'Customers');
 });
 
@@ -39,7 +30,7 @@ test('the real Livewire template download contains only the canonical header and
     downloadPromise.catch(() => {});
     await livewireUpdate(
         page,
-        () => page.getByRole('button', { name: 'Download blank CSV template', exact: true }).click(),
+        () => page.getByRole('button', { name: 'Download CSV template', exact: true }).click(),
         { method: 'downloadTemplate' },
     );
     const download = await downloadPromise;
@@ -52,7 +43,7 @@ test('the real Livewire template download contains only the canonical header and
         chunks.push(chunk);
     }
     expect(Buffer.concat(chunks).toString('utf8')).toBe(`${templateHeaders.join(',')}\n`);
-    await expect(page.getByText('No preview batches yet.', { exact: true })).toBeVisible();
+    await expect(page.getByText('No uploads yet.', { exact: true })).toBeVisible();
 });
 
 test('guests cannot access the customer import workspace', async ({ browser }) => {
