@@ -18,7 +18,7 @@ beforeEach(function () {
     $this->accounts = app(AccountService::class);
 });
 
-it('includes new-service fees and their payments in the one account balance, summary and statement', function () {
+it('includes new-service fees and their receipts in the one account balance, summary and statement', function () {
     $fee = $this->fees->create($this->connection, '1500.00', '500.00', Carbon::parse('2026-10-01'), $this->admin);
     $this->fees->recordPayment($fee, '600.00', Carbon::parse('2026-10-05'), 'MPESA', $this->admin);
 
@@ -29,7 +29,7 @@ it('includes new-service fees and their payments in the one account balance, sum
         ->and($summary['account_balance'])->toBe('1400.00')
         ->and($this->accounts->accountBalance($this->customer))->toBe('1400.00')
         ->and($this->accounts->accountBalances([$this->customer->id])->get($this->customer->id))->toBe('1400.00')
-        ->and($statement->pluck('type')->all())->toBe(['SERVICE_FEE', 'SERVICE_FEE_PAYMENT'])
+        ->and($statement->pluck('type')->all())->toBe(['SERVICE_FEE', 'PAYMENT'])
         ->and($statement->last()['balance'])->toBe('1400.00')
         ->and(app(ReferenceAccountService::class)->ledger($this->customer)->last()['balance'])->toBe('1400.00');
 });

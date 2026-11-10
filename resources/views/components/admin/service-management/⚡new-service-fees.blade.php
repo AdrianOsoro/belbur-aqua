@@ -209,7 +209,7 @@ new class extends Component
             'transactionReference' => [
                 'nullable',
                 'string',
-                'max:255',
+                'max:100',
             ],
 
             'paymentNotes' => [
@@ -243,7 +243,7 @@ new class extends Component
                 $property = match ($field) {
                     'customer' => 'customer',
                     'method' => 'paymentMethod',
-                    'transaction_reference' => 'transactionReference',
+                    'transaction_reference', 'transactionReference' => 'transactionReference',
                     'notes' => 'paymentNotes',
                     default => 'paymentAmount',
                 };
@@ -390,7 +390,7 @@ new class extends Component
                 ->where(function ($query) {
                     $query->whereDoesntHave('serviceFee')
                         ->orWhereHas('serviceFee', function ($query) {
-                            $query->whereRaw('standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM service_fee_payments WHERE service_fee_payments.service_fee_id = service_fees.id), 0)');
+                            $query->whereRaw('standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)');
                         });
                 })
                 ->whereHas('customer', function ($query) {
@@ -399,7 +399,7 @@ new class extends Component
                 ->with([
                     'customer',
                     'serviceFee' => function ($query) {
-                        $query->withSum('payments', 'amount');
+                        $query->withSum('allocations', 'amount');
                     },
                 ])
                 ->orderBy('connection_number')
@@ -417,7 +417,7 @@ new class extends Component
                     }
 
                     $required = Decimal::add($fee->standard_fee, $fee->piping_fee, 2);
-                    $paid = Decimal::normalize((string) ($fee->payments_sum_amount ?? '0'));
+                    $paid = Decimal::normalize((string) ($fee->allocations_sum_amount ?? '0'));
                     $balance = Decimal::subtract($required, $paid, 2);
 
                     $connection->fee_attention_status = Decimal::compare($paid, '0.00', 2) > 0
@@ -454,7 +454,7 @@ new class extends Component
                 ->with([
                     'customer',
                     'serviceFee' => function ($query) {
-                        $query->withSum('payments', 'amount');
+                        $query->withSum('allocations', 'amount');
                     },
                 ])
 
@@ -468,15 +468,15 @@ new class extends Component
 
 
                 $required = Decimal::add($serviceFee->standard_fee, $serviceFee->piping_fee, 2);
-                $paid = Decimal::normalize((string) ($serviceFee->payments_sum_amount ?? '0'));
+                $paid = Decimal::normalize((string) ($serviceFee->allocations_sum_amount ?? '0'));
                 $balance = Decimal::subtract($required, $paid, 2);
                 $status = Decimal::compare($paid, '0.00', 2) === 0
                     ? 'UNPAID'
                     : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : 'PARTIALLY_PAID');
 
                 $payments = $serviceFee->payments()
-                    ->orderByDesc('payment_date')
-                    ->orderByDesc('id')
+                    ->orderByDesc('payments.paid_at')
+                    ->orderByDesc('payments.id')
                     ->paginate(25, ['*'], 'paymentsPage');
             }
         }
@@ -1125,7 +1125,7 @@ new class extends Component
                                                 <tr>
 
                                                     <td class="px-5 py-3">
-                                                        {{ $payment->payment_date->format('d M Y') }}
+                                                        {{ $payment->paid_at->format('d M Y') }}
                                                     </td>
 
                                                     <td class="px-5 py-3">
@@ -1137,7 +1137,7 @@ new class extends Component
                                                     </td>
 
                                                     <td class="px-5 py-3 text-right font-medium">
-                                                        KES {{ number_format((float) $payment->amount, 2) }}
+                                                        KES {{ number_format((float) $payment->pivot->amount, 2) }}
                                                     </td>
 
                                                 </tr>

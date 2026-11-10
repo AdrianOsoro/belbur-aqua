@@ -48,7 +48,7 @@ function boot(array $connection): Application
     if (DB::selectOne('SELECT current_database() AS name')->name !== 'belbur_aqua_test') {
         throw new RuntimeException('Refusing a non-test database.');
     }
-    if (! Schema::hasColumns('service_fee_payments', ['operation_key', 'operation_payload_hash'])) {
+    if (! Schema::hasColumns('payment_allocations', ['service_fee_id'])) {
         throw new RuntimeException('Apply the service fee payment operation-key migration before running these workers.');
     }
 
@@ -79,7 +79,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
         $pid = (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
         $held = false;
         DB::listen(function (QueryExecuted $query) use ($request, $pid, &$held): void {
-            if ($request['hold'] && ! $held && str_starts_with(strtolower(trim($query->sql)), 'insert into "service_fee_payments"')) {
+            if ($request['hold'] && ! $held && str_starts_with(strtolower(trim($query->sql)), 'insert into "payments"')) {
                 $held = true;
                 // Pause with an uncommitted unique-key insert, not merely before the service call.
                 emit(['event' => 'inserted', 'pid' => $pid, 'level' => DB::connection()->transactionLevel()]);

@@ -85,14 +85,13 @@ class AccountService
     }
 
     /**
-     * New-service fees per fee, with what has been paid against them. Their payments are a
-     * separate receipt pool (never water credit), so a fee's outstanding is GREATEST(charged - paid, 0).
+     * New-service fees per fee, with the receipts allocated to them; outstanding is GREATEST(charged - paid, 0).
      *
      * @param  array<int, int>|null  $customerIds
      */
     private function serviceFeeBalances(?array $customerIds = null): Builder
     {
-        $paid = DB::table('service_fee_payments')->selectRaw('COALESCE(SUM(amount), 0)')->whereColumn('service_fee_id', 'service_fees.id');
+        $paid = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')->whereColumn('service_fee_id', 'service_fees.id');
         $query = DB::table('service_fees')->join('connections', 'connections.id', '=', 'service_fees.connection_id')
             ->selectRaw('connections.customer_id, service_fees.standard_fee + service_fees.piping_fee AS charged')
             ->selectSub($paid, 'paid');
@@ -317,32 +316,24 @@ class AccountService
                 "reconnection_requests.id AS entry_id, reconnection_requests.assessed_at AS entry_date, reconnection_requests.created_at AS sort_time, 4 AS entry_order, 'RECONNECTION_FEE' AS type, reconnection_requests.request_number AS reference, connections.connection_number AS connection, reconnection_requests.fee_amount AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit"
             );
 
-        // service_fees / service_fee_payments use timestamptz; convert to the same UTC wall time as created_at elsewhere.
+        // service_fees.created_at is timestamptz; convert to the same UTC wall time as created_at elsewhere.
         $serviceFees = DB::table('service_fees')
             ->join('connections', 'connections.id', '=', 'service_fees.connection_id')
             ->where('connections.customer_id', $customer->id)
             ->selectRaw(
                 "service_fees.id AS entry_id, service_fees.assessed_at AS entry_date, service_fees.created_at AT TIME ZONE 'UTC' AS sort_time, 5 AS entry_order, 'SERVICE_FEE' AS type, CONCAT('SF-', service_fees.id) AS reference, connections.connection_number AS connection, service_fees.standard_fee + service_fees.piping_fee AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit"
             );
-        $serviceFeePayments = DB::table('service_fee_payments')
-            ->join('service_fees', 'service_fees.id', '=', 'service_fee_payments.service_fee_id')
-            ->join('connections', 'connections.id', '=', 'service_fees.connection_id')
-            ->where('connections.customer_id', $customer->id)
-            ->selectRaw(
-                "service_fee_payments.id AS entry_id, service_fee_payments.payment_date AS entry_date, service_fee_payments.created_at AT TIME ZONE 'UTC' AS sort_time, 6 AS entry_order, 'SERVICE_FEE_PAYMENT' AS type, COALESCE(service_fee_payments.transaction_reference, CONCAT('SFP-', service_fee_payments.id)) AS reference, connections.connection_number AS connection, CAST(0 AS DECIMAL(12, 2)) AS debit, service_fee_payments.amount AS credit"
-            );
 
         return $bills
             ->unionAll($payments)
             ->unionAll($adjustments)
             ->unionAll($fees)
-            ->unionAll($serviceFees)
-            ->unionAll($serviceFeePayments);
+            ->unionAll($serviceFees);
     }
 
     /**
      * The single definition of account balance: bills + reconnection fees + opening/debit
-     * adjustments + new-service fees - payments - credit adjustments - new-service-fee payments,
+     * adjustments + new-service fees - payments - credit adjustments,
      * one row (customer_id, balance) per customer with any financial history.
      * Positive = customer owes Belbur.
      *
@@ -367,8 +358,9 @@ class AccountService
         $reconnections = $scope(DB::table('reconnection_requests'), 'customer_id')
             ->selectRaw('customer_id, SUM(fee_amount) AS amount')
             ->groupBy('customer_id');
+        // Fee receipts are ordinary payments, already subtracted in the payments branch.
         $serviceFees = DB::query()->fromSub($this->serviceFeeBalances($customerIds), 'service_fee_balances')
-            ->selectRaw('customer_id, SUM(charged - paid) AS amount')
+            ->selectRaw('customer_id, SUM(charged) AS amount')
             ->groupBy('customer_id');
 
         return DB::query()

@@ -6,6 +6,7 @@ use App\Models\AccountAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Models\ServiceFee;
 use Illuminate\Validation\Rule;
 use App\Services\PaymentService;
 use App\Support\Decimal;
@@ -30,6 +31,7 @@ new class extends Component
     public ?int $selectedBillId = null;
     public ?int $selectedReconnectionRequestId = null;
     public ?int $selectedAdjustmentId = null;
+    public ?int $selectedServiceFeeId = null;
     public string $allocationReason = '';
     public bool $showAllocationHistory = false;
 
@@ -73,24 +75,24 @@ new class extends Component
     public function selectCharge(string $type, int $id, PaymentService $service): void
     {
         $customer = Customer::findOrFail($this->selectedCustomerId);
-        $charge = $service->eligibleCharges($customer)->where('target_type', $type)->where('id', $id)->first();
-        if (! $charge || ! in_array($type, ['reconnection_request_id', 'account_adjustment_id'], true)) {
+        $charge = $service->eligibleCharges($customer, includeServiceFees: true)->where('target_type', $type)->where('id', $id)->first();
+        if (! $charge || ! in_array($type, ['reconnection_request_id', 'account_adjustment_id', 'service_fee_id'], true)) {
             $this->addError('target', 'Select an eligible charge belonging to this customer.');
 
             return;
         }
         $this->automaticAllocation();
-        if ($type === 'reconnection_request_id') {
-            $this->selectedReconnectionRequestId = $id;
-        } else {
-            $this->selectedAdjustmentId = $id;
-        }
+        match ($type) {
+            'reconnection_request_id' => $this->selectedReconnectionRequestId = $id,
+            'service_fee_id' => $this->selectedServiceFeeId = $id,
+            default => $this->selectedAdjustmentId = $id,
+        };
         $this->amount = Decimal::subtract((string) $charge->charge_amount, (string) $charge->allocated_amount);
     }
 
     public function automaticAllocation(): void
     {
-        $this->reset('selectedBillId', 'selectedReconnectionRequestId', 'selectedAdjustmentId', 'allocationReason');
+        $this->reset('selectedBillId', 'selectedReconnectionRequestId', 'selectedAdjustmentId', 'selectedServiceFeeId', 'allocationReason');
         $this->resetValidation();
     }
 
@@ -113,12 +115,13 @@ new class extends Component
     {
         abort_unless(Auth::user()?->active && Auth::user()?->role === 'ADMIN', 403);
         $this->successMessage = null;
-        $targeted = $this->selectedBillId || $this->selectedReconnectionRequestId || $this->selectedAdjustmentId;
+        $targeted = $this->selectedBillId || $this->selectedReconnectionRequestId || $this->selectedAdjustmentId || $this->selectedServiceFeeId;
         $this->validate([
             'selectedCustomerId' => ['required', 'integer'],
             'selectedBillId' => ['nullable', 'integer'],
             'selectedReconnectionRequestId' => ['nullable', 'integer'],
             'selectedAdjustmentId' => ['nullable', 'integer'],
+            'selectedServiceFeeId' => ['nullable', 'integer'],
             'allocationReason' => [$targeted ? 'required' : 'nullable', 'string', 'max:2000'],
             'amount' => ['required', 'numeric', 'gt:0'],
             'method' => ['required', Rule::in(Payment::METHODS)],
@@ -130,7 +133,7 @@ new class extends Component
 
             return;
         }
-        if (count(array_filter([$this->selectedBillId, $this->selectedReconnectionRequestId, $this->selectedAdjustmentId])) > 1) {
+        if (count(array_filter([$this->selectedBillId, $this->selectedReconnectionRequestId, $this->selectedAdjustmentId, $this->selectedServiceFeeId])) > 1) {
             $this->addError('target', 'Choose only one target, or automatic allocation.');
 
             return;
@@ -142,6 +145,7 @@ new class extends Component
             $request = $this->selectedReconnectionRequestId ? ReconnectionRequest::where('customer_id', $customer->id)->findOrFail($this->selectedReconnectionRequestId) : null;
             $adjustment = $this->selectedAdjustmentId ? AccountAdjustment::where('customer_id', $customer->id)
                 ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])->findOrFail($this->selectedAdjustmentId) : null;
+            $serviceFee = $this->selectedServiceFeeId ? ServiceFee::whereHas('connection', fn ($query) => $query->where('customer_id', $customer->id))->findOrFail($this->selectedServiceFeeId) : null;
             $paymentService->recordAndAllocate(
                 $customer,
                 $bill,
@@ -154,6 +158,7 @@ new class extends Component
                 reconnectionRequest: $request,
                 allocationReason: $targeted ? $this->allocationReason : null,
                 accountAdjustment: $adjustment,
+                serviceFee: $serviceFee,
             );
             $this->operationKey = (string) Str::uuid();
         
@@ -253,8 +258,8 @@ new class extends Component
         }
 
         return [
-            'otherCharges' => $selectedCustomer ? app(PaymentService::class)->eligibleCharges($selectedCustomer)
-                ->whereIn('target_type', ['reconnection_request_id', 'account_adjustment_id'])
+            'otherCharges' => $selectedCustomer ? app(PaymentService::class)->eligibleCharges($selectedCustomer, includeServiceFees: true)
+                ->whereIn('target_type', ['reconnection_request_id', 'account_adjustment_id', 'service_fee_id'])
                 ->paginate(20, pageName: 'chargesPage') : collect(),
             'allocationHistory' => $selectedCustomer && $this->showAllocationHistory
                 ? DB::table('payment_allocation_operations as operations')
@@ -266,7 +271,7 @@ new class extends Component
                     ->leftJoin('account_adjustments as adjustments', 'adjustments.id', '=', 'allocations.account_adjustment_id')
                     ->where('payments.customer_id', $selectedCustomer->id)->orderByDesc('operations.id')->limit(50)
                     ->get(['operations.amount', 'operations.created_at', 'operations.allocation_mode', 'operations.reason',
-                        'users.name as actor', 'bills.bill_number', 'requests.request_number', 'adjustments.reference as adjustment_reference', 'allocations.account_adjustment_id'])
+                        'users.name as actor', 'bills.bill_number', 'requests.request_number', 'adjustments.reference as adjustment_reference', 'allocations.account_adjustment_id', 'allocations.service_fee_id'])
                 : collect(),
             'customers' => $customers,
             'selectedCustomer' => $selectedCustomer,
@@ -460,7 +465,7 @@ new class extends Component
             <p class="text-sm">Automatic receipts settle oldest eligible water bills, reconnection fees and opening/debit adjustments. A selected target is settled first; excess then settles other charges oldest-first. Only the remainder becomes customer credit. Fee payments cannot be reused as water credit.</p>
             @foreach ($otherCharges as $charge)
                 <flux:button type="button" wire:click="selectCharge('{{ $charge->target_type }}', {{ $charge->id }})">
-                    {{ $charge->target_type === 'reconnection_request_id' ? 'Reconnection fee' : 'Opening / debit adjustment' }}
+                    {{ ['reconnection_request_id' => 'Reconnection fee', 'service_fee_id' => 'New service fee'][$charge->target_type] ?? 'Opening / debit adjustment' }}
                     #{{ $charge->id }} · {{ $charge->charge_date }} · Outstanding KES {{ \App\Support\Decimal::subtract((string) $charge->charge_amount, (string) $charge->allocated_amount) }}
                 </flux:button>
             @endforeach
@@ -478,7 +483,7 @@ new class extends Component
                 <div class="space-y-2 rounded-lg border p-3">
                     <p>Latest 50 allocation operations</p>
                     @forelse ($allocationHistory as $operation)
-                        <p>{{ $operation->created_at }} · {{ $operation->actor ?? 'System' }} · {{ $operation->allocation_mode ?? 'Legacy' }} · KES {{ $operation->amount }} · {{ $operation->bill_number ?? $operation->request_number ?? $operation->adjustment_reference ?? ('Adjustment #'.$operation->account_adjustment_id) }} · {{ $operation->reason }}</p>
+                        <p>{{ $operation->created_at }} · {{ $operation->actor ?? 'System' }} · {{ $operation->allocation_mode ?? 'Legacy' }} · KES {{ $operation->amount }} · {{ $operation->bill_number ?? $operation->request_number ?? $operation->adjustment_reference ?? ($operation->service_fee_id ? 'New service fee SF-'.$operation->service_fee_id : 'Adjustment #'.$operation->account_adjustment_id) }} · {{ $operation->reason }}</p>
                     @empty
                         <p>No allocation history.</p>
                     @endforelse

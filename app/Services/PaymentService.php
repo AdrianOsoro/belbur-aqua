@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\ReconnectionRequest;
+use App\Models\ServiceFee;
 use App\Models\User;
 use App\Support\Decimal;
 use App\Support\Idempotency;
@@ -46,10 +47,11 @@ class PaymentService
     }
 
     /**
-     * Eligible charges ordered by date, then target column name, then id.
-     * Query remains pageable by callers; no customer or payment data is mutated.
+     * Outstanding charges ordered by date, then target column name, then id. Automatic FIFO credit
+     * uses the default set; new-service fees are only included for an administrator to target a
+     * new receipt at, because water credit never settles them.
      */
-    public function eligibleCharges(Customer $customer): QueryBuilder
+    public function eligibleCharges(Customer $customer, bool $includeServiceFees = false): QueryBuilder
     {
         $targets = [
             ['bills', 'bill_id', 'billing_period', 'total_charges'],
@@ -72,6 +74,16 @@ class PaymentService
                 $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT']);
             }
             $union = $union === null ? $query : $union->unionAll($query);
+        }
+        if ($includeServiceFees) {
+            $allocated = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')->whereColumn('service_fee_id', 'service_fees.id');
+            $charge = DB::raw('service_fees.standard_fee + service_fees.piping_fee');
+            $union->unionAll(DB::table('service_fees')
+                ->join('connections', 'connections.id', '=', 'service_fees.connection_id')
+                ->where('connections.customer_id', $customer->id)
+                ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount")
+                ->selectSub($allocated, 'allocated_amount')
+                ->where($charge, '>', $allocated));
         }
 
         return DB::query()->fromSub($union, 'eligible_charges')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
@@ -158,7 +170,12 @@ class PaymentService
 
     private function targetColumn(PaymentAllocation $row): string
     {
-        return $row->bill_id !== null ? 'bill_id' : ($row->reconnection_request_id !== null ? 'reconnection_request_id' : 'account_adjustment_id');
+        return match (true) {
+            $row->bill_id !== null => 'bill_id',
+            $row->reconnection_request_id !== null => 'reconnection_request_id',
+            $row->service_fee_id !== null => 'service_fee_id',
+            default => 'account_adjustment_id',
+        };
     }
 
     private function auditTarget(Payment $payment, string $column, int $id, string $amount, int $allocationId, ?User $actor = null, ?string $reason = null): void
@@ -181,12 +198,23 @@ class PaymentService
     /**
      * Lock a charge chosen by an administrator under the already-locked customer.
      *
-     * @return array{0: Bill|ReconnectionRequest|AccountAdjustment, 1: string}
+     * @return array{0: Bill|ReconnectionRequest|AccountAdjustment|ServiceFee, 1: string}
      */
-    private function lockTarget(Customer $customer, Bill|ReconnectionRequest|AccountAdjustment $target): array
+    private function lockTarget(Customer $customer, Bill|ReconnectionRequest|AccountAdjustment|ServiceFee $target): array
     {
         if ($target instanceof Bill) {
             return [$this->lockBill($target, $customer), 'bill_id'];
+        }
+        if ($target instanceof ServiceFee) {
+            // A new-service fee follows its connection's current owner.
+            $connectionId = ServiceFee::query()->whereKey($target->id)->value('connection_id');
+            $connection = Connection::query()->whereKey($connectionId)->lockForUpdate()->firstOrFail();
+            $fee = ServiceFee::query()->lockForUpdate()->findOrFail($target->id);
+            if ($connection->customer_id !== $customer->id || $fee->connection_id !== $connection->id) {
+                throw ValidationException::withMessages(['amount' => 'Service fee ownership changed while recording the payment. Please retry.']);
+            }
+
+            return [$fee, 'service_fee_id'];
         }
         $class = $target::class;
         $stored = $class::query()->findOrFail($target->id);
@@ -206,14 +234,19 @@ class PaymentService
     }
 
     /** Apply as much of a new receipt as the locked target still needs. */
-    private function allocateToTarget(Payment $payment, Bill|ReconnectionRequest|AccountAdjustment $target, string $column, User $actor, ?string $reason): void
+    private function allocateToTarget(Payment $payment, Bill|ReconnectionRequest|AccountAdjustment|ServiceFee $target, string $column, User $actor, ?string $reason): void
     {
         $charge = (string) match (true) {
             $target instanceof Bill => $target->total_charges,
             $target instanceof ReconnectionRequest => $target->fee_amount,
+            $target instanceof ServiceFee => Decimal::add((string) $target->standard_fee, (string) $target->piping_fee),
             default => $target->amount,
         };
         $remaining = Decimal::subtract($charge, (string) PaymentAllocation::query()->where($column, $target->id)->sum('amount'));
+        // New-service fee receipts are exact: they never overpay into general credit.
+        if ($target instanceof ServiceFee && Decimal::compare((string) $payment->amount, $remaining) > 0) {
+            throw ValidationException::withMessages(['amount' => 'The payment cannot exceed the remaining New Service Fee balance.']);
+        }
         $amount = Decimal::compare((string) $payment->amount, $remaining) < 0 ? (string) $payment->amount : $remaining;
         if (Decimal::compare($amount, '0') > 0) {
             $row = $payment->allocations()->create([$column => $target->id, 'amount' => $amount]);
@@ -263,6 +296,7 @@ class PaymentService
         ?ReconnectionRequest $reconnectionRequest = null,
         ?string $allocationReason = null,
         ?AccountAdjustment $accountAdjustment = null,
+        ?ServiceFee $serviceFee = null,
     ): Payment {
         Idempotency::assertValidKey($operationKey);
         try {
@@ -280,7 +314,7 @@ class PaymentService
             throw ValidationException::withMessages(['transactionReference' => 'Transaction reference must not exceed 100 characters.']);
         }
         $paidAt = $paidAt->copy()->utc()->startOfSecond();
-        $targets = array_values(array_filter([$bill, $reconnectionRequest, $accountAdjustment]));
+        $targets = array_values(array_filter([$bill, $reconnectionRequest, $accountAdjustment, $serviceFee]));
         if (count($targets) > 1) {
             throw ValidationException::withMessages(['amount' => 'Select only one charge target.']);
         }
@@ -291,6 +325,9 @@ class PaymentService
         ];
         if ($reconnectionRequest || $accountAdjustment || $allocationReason !== null) {
             $payload += ['reconnection_request' => $reconnectionRequest?->id, 'account_adjustment' => $accountAdjustment?->id, 'allocation_reason' => $allocationReason];
+        }
+        if ($serviceFee !== null) {
+            $payload['service_fee'] = $serviceFee->id;
         }
         $hash = Idempotency::hash($payload);
 

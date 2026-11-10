@@ -98,7 +98,7 @@ class ServiceFeePaymentIdempotencyPostgresTest extends TestCase
                 self::assertStringContainsString('"customers"', $blocked->query);
                 self::assertStringContainsString('for update', strtolower($blocked->query));
             } else {
-                self::assertStringContainsString('insert into "service_fee_payments"', strtolower($blocked->query));
+                self::assertStringContainsString('insert into "payments"', strtolower($blocked->query));
             }
             self::assertSame(8, fwrite($first->pipes[0], "release\n"));
             fflush($first->pipes[0]);
@@ -118,7 +118,8 @@ class ServiceFeePaymentIdempotencyPostgresTest extends TestCase
                     self::assertSame(0, $result['retry_writes']);
                 }
             }
-            $payments = DB::table('service_fee_payments')->whereIn('service_fee_id', $fixture['fees'])->get();
+            $payments = DB::table('payments')->join('payment_allocations', 'payment_allocations.payment_id', '=', 'payments.id')
+                ->whereIn('payment_allocations.service_fee_id', $fixture['fees'])->select('payments.*', 'payment_allocations.service_fee_id')->get();
             self::assertCount($secondFee === 0 ? 1 : 2, $payments);
             $keyed = $payments->where('operation_key', $key);
             self::assertCount(1, $keyed);
@@ -158,7 +159,7 @@ class ServiceFeePaymentIdempotencyPostgresTest extends TestCase
         try {
             $worker = $this->startWorker($fixture, 0, $key, true);
             $this->event($worker, 'inserted');
-            self::assertFalse(DB::table('service_fee_payments')->where('operation_key', $key)->exists());
+            self::assertFalse(DB::table('payments')->where('operation_key', $key)->exists());
             fwrite($worker->pipes[0], "abort\n");
             fflush($worker->pipes[0]);
             $this->expectException(RuntimeException::class);
@@ -169,7 +170,7 @@ class ServiceFeePaymentIdempotencyPostgresTest extends TestCase
                 if ($worker) {
                     $this->stopWorker($worker);
                 }
-                self::assertFalse(DB::table('service_fee_payments')->where('operation_key', $key)->exists());
+                self::assertFalse(DB::table('payments')->where('operation_key', $key)->exists());
             } finally {
                 $this->cleanup($fixture);
             }
@@ -214,7 +215,10 @@ class ServiceFeePaymentIdempotencyPostgresTest extends TestCase
                 self::assertSame($fixture['marker'], $owner->name, 'Cleanup may only touch this test\'s owners.');
             }
             self::assertSame($fixture['marker'], DB::table('users')->where('id', $fixture['actor'])->value('name'));
-            DB::table('service_fee_payments')->whereIn('service_fee_id', $fixture['fees'])->delete();
+            $paymentIds = DB::table('payment_allocations')->whereIn('service_fee_id', $fixture['fees'])->pluck('payment_id');
+            DB::table('payment_allocation_operations')->whereIn('payment_allocation_id', DB::table('payment_allocations')->whereIn('payment_id', $paymentIds)->select('id'))->delete();
+            DB::table('payment_allocations')->whereIn('payment_id', $paymentIds)->delete();
+            DB::table('payments')->whereIn('id', $paymentIds)->delete();
             DB::table('service_fees')->whereIn('id', $fixture['fees'])->delete();
             DB::table('connections')->whereIn('id', $fixture['connections'])->delete();
             DB::table('customers')->whereIn('id', $fixture['customers'])->where('name', $fixture['marker'])->delete();

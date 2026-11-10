@@ -2,10 +2,11 @@
 
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\Payment;
 use App\Models\ServiceFee;
-use App\Models\ServiceFeePayment;
 use App\Models\User;
 use App\Services\ServiceFeeService;
+use App\Support\Idempotency;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
@@ -46,13 +47,13 @@ it('replays the normalized payload without writes even when the fee is fully pai
     $dateBefore = $this->arguments['paymentDate']->format('Y-m-d H:i:s.uP');
     $payment = $this->service->recordPayment(...$this->arguments)->fresh();
     expect($payment->amount)->toBe('0.30')
-        ->and($payment->payment_date->toDateString())->toBe('2026-10-12')
+        ->and($payment->paid_at->toDateString())->toBe('2026-10-12')
         ->and($this->arguments['paymentDate']->format('Y-m-d H:i:s.uP'))->toBe($dateBefore)
-        ->and($payment->operation_payload_hash)->toBe(hash('sha256', json_encode([
-            'service_fee' => $this->fee->id, 'actor' => $this->admin->id,
-            'amount' => '0.30', 'method' => 'CASH', 'date' => '2026-10-12',
-            'reference' => 'REF', 'notes' => 'Notes',
-        ], JSON_THROW_ON_ERROR)))
+        ->and($payment->operation_payload_hash)->toBe(Idempotency::hash([
+            'customer' => $payment->customer_id, 'bill' => null, 'actor' => $this->admin->id,
+            'amount' => '0.30', 'method' => 'CASH', 'date' => '2026-10-12T00:00:00+00:00',
+            'reference' => 'REF', 'notes' => 'Notes', 'service_fee' => $this->fee->id,
+        ]))
         ->and($this->service->status($this->fee))->toBe('PAID');
     $before = $payment->getAttributes();
     $this->arguments['amount'] = '+0000.3000';
@@ -69,7 +70,7 @@ it('replays the normalized payload without writes even when the fee is fully pai
         DB::connection()->flushQueryLog();
     }
     expect($retry->id)->toBe($payment->id)->and($retry->getAttributes())->toBe($before)
-        ->and($writes)->toBe([])->and(ServiceFeePayment::count())->toBe(1)
+        ->and($writes)->toBe([])->and(Payment::count())->toBe(1)
         ->and($this->service->balance($this->fee))->toBe('0.00');
 });
 
@@ -100,7 +101,7 @@ it('preserves unkeyed callers and allows intentional identical installments with
         ->and(collect($payments)->pluck('operation_key')->all())->toBe([null, null, null])
         ->and(collect($payments)->pluck('operation_payload_hash')->all())->toBe([null, null, null])
         ->and($this->service->paid($this->fee))->toBe('0.30')
-        ->and(DB::table('payments')->count())->toBe(0);
+        ->and(DB::table('payments')->count())->toBe(3);
 });
 
 it('fingerprints every input and rejects conflicting replays before balance validation', function (string $field) {
@@ -118,7 +119,7 @@ it('fingerprints every input and rejects conflicting replays before balance vali
     $level = DB::connection()->transactionLevel();
     expect(fn () => $this->service->recordPayment(...$this->arguments))
         ->toThrow(ValidationException::class, 'already used for a different request');
-    expect(ServiceFeePayment::count())->toBe(1)->and($original->fresh()->getAttributes())->toBe($before)
+    expect(Payment::count())->toBe(1)->and($original->fresh()->getAttributes())->toBe($before)
         ->and(DB::connection()->transactionLevel())->toBe($level);
 })->with(['serviceFee', 'amount', 'paymentDate', 'method', 'recordedBy', 'transactionReference', 'notes']);
 
@@ -128,7 +129,7 @@ it('distinguishes null optional metadata from empty strings', function (string $
     $this->arguments[$field] = '';
     expect(fn () => $this->service->recordPayment(...$this->arguments))
         ->toThrow(ValidationException::class, 'already used for a different request');
-    expect(ServiceFeePayment::count())->toBe(1);
+    expect(Payment::count())->toBe(1);
 })->with(['transactionReference', 'notes']);
 
 it('uses the full supported decimal precision without float conversion', function () {
@@ -145,7 +146,7 @@ it('rejects invalid amounts without consuming the retry key', function (string $
     $level = DB::connection()->transactionLevel();
     $this->arguments['amount'] = $amount;
     expect(fn () => $this->service->recordPayment(...$this->arguments))->toThrow(ValidationException::class);
-    expect(ServiceFeePayment::count())->toBe(0)->and(DB::connection()->transactionLevel())->toBe($level);
+    expect(Payment::count())->toBe(0)->and(DB::connection()->transactionLevel())->toBe($level);
     $this->arguments['amount'] = '0.30';
     expect($this->service->recordPayment(...$this->arguments)->operation_key)->toBe($this->arguments['operationKey']);
 })->with(['0', '0.004', '-0.001', '1e2', 'bad', ' 0.10 ', '10000000000', '9999999999.995']);
@@ -158,7 +159,7 @@ it('validates operation keys before any payment is written', function (string $k
     } catch (ValidationException $exception) {
         expect($exception->errors())->toHaveKey('operationKey');
     }
-    expect(ServiceFeePayment::count())->toBe(0);
+    expect(Payment::count())->toBe(0);
 })->with(['', str_repeat('a', 101), 'invalid key', "key\n", 'key/', '🧾']);
 
 it('accepts the existing financial operation key alphabet and length boundary', function () {
@@ -178,16 +179,16 @@ it('validates metadata before SQL and retains the key for a corrected request', 
     } catch (ValidationException $exception) {
         expect($exception->errors())->toHaveKey($field);
     }
-    expect(ServiceFeePayment::count())->toBe(0)->and(DB::connection()->transactionLevel())->toBe($level);
+    expect(Payment::count())->toBe(0)->and(DB::connection()->transactionLevel())->toBe($level);
     expect($this->service->recordPayment(...$valid)->operation_key)->toBe($valid['operationKey']);
 })->with([
     ['method', 'method', 'CHEQUE'],
-    ['transactionReference', 'transaction_reference', str_repeat('é', 256)],
+    ['transactionReference', 'transactionReference', str_repeat('é', 101)],
     ['notes', 'notes', str_repeat('é', 2001)],
 ]);
 
 it('accepts metadata length boundaries without truncating the hashed payload', function () {
-    $this->arguments['transactionReference'] = str_repeat('é', 255);
+    $this->arguments['transactionReference'] = str_repeat('é', 100);
     $this->arguments['notes'] = str_repeat('é', 2000);
     $payment = $this->service->recordPayment(...$this->arguments)->fresh();
     expect($payment->transaction_reference)->toBe($this->arguments['transactionReference'])
@@ -207,7 +208,7 @@ it('does not consume a key after overpayment or a rejected recorder', function (
     $level = DB::connection()->transactionLevel();
     expect(fn () => $this->service->recordPayment(...$this->arguments))
         ->toThrow($databaseFailure ? AuthorizationException::class : ValidationException::class);
-    expect(ServiceFeePayment::where('operation_key', $valid['operationKey'])->exists())->toBeFalse()
+    expect(Payment::where('operation_key', $valid['operationKey'])->exists())->toBeFalse()
         ->and(DB::connection()->transactionLevel())->toBe($level)
         ->and($this->service->balance($this->fee))->toBe('0.30');
     expect($this->service->recordPayment(...$valid)->operation_key)->toBe($valid['operationKey']);
@@ -216,10 +217,11 @@ it('does not consume a key after overpayment or a rejected recorder', function (
 it('enforces key uniqueness in the database across different fee owners', function () {
     $payment = $this->service->recordPayment(...$this->arguments);
     $duplicate = $payment->replicate();
-    $duplicate->service_fee_id = serviceFeePaymentIdempotencyFee($this->admin)->id;
+    $duplicate->payment_number = 'PAY-'.Str::uuid();
+    $duplicate->customer_id = Connection::findOrFail(serviceFeePaymentIdempotencyFee($this->admin)->connection_id)->customer_id;
     $level = DB::connection()->transactionLevel();
     expect(fn () => DB::transaction(fn () => $duplicate->save()))->toThrow(UniqueConstraintViolationException::class);
-    expect(DB::connection()->transactionLevel())->toBe($level)->and(ServiceFeePayment::count())->toBe(1);
+    expect(DB::connection()->transactionLevel())->toBe($level)->and(Payment::count())->toBe(1);
 });
 
 it('uses persisted parents and preserves customer connection fee lock order for keyed payments', function () {
@@ -238,7 +240,7 @@ it('uses persisted parents and preserves customer connection fee lock order for 
         expect($locks[$index][0])->toContain('"'.$table.'"')
             ->and($locks[$index][1])->toBe([[$connection->customer_id, $connection->id, $this->fee->id][$index]]);
     }
-    expect($payment->service_fee_id)->toBe($this->fee->id)
+    expect($payment->allocations()->sole()->service_fee_id)->toBe($this->fee->id)
         ->and($this->fee->fresh()->connection_id)->toBe($connection->id)
         ->and($this->service->balance($this->fee->fresh()))->toBe('0.00');
 });
@@ -268,9 +270,9 @@ it('rechecks ownership even on a replay and rolls back changes before retrying',
     $level = DB::connection()->transactionLevel();
     expect(fn () => $this->service->recordPayment(...$this->arguments))
         ->toThrow(ValidationException::class, 'ownership changed');
-    expect($changed)->toBeTrue()->and(ServiceFeePayment::count())->toBe($replay ? 1 : 0)
+    expect($changed)->toBeTrue()->and(Payment::count())->toBe($replay ? 1 : 0)
         ->and(DB::connection()->transactionLevel())->toBe($level)
         ->and($this->fee->fresh()->connection_id)->toBe($connectionId);
     expect($this->service->recordPayment(...$this->arguments)->operation_key)->toBe($this->arguments['operationKey'])
-        ->and(ServiceFeePayment::count())->toBe(1);
+        ->and(Payment::count())->toBe(1);
 })->with([['customer', false], ['connection', false], ['customer', true], ['connection', true]]);

@@ -2,8 +2,8 @@
 
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\Payment;
 use App\Models\ServiceFee;
-use App\Models\ServiceFeePayment;
 use App\Models\User;
 use App\Services\ServiceFeeService;
 use Carbon\Carbon;
@@ -44,10 +44,10 @@ it('retains the UUID through selection form resets and fee creation and rotates 
         ->assertSet('successMessage', 'New Service Fee payment recorded successfully.');
     $secondKey = $ui->get('operationKey');
     expect(Str::isUuid($secondKey))->toBeTrue()->and($secondKey)->not->toBe($key)
-        ->and(ServiceFeePayment::where('operation_key', $key)->count())->toBe(1);
+        ->and(Payment::where('operation_key', $key)->count())->toBe(1);
     $ui->set('paymentAmount', '0.20')->call('recordPayment')->assertHasNoErrors()->assertViewHas('status', 'PAID');
     expect($ui->get('operationKey'))->not->toBe($secondKey)
-        ->and(ServiceFeePayment::where('operation_key', $secondKey)->count())->toBe(1)
+        ->and(Payment::where('operation_key', $secondKey)->count())->toBe(1)
         ->and($this->fee->payments()->count())->toBe(2);
 });
 
@@ -57,7 +57,7 @@ it('keeps the key and form values after client validation failures', function (s
     $key = $ui->get('operationKey');
     $ui->set($field, $value)->call('recordPayment')->assertHasErrors($field)
         ->assertSet('operationKey', $key)->assertSet($field, $value)->assertSet('successMessage', null);
-    expect(ServiceFeePayment::count())->toBe(0);
+    expect(Payment::count())->toBe(0);
 })->with([
     ['selectedConnectionId', null], ['paymentAmount', '0'], ['paymentDate', 'bad'],
     ['paymentMethod', 'CHEQUE'], ['transactionReference', str_repeat('a', 256)],
@@ -69,10 +69,10 @@ it('maps decimal and balance service errors to the payment field and keeps the k
     $key = $ui->get('operationKey');
     $ui->set('paymentAmount', $amount)->call('recordPayment')->assertHasErrors('paymentAmount')
         ->assertHasNoErrors('amount')->assertSet('operationKey', $key)->assertSet('paymentAmount', $amount);
-    expect(ServiceFeePayment::count())->toBe(0);
+    expect(Payment::count())->toBe(0);
     $ui->set('paymentAmount', '0.30')->call('recordPayment')->assertHasNoErrors();
     expect($ui->get('operationKey'))->not->toBe($key)
-        ->and(ServiceFeePayment::where('operation_key', $key)->count())->toBe(1);
+        ->and(Payment::where('operation_key', $key)->count())->toBe(1);
 })->with(['1e-1', '0.004', '0.31', '9999999999.995']);
 
 it('shows payload conflicts without rotating the key and can replay the original payload', function () {
@@ -103,11 +103,11 @@ it('hides database and unexpected errors while retaining the retry key and input
         ->assertDontSee('private failure detail')->assertDontSee('secret database query')
         ->assertSet('operationKey', $key)->assertSet('paymentAmount', '0.10')
         ->assertSet('transactionReference', 'REF')->assertSet('paymentNotes', 'Notes')->assertSet('successMessage', null);
-    expect(ServiceFeePayment::count())->toBe(0);
+    expect(Payment::count())->toBe(0);
 })->with(['database', 'unexpected']);
 
 it('recovers a committed payment after a lost response even though the fee is now fully paid', function () {
-    $service = new ServiceFeeService;
+    $service = app(ServiceFeeService::class);
     $loseResponse = true;
     $this->partialMock(ServiceFeeService::class, function ($mock) use ($service, &$loseResponse) {
         $mock->shouldReceive('recordPayment')->twice()->andReturnUsing(function (...$arguments) use ($service, &$loseResponse) {
@@ -130,7 +130,7 @@ it('recovers a committed payment after a lost response even though the fee is no
     $ui->call('recordPayment')->assertHasNoErrors()->assertSet('paymentAmount', '')
         ->assertSet('successMessage', 'New Service Fee payment recorded successfully.');
     expect($ui->get('operationKey'))->not->toBe($key)
-        ->and(ServiceFeePayment::where('operation_key', $key)->count())->toBe(1);
+        ->and(Payment::where('operation_key', $key)->count())->toBe(1);
 });
 
 it('locks the service fee payment operation key against browser changes', function () {
