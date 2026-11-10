@@ -1,13 +1,12 @@
 <?php
 
-use App\Exceptions\MeterReplacementException;
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Services\MeterService;
 use Carbon\Carbon;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -180,17 +179,8 @@ new class extends Component
                 Auth::user(),
                 $validated['replacementReason'],
             );
-        } catch (ValidationException $exception) {
+        } catch (ValidationException|AuthorizationException $exception) {
             throw $exception;
-        } catch (QueryException $exception) {
-            report($exception);
-            $this->addError('replacement', 'We could not replace the meter. Please try again, or contact support if this continues.');
-
-            return;
-        } catch (MeterReplacementException $exception) {
-            $this->addError($exception->field, $exception->userMessage);
-
-            return;
         } catch (\Throwable $exception) {
             report($exception);
             $this->addError('replacement', 'We could not replace the meter. Please try again, or contact support if this continues.');

@@ -5,7 +5,11 @@ use Illuminate\Support\Facades\Route;
 Route::redirect('/', '/dashboard')->name('home');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::view('dashboard', 'dashboard')->name('dashboard');
+    // Meter agents only record readings, so they go straight to that screen.
+    Route::get('dashboard', fn () => request()->user()->role === 'ADMIN'
+        ? view('dashboard')
+        : redirect()->route('readings.record')
+    )->name('dashboard');
 });
 
 /*

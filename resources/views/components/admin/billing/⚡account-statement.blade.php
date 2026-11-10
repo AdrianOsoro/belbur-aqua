@@ -157,6 +157,14 @@ new class extends Component
                                         Reconnection Fee
                                         @break
 
+                                    @case('SERVICE_FEE')
+                                        New Service Fee
+                                        @break
+
+                                    @case('SERVICE_FEE_PAYMENT')
+                                        New Service Fee Payment
+                                        @break
+
                                     @case('OPENING_BALANCE')
                                         Opening Balance
                                         @break

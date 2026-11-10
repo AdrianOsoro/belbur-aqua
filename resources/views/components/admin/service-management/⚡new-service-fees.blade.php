@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Models\Payment;
 use Illuminate\Validation\Rule;
@@ -7,7 +8,6 @@ use App\Models\ServiceFee;
 use App\Services\ServiceFeeService;
 use App\Support\Decimal;
 use Carbon\Carbon;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -252,10 +252,8 @@ new class extends Component
                 }
             }
             return;
-        } catch (QueryException $e) {
-            report($e);
-            $this->addError('paymentAmount', 'Unable to record service fee payment. Please try again.');
-            return;
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             report($e);
             $this->addError('paymentAmount', 'Unable to record service fee payment. Please try again.');

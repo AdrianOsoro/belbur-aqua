@@ -8,7 +8,9 @@ use App\Models\Customer;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\User;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -30,10 +32,10 @@ class ReadingService
         ?string $operationalContext = null,
         ?int $expectedConnectionId = null,
     ): ?Bill {
-        if ($readingDate->toDateString() > now()->toDateString()) {
+        if (BusinessDate::isFuture($readingDate)) {
             throw ValidationException::withMessages(['readingDate' => 'The actual reading date cannot be in the future.']);
         }
-        if ($billingPeriod->copy()->startOfMonth()->toDateString() > now()->startOfMonth()->toDateString()) {
+        if ($billingPeriod->copy()->startOfMonth()->toDateString() > BusinessDate::today()->startOfMonth()->toDateString()) {
             throw ValidationException::withMessages(['billingPeriod' => 'The billing month cannot be in the future.']);
         }
         $billingPeriod = ($readingPurpose === 'MONITORING' ? $readingDate : $billingPeriod)->copy()->startOfMonth();
@@ -51,10 +53,7 @@ class ReadingService
                 throw ValidationException::withMessages(['currentReading' => 'Meter ownership changed while recording the reading. Please retry.']);
             }
 
-            $recordedBy = User::query()->whereKey($recordedBy->id)->sharedLock()->firstOrFail();
-            if (! $recordedBy->active || ! in_array($recordedBy->role, ['ADMIN', 'METER_AGENT'], true)) {
-                throw ValidationException::withMessages(['readingPurpose' => 'Only active administrators and meter agents may record readings.']);
-            }
+            $recordedBy = Staff::readingRecorder($recordedBy);
             if (! in_array($readingPurpose, ['BILLING', 'MONITORING'], true)) {
                 throw ValidationException::withMessages(['readingPurpose' => 'Choose a valid reading purpose.']);
             }

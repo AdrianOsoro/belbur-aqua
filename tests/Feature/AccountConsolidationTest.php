@@ -72,7 +72,7 @@ it('keeps water metrics distinct while summary batch directory and statement inc
     expect($this->accounts->summary($this->customer))->toBe([
         'total_billed' => '100.00', 'total_payments_received' => '400.00',
         'total_allocated' => '400.00', 'unallocated_credit' => '0.00',
-        'total_outstanding' => '100.00', 'account_balance' => '875.00',
+        'total_outstanding' => '100.00', 'service_fee_outstanding' => '0.00', 'account_balance' => '875.00',
     ])->and($this->accounts->reconnectionTotals($this->customer))->toBe([
         'charged' => '1000.00', 'paid' => '400.00', 'outstanding' => '600.00',
     ])->and($this->accounts->waterArrears($this->customer))->toBe('275.00')

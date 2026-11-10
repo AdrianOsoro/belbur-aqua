@@ -32,6 +32,14 @@ Payment accounting dates and ledger sort timestamps use UTC independently of the
 
 Financial writers discover ownership from persisted records and lock the customer before subordinate connection, installation, reading, bill, payment, fee, and allocation records. Successful nested operations retain locks until the outermost transaction ends. PostgreSQL rollback to a savepoint releases locks acquired after that savepoint; never reuse cached financial totals after a failed operation on the assumption its locks remain held. New writers must follow this protocol; querying an allocation sum without the corresponding customer lock cannot enforce aggregate limits under concurrency. Concurrency verification exercises PostgreSQL READ COMMITTED; the services do not impose or verify stronger isolation for an enclosing caller transaction.
 
+## Staff authorization and errors
+
+Administrators perform every operation; **meter agents may only record meter readings**. Every domain writer checks this through `App\Support\Staff` (`Staff::admin()`, or `Staff::readingRecorder()` for readings only), re-reading the acting user inside its transaction. Route middleware is a second layer, not the only one. A failed check throws `AuthorizationException` (HTTP 403).
+
+Business-rule failures throw a field-keyed `ValidationException`, which Livewire shows beside the relevant input; screens report anything else as an unexpected error with a generic message. Services do not use plain `RuntimeException` for user-facing rules.
+
+"Cannot be in the future" checks (readings, service and replacement dates, imports) all use `App\Support\BusinessDate::today()` in `app.business_timezone` (`APP_BUSINESS_TIMEZONE`, default UTC; set `Africa/Nairobi` for local operating days).
+
 Fresh staff authorization uses `FOR SHARE` on the user row. This prevents role/active changes during the transaction without conflicting with creator/recorder foreign-key `KEY SHARE` locks. Do not upgrade that actor lock by writing profile or last-login fields inside a financial transaction. Tariff supersession checks the actor before locking the predecessor; bill issuance locks tariff selection and retries a fresh READ COMMITTED selection after a supersession handoff.
 
 ## Billing corrections
@@ -56,13 +64,15 @@ Credit selection filters for positive available payment credit in SQL before loc
 
 Existing allocations to every target are fetched and locked once per payment batch, including retained zero-value rows. Exactly one bill, reconnection request or debit/opening adjustment is required per allocation by a database check; each payment/target pair is unique. All targets consume the same receipt availability, so fee payments cannot be reused as water credit. Missing pairs are stabilized by parent locks, not by locks on nonexistent rows.
 
-Active administrators may target a receipt to a specific eligible charge. Transfers record the administrator, target, amount, allocation mode and reason in allocation history. Receipt excess then follows FIFO before becoming credit. The legacy explicit-amount `allocate()` API is an exact, audited transfer of existing credit, not a new-receipt command. Automatic transfers reuse locked balances/rows and update each changed bill once. Do not reuse cached financial state outside its transaction.
+Active administrators may target a receipt to a specific eligible charge. Transfers record the administrator, target, amount, allocation mode and reason in allocation history. Receipt excess then follows FIFO before becoming credit. Automatic transfers reuse locked balances/rows and update each changed bill once. Do not reuse cached financial state outside its transaction.
 
 `VOID` bills are quarantined from receipt allocation, including manual targets. A status-only change is not an implemented cancellation/reversal workflow: historical charges remain in account statements and balances until explicitly reconciled. This release must not silently forgive historical debt based on that flag.
 
 ## Consolidated reconnection charges and eligibility
 
-The configurable reconnection fee defaults to KES 1,000. `reconnection_requests` is the authoritative financial charge; its eventual status event is operational history, not another debit. Water totals remain water-only, while account balances, directory balances and statements include reconnection charges. Existing arrears are carried by existing entries, never charged again.
+The configurable reconnection fee defaults to KES 1,000. `reconnection_requests` is the authoritative financial charge; its eventual status event is operational history, not another debit. Water totals remain water-only, while account balances, directory balances and statements include reconnection charges and new-service fees.
+
+New-service fees (`service_fees`) and their payments (`service_fee_payments`) are part of the customer's account: each fee is a statement debit, each fee payment a statement credit, and both are in the account balance and summary (`service_fee_outstanding`). Their payments remain a separate receipt pool: they settle only their own fee and are never water credit, and water receipts never settle a new-service fee. Water arrears for reconnection eligibility exclude outstanding reconnection and new-service fees. Fee status (unpaid/partially paid/paid) is derived from its payments rather than stored, so it cannot drift. Existing arrears are carried by existing entries, never charged again.
 
 The existing active `ADMIN` role assesses a fee, approves the request, and confirms actual reconnection. Assessment and approval leave the connection DISCONNECTED. Standard approval requires water arrears and the applicable fee to be settled. Independent water-arrears and unpaid-fee exceptions require an approval reason; append-only approval records retain the administrator, exact outstanding amounts, flags and timestamp. Confirmation rechecks eligibility, ownership and operational state. Neither approval nor confirmation reduces or writes off debt.
 
@@ -120,13 +130,11 @@ Browser tests cover real login and guest protection, same-document Livewire navi
 
 ## Retry safety
 
-`PaymentService::recordAndAllocate()`, `AccountAdjustmentService::record()`, and `ServiceFeeService::recordPayment()` accept an optional trailing `operationKey`. Payment/adjustment/service-fee forms provide locked UUID keys, retained on failure and rotated after success.
+`PaymentService::recordAndAllocate()`, `AccountAdjustmentService::record()`, `ServiceFeeService::recordPayment()`, `ConnectionStatusService::disconnect()` and `ReconnectionService::request()` accept an optional operation key, all handled by `App\Support\Idempotency`: one key format (1–100 letters, digits, `.`, `_`, `:` or `-`; forms use UUIDs, retained on failure and rotated after success), one payload hash, one replay rule. The same key and payload returns the original record without repeating writes; the same key with a different payload is rejected; omitting the key gives no retry protection. Keys are unique per table, not per customer, so a race on the same key is resolved by re-reading after the failed transaction rolls back.
 
-The same key and normalized payload returns the original result without repeating financial writes. Reusing a key for a different payload fails. Future import/API callers must persist and reuse a stable key for each intended operation; omitting it does not provide retry protection.
+Replay identity includes every input that changes the outcome (customer/fee, actor, normalized amount, method, dates, reference and notes); `NULL` and empty metadata are distinct. An identical retry returns the original payment even after its charge is settled. Provider transaction references are not globally unique because their scope requires a provider-specific policy.
 
-Service-fee keys are unique across all service-fee payments, not scoped to a fee or customer. Replay identity includes the fee, recorder, normalized monetary amount, method, calendar payment date, transaction reference and notes; `NULL` and empty metadata are distinct. An identical retry returns the original payment even after the fee is settled. Conflicting global-key races are resolved only after the failed transaction rolls back. Service-fee payments remain separate from water-payment credit and allocations.
-
-`PaymentService::allocate()` also accepts an optional operation key. A keyed top-up is applied once. Without a key, only an initial allocation for a payment/bill pair is allowed; an existing pair is rejected rather than silently doubled. Provider transaction references are not globally unique because their scope requires a provider-specific policy.
+Receipts are allocated only when they are recorded (to an administrator-selected charge, then FIFO). There is no separate API for moving existing credit between charges.
 
 ## Seeding and launch
 

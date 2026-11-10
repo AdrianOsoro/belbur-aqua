@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Support\Decimal;
 use Livewire\Component;
@@ -200,6 +201,8 @@ new class extends Component
                     return;
                 }
             }
+            throw $e;
+        } catch (AuthorizationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             report($e);

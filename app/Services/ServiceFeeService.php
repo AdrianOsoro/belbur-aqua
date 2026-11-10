@@ -9,6 +9,8 @@ use App\Models\ServiceFee;
 use App\Models\ServiceFeePayment;
 use App\Models\User;
 use App\Support\Decimal;
+use App\Support\Idempotency;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -45,6 +47,7 @@ class ServiceFeeService
             $storedConnection = Connection::query()->whereKey($connection->id)->firstOrFail();
             $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
+            $createdBy = Staff::admin($createdBy);
             if ($connection->customer_id !== $customer->id) {
                 throw ValidationException::withMessages(['connection' => 'Connection ownership changed while assessing the fee. Please retry.']);
             }
@@ -119,18 +122,6 @@ class ServiceFeeService
         return 'PARTIALLY_PAID';
     }
 
-    private function existingPaymentOperation(?string $key, string $hash): ?ServiceFeePayment
-    {
-        $existing = $key === null ? null : ServiceFeePayment::query()->where('operation_key', $key)->first();
-        if ($existing && $existing->operation_payload_hash !== $hash) {
-            throw ValidationException::withMessages([
-                'amount' => 'This operation key has already been used for a different service fee payment.',
-            ]);
-        }
-
-        return $existing;
-    }
-
     public function recordPayment(
         ServiceFee $serviceFee,
         string $amount,
@@ -141,11 +132,7 @@ class ServiceFeeService
         ?string $notes = null,
         ?string $operationKey = null,
     ): ServiceFeePayment {
-        if ($operationKey !== null && preg_match('/\A[A-Za-z0-9._:-]{1,100}\z/', $operationKey) !== 1) {
-            throw ValidationException::withMessages([
-                'operation_key' => 'Operation key must contain 1–100 letters, numbers, dots, underscores, colons or hyphens.',
-            ]);
-        }
+        Idempotency::assertValidKey($operationKey);
         $amount = $this->money($amount, 'amount');
         if (Decimal::compare($amount, '0.00') <= 0) {
             throw ValidationException::withMessages([
@@ -162,11 +149,11 @@ class ServiceFeeService
             throw ValidationException::withMessages(['notes' => 'Payment notes must not exceed 2000 characters.']);
         }
         $date = $paymentDate->toDateString();
-        $hash = hash('sha256', json_encode([
+        $hash = Idempotency::hash([
             'service_fee' => $serviceFee->id, 'actor' => $recordedBy->id,
             'amount' => $amount, 'method' => $method, 'date' => $date,
             'reference' => $transactionReference, 'notes' => $notes,
-        ], JSON_THROW_ON_ERROR));
+        ]);
 
         try {
             return DB::transaction(function () use (
@@ -185,11 +172,12 @@ class ServiceFeeService
                 $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
                 $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
                 $serviceFee = ServiceFee::query()->whereKey($storedFee->id)->lockForUpdate()->firstOrFail();
+                $recordedBy = Staff::admin($recordedBy);
                 if ($connection->customer_id !== $customer->id || $serviceFee->connection_id !== $connection->id) {
                     throw ValidationException::withMessages(['amount' => 'Service fee ownership changed while recording the payment. Please retry.']);
                 }
                 // An exact receipt replay is read-only, including after settlement.
-                if ($existing = $this->existingPaymentOperation($operationKey, $hash)) {
+                if ($existing = Idempotency::replay(ServiceFeePayment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
 
@@ -215,7 +203,7 @@ class ServiceFeeService
             });
         } catch (UniqueConstraintViolationException $e) {
             // Different fee owners can race on a global key; query only after the failed transaction rolls back.
-            return $this->existingPaymentOperation($operationKey, $hash) ?? throw $e;
+            return Idempotency::replay(ServiceFeePayment::query(), $operationKey, $hash) ?? throw $e;
         }
     }
 }

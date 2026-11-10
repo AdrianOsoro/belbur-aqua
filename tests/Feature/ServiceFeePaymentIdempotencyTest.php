@@ -7,8 +7,8 @@ use App\Models\ServiceFeePayment;
 use App\Models\User;
 use App\Services\ServiceFeeService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -111,13 +111,13 @@ it('fingerprints every input and rejects conflicting replays before balance vali
         'amount' => '0.31',
         'paymentDate' => $this->arguments['paymentDate']->copy()->addDay(),
         'method' => 'BANK',
-        'recordedBy' => User::factory()->create(),
+        'recordedBy' => User::factory()->create(['role' => 'ADMIN', 'active' => true]),
         'transactionReference' => 'OTHER-REF',
         'notes' => 'Other notes',
     };
     $level = DB::connection()->transactionLevel();
     expect(fn () => $this->service->recordPayment(...$this->arguments))
-        ->toThrow(ValidationException::class, 'different service fee payment');
+        ->toThrow(ValidationException::class, 'already used for a different request');
     expect(ServiceFeePayment::count())->toBe(1)->and($original->fresh()->getAttributes())->toBe($before)
         ->and(DB::connection()->transactionLevel())->toBe($level);
 })->with(['serviceFee', 'amount', 'paymentDate', 'method', 'recordedBy', 'transactionReference', 'notes']);
@@ -127,7 +127,7 @@ it('distinguishes null optional metadata from empty strings', function (string $
     $this->service->recordPayment(...$this->arguments);
     $this->arguments[$field] = '';
     expect(fn () => $this->service->recordPayment(...$this->arguments))
-        ->toThrow(ValidationException::class, 'different service fee payment');
+        ->toThrow(ValidationException::class, 'already used for a different request');
     expect(ServiceFeePayment::count())->toBe(1);
 })->with(['transactionReference', 'notes']);
 
@@ -156,7 +156,7 @@ it('validates operation keys before any payment is written', function (string $k
         $this->service->recordPayment(...$this->arguments);
         $this->fail('Invalid operation key was accepted.');
     } catch (ValidationException $exception) {
-        expect($exception->errors())->toHaveKey('operation_key');
+        expect($exception->errors())->toHaveKey('operationKey');
     }
     expect(ServiceFeePayment::count())->toBe(0);
 })->with(['', str_repeat('a', 101), 'invalid key', "key\n", 'key/', '🧾']);
@@ -195,7 +195,7 @@ it('accepts metadata length boundaries without truncating the hashed payload', f
         ->and($this->service->recordPayment(...$this->arguments)->id)->toBe($payment->id);
 });
 
-it('does not consume a key after overpayment or a database failure', function (bool $databaseFailure) {
+it('does not consume a key after overpayment or a rejected recorder', function (bool $databaseFailure) {
     $valid = $this->arguments;
     if ($databaseFailure) {
         $missingActor = new User;
@@ -206,7 +206,7 @@ it('does not consume a key after overpayment or a database failure', function (b
     }
     $level = DB::connection()->transactionLevel();
     expect(fn () => $this->service->recordPayment(...$this->arguments))
-        ->toThrow($databaseFailure ? QueryException::class : ValidationException::class);
+        ->toThrow($databaseFailure ? AuthorizationException::class : ValidationException::class);
     expect(ServiceFeePayment::where('operation_key', $valid['operationKey'])->exists())->toBeFalse()
         ->and(DB::connection()->transactionLevel())->toBe($level)
         ->and($this->service->balance($this->fee))->toBe('0.30');

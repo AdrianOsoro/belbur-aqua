@@ -18,8 +18,8 @@ use App\Services\MeterReadingCorrectionService;
 use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
-use RuntimeException;
 
 beforeEach(function () {
     $this->service = app(
@@ -466,7 +466,7 @@ it('rolls back both bills reading payments allocations and audits when the follo
     });
 
     expect(fn () => $this->service->correct($this->reading, '108.0000', $this->admin, 'Must roll back everything.'))
-        ->toThrow(RuntimeException::class, 'No tariff bracket exists for this consumption.');
+        ->toThrow(ValidationException::class, 'No tariff bracket exists for this consumption.');
 
     // The first bill release and revision happened before the later calculation failed.
     expect(collect($writes)->contains(fn ($sql) => str_contains($sql, 'insert into "bill_revisions"')))->toBeTrue()
@@ -489,7 +489,7 @@ it('rejects an orphan following billing reading without any writes', function ()
     }
 
     expect(fn () => $this->service->correct($this->reading, '108.0000', $this->admin, 'Orphan following bill.'))
-        ->toThrow(RuntimeException::class, 'The following billing reading has no bill. Resolve it before correcting this reading.');
+        ->toThrow(ValidationException::class, 'The following billing reading has no bill. Resolve it before correcting this reading.');
 
     foreach ($before as $table => $snapshot) {
         expect(DB::table($table)->orderBy('id')->get()->toJson())->toBe($snapshot);
@@ -582,7 +582,7 @@ it('rolls back correction when any persisted ownership link changes during disco
         }
     });
     expect(fn () => $this->service->correct($this->reading, '118', $this->admin, 'Ownership race'))
-        ->toThrow(RuntimeException::class, 'Meter reading ownership changed while correcting the reading. Please retry.');
+        ->toThrow(ValidationException::class, 'Meter reading ownership changed while correcting the reading. Please retry.');
     expect($changed)->toBeTrue()
         ->and($this->reading->fresh()->getAttributes())->toBe($beforeReading)
         ->and($this->bill->fresh()->getAttributes())->toBe($beforeBill);
@@ -595,7 +595,7 @@ it('rejects a bill linked to a different connection before correction writes', f
     $other = $this->customer->connections()->create(['connection_number' => 'CORR-WRONG-CON', 'status' => 'ACTIVE']);
     $this->bill->update(['connection_id' => $other->id]);
     expect(fn () => $this->service->correct($this->reading, '118', $this->admin, 'Wrong bill owner'))
-        ->toThrow(RuntimeException::class, 'Bill ownership does not match the corrected reading.');
+        ->toThrow(ValidationException::class, 'Bill ownership does not match the corrected reading.');
     expect($this->reading->fresh()->reading_value)->toBe('120.0000');
     $this->assertDatabaseCount('meter_reading_corrections', 0);
     $this->assertDatabaseCount('bill_revisions', 0);
@@ -706,7 +706,7 @@ it('uses only billing readings for correction previous and next bounds', functio
     $correct = fn () => $this->service->correct($this->reading, $correctedValue, $this->admin, 'Billing-only bounds.');
 
     if ($error !== null) {
-        expect($correct)->toThrow(RuntimeException::class, $error);
+        expect($correct)->toThrow(ValidationException::class, $error);
         expect($this->bill->fresh()->getAttributes())->toBe($originalBill)
             ->and(MeterReading::orderBy('id')->get()->map->getAttributes()->all())->toBe($originalReadings);
         $this->assertDatabaseCount('meter_reading_corrections', 0);
@@ -881,8 +881,8 @@ it('rejects a negative corrected reading', function () {
             reason: 'Negative test.',
         )
     )->toThrow(
-        RuntimeException::class,
-        'Corrected reading cannot be negative.'
+        ValidationException::class,
+        'Enter a valid non-negative corrected reading'
     );
 
     $this->reading->refresh();
@@ -911,7 +911,7 @@ it('rejects a correction equal to the current reading', function () {
             reason: 'Same reading test.',
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'Corrected reading must be different from the current reading.'
     );
 
@@ -930,7 +930,7 @@ it('requires a correction reason', function () {
             reason: '   ',
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'A correction reason is required.'
     );
 
@@ -949,7 +949,7 @@ it('rejects a corrected value below the previous reading', function () {
             reason: 'Below previous reading test.',
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'Corrected reading cannot be lower than the previous reading.'
     );
 
@@ -991,7 +991,7 @@ it('rejects a corrected value above the next reading', function () {
             reason: 'Above next reading test.',
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'Corrected reading cannot be higher than the next reading.'
     );
 

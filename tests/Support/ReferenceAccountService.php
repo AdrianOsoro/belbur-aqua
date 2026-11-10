@@ -7,6 +7,8 @@ use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\ReconnectionRequest;
+use App\Models\ServiceFee;
+use App\Models\ServiceFeePayment;
 use App\Services\AccountService;
 use App\Support\Decimal;
 use Illuminate\Support\Carbon;
@@ -345,6 +347,36 @@ final class ReferenceAccountService extends AccountService
                 }
             );
 
+        $serviceFees = ServiceFee::query()
+            ->whereHas('connection', fn ($query) => $query->where('customer_id', $customer->id))
+            ->with(['connection', 'payments'])
+            ->get();
+        $serviceFeeEntries = $serviceFees->flatMap(fn (ServiceFee $fee) => collect([[
+            'date' => $fee->assessed_at,
+            'entry_date' => $fee->assessed_at->toDateString(),
+            'sort_time_null' => $fee->created_at === null ? 1 : 0,
+            'sort_time' => $fee->created_at?->copy()->utc(),
+            'entry_order' => 5,
+            'entry_id' => $fee->id,
+            'type' => 'SERVICE_FEE',
+            'reference' => 'SF-'.$fee->id,
+            'connection' => $fee->connection->connection_number,
+            'debit' => Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee),
+            'credit' => '0.00',
+        ]])->concat($fee->payments->map(fn (ServiceFeePayment $payment) => [
+            'date' => $payment->payment_date,
+            'entry_date' => $payment->payment_date->toDateString(),
+            'sort_time_null' => $payment->created_at === null ? 1 : 0,
+            'sort_time' => $payment->created_at?->copy()->utc(),
+            'entry_order' => 6,
+            'entry_id' => $payment->id,
+            'type' => 'SERVICE_FEE_PAYMENT',
+            'reference' => $payment->transaction_reference ?? 'SFP-'.$payment->id,
+            'connection' => $fee->connection->connection_number,
+            'debit' => '0.00',
+            'credit' => Decimal::normalize((string) $payment->amount),
+        ])));
+
         $feeEntries = ReconnectionRequest::query()
             ->where('customer_id', $customer->id)
             ->with('connection')
@@ -377,6 +409,7 @@ final class ReferenceAccountService extends AccountService
                 ->concat($paymentEntries)
                 ->concat($adjustmentEntries)
                 ->concat($feeEntries)
+                ->concat($serviceFeeEntries)
                 ->sortBy([
                     ['entry_date', 'asc'],
                     // Match PostgreSQL ASC NULLS LAST for historical timestamps.

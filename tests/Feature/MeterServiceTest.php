@@ -13,7 +13,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use RuntimeException;
+use Illuminate\Validation\ValidationException;
 
 uses(RefreshDatabase::class);
 
@@ -235,8 +235,8 @@ test('final reading cannot be lower than initial reading', function () {
             'Testing invalid reading',
         )
     )->toThrow(
-        RuntimeException::class,
-        'The final reading cannot be lower than the meter initial reading.'
+        ValidationException::class,
+        'The final reading must be at least'
     );
 
     /*
@@ -296,8 +296,8 @@ test('final reading cannot be lower than latest recorded reading', function () {
             'Testing invalid final reading',
         )
     )->toThrow(
-        RuntimeException::class,
-        'The final reading cannot be lower than the latest recorded meter reading.'
+        ValidationException::class,
+        '(the last recorded reading)'
     );
 });
 
@@ -344,8 +344,8 @@ test('replacement date cannot be before installation date', function () {
             'Invalid replacement date',
         )
     )->toThrow(
-        RuntimeException::class,
-        'The replacement date cannot be before the meter installation date.'
+        ValidationException::class,
+        'or a later date.'
     );
 });
 
@@ -384,8 +384,8 @@ test('cannot replace an installation belonging to another connection', function 
             'Invalid connection test',
         )
     )->toThrow(
-        RuntimeException::class,
-        'The meter installation does not belong to this connection.'
+        ValidationException::class,
+        'The meter details have changed.'
     );
 });
 test('meter replacement locks persisted owners rather than a stale or tampered customer id', function (bool $stale) {
@@ -433,7 +433,7 @@ test('tampering with installation ownership cannot select unrelated replacement 
     expect(fn () => app(MeterService::class)->replaceMeter(
         $otherConnection, $fixture['installation'], '150', 'TEST-METER-NEW', '0',
         Carbon::parse('2026-06-01'), $fixture['user'], 'Replacement'
-    ))->toThrow(RuntimeException::class, 'The meter installation does not belong to this connection.');
+    ))->toThrow(ValidationException::class, 'The meter details have changed.');
     expect($locks)->toBe([])
         ->and($fixture['installation']->fresh()->removed_at)->toBeNull()
         ->and(Meter::count())->toBe(1)
@@ -458,7 +458,7 @@ test('meter replacement aborts if a locked child no longer belongs to its locked
     expect(fn () => app(MeterService::class)->replaceMeter(
         $fixture['connection'], $fixture['installation'], '150', 'TEST-METER-NEW', '0',
         Carbon::parse('2026-06-01'), $fixture['user'], 'Replacement'
-    ))->toThrow(RuntimeException::class);
+    ))->toThrow(ValidationException::class);
     expect($changed)->toBeTrue()
         ->and($fixture['installation']->fresh()->removed_at)->toBeNull()
         ->and($fixture['meter']->fresh()->status)->toBe('INSTALLED')

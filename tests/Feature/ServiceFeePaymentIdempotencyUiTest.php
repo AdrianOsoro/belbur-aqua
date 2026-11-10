@@ -82,7 +82,7 @@ it('shows payload conflicts without rotating the key and can replay the original
         $this->fee, '0.10', Carbon::parse($ui->get('paymentDate')), 'MPESA', $this->admin, operationKey: $key,
     );
     $ui->set('paymentAmount', '0.20')->call('recordPayment')->assertHasErrors('paymentAmount')
-        ->assertSee('This operation key has already been used for a different service fee payment.')
+        ->assertSee('This operation key was already used for a different request. Reload the form and try again.')
         ->assertSet('operationKey', $key);
     $ui->set('paymentAmount', '0.100')->call('recordPayment')->assertHasNoErrors();
     expect($ui->get('operationKey'))->not->toBe($key)->and($this->fee->payments()->count())->toBe(1);

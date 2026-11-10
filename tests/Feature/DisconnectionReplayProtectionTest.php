@@ -9,6 +9,7 @@ use App\Services\AccountService;
 use App\Services\ConnectionStatusService;
 use App\Services\ReconnectionService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -84,13 +85,13 @@ it('rejects conflicting payloads and ownership changes for a recorded key', func
 
 it('revalidates stored administrator authority before mutation and replay', function (array $attributes) {
     User::whereKey($this->admin->id)->update($attributes);
-    expect(fn () => ($this->disconnect)())->toThrow(ValidationException::class);
+    expect(fn () => ($this->disconnect)())->toThrow(AuthorizationException::class);
     expect(ConnectionStatusEvent::count())->toBe(0)
         ->and($this->connection->fresh()->status)->toBe('ACTIVE');
     User::whereKey($this->admin->id)->update(['active' => true, 'role' => 'ADMIN']);
     ($this->disconnect)();
     User::whereKey($this->admin->id)->update($attributes);
-    expect(fn () => ($this->disconnect)())->toThrow(ValidationException::class);
+    expect(fn () => ($this->disconnect)())->toThrow(AuthorizationException::class);
     expect(ConnectionStatusEvent::count())->toBe(1);
 })->with([
     'inactive administrator' => [['active' => false]],
@@ -98,7 +99,9 @@ it('revalidates stored administrator authority before mutation and replay', func
 ]);
 
 it('rejects malformed operation keys without mutation', function () {
-    expect(fn () => ($this->disconnect)('not-a-uuid'))->toThrow(ValidationException::class);
+    foreach (['', 'has space', str_repeat('a', 101)] as $key) {
+        expect(fn () => ($this->disconnect)($key))->toThrow(ValidationException::class);
+    }
     expect(ConnectionStatusEvent::count())->toBe(0)
         ->and($this->connection->fresh()->status)->toBe('ACTIVE');
 });

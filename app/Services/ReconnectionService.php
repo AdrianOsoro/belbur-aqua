@@ -8,6 +8,8 @@ use App\Models\Customer;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
 use App\Support\Decimal;
+use App\Support\Idempotency;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -23,34 +25,28 @@ class ReconnectionService
     public function request(Connection $connection, User $actor, ?string $notes = null, ?int $expectedDisconnectionId = null, ?string $operationKey = null): ReconnectionRequest
     {
         return $this->lifecycle->withLockedConnection($connection, function (Connection $connection, Customer $customer) use ($actor, $notes, $expectedDisconnectionId, $operationKey) {
-            $actor = $this->admin($actor);
+            $actor = Staff::admin($actor);
             $this->lifecycle->assertActiveCustomer($customer);
             $cycleId = $this->latestDisconnectionId($connection);
             // Omitted intent is supported only for legacy connections without event history.
+            Idempotency::assertValidKey($operationKey);
             if (($operationKey === null && ($cycleId !== null || $expectedDisconnectionId !== null))
-                || ($operationKey !== null && ! Str::isUuid($operationKey))
                 || $cycleId !== $expectedDisconnectionId) {
                 throw ValidationException::withMessages(['request' => 'Reconnection intent is stale or invalid. Select the connection again.']);
             }
-            $hash = hash('sha256', json_encode([
+            $hash = Idempotency::hash([
                 $connection->id, $customer->id, $expectedDisconnectionId, $actor->id, $notes,
-            ], JSON_THROW_ON_ERROR));
-            if ($operationKey !== null) {
-                $replay = ReconnectionRequest::query()->where('operation_key', $operationKey)->lockForUpdate()->first();
-                if ($replay) {
-                    $this->ownership($replay, $customer);
-                    if ($replay->connection_id !== $connection->id || $replay->request_payload_hash !== $hash) {
-                        throw ValidationException::withMessages(['request' => 'This operation key was already used for a different request payload.']);
-                    }
-                    $this->currentCycle($replay, $connection);
-                    if ($replay->status === 'CONFIRMED') {
-                        $this->currentConfirmation($replay, $connection);
-                    } else {
-                        $this->disconnected($connection);
-                    }
-
-                    return $replay;
+            ]);
+            if ($replay = Idempotency::replay(ReconnectionRequest::query()->lockForUpdate(), $operationKey, $hash, 'request_payload_hash')) {
+                $this->ownership($replay, $customer);
+                $this->currentCycle($replay, $connection);
+                if ($replay->status === 'CONFIRMED') {
+                    $this->currentConfirmation($replay, $connection);
+                } else {
+                    $this->disconnected($connection);
                 }
+
+                return $replay;
             }
             $this->disconnected($connection);
             $existing = ReconnectionRequest::query()->where('connection_id', $connection->id)
@@ -84,7 +80,7 @@ class ReconnectionService
     public function approve(ReconnectionRequest $request, User $actor, bool $allowWaterArrears = false, bool $allowUnpaidFee = false, ?string $reason = null): ReconnectionRequest
     {
         return $this->locked($request, function (ReconnectionRequest $request, Connection $connection, Customer $customer) use ($actor, $allowWaterArrears, $allowUnpaidFee, $reason) {
-            $actor = $this->admin($actor);
+            $actor = Staff::admin($actor);
             $this->disconnected($connection);
             $this->currentCycle($request, $connection);
             $this->lifecycle->assertActiveCustomer($customer);
@@ -112,7 +108,7 @@ class ReconnectionService
     public function confirm(ReconnectionRequest $request, CarbonInterface $effectiveDate, User $actor, ?string $notes = null): ConnectionStatusEvent
     {
         return $this->locked($request, function (ReconnectionRequest $request, Connection $connection, Customer $customer) use ($effectiveDate, $actor, $notes) {
-            $actor = $this->admin($actor);
+            $actor = Staff::admin($actor);
             $this->lifecycle->assertActiveCustomer($customer);
             $this->currentCycle($request, $connection);
             if ($request->status === 'CONFIRMED') {
@@ -174,16 +170,6 @@ class ReconnectionService
         if ($request->customer_id !== $customer->id) {
             throw ValidationException::withMessages(['request' => 'Request ownership changed. Reload and try again.']);
         }
-    }
-
-    private function admin(User $actor): User
-    {
-        $actor = User::query()->sharedLock()->findOrFail($actor->id);
-        if (! $actor->active || $actor->role !== 'ADMIN') {
-            throw ValidationException::withMessages(['actor' => 'An active ADMIN is required for reconnection.']);
-        }
-
-        return $actor;
     }
 
     private function disconnected(Connection $connection): void

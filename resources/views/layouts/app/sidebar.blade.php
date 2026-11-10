@@ -1,5 +1,5 @@
 @if (auth()->user()?->role === 'ADMIN')
     @include('partials.aqua-admin-shell')
 @else
-    @include('partials.legacy-app-sidebar')
+    @include('partials.agent-sidebar')
 @endif

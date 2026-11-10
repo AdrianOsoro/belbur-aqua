@@ -14,6 +14,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -62,7 +63,7 @@ beforeEach(function () {
 it('rejects 125 final after 120 billed without changing meter or financial history', function () {
     ($this->reading)();
     $before = ($this->snapshot)();
-    expect(fn () => ($this->replace)('125'))->toThrow(RuntimeException::class, 'Final consumption is not reconciled');
+    expect(fn () => ($this->replace)('125'))->toThrow(ValidationException::class, 'Bill this final reading first');
     expect(($this->snapshot)())->toBe($before);
     $component = ($this->ui)('125')->call('save')->assertHasErrors('oldMeterFinalReading')
         ->assertSee('Bill this final reading first')->assertSee('Reading Corrections')->assertSet('showForm', true)
@@ -77,7 +78,7 @@ it('does not treat monitoring readings as settled consumption', function (bool $
     }
     ($this->reading)('125', 'MONITORING', '2026-06-01', '2026-06-01');
     $before = ($this->snapshot)();
-    expect(fn () => ($this->replace)('125'))->toThrow(RuntimeException::class, 'Final consumption is not reconciled');
+    expect(fn () => ($this->replace)('125'))->toThrow(ValidationException::class, 'Bill this final reading first');
     expect(($this->snapshot)())->toBe($before);
 })->with([false, true]);
 
@@ -89,7 +90,7 @@ it('blocks a missing bill anywhere in the billing history', function (bool $olde
     $reading->bill()->delete();
     $before = ($this->snapshot)();
     expect(fn () => ($this->replace)($older ? '125' : '120', '2026-06-03'))
-        ->toThrow(RuntimeException::class, 'missing its linked bill');
+        ->toThrow(ValidationException::class, 'has no bill');
     expect(($this->snapshot)())->toBe($before);
 })->with([false, true]);
 
@@ -105,14 +106,14 @@ it('rejects falsely reconciled linked bills', function (string $field) {
     };
     $bill->update([$field => $value]);
     $before = ($this->snapshot)();
-    expect(fn () => ($this->replace)())->toThrow(RuntimeException::class, 'does not match the meter billing history');
+    expect(fn () => ($this->replace)())->toThrow(ValidationException::class, 'needs review');
     expect(($this->snapshot)())->toBe($before);
 })->with(['connection_id', 'billing_period', 'current_reading', 'previous_reading', 'consumption']);
 
 it('allows zero consumption without bills and rejects unbilled consumption', function (string $final) {
     if ($final === '101') {
         $before = ($this->snapshot)();
-        expect(fn () => ($this->replace)($final))->toThrow(RuntimeException::class, 'Final consumption is not reconciled');
+        expect(fn () => ($this->replace)($final))->toThrow(ValidationException::class, 'Bill this final reading first');
         expect(($this->snapshot)())->toBe($before);
     } else {
         ($this->replace)($final);
@@ -173,7 +174,7 @@ it('locks all reconciliation bills in one ordered query regardless of history le
 it('allows replacement after correcting the existing monthly bill without extra billing', function () {
     $reading = ($this->reading)();
     $billId = $reading->bill->id;
-    expect(fn () => ($this->replace)('125'))->toThrow(RuntimeException::class, 'Final consumption is not reconciled');
+    expect(fn () => ($this->replace)('125'))->toThrow(ValidationException::class, 'Bill this final reading first');
     app(MeterReadingCorrectionService::class)->correct($reading, '125', $this->admin, 'Reconcile final consumption before replacement');
     $settled = ($this->snapshot)();
     ($this->replace)('125');
@@ -198,13 +199,13 @@ it('enforces all replacement date boundaries without writes', function (string $
         ($this->reading)('100', 'BILLING', '2026-07-01', '2026-05-31');
     }
     $before = ($this->snapshot)();
-    expect(fn () => ($this->replace)('100', $date))->toThrow(RuntimeException::class, $message);
+    expect(fn () => ($this->replace)('100', $date))->toThrow(ValidationException::class, $message);
     expect(($this->snapshot)())->toBe($before);
 })->with([
-    ['installation', '2025-12-31', 'before the meter installation date'],
-    ['reading', '2026-06-01', 'before the latest recorded meter reading date'],
-    ['period', '2026-06-01', 'before the latest billing period'],
-    ['future', '2026-10-12', 'cannot be in the future'],
+    ['installation', '2025-12-31', 'or a later date'],
+    ['reading', '2026-06-01', 'after the last recorded reading'],
+    ['period', '2026-06-01', 'the latest billing period'],
+    ['future', '2026-10-12', 'Choose today or an earlier date.'],
 ]);
 
 it('allows replacement on the installation date and today', function (string $date) {

@@ -2,7 +2,7 @@
 
 namespace App\Imports\Customers;
 
-use Carbon\CarbonImmutable;
+use App\Support\BusinessDate;
 
 /**
  * Validates and normalizes one source row; CustomerImporter decides what to create from it.
@@ -39,7 +39,7 @@ final class CustomerImportNormalizer
     {
         $normalized = [];
         $issues = [];
-        $today = CarbonImmutable::today('UTC')->format('Y-m-d');
+        $today = BusinessDate::today()->format('Y-m-d');
 
         foreach (self::HEADERS as $field) {
             $value = $values[$field] ?? null;

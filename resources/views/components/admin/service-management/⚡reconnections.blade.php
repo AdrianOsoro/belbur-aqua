@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Models\ReconnectionRequest;
 use App\Services\AccountService;
@@ -108,7 +109,7 @@ new class extends Component
         $this->validate(['selectedConnectionId' => ['required', 'integer'], 'notes' => ['nullable', 'string', 'max:2000']]);
         try {
             $action();
-        } catch (ValidationException $e) {
+        } catch (ValidationException|AuthorizationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             report($e);

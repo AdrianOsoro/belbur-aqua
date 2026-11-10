@@ -68,6 +68,12 @@ return [
     'timezone' => 'UTC',
 
     /*
+    | Calendar day used by "cannot be in the future" business rules (readings, service
+    | dates, meter replacement, imports). Set to e.g. Africa/Nairobi for local operations.
+    */
+    'business_timezone' => env('APP_BUSINESS_TIMEZONE', 'UTC'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------

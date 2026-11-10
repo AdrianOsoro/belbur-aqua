@@ -46,6 +46,7 @@ final class AccountSnapshotTest extends AccountSnapshotTestCase
             'total_allocated' => '0.70',
             'unallocated_credit' => '10000000000.12',
             'total_outstanding' => '10000000000.54',
+            'service_fee_outstanding' => '0.00',
             'account_balance' => '0.52',
         ], $summary);
         $bills = $this->service->bills($customer);
@@ -88,7 +89,7 @@ final class AccountSnapshotTest extends AccountSnapshotTestCase
         [$summary, $queries] = $this->capture(fn () => $this->service->summary($empty));
         self::assertCount(1, $queries);
         self::assertSame(array_fill_keys([
-            'total_billed', 'total_payments_received', 'total_allocated', 'unallocated_credit', 'total_outstanding', 'account_balance',
+            'total_billed', 'total_payments_received', 'total_allocated', 'unallocated_credit', 'total_outstanding', 'service_fee_outstanding', 'account_balance',
         ], '0.00'), $summary);
         $credit = $this->fixture->createCustomer('INACTIVE');
         $this->fixture->payment($credit, null, '0.10', '2026-01-01 10:00:00');

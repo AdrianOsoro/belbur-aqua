@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Bill;
 use App\Models\AccountAdjustment;
 use App\Models\ReconnectionRequest;
@@ -9,7 +10,6 @@ use Illuminate\Validation\Rule;
 use App\Services\PaymentService;
 use App\Support\Decimal;
 use Livewire\WithPagination;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Illuminate\Support\Facades\Auth;
@@ -166,18 +166,8 @@ new class extends Component
             $this->amount = '';
             $this->transactionReference = '';
         
-        } catch (ValidationException $e) {
+        } catch (ValidationException|AuthorizationException $e) {
             throw $e;
-        } catch (QueryException $e) {
-            report($e);
-            $this->addError('amount', 'Unable to record payment. Please try again.');
-        } catch (\RuntimeException $e) {
-            if ($e::class !== \RuntimeException::class) {
-                report($e);
-            }
-            $this->addError('amount', $e::class === \RuntimeException::class
-                ? $e->getMessage()
-                : 'Unable to record payment. Please try again.');
         } catch (\Throwable $e) {
             report($e);
             $this->addError('amount', 'Unable to record payment. Please try again.');

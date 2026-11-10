@@ -52,6 +52,8 @@ new class extends Component
                     'unallocated_credit'
                 ],
 
+            'serviceFeeOutstanding' => $account['service_fee_outstanding'],
+
             'accountBalance' =>
                 $account[
                     'account_balance'
@@ -159,6 +161,13 @@ new class extends Component
             </div>
         </div>
     @endforeach
+
+    <div class="rounded-lg border p-4">
+        <div class="text-sm text-zinc-500">Outstanding New Service Fees</div>
+        <div class="mt-1 text-xl font-semibold">
+            KES {{ number_format($serviceFeeOutstanding, 2) }}
+        </div>
+    </div>
 
     {{-- Account Balance --}}
     <div class="rounded-lg border p-4">

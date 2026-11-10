@@ -105,7 +105,7 @@ new class extends Component
         app(CustomerConnectionLifecycleService::class)->createConnectionWithMeter(
             $this->customerId,
             $validated,
-            Auth::id(),
+            Auth::user(),
         );
 
         $this->successMessage =

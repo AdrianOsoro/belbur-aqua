@@ -5,8 +5,9 @@ namespace App\Services;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\User;
+use App\Support\Idempotency;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ConnectionStatusService
@@ -24,30 +25,18 @@ class ConnectionStatusService
         ?int $expectedStatusEventId = null,
     ): ConnectionStatusEvent {
         return $this->lifecycle->withLockedConnection($connection, function (Connection $connection) use ($effectiveDate, $reason, $createdBy, $notes, $operationKey, $expectedStatusEventId) {
-            $createdBy = User::query()->sharedLock()->findOrFail($createdBy->id);
-            if (! $createdBy->active || $createdBy->role !== 'ADMIN') {
-                throw ValidationException::withMessages(['actor' => 'An active ADMIN is required for disconnection.']);
-            }
+            $createdBy = Staff::admin($createdBy);
 
             $reason = trim($reason);
             $hash = null;
             if ($operationKey !== null) {
-                if (! Str::isUuid($operationKey)) {
-                    throw ValidationException::withMessages(['operationKey' => 'Select the connection again to create a valid disconnection intent.']);
-                }
-                $hash = hash('sha256', json_encode([
+                Idempotency::assertValidKey($operationKey);
+                $hash = Idempotency::hash([
                     $connection->customer_id, $connection->id, $createdBy->id,
                     $effectiveDate->toDateString(), $reason, $notes, $expectedStatusEventId,
-                ], JSON_THROW_ON_ERROR));
-                $replay = ConnectionStatusEvent::query()->where('operation_key', $operationKey)->lockForUpdate()->first();
-                if ($replay) {
-                    if ($replay->connection_id !== $connection->id
-                        || $replay->event_type !== 'DISCONNECTION'
-                        || $replay->operation_payload_hash !== $hash) {
-                        throw ValidationException::withMessages(['operationKey' => 'This operation key was already used for a different payload or connection owner.']);
-                    }
-
-                    // The original audit event is not a claim about the current service state.
+                ]);
+                // The original audit event is not a claim about the current service state.
+                if ($replay = Idempotency::replay(ConnectionStatusEvent::query()->lockForUpdate(), $operationKey, $hash)) {
                     return $replay;
                 }
                 if ($connection->statusEvents()->orderByDesc('id')->value('id') !== $expectedStatusEventId) {

@@ -7,23 +7,17 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\User;
 use App\Support\Decimal;
+use App\Support\Idempotency;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
-use RuntimeException;
 
 class AccountAdjustmentService
 {
-    private function existingOperation(?string $key, string $hash): ?AccountAdjustment
-    {
-        $existing = $key === null ? null : AccountAdjustment::query()->where('operation_key', $key)->first();
-        if ($existing && $existing->operation_payload_hash !== $hash) {
-            throw new RuntimeException('This operation key has already been used for a different account adjustment.');
-        }
-
-        return $existing;
-    }
+    public function __construct(private PaymentService $payments) {}
 
     public function record(
         Customer $customer,
@@ -36,47 +30,43 @@ class AccountAdjustmentService
         ?string $reference = null,
         ?string $operationKey = null,
     ): AccountAdjustment {
-        if ($operationKey !== null && preg_match('/\A[A-Za-z0-9._:-]{1,100}\z/', $operationKey) !== 1) {
-            throw new RuntimeException('Operation key must contain 1–100 letters, numbers, dots, underscores, colons or hyphens.');
-        }
+        Idempotency::assertValidKey($operationKey);
         if (! in_array($type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'], true)) {
-            throw new RuntimeException('Invalid account adjustment type.');
+            throw ValidationException::withMessages(['type' => 'Invalid account adjustment type.']);
         }
         try {
-            $amount = Decimal::normalize($amount, 2);
-        } catch (InvalidArgumentException $e) {
-            throw new RuntimeException('Adjustment amount must be a valid decimal.', previous: $e);
+            $amount = Decimal::nonNegative($amount, 2);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages(['amount' => 'Enter a valid adjustment amount below 10,000,000,000.']);
         }
-        if (Decimal::compare($amount, '0', 2) <= 0) {
-            throw new RuntimeException('Adjustment amount must be greater than zero.');
-        }
-        if (Decimal::compare($amount, '9999999999.99', 2) > 0) {
-            throw new RuntimeException('Adjustment amount exceeds the supported range.');
+        if (Decimal::compare($amount, '0') <= 0) {
+            throw ValidationException::withMessages(['amount' => 'Adjustment amount must be greater than zero.']);
         }
         $reason = trim($reason);
         if ($reason === '') {
-            throw new RuntimeException('An adjustment reason is required.');
+            throw ValidationException::withMessages(['reason' => 'An adjustment reason is required.']);
         }
         if ($reference !== null && mb_strlen($reference) > 255) {
-            throw new RuntimeException('Adjustment reference must not exceed 255 characters.');
+            throw ValidationException::withMessages(['reference' => 'Adjustment reference must not exceed 255 characters.']);
         }
         $date = $adjustmentDate->toDateString();
-        $hash = hash('sha256', json_encode([
+        $hash = Idempotency::hash([
             'customer' => $customer->id, 'connection' => $connection?->id, 'actor' => $createdBy->id,
             'type' => $type, 'amount' => $amount, 'date' => $date,
             'reference' => $reference, 'reason' => $reason,
-        ], JSON_THROW_ON_ERROR));
+        ]);
 
         try {
             return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
-                if ($existing = $this->existingOperation($operationKey, $hash)) {
+                $createdBy = Staff::admin($createdBy);
+                if ($existing = Idempotency::replay(AccountAdjustment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
                 if ($connection !== null) {
                     $connection = Connection::query()->lockForUpdate()->findOrFail($connection->id);
                     if ($connection->customer_id !== $customer->id) {
-                        throw new RuntimeException('The connection does not belong to this customer.');
+                        throw ValidationException::withMessages(['connection' => 'The connection does not belong to this customer.']);
                     }
                 }
 
@@ -89,18 +79,14 @@ class AccountAdjustmentService
                 ]);
 
                 if ($type !== 'CREDIT_ADJUSTMENT') {
-                    app(PaymentService::class)->applyCustomerCredit($customer);
+                    $this->payments->applyCustomerCredit($customer);
                 }
 
                 return $adjustment;
             });
         } catch (UniqueConstraintViolationException $e) {
-            // Rollback releases locks; recheck the source hold before acknowledging a command replay.
-            return DB::transaction(function () use ($customer, $operationKey, $hash, $e) {
-                $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
-
-                return $this->existingOperation($operationKey, $hash) ?? throw $e;
-            });
+            // A global key can race across customers; the failed transaction has rolled back.
+            return Idempotency::replay(AccountAdjustment::query(), $operationKey, $hash) ?? throw $e;
         }
     }
 }

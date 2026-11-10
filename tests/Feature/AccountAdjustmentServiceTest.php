@@ -5,9 +5,11 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\AccountAdjustmentService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 
 beforeEach(function () {
@@ -194,7 +196,7 @@ it('rejects an invalid adjustment type', function () {
             reason: 'Invalid type test',
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'Invalid account adjustment type.'
     );
 
@@ -215,7 +217,7 @@ it('rejects a zero amount', function () {
             reason: 'Zero amount test',
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'Adjustment amount must be greater than zero.'
     );
 
@@ -236,8 +238,8 @@ it('rejects a negative amount', function () {
             reason: 'Negative amount test',
         )
     )->toThrow(
-        RuntimeException::class,
-        'Adjustment amount must be greater than zero.'
+        ValidationException::class,
+        'Enter a valid adjustment amount'
     );
 
     $this->assertDatabaseCount(
@@ -257,7 +259,7 @@ it('rejects a blank reason', function () {
             reason: '   ',
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'An adjustment reason is required.'
     );
 
@@ -293,7 +295,7 @@ it('rejects a connection belonging to another customer', function () {
             connection: $otherConnection,
         )
     )->toThrow(
-        RuntimeException::class,
+        ValidationException::class,
         'The connection does not belong to this customer.'
     );
 
@@ -316,8 +318,8 @@ it('retries normalized adjustments and rejects conflicting operation payloads', 
     $first = $record('0.300', ' Reason ');
     expect($first->amount)->toBe('0.30')
         ->and($record('0.30')->id)->toBe($first->id);
-    expect(fn () => $record('0.31'))->toThrow(RuntimeException::class, 'different account adjustment');
-    expect(fn () => $record('0.30', 'Changed'))->toThrow(RuntimeException::class, 'different account adjustment');
+    expect(fn () => $record('0.31'))->toThrow(ValidationException::class, 'already used for a different request');
+    expect(fn () => $record('0.30', 'Changed'))->toThrow(ValidationException::class, 'already used for a different request');
     expect(AccountAdjustment::count())->toBe(1);
     $record('0.30', key: 'another-adjustment');
     expect(AccountAdjustment::count())->toBe(2);
@@ -329,7 +331,7 @@ it('uses fresh connection ownership and does not consume the key after failure',
     $connection->customer_id = $this->customer->id;
     $date = now();
     $record = fn () => $this->service->record($this->customer, 'DEBIT_ADJUSTMENT', '0.30', $date, $this->admin, 'Reason', $connection, operationKey: 'rollback-adjustment');
-    expect($record)->toThrow(RuntimeException::class, 'does not belong');
+    expect($record)->toThrow(ValidationException::class, 'does not belong');
     expect(AccountAdjustment::count())->toBe(0);
     Connection::whereKey($connection->id)->update(['customer_id' => $this->customer->id]);
     expect($record()->operation_key)->toBe('rollback-adjustment');
@@ -349,7 +351,7 @@ it('locks the adjustment customer before its connection', function () {
 
 it('validates adjustment decimal ranges and operation keys', function (string $amount, ?string $key) {
     expect(fn () => $this->service->record($this->customer, 'DEBIT_ADJUSTMENT', $amount, now(), $this->admin, 'Reason', operationKey: $key))
-        ->toThrow(RuntimeException::class);
+        ->toThrow(ValidationException::class);
     expect(AccountAdjustment::count())->toBe(0);
 })->with([['0.004', null], ['1e2', null], ['10000000000', null], ['1', ''], ['1', str_repeat('a', 101)]]);
 
@@ -375,21 +377,21 @@ it('fingerprints every adjustment input', function (string $field) {
     $arguments[$field] = match ($field) {
         'customer' => Customer::create(['customer_number' => 'ADJ-PAYLOAD-CUSTOMER', 'name' => 'Other', 'status' => 'ACTIVE']),
         'connection' => Connection::create(['connection_number' => 'ADJ-PAYLOAD-CONNECTION', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE']),
-        'createdBy' => User::factory()->create(),
+        'createdBy' => User::factory()->create(['role' => 'ADMIN', 'active' => true]),
         'adjustmentDate' => $arguments['adjustmentDate']->copy()->addDay(),
         'type' => 'CREDIT_ADJUSTMENT',
         'reference' => 'OTHER-REF',
     };
-    expect(fn () => $this->service->record(...$arguments))->toThrow(RuntimeException::class, 'different account adjustment');
+    expect(fn () => $this->service->record(...$arguments))->toThrow(ValidationException::class, 'already used for a different request');
     expect(AccountAdjustment::count())->toBe(1);
 })->with(['customer', 'connection', 'createdBy', 'adjustmentDate', 'type', 'reference']);
 
-it('rolls back an adjustment key on a database failure', function () {
+it('does not consume an adjustment key when the write is rejected', function () {
     $missingActor = new User;
     $missingActor->id = 999999999;
     $date = now();
     expect(fn () => $this->service->record($this->customer, 'DEBIT_ADJUSTMENT', '0.30', $date, $missingActor, 'Reason', operationKey: 'failed-adjustment'))
-        ->toThrow(QueryException::class);
+        ->toThrow(AuthorizationException::class);
     expect(AccountAdjustment::where('operation_key', 'failed-adjustment')->exists())->toBeFalse();
     expect($this->service->record($this->customer, 'DEBIT_ADJUSTMENT', '0.30', $date, $this->admin, 'Reason', operationKey: 'failed-adjustment')->operation_key)
         ->toBe('failed-adjustment');

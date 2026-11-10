@@ -5,6 +5,7 @@ use App\Imports\Customers\CustomerImportPreview;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
 use App\Models\User;
+use App\Support\Staff;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
@@ -190,7 +191,7 @@ new class extends Component
 
     private function administrator(): User
     {
-        return CustomerImportPreview::assertAdministrator(Auth::user()?->fresh());
+        return Staff::admin(Auth::user());
     }
 };
 ?>

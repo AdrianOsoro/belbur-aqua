@@ -3,6 +3,7 @@
 use App\Models\Customer;
 use App\Services\AccountService;
 use App\Services\CustomerConnectionLifecycleService;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
@@ -150,6 +151,7 @@ new class extends Component
                 'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
                 'status' => $validated['status'],
             ],
+            Auth::user(),
         );
 
         $this->selectedCustomerId =
@@ -297,6 +299,7 @@ new class extends Component
             $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
                 $this->deactivatingCustomerId,
                 ['status' => 'INACTIVE'],
+                Auth::user(),
             );
         } catch (ValidationException $exception) {
             $this->actionError = $exception->errors()['status'][0];
@@ -332,6 +335,7 @@ new class extends Component
         $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
             $customerId,
             ['status' => 'ACTIVE'],
+            Auth::user(),
         );
 
 

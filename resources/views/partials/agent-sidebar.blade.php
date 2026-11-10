@@ -31,22 +31,7 @@
 
             <flux:navlist variant="outline">
 
-                {{-- Non-admin (meter agent) navigation; administrators use partials.aqua-admin-shell. --}}
-
-                    <flux:sidebar.group
-                        :heading="__('Overview')"
-                        class="grid"
-                    >
-                        <flux:sidebar.item
-                            icon="home"
-                            :href="route('dashboard')"
-                            :current="request()->routeIs('dashboard')"
-                            wire:navigate
-                        >
-                            {{ __('Dashboard') }}
-                        </flux:sidebar.item>
-                    </flux:sidebar.group>
-
+                {{-- Meter agents only record readings; administrators use partials.aqua-admin-shell. --}}
 
                     <flux:sidebar.group
                         :heading="__('Meter Readings')"

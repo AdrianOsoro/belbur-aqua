@@ -8,7 +8,8 @@
             'totalCustomers' => \App\Models\Customer::count(),
             'activeConnections' => \App\Models\Connection::where('status', 'ACTIVE')->count(),
             'disconnectedConnections' => \App\Models\Connection::where('status', 'DISCONNECTED')->count(),
-            'monthPayments' => \App\Models\Payment::whereBetween('paid_at', [now()->startOfMonth(), now()->endOfMonth()])->sum('amount'),
+            // Exact NUMERIC sum kept as a decimal string; never summed through floats.
+            'monthPayments' => \App\Support\Decimal::normalize((string) \App\Models\Payment::whereBetween('paid_at', [now()->startOfMonth(), now()->endOfMonth()])->sum('amount')),
         ];
     });
 
@@ -41,12 +42,6 @@
 
     $axisMax = $axisStep * 4;
 @endphp
-
-
-<link
-    rel="stylesheet"
-    href="{{ asset('css/aqua-overview.css') }}?v={{ filemtime(public_path('css/aqua-overview.css')) }}"
->
 
 
 <div class="ba-overview">
@@ -152,7 +147,7 @@
             </div>
 
             <strong class="ba-money">
-                KES {{ number_format((float) $monthPayments, 2) }}
+                KES {{ number_format((float) $monthPayments, 2) }}{{-- display formatting only --}}
             </strong>
 
             <small>

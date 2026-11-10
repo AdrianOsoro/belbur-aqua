@@ -1,5 +1,8 @@
 <?php
 
+use App\Models\Bill;
+use App\Models\Payment;
+use App\Support\Decimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -44,7 +47,10 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+/** Seed an existing (historical) receipt allocation to a bill, as if recorded earlier. */
+function seedBillAllocation(Payment $payment, Bill $bill, string $amount): void
 {
-    // ..
+    $payment->allocations()->create(['bill_id' => $bill->id, 'amount' => $amount]);
+    $allocated = (string) $bill->paymentAllocations()->sum('amount');
+    $bill->update(['status' => Decimal::compare($allocated, (string) $bill->total_charges) >= 0 ? 'PAID' : 'PARTIALLY_PAID']);
 }

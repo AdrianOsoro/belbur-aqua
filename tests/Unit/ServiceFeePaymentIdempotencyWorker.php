@@ -109,7 +109,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
             $result = ['outcome' => 'recorded', 'payment_id' => $payment->id, 'retry_id' => $retry->id,
                 'amount' => $payment->amount, 'retry_writes' => count($writes), 'recovery_id' => null];
         } catch (ValidationException $exception) {
-            if (! str_contains($exception->getMessage(), 'different service fee payment')) {
+            if (! str_contains($exception->getMessage(), 'already used for a different request')) {
                 throw $exception;
             }
             // PostgreSQL rejects all further SQL in a failed transaction until it is rolled back.

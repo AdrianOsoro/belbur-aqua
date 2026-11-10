@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\MeterReading;
 use App\Services\MeterReadingCorrectionService;
 use Illuminate\Support\Facades\Auth;
@@ -157,17 +158,10 @@ new class extends Component
                 'meter-reading-corrected'
             );
         } catch (ValidationException $exception) {
+            // Business-rule failures are shown in the correction banner, not beside one field.
+            $this->errorMessage = collect($exception->errors())->flatten()->first();
+        } catch (AuthorizationException $exception) {
             throw $exception;
-        } catch (\Illuminate\Database\QueryException $exception) {
-            report($exception);
-            $this->errorMessage = 'Unable to correct the reading. Please try again or contact support.';
-        } catch (\RuntimeException $exception) {
-            if ($exception::class !== \RuntimeException::class) {
-                report($exception);
-            }
-            $this->errorMessage = $exception::class === \RuntimeException::class
-                ? $exception->getMessage()
-                : 'Unable to correct the reading. Please try again or contact support.';
         } catch (\Throwable $exception) {
             report($exception);
             $this->errorMessage = 'Unable to correct the reading. Please try again or contact support.';

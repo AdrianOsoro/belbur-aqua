@@ -4,8 +4,8 @@
 
 ## Flow: Upload → Review → Import
 
-1. **Upload** an `.xlsx` workbook (sheet named `Customers`) or a UTF-8 `.csv`, with headers on row 1 or 3. `CustomerImportPreview::stage()` stores a private copy, parses it with the bounded readers, normalizes each row with `CustomerImportNormalizer`, and saves the rows (encrypted) to `customer_import_batches` / `customer_import_rows`. Nothing operational is written.
-2. **Review**: `CustomerImporter::plan()` classifies every row against the **live** database:
+1. **Upload** an `.xlsx` workbook (sheet named `Customers`) or a UTF-8 `.csv`, with headers on row 1 or 3. `CustomerImportPreview::stage()` stores a private copy, parses it with the bounded readers, validates each row with `CustomerImportNormalizer`, and saves the raw and normalized rows (encrypted) to `customer_import_batches` / `customer_import_rows`; a row's stored `category` is only `READY` or `CONFLICT` (file-level validation). Nothing operational is written.
+2. **Review**: `CustomerImporter::plan()` re-validates each row from its stored raw source with the current rules and classifies it against the **live** database:
    - **New customer**: `CustomerID` not yet in the system.
    - **Add connection**: the customer already exists (matched on `CustomerID`) but has no connection; the row's connection and meter will be added.
    - **Skip**, with the reason shown (validation error, repeated `CustomerID`, already imported, possible duplicate of a manually added customer).

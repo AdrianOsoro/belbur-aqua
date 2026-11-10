@@ -24,6 +24,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use RuntimeException;
 use Tests\Support\ReferenceAccountService;
 
 uses(RefreshDatabase::class);
@@ -190,7 +191,7 @@ it('uses credit from another connection of the same customer but excludes anothe
     $oldBill = ($this->record)('2026-09-01', '110.0000', installation: $installation);
     $otherConnection->update(['status' => 'DISCONNECTED']);
     $used = ($this->payment)('1000.00', '2026-09-02', $otherConnection);
-    app(PaymentService::class)->allocate($used, $oldBill, '1000.00', actor: $this->admin);
+    seedBillAllocation($used, $oldBill, '1000.00');
     $oldBillBefore = $oldBill->fresh()->getAttributes();
     $available = ($this->payment)('500.00', '2026-09-03', $otherConnection);
     $otherCustomer = Customer::create([
@@ -219,7 +220,7 @@ it('subtracts partially allocated money on another connection before spending th
         'connection_number' => 'AUTO-CREDIT-SOURCE', 'status' => 'PENDING',
     ]);
     $payment = ($this->payment)('1500.00', connection: $otherConnection);
-    app(PaymentService::class)->allocate($payment, $oldBill, '1000.00', actor: $this->admin);
+    seedBillAllocation($payment, $oldBill, '1000.00');
 
     $bill = ($this->record)('2026-10-01', '118.0000');
 

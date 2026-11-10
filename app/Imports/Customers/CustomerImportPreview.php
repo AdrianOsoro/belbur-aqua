@@ -8,7 +8,7 @@ use App\Imports\Customers\Readers\ReaderMemoryBudget;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportRow;
 use App\Models\User;
-use Illuminate\Auth\Access\AuthorizationException;
+use App\Support\Staff;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -32,19 +32,9 @@ class CustomerImportPreview
         private readonly CustomerImportNormalizer $normalizer,
     ) {}
 
-    public static function assertAdministrator(?User $actor): User
-    {
-        $fresh = $actor?->fresh();
-        if (! $fresh instanceof User || ! $fresh->active || $fresh->role !== 'ADMIN') {
-            throw new AuthorizationException('Only active administrators may review customer imports.');
-        }
-
-        return $fresh;
-    }
-
     public function stage(UploadedFile $upload, User $actor): CustomerImportBatch
     {
-        $actor = self::assertAdministrator($actor);
+        $actor = Staff::admin($actor);
         $extension = strtolower($upload->getClientOriginalExtension());
         $size = $upload->isValid() ? filesize($upload->getPathname()) : false;
         if (! in_array($extension, ['csv', 'xlsx'], true) || $size === false || $size < 1 || $size > (new ReaderLimits)->fileBytes) {
@@ -106,10 +96,7 @@ class CustomerImportPreview
 
             return DB::transaction(function () use ($actor, $id, $path, $upload, $extension, $checksum, $sheet, $header, $error, $plan, $budget): CustomerImportBatch {
                 // Authorization must remain valid through audit commit, including FK creator locks.
-                $lockedActor = User::query()->whereKey($actor->id)->sharedLock()->first();
-                if (! $lockedActor instanceof User || ! $lockedActor->active || $lockedActor->role !== 'ADMIN') {
-                    throw new AuthorizationException('Administrator access was revoked before staging.');
-                }
+                $lockedActor = Staff::admin($actor);
                 $summary = ['total' => count($plan), 'ready' => 0, 'deferred' => 0, 'conflict' => 0, 'identical_retry' => 0];
                 foreach ($plan as $row) {
                     $summary[strtolower($row['category'])]++;

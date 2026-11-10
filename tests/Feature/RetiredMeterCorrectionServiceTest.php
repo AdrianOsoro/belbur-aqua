@@ -15,6 +15,7 @@ use App\Support\Decimal;
 use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -142,7 +143,7 @@ it('rejects retired terminal billing changes even when a later monitoring readin
     $before = ($this->snapshot)();
 
     expect(fn () => $this->service->correct($this->terminal, $corrected, $this->admin, 'Must preserve the retirement endpoint.'))
-        ->toThrow(RuntimeException::class, $message);
+        ->toThrow(ValidationException::class, $message);
 
     expect(($this->snapshot)())->toBe($before);
 })->with([
@@ -260,7 +261,7 @@ it('retains previous next and final bounds for earlier retired billing correctio
     $before = ($this->snapshot)();
 
     expect(fn () => $this->service->correct($this->{$target}, $corrected, $this->admin, 'Invalid earlier correction.'))
-        ->toThrow(RuntimeException::class, $message);
+        ->toThrow(ValidationException::class, $message);
 
     expect(($this->snapshot)())->toBe($before);
 })->with([
@@ -299,7 +300,7 @@ it('rejects retired monitoring corrections outside initial final bounds without 
     $before = ($this->snapshot)();
 
     expect(fn () => $this->service->correct($reading, $corrected, $this->admin, 'Out of bounds monitoring correction.'))
-        ->toThrow(RuntimeException::class, $message);
+        ->toThrow(ValidationException::class, $message);
 
     expect(($this->snapshot)())->toBe($before);
 })->with([
@@ -313,7 +314,7 @@ it('requires reconciliation for historical retired installations without a final
     $before = ($this->snapshot)();
 
     expect(fn () => $this->service->correct($reading, $corrected, $this->admin, 'Do not infer a historical final reading.'))
-        ->toThrow(RuntimeException::class, 'This retired meter has no recorded final reading. Contact billing support to reconcile the retirement record before correcting any readings.');
+        ->toThrow(ValidationException::class, 'This retired meter has no recorded final reading. Contact billing support to reconcile the retirement record before correcting any readings.');
 
     expect(($this->snapshot)())->toBe($before)->and($this->installation->fresh()->final_reading)->toBeNull();
 })->with([
@@ -336,7 +337,7 @@ it('rolls back earlier retired corrections allocations and audits if recalculati
     });
     try {
         expect(fn () => $this->service->correct($this->earlier, '115.0000', $this->admin, 'Roll back the whole correction.'))
-            ->toThrow(RuntimeException::class, 'No tariff bracket exists for this consumption.');
+            ->toThrow(ValidationException::class, 'No tariff bracket exists for this consumption.');
     } finally {
         $capturing = false;
     }

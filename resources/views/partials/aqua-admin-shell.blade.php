@@ -16,13 +16,9 @@
 
     @vite([
         'resources/css/app.css',
+        'resources/css/admin.css',
         'resources/js/app.js'
     ])
-
-    <link
-        rel="stylesheet"
-        href="{{ asset('css/aqua-admin.css') }}?v={{ filemtime(public_path('css/aqua-admin.css')) }}"
-    >
 </head>
 
 
