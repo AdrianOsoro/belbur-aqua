@@ -99,6 +99,11 @@ Route::middleware([
     )->name('reconnections.index');
 
     Route::livewire(
+        '/billing/run',
+        'admin.billing.billing-run'
+    )->name('billing.run');
+
+    Route::livewire(
         '/billing/tariffs',
         'admin.billing.tariffs'
     )->name('billing.tariffs');

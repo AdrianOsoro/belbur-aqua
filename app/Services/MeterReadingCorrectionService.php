@@ -21,7 +21,10 @@ use InvalidArgumentException;
 
 class MeterReadingCorrectionService
 {
-    public function __construct(private BillingService $billingService) {}
+    public function __construct(
+        private BillingService $billingService,
+        private BillingPeriodService $periods,
+    ) {}
 
     public function correct(
         MeterReading $reading,
@@ -115,6 +118,8 @@ class MeterReadingCorrectionService
                 if ($affectedBill->connection_id !== $connection->id) {
                     throw ValidationException::withMessages(['correctedValue' => 'Bill ownership does not match the corrected reading.']);
                 }
+                // A correction recalculates this bill and the next one; both months must be open.
+                $this->periods->assertOpen($affectedBill->billing_period, 'correctedValue');
             }
 
             $correction = $this->recordCorrection($reading, $oldValue, $newValue, $correctedBy, $reason);

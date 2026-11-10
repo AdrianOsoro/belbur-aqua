@@ -127,6 +127,12 @@
                         ],
 
                         [
+                            'admin.billing.run',
+                            'Billing run',
+                            'calendar-days'
+                        ],
+
+                        [
                             'admin.billing.tariffs',
                             'Tariffs',
                             'calculator'

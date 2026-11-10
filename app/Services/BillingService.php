@@ -17,7 +17,10 @@ use InvalidArgumentException;
 
 class BillingService
 {
-    public function __construct(private PaymentService $paymentService) {}
+    public function __construct(
+        private PaymentService $paymentService,
+        private BillingPeriodService $periods,
+    ) {}
 
     public function findTariff(
         CarbonInterface $billingPeriod
@@ -157,6 +160,8 @@ class BillingService
             if (Decimal::compare($this->nonNegativeDecimal($previousReading, 4), $persistedPrevious, 4) !== 0) {
                 throw ValidationException::withMessages(['currentReading' => 'Previous reading does not match the persisted billing baseline. Please retry.']);
             }
+
+            $this->periods->assertOpen($reading->billing_period);
 
             $result = $this->calculate(
                 $reading->billing_period,
