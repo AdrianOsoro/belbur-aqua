@@ -1,0 +1,111 @@
+<?php
+
+use App\Models\AccountAdjustment;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\CustomerImportBatch;
+use App\Models\CustomerImportRow;
+use App\Models\CutoverEvent;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\MeterReading;
+use App\Models\User;
+use App\Services\AccountService;
+use App\Services\CutoverService;
+use App\Support\BusinessDate;
+use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->customer = Customer::create(['customer_number' => 'CUT-1', 'name' => 'Cutover customer', 'status' => 'ACTIVE', 'legacy_customer_id' => '9100000000099']);
+    $connection = Connection::create(['connection_number' => 'CON-CUT-1', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE', 'connected_at' => '2024-08-09']);
+    $meter = Meter::create(['meter_number' => 'M-CUT-1', 'status' => 'INSTALLED']);
+    $this->installation = MeterInstallation::create([
+        'connection_id' => $connection->id, 'meter_id' => $meter->id, 'installed_at' => '2024-08-09',
+        'initial_reading' => '41.4256', 'created_by' => $this->admin->id,
+    ]);
+    $this->cutover = app(CutoverService::class);
+});
+
+it('verifies an opening reading once, allowing a reasoned change only while the meter is unused', function () {
+    expect(fn () => $this->cutover->verifyOpeningReading($this->installation, '45', $this->admin))
+        ->toThrow(ValidationException::class, 'reason');
+
+    $event = $this->cutover->verifyOpeningReading($this->installation, '45', $this->admin, 'Site visit 30 Oct');
+
+    expect($this->installation->fresh()->initial_reading)->toBe('45.0000')
+        ->and($event->previous_value)->toBe('41.4256')
+        ->and(fn () => $this->cutover->verifyOpeningReading($this->installation, '45', $this->admin))->toThrow(ValidationException::class, 'already verified');
+});
+
+it('will not move an opening reading that readings already depend on', function () {
+    MeterReading::create([
+        'meter_installation_id' => $this->installation->id, 'billing_period' => '2026-10-01', 'reading_date' => '2026-10-02',
+        'reading_value' => '50.0000', 'reading_purpose' => 'MONITORING', 'recorded_by' => $this->admin->id,
+    ]);
+
+    expect(fn () => $this->cutover->verifyOpeningReading($this->installation, '45', $this->admin, 'Change'))
+        ->toThrow(ValidationException::class, 'can no longer change');
+    expect($this->cutover->verifyOpeningReading($this->installation, '41.4256', $this->admin)->previous_value)->toBeNull();
+});
+
+it('confirms an opening balance once as an opening balance, a credit, or zero', function (string $amount, ?string $type, string $balance) {
+    $this->cutover->confirmOpeningBalance($this->customer, $amount, Carbon::parse('2026-10-31'), $this->admin, 'LIVE workbook');
+
+    expect(AccountAdjustment::query()->value('type'))->toBe($type)
+        ->and(app(AccountService::class)->accountBalance($this->customer))->toBe($balance)
+        ->and(fn () => $this->cutover->confirmOpeningBalance($this->customer, '1', now(), $this->admin, 'Again'))->toThrow(ValidationException::class, 'already confirmed');
+})->with([
+    'owes' => ['2377.42', 'OPENING_BALANCE', '2377.42'],
+    'credit' => ['-808.45', 'CREDIT_ADJUSTMENT', '-808.45'],
+    'settled' => ['0', null, '0.00'],
+]);
+
+it('lets only administrators perform cutover steps', function () {
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+
+    expect(fn () => $this->cutover->verifyOpeningReading($this->installation, '41.4256', $agent))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->cutover->confirmOpeningBalance($this->customer, '0', now(), $agent, 'x'))->toThrow(AuthorizationException::class)
+        ->and(CutoverEvent::count())->toBe(0);
+});
+
+it('prefills spreadsheet arrears and completes both steps from the checklist page', function () {
+    $batch = CustomerImportBatch::query()->create([
+        'id' => (string) Str::uuid(), 'created_by' => $this->admin->id, 'source_name' => 'live.xlsx', 'source_type' => 'xlsx',
+        'storage_path' => 'cutover/source.xlsx', 'source_checksum' => str_repeat('a', 64), 'policy_version' => 'customer-preview-v1',
+        'status' => 'PREVIEWED', 'manifest_hash' => str_repeat('b', 64), 'summary' => ['total' => 1],
+    ]);
+    $normalized = array_fill_keys(['CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address', 'ConnectionDate', 'OpeningReading', 'OpeningArrears', 'Status', 'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote'], null);
+    $normalized = ['CustomerID' => '9100000000099', 'OpeningArrears' => '2377.42'] + $normalized;
+    CustomerImportRow::query()->create([
+        'batch_id' => $batch->id, 'source_row' => 4, 'category' => 'READY', 'legacy_customer_id' => '9100000000099',
+        'fingerprint' => str_repeat('c', 64), 'source_values' => $normalized, 'source_types' => [], 'normalized_values' => $normalized, 'issues' => [],
+    ]);
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.customers.cutover')
+        ->assertSee('Spreadsheet: 2,377.42')
+        ->assertSet('openingBalances.'.$this->customer->id, '2377.42')
+        ->call('confirmBalance', $this->customer->id)
+        ->assertHasErrors('balanceSource')
+        ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')
+        ->call('confirmBalance', $this->customer->id)
+        ->assertHasNoErrors()
+        ->call('verifyReading', $this->installation->id)
+        ->assertHasNoErrors()
+        ->assertSee('Every imported customer is ready for go-live.');
+
+    expect(app(AccountService::class)->accountBalance($this->customer))->toBe('2377.42');
+});
+
+it('uses the Nairobi operating day for future-date rules', function () {
+    // 00:30 in Nairobi is still the previous day in UTC.
+    $this->travelTo(Carbon::parse('2026-11-01 00:30:00', 'Africa/Nairobi'));
+
+    expect(BusinessDate::today()->toDateString())->toBe('2026-11-01')
+        ->and(BusinessDate::isFuture(Carbon::parse('2026-11-01')))->toBeFalse();
+});

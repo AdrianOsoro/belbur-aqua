@@ -18,8 +18,17 @@
 - `Status` `ACTIVE` (or blank) → active connection. `DISCONNECTED` → the connection is created and then disconnected on `DisconnectedDate` (or the import date) with the source reason/notes. `PENDING`/`CLOSED` → customer only.
 - A source `Address` of `0` is treated as blank. Past disconnection/reconnection dates on active rows are not imported as history.
 - A row whose name + phone match an existing customer **without** a `CustomerID` is skipped, to avoid creating a duplicate account.
-- **`OpeningArrears` is not imported.** Record reconciled opening balances separately (`OPENING_BALANCE` adjustment). The import never writes bills, payments, adjustments or balances.
+- **`OpeningArrears` is not imported as money.** It is kept as evidence and prefilled on the go-live checklist below, where an administrator confirms the reconciled opening balance. The import itself never writes bills, payments, adjustments or balances.
 - Imported customers are ordinary `ACTIVE` customers with generated `CUS-` numbers.
+
+## Go-live checklist
+
+After importing, **Customer Management → Go-live checklist** (`/admin/customers/cutover`) walks through every imported customer (those with a `CustomerID`):
+
+- **Opening reading:** confirm each active meter's opening reading, the baseline for its first bill. It can be corrected, with a reason, only while no reading has been recorded against that meter.
+- **Opening balance:** confirm the reconciled balance once, prefilled from the spreadsheet's `OpeningArrears`. Positive posts an `OPENING_BALANCE`, negative a `CREDIT_ADJUSTMENT`, zero just records the confirmation; each carries the page's "reconciled from" note and date. Later changes are ordinary account adjustments.
+
+Both steps are recorded once each in `cutover_events` (enforced by unique indexes), and the page shows overall progress.
 
 ## Accepted sources and limits
 

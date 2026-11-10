@@ -111,6 +111,12 @@
                             'Customers',
                             'users'
                         ],
+
+                        [
+                            'admin.customers.cutover',
+                            'Go-live checklist',
+                            'clipboard-document-list'
+                        ],
                     ];
 
                     $billingItems = [

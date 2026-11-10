@@ -69,9 +69,9 @@ return [
 
     /*
     | Calendar day used by "cannot be in the future" business rules (readings, service
-    | dates, meter replacement, imports). Set to e.g. Africa/Nairobi for local operations.
+    | dates, meter replacement, imports): the utility's local operating day.
     */
-    'business_timezone' => env('APP_BUSINESS_TIMEZONE', 'UTC'),
+    'business_timezone' => env('APP_BUSINESS_TIMEZONE', 'Africa/Nairobi'),
 
     /*
     |--------------------------------------------------------------------------

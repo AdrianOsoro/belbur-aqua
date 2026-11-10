@@ -59,6 +59,11 @@ Route::middleware([
     )->name('payments.record');
 
     Route::livewire(
+        '/customers/cutover',
+        'admin.customers.cutover'
+    )->name('customers.cutover');
+
+    Route::livewire(
         '/customers/import',
         'admin.customers.import-customers'
     )->name('customers.import');
