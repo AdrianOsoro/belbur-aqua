@@ -83,17 +83,4 @@ class ConnectionStatusService
             ]);
         });
     }
-
-    /** @param numeric-string $reconnectionFee */
-    public function reconnect(
-        Connection $connection,
-        CarbonInterface $effectiveDate,
-        string $reconnectionFee,
-        User $createdBy,
-        ?string $notes = null,
-    ): ConnectionStatusEvent {
-        throw ValidationException::withMessages([
-            'connection' => 'Use ReconnectionService to request, approve and confirm reconnection; direct reconnection is no longer allowed.',
-        ]);
-    }
 }

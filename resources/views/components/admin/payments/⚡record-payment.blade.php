@@ -4,6 +4,8 @@ use App\Models\Bill;
 use App\Models\AccountAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\Customer;
+use App\Models\Payment;
+use Illuminate\Validation\Rule;
 use App\Services\PaymentService;
 use App\Support\Decimal;
 use Livewire\WithPagination;
@@ -119,7 +121,7 @@ new class extends Component
             'selectedAdjustmentId' => ['nullable', 'integer'],
             'allocationReason' => [$targeted ? 'required' : 'nullable', 'string', 'max:2000'],
             'amount' => ['required', 'numeric', 'gt:0'],
-            'method' => ['required', 'in:MPESA,CASH,BANK,OTHER'],
+            'method' => ['required', Rule::in(Payment::METHODS)],
             'transactionReference' => ['nullable', 'string', 'max:100'],
             'paidAt' => ['required', 'date'],
         ]);

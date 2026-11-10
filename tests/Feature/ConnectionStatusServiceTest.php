@@ -228,56 +228,6 @@ test('reconnection creates a permanent history event', function () {
     );
 });
 
-test('an active connection cannot be reconnected', function () {
-    $user = createConnectionStatusTestUser();
-
-    $connection =
-        createConnectionStatusTestConnection();
-
-    $service =
-        app(ConnectionStatusService::class);
-
-    expect(fn () => $service->reconnect(
-        $connection,
-        Carbon::parse('2026-10-05'),
-        '1000.00',
-        $user,
-    ))->toThrow(ValidationException::class);
-
-    expect($connection->fresh()->status)
-        ->toBe('ACTIVE');
-
-    expect(
-        ConnectionStatusEvent::count()
-    )->toBe(0);
-});
-
-test('a negative reconnection fee is rejected', function () {
-    $user = createConnectionStatusTestUser();
-
-    $connection =
-        createConnectionStatusTestConnection(
-            'DISCONNECTED'
-        );
-
-    $service =
-        app(ConnectionStatusService::class);
-
-    expect(fn () => $service->reconnect(
-        $connection,
-        Carbon::parse('2026-10-05'),
-        '-1.00',
-        $user,
-    ))->toThrow(ValidationException::class);
-
-    expect($connection->fresh()->status)
-        ->toBe('DISCONNECTED');
-
-    expect(
-        ConnectionStatusEvent::count()
-    )->toBe(0);
-});
-
 test('complete disconnection and reconnection history is retained', function () {
     $user = createConnectionStatusTestUser();
 

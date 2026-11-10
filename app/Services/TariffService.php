@@ -232,16 +232,10 @@ class TariffService
     private function decimal(string $value, int $scale, string $field): string
     {
         try {
-            $normalized = Decimal::normalize($value, $scale);
+            return Decimal::nonNegative($value, $scale);
         } catch (InvalidArgumentException) {
-            throw ValidationException::withMessages([$field => 'Enter a valid decimal value.']);
+            throw ValidationException::withMessages([$field => 'Enter a non-negative decimal within the supported range.']);
         }
-        $maximum = $scale === 4 ? '99999999.9999' : '9999999999.99';
-        if (Decimal::compare($value, '0', strlen($value)) < 0 || Decimal::compare($normalized, $maximum, $scale) > 0) {
-            throw ValidationException::withMessages([$field => 'The value is outside the non-negative database decimal range.']);
-        }
-
-        return $normalized;
     }
 
     /** @param array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}> $brackets */

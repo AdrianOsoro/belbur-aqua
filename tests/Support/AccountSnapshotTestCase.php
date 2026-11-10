@@ -3,7 +3,6 @@
 namespace Tests\Support;
 
 use App\Models\Customer;
-use App\Services\AccountService;
 use Illuminate\Foundation\Application;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\PaginationState;
@@ -17,7 +16,7 @@ abstract class AccountSnapshotTestCase extends TestCase
 
     protected AccountSnapshotFixture $fixture;
 
-    protected AccountService $service;
+    protected ReferenceAccountService $service;
 
     protected function setUp(): void
     {
@@ -27,7 +26,7 @@ abstract class AccountSnapshotTestCase extends TestCase
         $this->configuration = AccountSnapshotDatabase::configuration();
         parent::setUp();
         $this->fixture = AccountSnapshotFixture::create();
-        $this->service = app(AccountService::class);
+        $this->service = app(ReferenceAccountService::class);
     }
 
     public function createApplication(): Application

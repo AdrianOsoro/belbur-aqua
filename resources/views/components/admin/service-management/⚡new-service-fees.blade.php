@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\Connection;
+use App\Models\Payment;
+use Illuminate\Validation\Rule;
 use App\Models\ServiceFee;
 use App\Services\ServiceFeeService;
 use App\Support\Decimal;
@@ -201,7 +203,7 @@ new class extends Component
 
             'paymentMethod' => [
                 'required',
-                'in:MPESA,CASH,BANK,OTHER',
+                Rule::in(Payment::METHODS),
             ],
 
             'transactionReference' => [

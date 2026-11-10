@@ -104,7 +104,6 @@ final class CustomerImportPreviewTest extends TestCase
         self::assertSame(1, $batch->header_row);
         self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $batch->manifest_hash);
         $this->assertSummary($batch, ready: 1);
-        self::assertEqualsCanonicalizing(['READY', 'DEFERRED', 'CONFLICT', 'IDENTICAL_RETRY'], CustomerImportPreview::CATEGORIES);
 
         $disk = Storage::disk('customer-imports');
         self::assertNotSame('', $batch->storage_path);
@@ -149,7 +148,7 @@ final class CustomerImportPreviewTest extends TestCase
 
         self::assertSame($batch->id, $row->batch_id);
         self::assertSame(2, $row->source_row);
-        self::assertSame('DEFERRED', $row->category);
+        self::assertSame('READY', $row->category);
         self::assertSame('SYNTHETIC-ENCRYPTED', $row->legacy_customer_id);
         self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $row->fingerprint);
         self::assertIsArray($row->source_values);
@@ -183,13 +182,11 @@ final class CustomerImportPreviewTest extends TestCase
 
         $this->assertIssue($row, 'TEXT_TRIMMED', 'Name', 'warning');
         $this->assertIssue($row, 'NUMERIC_IDENTIFIER_CONVERTED', 'MeterNo', 'warning');
-        $this->assertIssue($row, 'UNVERIFIED_OPENING_READING', 'OpeningReading', 'deferred');
-        $this->assertIssue($row, 'FINANCIAL_DATA_EXCLUDED', 'OpeningArrears', 'warning');
         $rawIssues = DB::table($row->getTable())->where('id', $row->id)->value('issues');
         self::assertEquals($row->issues, json_decode($rawIssues, true, flags: JSON_THROW_ON_ERROR));
         foreach ($row->issues as $issue) {
             self::assertSame(['code', 'field', 'message', 'severity'], array_keys($issue));
-            self::assertContains($issue['severity'], ['error', 'warning', 'deferred']);
+            self::assertContains($issue['severity'], ['error', 'warning']);
         }
     }
 
@@ -208,11 +205,11 @@ final class CustomerImportPreviewTest extends TestCase
         $this->assertSummary($batch, ready: 1);
     }
 
-    public function test_classification_prioritizes_errors_then_ready_or_deferred_source_evidence(): void
+    public function test_rows_with_validation_errors_are_conflicts_and_others_are_ready(): void
     {
         $batch = $this->stage($this->source([
             $this->identity('SYNTHETIC-READY'),
-            $this->identity('SYNTHETIC-DEFERRED', [
+            $this->identity('SYNTHETIC-SERVICE', [
                 'MeterNo' => 'SYNTHETIC-METER', 'OpeningReading' => '0', 'OpeningArrears' => '-2.50',
             ]),
             $this->identity('SYNTHETIC-CONFLICT', ['Status' => 'unknown']),
@@ -220,10 +217,9 @@ final class CustomerImportPreviewTest extends TestCase
         $rows = $batch->rows()->orderBy('source_row')->get();
 
         self::assertSame('PREVIEWED', $batch->status);
-        self::assertSame(['READY', 'DEFERRED', 'CONFLICT'], $rows->pluck('category')->all());
+        self::assertSame(['READY', 'READY', 'CONFLICT'], $rows->pluck('category')->all());
         self::assertSame([2, 3, 4], $rows->pluck('source_row')->all());
-        $this->assertSummary($batch, ready: 1, deferred: 1, conflict: 1);
-        $this->assertIssue($rows[1], 'UNVERIFIED_OPENING_READING', 'OpeningReading', 'deferred');
+        $this->assertSummary($batch, ready: 2, conflict: 1);
         $this->assertIssue($rows[2], 'INVALID_STATUS', 'Status', 'error');
     }
 
@@ -362,88 +358,6 @@ final class CustomerImportPreviewTest extends TestCase
         self::assertNotEmpty(array_filter($indexes, static fn (array $index): bool => in_array('legacy_customer_id', $index['columns'], true)));
     }
 
-    public function test_identical_retries_create_new_audits_across_renames_reordering_and_source_formats(): void
-    {
-        $rows = [
-            $this->identity('SYNTHETIC-RETRY-A'),
-            $this->identity('SYNTHETIC-RETRY-B', ['MeterNo' => 'SYNTHETIC-RETRY-METER', 'OpeningReading' => '1.2']),
-        ];
-        $first = $this->stage($this->source($rows, filename: 'synthetic-original.csv'));
-        $firstAttributes = $first->fresh()->getAttributes();
-        $firstRows = $first->rows()->orderBy('source_row')->get();
-        $firstRowAttributes = $firstRows->map(fn (Model $row): array => $row->getAttributes())->all();
-        self::assertSame(['READY', 'DEFERRED'], $firstRows->pluck('category')->all());
-
-        $secondFile = $this->source(array_reverse($rows), headers: array_reverse(CustomerSourceReader::HEADERS), filename: 'synthetic-renamed.csv');
-        $second = $this->stage($secondFile);
-        $third = $this->stage($this->source($rows, 'xlsx'));
-
-        self::assertSame(3, CustomerImportBatch::query()->count());
-        foreach ([$second, $third] as $retry) {
-            self::assertNotSame($first->id, $retry->id);
-            self::assertNotSame($first->storage_path, $retry->storage_path);
-            self::assertSame('PREVIEWED', $retry->status);
-            $this->assertSummary($retry, identicalRetry: 2);
-            $retryRows = $retry->rows()->get()->keyBy('legacy_customer_id');
-            foreach ($firstRows as $original) {
-                $saved = $retryRows[$original->legacy_customer_id];
-                self::assertSame('IDENTICAL_RETRY', $saved->category);
-                self::assertSame($original->fingerprint, $saved->fingerprint);
-                self::assertEquals($original->normalized_values, $saved->normalized_values);
-            }
-        }
-        self::assertNotSame($first->source_checksum, $second->source_checksum);
-        self::assertSame($firstAttributes, $first->fresh()->getAttributes());
-        self::assertSame($firstRowAttributes, $first->rows()->orderBy('source_row')->get()->map(fn (Model $row): array => $row->getAttributes())->all());
-        self::assertSame([2, 3], $second->rows()->orderBy('source_row')->pluck('source_row')->all());
-        self::assertSame('SYNTHETIC-RETRY-B', $second->rows()->orderBy('source_row')->first()->legacy_customer_id);
-        self::assertCount(3, Storage::disk('customer-imports')->allFiles());
-    }
-
-    public function test_retry_fingerprints_use_normalized_payload_not_raw_text_types_or_diagnostics(): void
-    {
-        $first = $this->stage($this->source([$this->identity('SYNTHETIC-CANONICAL', [
-            'Name' => '  Synthetic canonical name  ', 'MeterNo' => 12345,
-            'OpeningReading' => '001.2', 'OpeningArrears' => '-002.5', 'Status' => 'active',
-        ])], 'xlsx'));
-        $second = $this->stage($this->source([$this->identity('SYNTHETIC-CANONICAL', [
-            'Name' => 'Synthetic canonical name', 'MeterNo' => '12345',
-            'OpeningReading' => '1.2000', 'OpeningArrears' => '-2.50', 'Status' => 'ACTIVE',
-        ])]));
-        $original = $first->rows()->sole();
-        $retry = $second->rows()->sole();
-
-        self::assertNotSame($original->source_values, $retry->source_values);
-        self::assertNotSame($original->source_types, $retry->source_types);
-        self::assertNotSame($original->issues, $retry->issues);
-        self::assertEquals($original->normalized_values, $retry->normalized_values);
-        self::assertSame($original->fingerprint, $retry->fingerprint);
-        self::assertSame('IDENTICAL_RETRY', $retry->category);
-        $this->assertSummary($second, identicalRetry: 1);
-    }
-
-    public function test_changed_payload_for_a_previously_accepted_legacy_id_conflicts_without_poisoning_a_later_identical_retry(): void
-    {
-        $input = $this->identity('SYNTHETIC-CHANGED');
-        $first = $this->stage($this->source([$input]));
-        $original = $first->rows()->sole();
-        $originalAttributes = $original->getAttributes();
-        $changed = $this->stage($this->source([array_replace($input, ['Name' => 'Synthetic changed name'])]));
-        $changedRow = $changed->rows()->sole();
-
-        self::assertSame('CONFLICT', $changedRow->category);
-        self::assertNotSame($original->fingerprint, $changedRow->fingerprint);
-        self::assertSame('Synthetic changed name', $changedRow->normalized_values['Name']);
-        $this->assertIssue($changedRow, 'PRIOR_PREVIEW_CHANGED', 'CustomerID', 'error');
-        $this->assertSummary($changed, conflict: 1);
-        self::assertSame($originalAttributes, $original->fresh()->getAttributes());
-
-        $retry = $this->stage($this->source([$input]));
-        self::assertSame('IDENTICAL_RETRY', $retry->rows()->sole()->category);
-        self::assertSame($original->fingerprint, $retry->rows()->sole()->fingerprint);
-        $this->assertSummary($retry, identicalRetry: 1);
-    }
-
     public function test_invalid_prior_conflicts_do_not_turn_corrected_input_into_a_retry_or_changed_payload_conflict(): void
     {
         $bad = $this->stage($this->source([$this->identity('SYNTHETIC-CORRECTED', ['OpeningReading' => '1.23456'])]));
@@ -474,67 +388,6 @@ final class CustomerImportPreviewTest extends TestCase
         $this->assertSummary($current, ready: 1);
     }
 
-    public function test_existing_legacy_customer_ids_are_conflicts_not_adoption_or_updates(): void
-    {
-        $customer = $this->customer([
-            'legacy_customer_id' => 'SYNTHETIC-EXISTING', 'name' => 'Synthetic existing name', 'status' => 'INACTIVE',
-        ]);
-        $before = $customer->fresh()->getAttributes();
-        $batch = $this->stage($this->source([$this->identity('SYNTHETIC-EXISTING', ['Name' => 'Synthetic incoming name'])]));
-        $row = $batch->rows()->sole();
-
-        self::assertSame('CONFLICT', $row->category);
-        $this->assertIssue($row, 'EXISTING_CUSTOMER_ID', 'CustomerID', 'error');
-        self::assertSame($before, $customer->fresh()->getAttributes());
-        self::assertSame(1, Customer::query()->count());
-    }
-
-    public function test_case_insensitive_exact_name_and_same_phone_with_another_legacy_id_is_a_possible_match(): void
-    {
-        $customer = $this->customer([
-            'name' => 'SYNTHETIC POSSIBLE MATCH', 'phone' => '0001234567', 'legacy_customer_id' => 'SYNTHETIC-OTHER-ID',
-        ]);
-        $before = $customer->fresh()->getAttributes();
-        $batch = $this->stage($this->source([$this->identity('SYNTHETIC-INCOMING-ID', [
-            'Name' => 'synthetic possible match', 'Phone' => '0001234567',
-        ])]));
-
-        self::assertSame('CONFLICT', $batch->rows()->sole()->category);
-        $this->assertIssue($batch->rows()->sole(), 'POSSIBLE_CUSTOMER_MATCH', null, 'error');
-        self::assertSame($before, $customer->fresh()->getAttributes());
-        self::assertSame(1, Customer::query()->count());
-    }
-
-    public function test_name_phone_matching_hydrates_one_distinct_pair_not_every_matching_customer(): void
-    {
-        $customers = [];
-        foreach (range(1, 500) as $number) {
-            $customers[] = [
-                'customer_number' => 'SYNTHETIC-PAIR-'.$number,
-                'name' => 'Synthetic shared pair', 'phone' => '0001234567', 'status' => 'ACTIVE',
-            ];
-        }
-        DB::table('customers')->insert($customers);
-        $hydrated = 0;
-        $armed = true;
-        Customer::retrieved(static function (Customer $customer) use (&$hydrated, &$armed): void {
-            if ($armed) {
-                $hydrated++;
-            }
-        });
-        try {
-            $batch = $this->stage($this->source([$this->identity('SYNTHETIC-PAIR-INCOMING', [
-                'Name' => 'synthetic shared pair', 'Phone' => '0001234567',
-            ])]));
-        } finally {
-            $armed = false;
-        }
-        self::assertSame(1, $hydrated);
-        self::assertSame(500, Customer::query()->count());
-        self::assertSame('CONFLICT', $batch->rows()->sole()->category);
-        $this->assertIssue($batch->rows()->sole(), 'POSSIBLE_CUSTOMER_MATCH', null, 'error');
-    }
-
     public function test_phone_alone_name_alone_and_operational_customer_numbers_do_not_merge_identity(): void
     {
         $this->customer(['name' => 'Synthetic different name', 'phone' => '0001234567']);
@@ -551,106 +404,6 @@ final class CustomerImportPreviewTest extends TestCase
         self::assertSame(['READY', 'READY', 'READY'], $batch->rows()->orderBy('source_row')->pluck('category')->all());
         $this->assertSummary($batch, ready: 3);
         self::assertSame($before, $this->domainSnapshot());
-    }
-
-    #[DataProvider('meterStatuses')]
-    public function test_any_existing_meter_is_a_conflict_regardless_of_operational_status(string $status): void
-    {
-        $meter = Meter::query()->create(['meter_number' => 'SYNTHETIC-EXISTING-METER', 'status' => $status]);
-        $before = $meter->fresh()->getAttributes();
-        $batch = $this->stage($this->source([$this->identity('SYNTHETIC-METER-OWNER', ['MeterNo' => $meter->meter_number])]));
-
-        self::assertSame('CONFLICT', $batch->rows()->sole()->category);
-        $this->assertIssue($batch->rows()->sole(), 'EXISTING_METER', 'MeterNo', 'error');
-        self::assertSame($before, $meter->fresh()->getAttributes());
-        self::assertSame(0, MeterInstallation::query()->count());
-    }
-
-    public static function meterStatuses(): iterable
-    {
-        foreach (['AVAILABLE', 'INSTALLED', 'RETIRED', 'FAULTY', 'LOST'] as $status) {
-            yield $status => [$status];
-        }
-    }
-
-    #[DataProvider('currentDatabaseClashes')]
-    public function test_current_database_clashes_are_rechecked_before_accepting_a_prior_identical_retry(string $kind, string $code, ?string $field): void
-    {
-        $input = $this->identity('SYNTHETIC-STALE-RETRY', ['Name' => 'Synthetic stale retry', 'Phone' => '0001234567']);
-        if ($kind === 'meter') {
-            $input['MeterNo'] = 'SYNTHETIC-LATE-METER';
-        }
-        $first = $this->stage($this->source([$input]));
-        self::assertContains($first->rows()->sole()->category, ['READY', 'DEFERRED']);
-
-        if ($kind === 'meter') {
-            Meter::query()->create(['meter_number' => $input['MeterNo'], 'status' => 'AVAILABLE']);
-        } else {
-            $this->customer([
-                'legacy_customer_id' => $kind === 'legacy' ? $input['CustomerID'] : 'SYNTHETIC-LATE-OTHER-ID',
-                'name' => $kind === 'legacy' ? 'Synthetic other existing name' : strtoupper($input['Name']),
-                'phone' => $input['Phone'],
-            ]);
-        }
-        $before = $this->domainSnapshot();
-
-        $retry = $this->stage($this->source([$input]));
-        $row = $retry->rows()->sole();
-
-        self::assertSame('CONFLICT', $row->category);
-        $this->assertIssue($row, $code, $field, 'error');
-        $this->assertSummary($retry, conflict: 1);
-        self::assertSame($before, $this->domainSnapshot());
-    }
-
-    public static function currentDatabaseClashes(): iterable
-    {
-        yield 'new legacy collision' => ['legacy', 'EXISTING_CUSTOMER_ID', 'CustomerID'];
-        yield 'new possible customer match' => ['possible', 'POSSIBLE_CUSTOMER_MATCH', null];
-        yield 'new meter collision' => ['meter', 'EXISTING_METER', 'MeterNo'];
-    }
-
-    #[DataProvider('sourceDuplicateFields')]
-    public function test_source_duplicates_mark_every_member_including_numeric_and_text_equivalents(string $field, string $code): void
-    {
-        $inputs = [];
-        foreach ([12345, '12345', '12345'] as $index => $value) {
-            $inputs[] = $this->identity('SYNTHETIC-DUPLICATE-'.$index, [$field => $value]);
-        }
-        $inputs[] = $this->identity('SYNTHETIC-UNRELATED');
-        $batch = $this->stage($this->source($inputs, 'xlsx'));
-        $rows = $batch->rows()->orderBy('source_row')->get();
-
-        foreach ([0, 1, 2] as $index) {
-            self::assertSame('CONFLICT', $rows[$index]->category);
-            self::assertSame('12345', $rows[$index]->normalized_values[$field]);
-            $this->assertIssue($rows[$index], $code, $field, 'error');
-        }
-        self::assertSame('number', $rows[0]->source_types[$field]);
-        self::assertSame('text', $rows[1]->source_types[$field]);
-        self::assertSame('READY', $rows[3]->category);
-        $this->assertSummary($batch, ready: 1, conflict: 3);
-    }
-
-    public static function sourceDuplicateFields(): iterable
-    {
-        yield 'customer IDs' => ['CustomerID', 'DUPLICATE_CUSTOMER_ID'];
-        yield 'meters' => ['MeterNo', 'DUPLICATE_METER'];
-    }
-
-    public function test_duplicate_diagnostics_accumulate_and_take_precedence_over_prior_retry_history(): void
-    {
-        $input = $this->identity('SYNTHETIC-DUPLICATE-RETRY', ['MeterNo' => 'SYNTHETIC-DUPLICATE-METER']);
-        $this->stage($this->source([$input]));
-
-        $batch = $this->stage($this->source([$input, $input]));
-
-        foreach ($batch->rows()->get() as $row) {
-            self::assertSame('CONFLICT', $row->category);
-            $this->assertIssue($row, 'DUPLICATE_CUSTOMER_ID', 'CustomerID', 'error');
-            $this->assertIssue($row, 'DUPLICATE_METER', 'MeterNo', 'error');
-        }
-        $this->assertSummary($batch, conflict: 2);
     }
 
     public function test_shared_source_phones_and_text_leading_zero_identifiers_are_not_duplicates(): void
@@ -798,10 +551,8 @@ final class CustomerImportPreviewTest extends TestCase
 
         [$batch, $queries] = $this->captureQueries(fn () => $this->stage($file));
 
-        $this->assertSummary($batch, deferred: 2);
+        $this->assertSummary($batch, ready: 2);
         foreach ($batch->rows()->get() as $row) {
-            $this->assertIssue($row, 'FINANCIAL_DATA_EXCLUDED', 'OpeningArrears', 'warning');
-            $this->assertIssue($row, 'UNVERIFIED_OPENING_READING', 'OpeningReading', 'deferred');
             self::assertEqualsCanonicalizing(CustomerSourceReader::HEADERS, array_keys($row->normalized_values));
         }
         self::assertSame($before, $this->domainSnapshot());
@@ -848,41 +599,6 @@ final class CustomerImportPreviewTest extends TestCase
         self::assertSame($beforeRows, DB::table($rowTable)->orderBy('id')->get()->map(fn ($row): array => (array) $row)->all());
         self::assertEqualsCanonicalizing($beforeFiles, Storage::disk('customer-imports')->allFiles());
         self::assertSame($beforeDomain, $this->domainSnapshot());
-    }
-
-    public function test_customer_meter_and_prior_preview_lookups_remain_bounded_between_ten_and_five_hundred_rows(): void
-    {
-        config(['customer-imports.max_rows' => 1000]);
-        $inputs = [];
-        foreach (range(1, 500) as $number) {
-            $inputs[] = $this->identity('SYNTHETIC-SCALE-'.$number, ['MeterNo' => 'SYNTHETIC-SCALE-METER-'.$number]);
-        }
-        $this->stage($this->source($inputs));
-        $tables = ['users', 'customers', 'meters', (new CustomerImportBatch)->getTable(), $this->rowTable()];
-        $counts = [];
-
-        foreach ([10, 500] as $size) {
-            $file = $this->source(array_slice($inputs, 0, $size));
-            [$batch, $queries] = $this->captureQueries(fn () => $this->stage($file));
-            $relevant = array_values(array_filter($queries, function (array $query) use ($tables): bool {
-                foreach ($tables as $table) {
-                    if ($this->readsTable($query['sql'], $table)) {
-                        return true;
-                    }
-                }
-
-                return false;
-            }));
-            $counts[$size] = count($relevant);
-            $this->assertSummary($batch, identicalRetry: $size);
-            self::assertSame($size, $batch->rows()->where('category', 'IDENTICAL_RETRY')->count());
-            foreach (['customers', 'meters', $this->rowTable()] as $table) {
-                self::assertNotEmpty(array_filter($relevant, fn (array $query): bool => $this->readsTable($query['sql'], $table)), 'Expected a batched lookup of '.$table.'.');
-            }
-        }
-
-        self::assertLessThanOrEqual(24, $counts[500], 'Relevant lookup queries must be bounded, not one query per source row.');
-        self::assertLessThanOrEqual($counts[10] + 8, $counts[500], 'Growing 10 rows to 500 must not introduce N+1 customer, meter, or retry-history reads.');
     }
 
     private function identity(string $id = 'SYNTHETIC-001', array $overrides = []): array

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Customer;
+use App\Services\AccountService;
 use App\Services\CustomerConnectionLifecycleService;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
@@ -347,95 +348,6 @@ new class extends Component
     }
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | Reusable account aggregation queries
-    |--------------------------------------------------------------------------
-    |
-    | These queries calculate totals for ALL customers in batches.
-    |
-    | This replaces the old pattern where accountBalance() executed
-    | four separate SQL queries for every individual customer.
-    |
-    */
-
-    private function billedByCustomer()
-    {
-        return DB::table('connections')
-            ->join(
-                'bills',
-                'bills.connection_id',
-                '=',
-                'connections.id'
-            )
-            ->select(
-                'connections.customer_id'
-            )
-            ->selectRaw(
-                'SUM(bills.total_charges) AS total_billed'
-            )
-            ->groupBy(
-                'connections.customer_id'
-            );
-    }
-
-
-    private function reconnectionFeesByCustomer()
-    {
-        return DB::table('reconnection_requests')
-            ->select('customer_id')
-            ->selectRaw('SUM(fee_amount) AS total_fees')
-            ->groupBy('customer_id');
-    }
-
-    private function paymentsByCustomer()
-    {
-        return DB::table('payments')
-            ->select(
-                'customer_id'
-            )
-            ->selectRaw(
-                'SUM(amount) AS total_payments'
-            )
-            ->groupBy(
-                'customer_id'
-            );
-    }
-
-
-    private function adjustmentsByCustomer()
-    {
-        return DB::table('account_adjustments')
-            ->select(
-                'customer_id'
-            )
-            ->selectRaw("
-                SUM(
-                    CASE
-                        WHEN type IN (
-                            'OPENING_BALANCE',
-                            'DEBIT_ADJUSTMENT'
-                        )
-                        THEN amount
-                        ELSE 0
-                    END
-                ) AS total_debits
-            ")
-            ->selectRaw("
-                SUM(
-                    CASE
-                        WHEN type = 'CREDIT_ADJUSTMENT'
-                        THEN amount
-                        ELSE 0
-                    END
-                ) AS total_credits
-            ")
-            ->groupBy(
-                'customer_id'
-            );
-    }
-
-
     private function connectionStatsByCustomer()
     {
         return DB::table('connections')
@@ -481,39 +393,9 @@ new class extends Component
     {
         return DB::table('customers')
             ->leftJoinSub(
-                $this->billedByCustomer(),
-                'customer_bills',
-                fn ($join) =>
-                    $join->on(
-                        'customer_bills.customer_id',
-                        '=',
-                        'customers.id'
-                    )
-            )
-            ->leftJoinSub(
-                $this->reconnectionFeesByCustomer(),
-                'customer_fees',
-                fn ($join) => $join->on('customer_fees.customer_id', '=', 'customers.id')
-            )
-            ->leftJoinSub(
-                $this->paymentsByCustomer(),
-                'customer_payments',
-                fn ($join) =>
-                    $join->on(
-                        'customer_payments.customer_id',
-                        '=',
-                        'customers.id'
-                    )
-            )
-            ->leftJoinSub(
-                $this->adjustmentsByCustomer(),
-                'customer_adjustments',
-                fn ($join) =>
-                    $join->on(
-                        'customer_adjustments.customer_id',
-                        '=',
-                        'customers.id'
-                    )
+                app(AccountService::class)->balanceQuery(),
+                'customer_balances',
+                fn ($join) => $join->on('customer_balances.customer_id', '=', 'customers.id')
             )
             ->leftJoinSub(
                 $this->connectionStatsByCustomer(),
@@ -528,30 +410,7 @@ new class extends Component
             ->select(
                 'customers.*'
             )
-            ->selectRaw("
-                (
-                    COALESCE(
-                        customer_bills.total_billed,
-                        0
-                    )
-                    + COALESCE(customer_fees.total_fees, 0)
-                    +
-                    COALESCE(
-                        customer_adjustments.total_debits,
-                        0
-                    )
-                    -
-                    COALESCE(
-                        customer_payments.total_payments,
-                        0
-                    )
-                    -
-                    COALESCE(
-                        customer_adjustments.total_credits,
-                        0
-                    )
-                ) AS account_balance
-            ")
+            ->selectRaw('COALESCE(customer_balances.balance, 0) AS account_balance')
             ->selectRaw("
                 COALESCE(
                     connection_stats.connections_count,

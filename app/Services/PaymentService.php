@@ -436,7 +436,7 @@ class PaymentService
     ): Payment {
         $this->validateOperationKey($operationKey);
         $amount = $this->normalizeAmount($amount, 'Payment');
-        if (! in_array($method, ['MPESA', 'CASH', 'BANK', 'OTHER'], true)) {
+        if (! in_array($method, Payment::METHODS, true)) {
             throw new RuntimeException('Invalid payment method.');
         }
         if ($transactionReference !== null && mb_strlen($transactionReference) > 100) {

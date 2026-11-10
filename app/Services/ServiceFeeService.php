@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\Payment;
 use App\Models\ServiceFee;
 use App\Models\ServiceFeePayment;
 use App\Models\User;
@@ -19,15 +20,10 @@ class ServiceFeeService
     private function money(string $value, string $field): string
     {
         try {
-            $normalized = Decimal::normalize($value);
+            return Decimal::nonNegative($value, 2);
         } catch (InvalidArgumentException) {
-            throw ValidationException::withMessages([$field => 'Enter a valid decimal amount.']);
+            throw ValidationException::withMessages([$field => 'Enter a valid non-negative amount below 10,000,000,000.']);
         }
-        if (Decimal::compare($value, '0', strlen($value)) < 0 || Decimal::compare($normalized, '9999999999.99') > 0) {
-            throw ValidationException::withMessages([$field => 'Enter a non-negative amount below 10,000,000,000.']);
-        }
-
-        return $normalized;
     }
 
     public function create(
@@ -58,18 +54,6 @@ class ServiceFeeService
             if ($connection->serviceFee()->exists()) {
                 throw ValidationException::withMessages([
                     'connection' => 'This connection already has a New Service Fee.',
-                ]);
-            }
-
-            if (Decimal::compare($standardFee, '0.00', 2) < 0) {
-                throw ValidationException::withMessages([
-                    'standard_fee' => 'The standard fee cannot be negative.',
-                ]);
-            }
-
-            if (Decimal::compare($pipingFee, '0.00', 2) < 0) {
-                throw ValidationException::withMessages([
-                    'piping_fee' => 'The piping fee cannot be negative.',
                 ]);
             }
 
@@ -168,7 +152,7 @@ class ServiceFeeService
                 'amount' => 'The payment amount must be greater than zero.',
             ]);
         }
-        if (! in_array($method, ['MPESA', 'CASH', 'BANK', 'OTHER'], true)) {
+        if (! in_array($method, Payment::METHODS, true)) {
             throw ValidationException::withMessages(['method' => 'Invalid payment method.']);
         }
         if ($transactionReference !== null && mb_strlen($transactionReference) > 255) {

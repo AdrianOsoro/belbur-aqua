@@ -73,14 +73,10 @@ class ReadingService
                 throw ValidationException::withMessages(['currentReading' => 'The selected meter has been retired or replaced. Reselect the connection and enter the reading for that meter.']);
             }
             try {
-                $normalizedReading = Decimal::normalize($readingValue, 4);
+                $readingValue = Decimal::nonNegative($readingValue, 4);
             } catch (InvalidArgumentException) {
                 throw ValidationException::withMessages(['currentReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
             }
-            if (Decimal::compare($readingValue, '0', strlen($readingValue)) < 0 || Decimal::compare($normalizedReading, '99999999.9999', 4) > 0) {
-                throw ValidationException::withMessages(['currentReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
-            }
-            $readingValue = $normalizedReading;
             if ($readingDate->toDateString() < $installation->installed_at->toDateString()) {
                 throw ValidationException::withMessages(['readingDate' => 'The reading date cannot be before the meter installation date.']);
             }

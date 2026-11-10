@@ -24,6 +24,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Tests\Support\ReferenceAccountService;
 
 uses(RefreshDatabase::class);
 
@@ -62,7 +63,7 @@ beforeEach(function () {
             'method' => 'CASH', 'paid_at' => $paidAt, 'recorded_by' => $this->admin->id,
         ]);
     };
-    $this->credit = fn (): string => app(AccountService::class)->unallocatedCredit(
+    $this->credit = fn (): string => app(ReferenceAccountService::class)->unallocatedCredit(
         Payment::where('customer_id', $this->customer->id)->with('allocations')->get(),
     );
     $this->charges = fn (Bill $bill): array => Arr::except($bill->fresh()->getAttributes(), ['status', 'updated_at']);

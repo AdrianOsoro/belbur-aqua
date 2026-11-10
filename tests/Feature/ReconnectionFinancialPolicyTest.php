@@ -6,7 +6,6 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
-use App\Services\ConnectionStatusService;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
 use Carbon\Carbon;
@@ -169,7 +168,6 @@ it('rejects stale or inactive administrators and never allows the legacy bypass'
     expect(fn () => ($this->pay)('1000.00', $request))->toThrow(RuntimeException::class);
     User::query()->whereKey($this->admin->id)->update(['role' => 'ADMIN', 'active' => false]);
     expect(fn () => $this->service->confirm($request, Carbon::today(), $this->admin))->toThrow(ValidationException::class);
-    expect(fn () => app(ConnectionStatusService::class)->reconnect($this->connection, Carbon::today(), '0.00', $this->admin))->toThrow(ValidationException::class);
     expect($this->connection->fresh()->status)->toBe('DISCONNECTED');
 });
 

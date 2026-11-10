@@ -22,7 +22,7 @@ Use `App\Support\Decimal` for business arithmetic. Readings/consumption use four
 
 ## Account snapshot reads
 
-`AccountService::summary()`, `accountBalance()`, and each non-empty `accountBalances()` call obtain their financial totals in one SQL statement. An empty balance batch issues no query. `paginatedLedger()` obtains both its total and page rows from one statement, including empty/out-of-range pages. These results cannot mix commits between constituent reads; separate method calls or page requests still have independent snapshots. The full `ledger()` method remains a multi-query read.
+`AccountService::summary()`, `accountBalance()`, and each non-empty `accountBalances()` call obtain their financial totals in one SQL statement. An empty balance batch issues no query. `paginatedLedger()` obtains both its total and page rows from one statement, including empty/out-of-range pages. These results cannot mix commits between constituent reads; separate method calls or page requests still have independent snapshots. `AccountService::balanceQuery()` defines the per-customer balance used by the customer directory, `accountBalance(s)()` and the disconnection screen; `summary()` derives the same figure from its component totals, and tests assert both agree. A collection-based reference implementation used to cross-check these queries lives in `tests/Support/ReferenceAccountService.php`, not in production code.
 
 Ledger running balances cover the customer's lifetime history before pagination, so old bill corrections and adjustments still affect later pages. Do not move the limit ahead of the window calculation without a correct opening balance. The query still processes history; returning a small page does not imply constant database work.
 

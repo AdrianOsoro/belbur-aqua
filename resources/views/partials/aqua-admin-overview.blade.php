@@ -1,7 +1,7 @@
 @php
     use Illuminate\Support\Facades\Cache;
 
-    $cacheKey = 'belbur.overview.'.now()->format('Y-m');
+    $cacheKey = 'belbur.overview';
 
     $aggregates = Cache::remember($cacheKey, 60, function () {
         return [
@@ -22,23 +22,17 @@
         ->limit(8)
         ->get();
 
-    $dailyCounts = collect(range(6, 0))->map(
-        function ($offset) {
-            $date = now()->subDays($offset);
+    // One grouped query for the last seven days (app timezone is UTC, matching stored timestamps).
+    $readingsByDay = \App\Models\MeterReading::query()
+        ->where('created_at', '>=', now()->subDays(6)->startOfDay())
+        ->selectRaw('DATE(created_at) AS day, COUNT(*) AS total')
+        ->groupBy('day')
+        ->pluck('total', 'day');
 
-            return [
-                'label' => $date->format('D'),
-
-                'count' => \App\Models\MeterReading::whereBetween(
-                    'created_at',
-                    [
-                        $date->copy()->startOfDay(),
-                        $date->copy()->endOfDay(),
-                    ]
-                )->count(),
-            ];
-        }
-    );
+    $dailyCounts = collect(range(6, 0))->map(fn ($offset) => [
+        'label' => now()->subDays($offset)->format('D'),
+        'count' => (int) ($readingsByDay[now()->subDays($offset)->toDateString()] ?? 0),
+    ]);
 
     $axisStep = max(
         1,

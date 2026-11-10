@@ -12,6 +12,7 @@ use App\Models\TariffSchedule;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 use RuntimeException;
 
 class BillingService
@@ -122,13 +123,11 @@ class BillingService
     /** @return numeric-string */
     private function nonNegativeDecimal(string $value, int $scale): string
     {
-        $normalized = Decimal::normalize($value, $scale);
-        $maximum = $scale === 4 ? '99999999.9999' : '9999999999.99';
-        if (Decimal::compare($value, '0', strlen($value)) < 0 || Decimal::compare($normalized, $maximum, $scale) > 0) {
-            throw new RuntimeException('The reading or charge is outside the database decimal range.');
+        try {
+            return Decimal::nonNegative($value, $scale);
+        } catch (InvalidArgumentException $e) {
+            throw new RuntimeException('The reading or charge is outside the database decimal range.', previous: $e);
         }
-
-        return $normalized;
     }
 
     public function createBill(

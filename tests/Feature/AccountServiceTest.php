@@ -10,9 +10,9 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\TariffSchedule;
 use App\Models\User;
-use App\Services\AccountService;
 use App\Support\Decimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\ReferenceAccountService;
 
 uses(RefreshDatabase::class);
 
@@ -58,7 +58,7 @@ beforeEach(function () {
         'created_by' => $this->user->id,
     ]);
 
-    $this->service = app(AccountService::class);
+    $this->service = app(ReferenceAccountService::class);
 });
 
 function createAccountTestBill(

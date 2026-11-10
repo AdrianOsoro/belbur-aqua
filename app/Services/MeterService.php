@@ -12,17 +12,17 @@ use App\Models\User;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class MeterService
 {
     private function reading(string $value, string $field): string
     {
-        $normalized = Decimal::normalize($value, 4);
-        if (Decimal::compare($value, '0', strlen($value)) < 0 || Decimal::compare($normalized, '99999999.9999', 4) > 0) {
+        try {
+            return Decimal::nonNegative($value, 4);
+        } catch (InvalidArgumentException) {
             throw new MeterReplacementException('Enter a valid non-negative meter reading below 100,000,000.', $field, 'Enter a reading between 0 and 99,999,999.9999.');
         }
-
-        return $normalized;
     }
 
     public function replaceMeter(
@@ -58,20 +58,6 @@ class MeterService
             }
             $finalReading = $this->reading($finalReading, 'oldMeterFinalReading');
             $newInitialReading = $this->reading($newInitialReading, 'newMeterInitialReading');
-
-            /*
-             * Make sure this installation actually belongs
-             * to the connection we're modifying.
-             */
-            if (
-                $oldInstallation->connection_id
-                !== $connection->id
-            ) {
-                throw new MeterReplacementException(
-                    'The meter installation does not belong to this connection.',
-                    'replacement', 'The meter details have changed. Refresh this page and try again.'
-                );
-            }
 
             /*
              * A meter that has already been removed

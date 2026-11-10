@@ -206,7 +206,7 @@ it('rolls back status when preserving the event fails', function (string $operat
         ->and($this->connection->statusEvents()->count())->toBe($count);
 })->with(['disconnect']);
 
-it('preserves status reason and fee guards without writes', function (string $operation, string $status, string $argument) {
+it('preserves status and reason guards without writes', function (string $operation, string $status, string $argument) {
     $this->connection->update(['status' => $status]);
     expect(fn () => $this->service->{$operation}($this->connection, Carbon::today(), $argument, $this->admin))
         ->toThrow(ValidationException::class);
@@ -214,7 +214,6 @@ it('preserves status reason and fee guards without writes', function (string $op
         ->and($this->connection->statusEvents()->count())->toBe(0);
 })->with([
     ['disconnect', 'DISCONNECTED', 'Reason'], ['disconnect', 'ACTIVE', '   '],
-    ['reconnect', 'ACTIVE', '0.00'], ['reconnect', 'DISCONNECTED', '-1.00'],
 ]);
 
 it('accepts connection-date equality and same-day transitions', function () {
