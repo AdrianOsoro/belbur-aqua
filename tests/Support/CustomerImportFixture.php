@@ -40,8 +40,9 @@ final class CustomerImportFixture
     /**
      * @param  array<array<array-key, mixed>>  $rows
      * @param  list<string>|null  $headers
+     * @param  array<string,array{headers:list<string>,rows:list<array<array-key,mixed>>}>  $additionalSheets
      */
-    public static function xlsx(array $rows, ?array $headers = null): UploadedFile
+    public static function xlsx(array $rows, ?array $headers = null, array $additionalSheets = []): UploadedFile
     {
         $headers ??= CustomerSourceReader::HEADERS;
         $path = self::temporaryPath();
@@ -58,6 +59,13 @@ final class CustomerImportFixture
                     }
                 }
                 $writer->addRow($sheetRow);
+            }
+            foreach ($additionalSheets as $name => $sheet) {
+                $writer->addNewSheetAndMakeItCurrent()->setName($name);
+                $writer->addRow(Row::fromValues($sheet['headers']));
+                foreach ($sheet['rows'] as $row) {
+                    $writer->addRow(Row::fromValues(self::values($row, $sheet['headers'])));
+                }
             }
         } finally {
             $writer->close();

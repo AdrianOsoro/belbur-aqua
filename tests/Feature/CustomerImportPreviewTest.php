@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -125,6 +126,60 @@ final class CustomerImportPreviewTest extends TestCase
         self::assertSame('SYNTHETIC-001', $batch->rows()->sole()->source_values['CustomerID']);
         self::assertSame([], Storage::disk('local')->allFiles());
         self::assertSame([], Storage::disk('public')->allFiles());
+    }
+
+    public function test_xlsx_financial_worksheets_are_staged_in_the_same_batch_as_review_only_rows(): void
+    {
+        $file = CustomerImportFixture::xlsx([$this->identity('SYNTHETIC-FINANCIAL-CUSTOMER')], null, [
+            'Payments_Log' => [
+                'headers' => ['CustomerID', 'BillMonth', 'AmountPaid', 'MpesaRef', 'PaymentDate'],
+                'rows' => [['00042', '2026-09', '9007199254740993.25', 'SYNTHETIC-REF', '2026-09-30']],
+            ],
+        ]);
+
+        $batch = $this->stage($file)->fresh();
+        $financialRow = $batch->financialRows()->sole();
+
+        self::assertNotNull($batch->financial_manifest_hash);
+        self::assertSame(1, $batch->financial_summary['total_rows']);
+        self::assertSame('Payments_Log', $financialRow->source_sheet);
+        self::assertSame('REVIEW_REQUIRED', $financialRow->review_status);
+        self::assertSame('00042', $financialRow->source_values['CustomerID']);
+        self::assertSame('9007199254740993.25', $financialRow->normalized_values['AmountPaid']);
+        self::assertSame([], $financialRow->issues);
+        self::assertSame(0, Bill::query()->count());
+        self::assertSame(0, Payment::query()->count());
+        self::assertSame(0, AccountAdjustment::query()->count());
+        self::assertSame(0, Meter::query()->count());
+    }
+
+    public function test_financial_source_corrections_append_audited_revisions_without_overwriting_source_evidence(): void
+    {
+        $file = CustomerImportFixture::xlsx([$this->identity('SYNTHETIC-EDIT-CUSTOMER')], null, [
+            'Payments_Log' => [
+                'headers' => ['CustomerID', 'BillMonth', 'AmountPaid', 'MpesaRef', 'PaymentDate'],
+                'rows' => [['SYNTHETIC-EDIT-CUSTOMER', '2026-09', '10.00', 'SYNTHETIC-EDIT-REF', '2026-09-30']],
+            ],
+        ]);
+        $batch = $this->stage($file);
+        $row = $batch->financialRows()->sole();
+        $this->actingAs($this->admin);
+
+        Livewire::test('admin.customers.import-customers-legacy')
+            ->call('selectExistingBatch', $batch->id)
+            ->set('financialEdits.'.$row->id.'.AmountPaid', '12.50')
+            ->set('financialEditReasons.'.$row->id, 'Verified against the synthetic receipt')
+            ->call('saveFinancialRevision', $row->id)
+            ->assertHasNoErrors()
+            ->assertSeeText('Original workbook evidence remains unchanged.');
+
+        $revision = $row->revisions()->sole();
+        self::assertSame(1, $revision->revision_number);
+        self::assertSame($this->admin->id, $revision->edited_by);
+        self::assertSame('12.50', $revision->proposed_values['AmountPaid']);
+        self::assertSame('10.00', $row->fresh()->source_values['AmountPaid']);
+        self::assertSame('10.00', $row->fresh()->normalized_values['AmountPaid']);
+        self::assertMatchesRegularExpression('/\\A[a-f0-9]{64}\\z/', $revision->revision_hash);
     }
 
     public static function formats(): iterable

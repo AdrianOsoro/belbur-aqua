@@ -345,7 +345,7 @@ final class CustomerIdentityExecutionIntegrationTest extends TestCase
         $binding = CustomerIdentityBinding::query()->where('approval_id', $approval->id)->sole();
         self::assertLessThan(2, abs($binding->applied_at->diffInSeconds(now())));
         $this->actingAs($this->admin);
-        Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $plan->batch_id)
+        Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $plan->batch_id)
             ->call('selectIdentityPlan', $plan->id)
             ->assertViewHas('identityApproval', fn ($saved) => $saved?->id === $approval->id);
     }

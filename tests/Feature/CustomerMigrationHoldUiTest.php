@@ -206,8 +206,11 @@ it('renders hold banners from existing selected models without additional read q
 })->with(['manage', 'connection', 'correctBilling', 'receipt', 'billingReading', 'serviceFeeAssessment', 'request']);
 
 it('reactivates through the lifecycle customer lock without clearing a hold or reconnecting service', function (bool $held) {
-    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE', 'migration_hold' => $held]);
+    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE']);
     $connection = Connection::factory()->create(['connection_number' => null, 'customer_id' => $customer->id, 'status' => 'DISCONNECTED']);
+    if ($held) {
+        $customer->forceFill(['migration_hold' => true])->save();
+    }
     $ui = Livewire::test('admin.customers.manage-customers')->call('selectCustomer', $customer->id);
     $before = migrationHoldUiState();
     [, $queries] = migrationHoldUiCapture(fn () => $ui->call('reactivateCustomer', $customer->id));
@@ -249,10 +252,11 @@ it('retains the active-service restriction on held customer deactivation', funct
 });
 
 it('keeps genuine nonfinancial disconnection available for a held inactive customer', function () {
-    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE', 'migration_hold' => true]);
+    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE']);
     $connection = Connection::factory()->create([
         'connection_number' => null, 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01',
     ]);
+    $customer->forceFill(['migration_hold' => true])->save();
     $before = migrationHoldUiState();
     Livewire::test('admin.service-management.disconnections')->call('selectConnection', $connection->id)
         ->set('reason', 'Synthetic safety disconnection')->call('disconnect')->assertHasNoErrors()

@@ -29,12 +29,70 @@ final readonly class XlsxCustomerReader
                 throw new RuntimeException('Unsupported workbook content type.');
             }
             $relations = $archive->relationships(SafeXlsxArchive::relationshipPath($workbook));
-            [$sheet, $dates1904] = $this->customersSheet($archive, $workbook, $relations);
+            [$sheet, $dates1904] = $this->namedSheet($archive, $workbook, $relations, 'Customers');
+            if ($sheet === null) {
+                throw new RuntimeException('Missing Customers sheet.');
+            }
             $strings = $this->sharedStrings($archive, $this->part($relations, 'sharedStrings'));
             $styles = $this->dateStyles($archive, $this->part($relations, 'styles'));
             $decoder = new XlsxCellDecoder($this->limits, $strings, $styles, $dates1904);
 
-            return $this->rows($archive, $sheet, $decoder);
+            /** @var array{sheet:string,header_row:int,rows:list<array{row_number:int,values:array<string,?string>,types:array<string,string>}>} $result */
+            $result = $this->rows($archive, $sheet, $decoder);
+
+            return $result;
+        } finally {
+            $archive->close();
+        }
+    }
+
+    /** @return list<string> */
+    public function worksheetNames(string $path): array
+    {
+        $archive = new SafeXlsxArchive($path, $this->limits);
+        try {
+            $workbook = $this->part($archive->relationships('_rels/.rels'), 'officeDocument', required: true);
+            if ($archive->contentType($workbook) !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml') {
+                throw new RuntimeException('Unsupported workbook content type.');
+            }
+            $relations = $archive->relationships(SafeXlsxArchive::relationshipPath($workbook));
+
+            return $this->namedSheet($archive, $workbook, $relations, null)[2];
+        } finally {
+            $archive->close();
+        }
+    }
+
+    /** @return array{sheet:string,header_row:int,rows:list<array{row_number:int,cells:array<int,array{value:?string,type:string}>}>} */
+    public function readWorksheetCells(string $path, string $sheetName): array
+    {
+        $limits = $this->limits;
+        if (str_contains($path, "\0") || str_contains($path, '://') || ! is_file($path) || ! is_readable($path)) {
+            throw new RuntimeException('Invalid source.');
+        }
+        $size = @filesize($path);
+        if ($size === false || $size < 1 || $size > $limits->fileBytes || $sheetName === '' || mb_strlen($sheetName, 'UTF-8') > 31) {
+            throw new RuntimeException('Invalid source size or worksheet name.');
+        }
+        $archive = new SafeXlsxArchive($path, $limits);
+        try {
+            $workbook = $this->part($archive->relationships('_rels/.rels'), 'officeDocument', required: true);
+            if ($archive->contentType($workbook) !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml') {
+                throw new RuntimeException('Unsupported workbook content type.');
+            }
+            $relations = $archive->relationships(SafeXlsxArchive::relationshipPath($workbook));
+            [$sheet, $dates1904] = $this->namedSheet($archive, $workbook, $relations, $sheetName);
+            if ($sheet === null) {
+                throw new RuntimeException('Missing requested worksheet.');
+            }
+            $strings = $this->sharedStrings($archive, $this->part($relations, 'sharedStrings'));
+            $styles = $this->dateStyles($archive, $this->part($relations, 'styles'));
+            $decoder = new XlsxCellDecoder($limits, $strings, $styles, $dates1904);
+
+            /** @var array{sheet:string,header_row:int,rows:list<array{row_number:int,cells:array<int,array{value:?string,type:string}>}>} $result */
+            $result = $this->rows($archive, $sheet, $decoder, raw: true, sheetName: $sheetName);
+
+            return $result;
         } finally {
             $archive->close();
         }
@@ -42,14 +100,15 @@ final readonly class XlsxCustomerReader
 
     /**
      * @param  array<string, array{type: string, target: string}>  $relations
-     * @return array{string, bool}
+     * @return array{?string, bool, list<string>}
      */
-    private function customersSheet(SafeXlsxArchive $archive, string $workbook, array $relations): array
+    private function namedSheet(SafeXlsxArchive $archive, string $workbook, array $relations, ?string $targetName): array
     {
         $sheet = null;
         $names = $ids = [];
+        $sheetNames = [];
         $dates1904 = false;
-        $archive->xml($workbook, function (XMLReader $xml) use ($relations, &$sheet, &$names, &$ids, &$dates1904): void {
+        $archive->xml($workbook, function (XMLReader $xml) use ($relations, $targetName, &$sheet, &$names, &$ids, &$sheetNames, &$dates1904): void {
             if ($xml->nodeType !== XMLReader::ELEMENT) {
                 return;
             }
@@ -83,16 +142,21 @@ final readonly class XlsxCustomerReader
             $this->limits->memory->assertAvailable(65536);
             $this->limits->checkText($id);
             $names[strtolower($name)] = $ids[$id] = true;
-            if ($name === 'Customers') {
-                $relation = $relations[$id] ?? throw new RuntimeException('Missing Customers relationship.');
+            $sheetNames[] = $name;
+            if ($targetName !== null && $name === $targetName) {
+                $relation = $relations[$id] ?? throw new RuntimeException('Missing worksheet relationship.');
                 if (! $this->relationshipType($relation['type'], 'worksheet')) {
-                    throw new RuntimeException('Customers is not a worksheet.');
+                    throw new RuntimeException('The requested sheet is not a worksheet.');
                 }
                 $sheet = $relation['target'];
             }
         });
 
-        return [$sheet ?? throw new RuntimeException('Missing Customers sheet.'), $dates1904];
+        if ($targetName !== null && $sheet === null) {
+            throw new RuntimeException('Missing requested worksheet.');
+        }
+
+        return [$sheet, $dates1904, $sheetNames];
     }
 
     /** @return list<string> */
@@ -203,10 +267,10 @@ final readonly class XlsxCustomerReader
         return $dates === [] ? [false] : $dates;
     }
 
-    /** @return array{sheet: string, header_row: int, rows: list<array{row_number: int, values: array<string, ?string>, types: array<string, string>}>} */
-    private function rows(SafeXlsxArchive $archive, string $part, XlsxCellDecoder $decoder): array
+    /** @return array{sheet:string,header_row:int,rows:list<array{row_number:int,values:array<string,?string>,types:array<string,string>}>}|array{sheet:string,header_row:int,rows:list<array{row_number:int,cells:array<int,array{value:?string,type:string}>}>} */
+    private function rows(SafeXlsxArchive $archive, string $part, XlsxCellDecoder $decoder, bool $raw = false, string $sheetName = 'Customers'): array
     {
-        $rows = new CustomerRows($this->limits);
+        $rows = $raw ? new RawWorksheetRows($this->limits) : new CustomerRows($this->limits);
         $rowNumber = null;
         $previousRow = 0;
         $previousColumn = -1;
@@ -333,6 +397,17 @@ final readonly class XlsxCustomerReader
                 }
             }
         });
+
+        if ($raw) {
+            if (! $rows instanceof RawWorksheetRows) {
+                throw new RuntimeException('Invalid raw worksheet reader state.');
+            }
+
+            return $rows->result($sheetName);
+        }
+        if (! $rows instanceof CustomerRows) {
+            throw new RuntimeException('Invalid customer worksheet reader state.');
+        }
 
         return $rows->result();
     }

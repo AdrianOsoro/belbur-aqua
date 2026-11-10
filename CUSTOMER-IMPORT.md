@@ -1,4 +1,26 @@
-# Customer import — preview, identity planning and controlled identity execution
+# Customer import
+
+## Current flow (November 2026): Upload → Review → Import
+
+**Customer Management → Import customers** (`/admin/customers/import`, active `ADMIN` only):
+
+1. **Upload** an `.xlsx` (sheet `Customers`) or `.csv` (template columns, headers on row 1 or 3). Parsing/validation reuses the bounded readers and `CustomerImportNormalizer` described below.
+2. **Review**: `CustomerImporter::plan()` classifies every row against the *live* database — **New customer**, **Add connection** (customer already exists by `CustomerID` but has no connection), or **Skip** with a reason. Upload-time database checks stored on preview rows are ignored and re-checked.
+3. **Import**: `CustomerImporter::import()` re-plans, then executes each row in its own transaction through the same services as the manual screens (`CustomerConnectionLifecycleService::saveCustomer()` / `createConnectionWithMeter()`, `ConnectionStatusService::disconnect()` for `DISCONNECTED` rows). Outcomes are recorded per row in `customer_import_results` and shown on the page.
+
+Rules:
+
+- Customers are matched on the unique `legacy_customer_id` (`CustomerID`), so **re-running a file is safe**: existing customers are skipped or only receive a missing connection. A Postgres advisory lock stops two imports of the same upload running at once.
+- A row gets a connection + meter + installation (initial reading = `OpeningReading`) when it has a meter number, `ConnectionDate` and `OpeningReading`, and the meter is not already registered or repeated in the file. Otherwise the customer is still created and the note says why the connection was not.
+- Rows with validation errors or a repeated `CustomerID` are skipped. A row whose name + phone match a manually added customer (no `CustomerID`) is skipped to avoid duplicate accounts.
+- `OpeningArrears` is **not imported**; record opening balances separately (`OPENING_BALANCE` adjustment) once reconciled. Past disconnection/reconnection dates on active rows are not imported as history.
+- Imported customers are ordinary customers. The one-way `migration_hold` was retired by `2026_11_11_000000_release_customer_migration_holds` (drops the no-release trigger and clears existing holds; the column and guard remain but nothing sets it).
+
+The earlier staged identity/service/financial workspace is kept as the unrouted component `admin.customers.import-customers-legacy`, with its classes and append-only evidence tables untouched. The sections below describe that earlier design and are retained as history.
+
+---
+
+# Earlier design — preview, identity planning and controlled identity execution
 
 The upload/preview and immutable identity-planning workflows write only private source files and audit evidence. The identity-only executor now supports separately authorized **local `belbur_aqua_dev` execution**, an exact five-customer pilot, explicit administrator approvals and reconciliation. Its local flag/grant remain off at the pre-import confirmation checkpoint; **no real identities have been imported**. Production is hard-denied. Service/financial imports and migration-hold release remain unavailable. See [CUSTOMER-IDENTITY-LOCAL-IMPORT.md](CUSTOMER-IDENTITY-LOCAL-IMPORT.md) for the current implementation, verified migrations/backup, tests and first-pilot procedure; `CUSTOMER-IDENTITY-EXECUTION.md` preserves the earlier A.2a delivery design.
 

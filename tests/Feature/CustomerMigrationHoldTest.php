@@ -364,10 +364,11 @@ it('keeps the existing active-connection restriction on held customer deactivati
 });
 
 it('allows genuine nonfinancial disconnection of a held inactive account and its read-only replay', function () {
-    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE', 'migration_hold' => true]);
+    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE']);
     $connection = Connection::factory()->create([
         'connection_number' => null, 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01',
     ]);
+    $customer->forceFill(['migration_hold' => true])->save();
     $before = customerMigrationHoldFinancialState();
     $key = (string) Str::uuid();
     $disconnect = fn () => app(ConnectionStatusService::class)->disconnect(
@@ -383,10 +384,11 @@ it('allows genuine nonfinancial disconnection of a held inactive account and its
 });
 
 it('retains disconnection chronology and authorization on held inactive accounts', function (string $violation) {
-    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE', 'migration_hold' => true]);
+    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'INACTIVE']);
     $connection = Connection::factory()->create([
         'connection_number' => null, 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-10-10',
     ]);
+    $customer->forceFill(['migration_hold' => true])->save();
     if ($violation === 'actor') {
         $this->admin->update(['active' => false]);
     }
@@ -419,10 +421,11 @@ it('limits the held receipt exception to an exact existing payload and key', fun
 })->with(['payment', 'serviceFee']);
 
 it('blocks global financial writes on held accounts regardless of their connection mix', function (array $statuses) {
-    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'ACTIVE', 'migration_hold' => true]);
+    $customer = Customer::factory()->create(['customer_number' => null, 'status' => 'ACTIVE']);
     foreach ($statuses as $status) {
         Connection::factory()->create(['connection_number' => null, 'customer_id' => $customer->id, 'status' => $status]);
     }
+    $customer->forceFill(['migration_hold' => true])->save();
     customerMigrationHoldReject(fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '10.00', 'CASH', today(), $this->admin));
     customerMigrationHoldReject(fn () => app(PaymentService::class)->applyCustomerCredit($customer));
     expect($customer->fresh()->status)->toBe('ACTIVE')->and($customer->fresh()->migration_hold)->toBeTrue();

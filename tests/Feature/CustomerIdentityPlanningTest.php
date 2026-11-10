@@ -847,27 +847,21 @@ final class CustomerIdentityPlanningTest extends TestCase
         self::assertSame(0, DB::table('customer_identity_bindings')->count());
     }
 
-    public function test_migration_hold_defaults_to_false_is_not_fillable_and_cannot_be_released_through_orm_or_sql(): void
+    public function test_migration_hold_defaults_to_false_is_not_fillable_and_can_be_released(): void
     {
+        // The one-way hold was retired (2026_11_11_000000_release_customer_migration_holds).
         $customer = $this->customer()->fresh();
         self::assertFalse($customer->migration_hold);
         self::assertFalse($customer->isFillable('migration_hold'));
         self::assertContains($customer->getCasts()['migration_hold'] ?? null, ['bool', 'boolean']);
         $customer->forceFill(['migration_hold' => true])->save();
-        $before = $customer->fresh()->getRawOriginal();
 
-        [, $queries] = $this->captureQueries(function () use ($customer): void {
-            try {
-                $customer->fresh()->forceFill(['migration_hold' => false])->save();
-                self::fail('Normal model saves must not release a migration hold.');
-            } catch (LogicException|ValidationException $exception) {
-                self::assertNotSame('', $exception->getMessage());
-            }
-        });
-        self::assertSame([], array_values(array_filter($queries, fn (array $query): bool => $this->isMutation($query['sql']))));
-        $this->assertDatabaseRejected(fn () => DB::table('customers')->where('id', $customer->id)->update(['migration_hold' => false]));
-        self::assertTrue($customer->fresh()->migration_hold);
-        self::assertSame($before, $customer->fresh()->getRawOriginal());
+        $customer->fresh()->forceFill(['migration_hold' => false])->save();
+        self::assertFalse($customer->fresh()->migration_hold);
+
+        $customer->forceFill(['migration_hold' => true])->save();
+        DB::table('customers')->where('id', $customer->id)->update(['migration_hold' => false]);
+        self::assertFalse($customer->fresh()->migration_hold);
     }
 
     private function stage(array $rows, string $format = 'csv'): CustomerImportBatch
@@ -1102,10 +1096,10 @@ final class CustomerIdentityPlanningTest extends TestCase
     private function seedDomainHistory(): void
     {
         $customer = $this->customer(['legacy_customer_id' => 'SYNTHETIC-DOMAIN-HISTORY']);
-        $customer->forceFill(['migration_hold' => true])->save();
         $customer->connections()->create([
             'connection_number' => 'SYNTHETIC-DOMAIN-CONNECTION', 'status' => 'PENDING',
         ]);
+        $customer->forceFill(['migration_hold' => true])->save();
         $customer->accountAdjustments()->create([
             'type' => 'DEBIT_ADJUSTMENT', 'amount' => '2.00', 'adjustment_date' => '2020-03-01',
             'reason' => 'Synthetic existing ledger evidence', 'created_by' => $this->admin->id,

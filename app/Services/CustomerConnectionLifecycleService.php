@@ -6,15 +6,17 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\User;
 use App\Support\CustomerMigrationHold;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class CustomerConnectionLifecycleService
 {
-    /** @param array{status: string, name?: string, phone?: string|null} $attributes */
+    /** @param array{status: string, name?: string, phone?: string|null, legacy_customer_id?: string|null} $attributes */
     public function saveCustomer(?int $customerId, array $attributes): Customer
     {
         return DB::transaction(function () use ($customerId, $attributes) {
@@ -112,6 +114,56 @@ class CustomerConnectionLifecycleService
 
             return $connection;
         });
+    }
+
+    /**
+     * Stage B's only held-customer service creation path. The dedicated executor must set its
+     * transaction-local marker after plan, approval, actor, and target checks; native callers
+     * continue using createConnectionWithMeter() and cannot bypass the migration hold.
+     *
+     * @param  array{connection_date:string,meter_number:string,initial_reading:string,connection_status:string,zone:?string,address:?string}  $attributes
+     * @return array{connection:Connection,meter:Meter,installation:MeterInstallation}
+     */
+    public function createImportedHeldConnectionWithMeter(Customer $customer, array $attributes, int $createdBy): array
+    {
+        if (DB::transactionLevel() < 1
+            || DB::selectOne("SELECT current_setting('belbur.customer_service_executor', true) AS marker")->marker !== 'customer-service-execution-v1') {
+            throw new AuthorizationException('A controlled service import execution is required.');
+        }
+
+        $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+        if (! $customer->migration_hold || $customer->status !== 'ACTIVE') {
+            throw ValidationException::withMessages(['customer' => 'Service imports require an active identity that remains on migration hold.']);
+        }
+        if (! in_array($attributes['connection_status'], ['ACTIVE', 'DISCONNECTED'], true)
+            || preg_match('/\\A(?:0|[1-9][0-9]{0,7})\\.[0-9]{4}\\z/', $attributes['initial_reading']) !== 1
+            || trim($attributes['meter_number']) !== $attributes['meter_number']
+            || $attributes['meter_number'] === '' || mb_strlen($attributes['meter_number']) > 50) {
+            throw ValidationException::withMessages(['service' => 'The approved service payload is invalid.']);
+        }
+        $this->validateNotFuture(CarbonImmutable::parse($attributes['connection_date'])->startOfDay(), 'connection_date');
+        $actor = User::query()->whereKey($createdBy)->sharedLock()->firstOrFail();
+        if (! $actor->active || $actor->role !== 'ADMIN') {
+            throw new AuthorizationException('An active administrator is required to create an imported service.');
+        }
+
+        $connection = Connection::query()->create([
+            'customer_id' => $customer->id,
+            'zone' => filled($attributes['zone']) ? trim($attributes['zone']) : null,
+            'address' => filled($attributes['address']) ? trim($attributes['address']) : null,
+            'connected_at' => $attributes['connection_date'],
+            'status' => $attributes['connection_status'],
+        ]);
+        $meter = Meter::query()->create(['meter_number' => $attributes['meter_number'], 'status' => 'INSTALLED']);
+        $installation = MeterInstallation::query()->create([
+            'connection_id' => $connection->id,
+            'meter_id' => $meter->id,
+            'installed_at' => $attributes['connection_date'],
+            'initial_reading' => $attributes['initial_reading'],
+            'created_by' => $actor->id,
+        ]);
+
+        return ['connection' => $connection, 'meter' => $meter, 'installation' => $installation];
     }
 
     private function validateNotFuture(CarbonImmutable $date, string $field): void

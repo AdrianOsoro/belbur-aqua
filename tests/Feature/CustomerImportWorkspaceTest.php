@@ -261,7 +261,7 @@ it('deletes temporary payload and metadata only after retaining an independent a
     $upload = $readable ? customerImportWorkspaceCsv([[]])
         : UploadedFile::fake()->createWithContent('synthetic-invalid.csv', "Unknown\nSynthetic invalid source\n");
     $contents = file_get_contents($upload->getRealPath());
-    $component = Livewire::test('admin.customers.import-customers')->set('upload', $upload);
+    $component = Livewire::test('admin.customers.import-customers-legacy')->set('upload', $upload);
     $temporary = $component->get('upload');
     expect($temporary)->toBeInstanceOf(TemporaryUploadedFile::class);
     $path = FileUploadConfiguration::path($temporary->getFilename());
@@ -296,12 +296,9 @@ it('links the directory and overview to the active administrator preview workspa
     $this->get(route('admin.customers.index'))->assertOk()->assertSee($url, false)->assertSeeText('Import customers');
     $this->get(route('dashboard'))->assertOk()->assertSee($url, false)->assertSeeText('Manage customers');
     $this->get($url)->assertOk()->assertSeeText('Import customers')->assertSeeText('Manage customers')
-        ->assertSeeText('Identity-only customer import')
-        ->assertSeeText('Only customer identities can be imported. Service and financial records are excluded.')
-        ->assertSeeText('Imported customers remain on migration hold with billing locked; holds cannot be released here.')
-        ->assertSeeText('Customer import is not enabled for this environment.')
+        ->assertSeeText('Upload and check')
         ->assertDontSeeText('Phase 1')->assertDontSeeText('Stage A.1')->assertDontSeeText('Stage A.2a')
-        ->assertDontSeeText('testing-only')->assertDontSeeText('testing only');
+        ->assertDontSeeText('migration hold');
 });
 
 it('forbids agents and inactive users at the import route', function (string $role, bool $active) {
@@ -321,14 +318,14 @@ it('forbids unauthorized direct component mounts without relying on route middle
         ]));
     }
 
-    Livewire::test('admin.customers.import-customers')->assertForbidden();
+    Livewire::test('admin.customers.import-customers-legacy')->assertForbidden();
 })->with(['guest', 'agent', 'inactive']);
 
 it('loads fresh authorization on direct mounts instead of trusting the authenticated user object', function (array $revocation) {
     $this->actingAs($this->admin);
     User::query()->whereKey($this->admin->id)->update($revocation);
 
-    Livewire::test('admin.customers.import-customers')->assertForbidden();
+    Livewire::test('admin.customers.import-customers-legacy')->assertForbidden();
 })->with([
     'role revoked' => [['role' => 'METER_AGENT']],
     'account deactivated' => [['active' => false]],
@@ -337,7 +334,7 @@ it('loads fresh authorization on direct mounts instead of trusting the authentic
 it('rechecks fresh administrator authorization on direct component actions', function (array $revocation, string $method) {
     $batch = app(CustomerImportPreview::class)->stage(customerImportWorkspaceCsv([[]]), $this->admin);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id);
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id);
     $before = CustomerImportBatch::count();
     User::query()->whereKey($this->admin->id)->update($revocation);
 
@@ -374,7 +371,7 @@ it('stages a synthetic CSV through the real service and retains only its immutab
     $upload = customerImportWorkspaceCsv([['Name' => 'Synthetic staged customer']]);
     $checksum = hash_file('sha256', $upload->getRealPath());
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')
+    $component = Livewire::test('admin.customers.import-customers-legacy')
         ->set('categoryFilter', 'CONFLICT')->call('gotoPage', 3)
         ->set('upload', $upload)->call('stage')->assertHasNoErrors()
         ->assertSet('upload', null)->assertSet('categoryFilter', '')
@@ -395,7 +392,7 @@ it('stages a synthetic CSV through the real service and retains only its immutab
 
 it('requires an upload and displays errors on the upload field', function () {
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('stage')
+    Livewire::test('admin.customers.import-customers-legacy')->call('stage')
         ->assertHasErrors(['upload' => 'required'])->assertSet('batchId', null);
     expect(CustomerImportBatch::count())->toBe(0);
 });
@@ -404,11 +401,11 @@ it('renders every category all diagnostics and escaped source versus normalized 
     $filename = '<script>synthetic-filename</script>.csv';
     $batch = customerImportWorkspaceSavedBatch($this->admin, CustomerImportPreview::CATEGORIES, ['source_name' => $filename]);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->assertSeeText('Ready — preview only')->assertSeeText('Deferred — verification required')
         ->assertSeeText('Conflict — review required')->assertSeeText('Identical retry — previous identical preview')
         ->assertSeeText('An identical preview does not mean customers were imported.')
-        ->assertSeeText('Service and financial records are excluded.')
+        ->assertSeeText('Financial records remain excluded')
         ->assertSeeText('Source OpeningReading and OpeningArrears are unverified.')
         ->assertSeeText('They are not approved meter baselines or opening balances.')
         ->assertSeeText('Source vs normalized · all fields')->assertSeeText('Technical details')
@@ -437,7 +434,7 @@ it('paginates saved rows at a fixed 25 and resets pagination when filtering or s
     ]), $this->admin);
     $otherRowIds = $other->rows()->pluck('id')->all();
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->assertViewHas('rows', fn ($rows) => $rows->total() === 30 && $rows->count() === 25 && $rows->perPage() === 25)
         ->call('gotoPage', 2)->assertViewHas('rows', fn ($rows) => $rows->currentPage() === 2 && $rows->count() === 5)
         ->set('categoryFilter', 'READY')
@@ -454,7 +451,7 @@ it('paginates saved rows at a fixed 25 and resets pagination when filtering or s
 it('rejects unsupported category filters without passing them into row queries', function (string $filter) {
     $batch = customerImportWorkspaceSavedBatch($this->admin, ['READY', 'DEFERRED']);
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->call('gotoPage', 2)->set('categoryFilter', $filter)
         ->assertHasErrors('categoryFilter')->assertSet('categoryFilter', '')
         ->assertViewHas('rows', fn ($rows) => $rows->currentPage() === 1 && $rows->total() === 2)
@@ -464,7 +461,7 @@ it('rejects unsupported category filters without passing them into row queries',
 
 it('locks the selected batch UUID against browser tampering', function () {
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers');
+    $component = Livewire::test('admin.customers.import-customers-legacy');
 
     expect(fn () => $component->set('batchId', (string) Str::uuid()))
         ->toThrow(CannotUpdateLockedPropertyException::class);
@@ -472,7 +469,7 @@ it('locks the selected batch UUID against browser tampering', function () {
 
 it('rejects malformed and missing batch selections', function (string $uuid) {
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $uuid)->assertNotFound();
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $uuid)->assertNotFound();
 })->with(['not-a-uuid', '00000000-0000-4000-8000-000000000000']);
 
 it('bounds recent batch metadata to ten and lets another active admin review an older batch', function () {
@@ -487,7 +484,7 @@ it('bounds recent batch metadata to ten and lets another active admin review an 
         ]);
     }
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')
+    Livewire::test('admin.customers.import-customers-legacy')
         ->assertViewHas('recentBatches', fn ($batches) => $batches->count() === 10
             && ! $batches->contains('id', $oldest->id)
             && $batches->first()->source_name === 'synthetic-recent-11.csv')
@@ -499,7 +496,7 @@ it('bounds recent batch metadata to ten and lets another active admin review an 
 it('shows failed batch records without presenting them as successful previews', function () {
     $batch = customerImportWorkspaceSavedBatch($this->admin, [], ['status' => 'FAILED', 'error_code' => 'PREVIEW_FAILED']);
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->assertSeeText('Preview failed. No operational or financial records were imported.')
         ->assertSeeText('PREVIEW_FAILED')->assertSeeHtml('role="alert"')
         ->assertSeeText('Check the upload format and prepare a new preview.')
@@ -516,7 +513,7 @@ it('logs only an exception class and displays a generic upload error on unexpect
     $this->mock(CustomerImportPreview::class)->shouldReceive('stage')->once()->andThrow($exception);
     Log::spy();
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')
+    Livewire::test('admin.customers.import-customers-legacy')
         ->set('upload', customerImportWorkspaceCsv([[]]))->call('stage')
         ->assertHasErrors('upload')->assertSet('batchId', null)
         ->assertSeeText('Unable to prepare this preview. Please try again or contact support.')
@@ -531,7 +528,7 @@ it('logs only an exception class and displays a generic upload error on unexpect
 
 it('provides an accessible bounded-preview form and only a blank fifteen-column template download', function () {
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')
+    $component = Livewire::test('admin.customers.import-customers-legacy')
         ->assertSeeHtml('wire:submit="stage"')->assertSeeHtml('accept=".xlsx,.csv"')
         ->assertSeeHtml('x-on:livewire-upload-start')->assertSeeHtml('x-bind:disabled="uploading"')
         ->assertSeeHtml('wire:loading.attr="disabled"')->assertSeeHtml('role="status"')
@@ -554,7 +551,7 @@ it('provides an accessible bounded-preview form and only a blank fifteen-column 
 it('reflects the configured upload ceiling while leaving enforcement to the preview service', function () {
     config(['customer-imports.max_file_kb' => 1024]);
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->assertSeeText('Maximum upload: 1 MiB');
+    Livewire::test('admin.customers.import-customers-legacy')->assertSeeText('Maximum upload: 1 MiB');
 });
 
 it('never mutates operational or financial models while staging rendering selecting filtering paging or downloading', function () {
@@ -579,7 +576,7 @@ it('never mutates operational or financial models while staging rendering select
     });
 
     $this->get(route('admin.customers.import'))->assertOk();
-    $component = Livewire::test('admin.customers.import-customers')
+    $component = Livewire::test('admin.customers.import-customers-legacy')
         ->set('upload', customerImportWorkspaceCsv([[
             'CustomerID' => '9400000000001', 'Name' => 'Synthetic finance hold',
             'MeterNo' => '000009401', 'OpeningReading' => '41.4256', 'OpeningArrears' => '-20.00',

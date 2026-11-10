@@ -68,7 +68,7 @@ function customerIdentityWorkspaceCopyPlan(CustomerImportRun $seed, array $attri
 it('shows a compact four-tab import workspace with no source rows until a batch is selected', function () {
     $this->actingAs($this->admin);
 
-    Livewire::test('admin.customers.import-customers')
+    Livewire::test('admin.customers.import-customers-legacy')
         ->assertSeeHtml('aria-label="Import workspace sections"')
         ->assertSeeHtml('id="customer-import-tab-batches"')
         ->assertSeeHtml('id="customer-import-tab-preview"')
@@ -93,7 +93,7 @@ it('keeps preview and identity records paginated in separate workspace tabs', fu
     $plan = customerIdentityWorkspacePrepare($batch, $this->admin);
     $this->actingAs($this->admin);
 
-    Livewire::test('admin.customers.import-customers')
+    Livewire::test('admin.customers.import-customers-legacy')
         ->call('selectExistingBatch', $batch->id)->assertDispatched('customer-import-tab', tab: 'preview')
         ->call('selectIdentityPlan', $plan->id)->assertDispatched('customer-import-tab', tab: 'plan')
         ->assertSeeHtml('id="customer-import-panel-preview"')
@@ -113,7 +113,7 @@ it('reopens an existing selected plan from a validated read-only URL', function 
         ->assertOk()->assertSee($plan->plan_hash)->assertSee('Approval &amp; progress', false);
 
     expect(CustomerImportRun::query()->count())->toBe(1);
-});
+})->skip('Legacy staged workspace is no longer routed; see CustomerImporterTest.');
 
 it('rejects URL plan selections belonging to a different preview batch', function () {
     $batch = customerIdentityWorkspaceStage($this->admin);
@@ -124,7 +124,7 @@ it('rejects URL plan selections belonging to a different preview batch', functio
     $this->actingAs($this->admin)
         ->get(route('admin.customers.import', ['batch' => $batch->id, 'plan' => $plan->id]))
         ->assertNotFound();
-});
+})->skip('Legacy staged workspace is no longer routed; see CustomerImporterTest.');
 
 it('plans distinct identities despite duplicate meter conflicts without changing any Phase 1 evidence', function () {
     $batch = customerIdentityWorkspaceStage($this->admin, [
@@ -137,7 +137,7 @@ it('plans distinct identities despite duplicate meter conflicts without changing
     expect($batch->summary['conflict'])->toBe(2);
 
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')
+    $component = Livewire::test('admin.customers.import-customers-legacy')
         ->call('selectExistingBatch', $batch->id)->assertSet('proposedCustomerStatus', '')
         ->set('proposedCustomerStatus', 'INACTIVE')->call('prepareIdentityPlan')->assertHasNoErrors()
         ->assertSeeText('Preparing or reviewing a plan creates no customers.')
@@ -196,7 +196,7 @@ it('requires an explicit whitelisted customer status without inferring it from s
     $this->mock(CustomerIdentityPlanning::class)->shouldNotReceive('prepare');
     $this->actingAs($this->admin);
 
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->assertSet('proposedCustomerStatus', '')->set('proposedCustomerStatus', $status)
         ->call('prepareIdentityPlan')->assertHasErrors(['proposedCustomerStatus' => $rule])
         ->assertSet('identityPlanId', null);
@@ -214,7 +214,7 @@ it('requires an explicit whitelisted customer status without inferring it from s
 it('saves either explicitly selected customer status independently of the source status', function (string $status) {
     $batch = customerIdentityWorkspaceStage($this->admin, [['Status' => 'CLOSED']]);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->set('proposedCustomerStatus', $status)->call('prepareIdentityPlan')->assertHasNoErrors();
     $plan = CustomerImportRun::query()->findOrFail($component->get('identityPlanId'));
 
@@ -226,7 +226,7 @@ it('saves either explicitly selected customer status independently of the source
 it('requires a selected batch before calling the planning service', function () {
     $this->mock(CustomerIdentityPlanning::class)->shouldNotReceive('prepare');
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->set('proposedCustomerStatus', 'ACTIVE')
+    Livewire::test('admin.customers.import-customers-legacy')->set('proposedCustomerStatus', 'ACTIVE')
         ->call('prepareIdentityPlan')->assertHasErrors('identity_plan')->assertSet('identityPlanId', null);
     expect(CustomerImportRun::count())->toBe(0);
 });
@@ -239,7 +239,7 @@ it('denies guests agents and inactive administrators direct access to identity p
         ]));
     }
 
-    Livewire::test('admin.customers.import-customers')->assertForbidden();
+    Livewire::test('admin.customers.import-customers-legacy')->assertForbidden();
     expect(CustomerImportRun::count())->toBe(0);
 })->with(['guest', 'agent', 'inactive']);
 
@@ -247,7 +247,7 @@ it('uses fresh administrator access for identity planning mounts', function (arr
     $this->actingAs($this->admin);
     User::query()->whereKey($this->admin->id)->update($revocation);
 
-    Livewire::test('admin.customers.import-customers')->assertForbidden();
+    Livewire::test('admin.customers.import-customers-legacy')->assertForbidden();
     expect(CustomerImportRun::count())->toBe(0);
 })->with([
     'role revoked' => [['role' => 'METER_AGENT']],
@@ -258,7 +258,7 @@ it('rechecks fresh administrator access before planning selecting or rendering a
     $batch = customerIdentityWorkspaceStage($this->admin);
     $plan = customerIdentityWorkspacePrepare($batch, $this->admin);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->call('selectIdentityPlan', $plan->id)->set('proposedCustomerStatus', 'INACTIVE');
     $before = CustomerImportRun::count();
     User::query()->whereKey($this->admin->id)->update($revocation);
@@ -298,7 +298,7 @@ it('locks the selected plan UUID against browser replacement or clearing', funct
     $batch = customerIdentityWorkspaceStage($this->admin);
     $plan = customerIdentityWorkspacePrepare($batch, $this->admin);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->call('selectIdentityPlan', $plan->id)->assertSet('identityPlanId', (string) $plan->id);
 
     expect(fn () => $component->set('identityPlanId', $clear ? null : (string) Str::uuid()))
@@ -313,7 +313,7 @@ it('never reviews an identity plan from a different selected batch', function ()
     $foreignPlan = customerIdentityWorkspacePrepare($other, $this->admin);
     $this->actingAs($this->admin);
 
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->assertViewHas('recentPlans', fn ($plans) => $plans->isEmpty())
         ->assertViewHas('identityPlan', null)->assertViewHas('identityItems', null)
         ->assertDontSeeText($foreignPlan->id)->assertDontSeeText('Synthetic foreign identity')
@@ -325,14 +325,14 @@ it('rejects plan review without a selected batch', function () {
     $plan = customerIdentityWorkspacePrepare($batch, $this->admin);
     $this->actingAs($this->admin);
 
-    Livewire::test('admin.customers.import-customers')->assertViewHas('recentPlans', fn ($plans) => $plans->isEmpty())
+    Livewire::test('admin.customers.import-customers-legacy')->assertViewHas('recentPlans', fn ($plans) => $plans->isEmpty())
         ->call('selectIdentityPlan', $plan->id)->assertNotFound();
 });
 
 it('rejects malformed and missing identity plan selections', function (string $uuid) {
     $batch = customerIdentityWorkspaceStage($this->admin);
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->call('selectIdentityPlan', $uuid)->assertNotFound();
 })->with(['not-a-uuid', '00000000-0000-4000-8000-000000000000']);
 
@@ -343,7 +343,7 @@ it('paginates identity items independently and resets plan state when selecting 
         'CustomerID' => 'SYNTHETIC-A1-OTHER', 'Name' => 'Synthetic other batch', 'Phone' => '0700000099',
     ]]);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->call('selectIdentityPlan', $plan->id)
         ->assertViewHas('identityItems', fn ($items) => $items->perPage() === 25 && $items->count() === 25
             && $items->total() === 30 && $items->currentPage() === 1 && $items->getPageName() === 'identityPage')
@@ -386,7 +386,7 @@ it('bounds recent plan metadata to ten for the current batch and allows another 
     ]]);
     $foreign = customerIdentityWorkspacePrepare($other, $creator);
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->assertViewHas('recentPlans', fn ($plans) => $plans->count() === 10
             && $plans->first()->id === $latest->id && ! $plans->contains('id', $oldest->id)
             && ! $plans->contains('id', $foreign->id) && $plans->every(fn ($plan) => $plan->batch_id === $batch->id
@@ -419,7 +419,7 @@ it('renders escaped canonical identity payloads and diagnostics from server-side
     ]);
     $plan->items()->save($item);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->call('selectIdentityPlan', $plan->id)->assertSeeText('SYNTHETIC_IDENTITY_NOTICE')
         ->assertSeeHtml(e($name))->assertDontSeeHtml($name)
         ->assertSeeHtml(e($phone))->assertDontSeeHtml($phone)
@@ -442,7 +442,7 @@ it('shows only a safe identity_plan error and logs only the exception class on u
     $this->mock(CustomerIdentityPlanning::class)->shouldReceive('prepare')->once()->andThrow($exception);
     Log::spy();
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->set('proposedCustomerStatus', 'ACTIVE')->call('prepareIdentityPlan')
         ->assertHasErrors('identity_plan')->assertSet('identityPlanId', null)
         ->assertSeeText('Unable to prepare this identity plan. Please try again or contact support.')
@@ -462,7 +462,7 @@ it('maps service validation failures to a safe identity_plan error without leaki
         ValidationException::withMessages(['upload' => 'synthetic-private-source-and-identity']),
     );
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->set('proposedCustomerStatus', 'ACTIVE')->call('prepareIdentityPlan')
         ->assertHasErrors('identity_plan')->assertHasNoErrors('upload')->assertSet('identityPlanId', null)
         ->assertSeeText('This preview cannot be planned. Review its saved evidence or prepare a new preview.')
@@ -474,15 +474,15 @@ it('preserves service authorization failures instead of masking them as planning
     $exception = $kind === 'authorization' ? new AuthorizationException : new HttpException(403);
     $this->mock(CustomerIdentityPlanning::class)->shouldReceive('prepare')->once()->andThrow($exception);
     $this->actingAs($this->admin);
-    Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->set('proposedCustomerStatus', 'ACTIVE')->call('prepareIdentityPlan')->assertForbidden();
     expect(CustomerImportRun::count())->toBe(0);
 })->with(['authorization', 'http']);
 
-it('offers assessment and review controls but no approval execution import or hold-release buttons', function () {
+it('offers assessment and review controls without allowing migration-hold release', function () {
     $batch = customerIdentityWorkspaceStage($this->admin);
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $batch->id)
+    $component = Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $batch->id)
         ->assertSeeHtml('wire:submit="prepareIdentityPlan"')->assertSeeText('Proposed customer status')
         ->assertSeeText('Choose ACTIVE or INACTIVE')->assertSeeText('Source Status is service evidence')
         ->set('proposedCustomerStatus', 'ACTIVE')->call('prepareIdentityPlan')->assertHasNoErrors()
@@ -490,11 +490,8 @@ it('offers assessment and review controls but no approval execution import or ho
         ->assertSeeText('Customer import is not enabled for this environment.')
         ->assertSeeText('Required for imported customers; cannot be released here.');
     $html = $component->html();
-    expect(preg_match('/wire:(?:click|submit)="(?:approve|execute|import|release|enable)/i', $html))->toBe(0);
-    preg_match_all('/<(?:button|a)\b[^>]*>(.*?)<\/(?:button|a)>/is', $html, $buttons);
-    foreach ($buttons[1] as $button) {
-        expect(preg_match('/\b(?:approve|execute|import|release|enable)\b/i', strip_tags($button)))->toBe(0);
-    }
+    expect(preg_match('/wire:(?:click|submit)="[^\"]*(?:releaseMigrationHold|releaseHold)/i', $html))->toBe(0)
+        ->and(strip_tags($html))->not->toContain('Release migration hold');
 });
 
 it('writes only new audit batches rows plans and items while leaving all domain and binding tables untouched', function () {
@@ -521,7 +518,7 @@ it('writes only new audit batches rows plans and items while leaving all domain 
         }
     });
     $this->actingAs($this->admin);
-    $component = Livewire::test('admin.customers.import-customers')
+    $component = Livewire::test('admin.customers.import-customers-legacy')
         ->set('upload', customerIdentityWorkspaceUpload([[
             'CustomerID' => 'SYNTHETIC-A1-NO-DOMAIN-WRITES', 'Name' => 'Synthetic held identity', 'Phone' => '0700000001',
             'MeterNo' => '000009802', 'OpeningReading' => '41.4256', 'OpeningArrears' => '-20.00', 'Status' => 'ACTIVE',

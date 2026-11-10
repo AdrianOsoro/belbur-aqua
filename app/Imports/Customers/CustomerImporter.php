@@ -1,0 +1,392 @@
+<?php
+
+namespace App\Imports\Customers;
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\CustomerImportBatch;
+use App\Models\CustomerImportResult;
+use App\Models\CustomerImportRow;
+use App\Models\Meter;
+use App\Models\User;
+use App\Services\ConnectionStatusService;
+use App\Services\CustomerConnectionLifecycleService;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+/**
+ * Turns a previewed upload into real customers.
+ *
+ * plan() decides, per source row, what an import would do *right now* (it re-checks the live
+ * database instead of trusting checks frozen at upload time). import() re-plans and executes
+ * each row in its own transaction through the same domain services used by the manual
+ * "Add customer" and "Add connection" screens, so imported customers are ordinary customers.
+ *
+ * Re-running is safe: customers are matched on their unique legacy CustomerID, so a second run
+ * skips rows that already exist and only fills in a missing service.
+ *
+ * @phpstan-type ServicePlan array{connectedAt:string, zone:?string, address:?string, meterNumber:string, initialReading:string, status:string, disconnectedDate:?string, disconnectedReason:?string, disconnectedNotes:?string}
+ * @phpstan-type RowPlan array{source_row:int, legacy_customer_id:?string, name:?string, phone:?string, meter:?string, action:string, customer_id:?int, customer_number:?string, service:?ServicePlan, errors:list<string>, notes:list<string>}
+ */
+final class CustomerImporter
+{
+    public const CREATE = 'CREATE';
+
+    public const ADD_SERVICE = 'ADD_SERVICE';
+
+    public const SKIP = 'SKIP';
+
+    /** Issues the preview derived from database state at upload time. They are re-checked live. */
+    private const SNAPSHOT_ISSUES = [
+        'DUPLICATE_CUSTOMER_ID', 'DUPLICATE_METER', 'EXISTING_CUSTOMER_ID', 'EXISTING_METER',
+        'POSSIBLE_CUSTOMER_MATCH', 'PRIOR_PREVIEW_CHANGED', 'IDENTICAL_PREVIEW',
+    ];
+
+    private const LOCK_NAMESPACE = 72540;
+
+    public function __construct(
+        private CustomerConnectionLifecycleService $lifecycle,
+        private ConnectionStatusService $statuses,
+    ) {}
+
+    /** @return list<RowPlan> */
+    public function plan(CustomerImportBatch $batch): array
+    {
+        if ($batch->status !== 'PREVIEWED') {
+            return [];
+        }
+
+        /** @var list<CustomerImportRow> $rows */
+        $rows = $batch->rows()->orderBy('source_row')->get()->all();
+
+        $idCounts = $meterCounts = $phones = [];
+        foreach ($rows as $row) {
+            $values = $row->normalized_values;
+            if ($values['CustomerID'] !== null) {
+                $idCounts[$values['CustomerID']] = ($idCounts[$values['CustomerID']] ?? 0) + 1;
+            }
+            if ($values['MeterNo'] !== null) {
+                $meterCounts[$values['MeterNo']] = ($meterCounts[$values['MeterNo']] ?? 0) + 1;
+            }
+            if ($values['Phone'] !== null) {
+                $phones[$values['Phone']] = true;
+            }
+        }
+
+        $existing = [];
+        foreach (array_chunk(array_map('strval', array_keys($idCounts)), 1000) as $chunk) {
+            Customer::query()->whereIn('legacy_customer_id', $chunk)->withCount('connections')
+                ->get(['id', 'customer_number', 'name', 'legacy_customer_id'])
+                ->each(function (Customer $customer) use (&$existing): void {
+                    $existing[(string) $customer->legacy_customer_id] = $customer;
+                });
+        }
+
+        $existingMeters = [];
+        foreach (array_chunk(array_map('strval', array_keys($meterCounts)), 1000) as $chunk) {
+            foreach (Meter::query()->whereIn('meter_number', $chunk)->pluck('meter_number') as $meter) {
+                $existingMeters[$meter] = true;
+            }
+        }
+
+        // Customers created by hand (no import ID) that may be the same person as a source row.
+        $unlinked = [];
+        foreach (array_chunk(array_map('strval', array_keys($phones)), 1000) as $chunk) {
+            Customer::query()->whereNull('legacy_customer_id')->whereIn('phone', $chunk)
+                ->get(['id', 'customer_number', 'name', 'phone'])
+                ->each(function (Customer $customer) use (&$unlinked): void {
+                    $unlinked[$this->namePhoneKey($customer->name, $customer->phone)] ??= $customer;
+                });
+        }
+
+        return array_map(
+            fn (CustomerImportRow $row): array => $this->planRow($row, $idCounts, $meterCounts, $existing, $existingMeters, $unlinked),
+            $rows,
+        );
+    }
+
+    /**
+     * @return array{run_id:string, created:int, service_added:int, skipped:int, failed:int}
+     */
+    public function import(CustomerImportBatch $batch, User $actor): array
+    {
+        $actor = CustomerImportPreview::assertAdministrator($actor);
+        if ($batch->status !== 'PREVIEWED') {
+            throw ValidationException::withMessages(['import' => 'This upload could not be read, so there is nothing to import. Fix the file and upload it again.']);
+        }
+
+        $lockKey = crc32((string) $batch->id) & 0x7FFFFFFF;
+        $locked = DB::selectOne('SELECT pg_try_advisory_lock(?, ?) AS locked', [self::LOCK_NAMESPACE, $lockKey])->locked;
+        if (! $locked) {
+            throw ValidationException::withMessages(['import' => 'This file is already being imported. Wait for it to finish, then refresh.']);
+        }
+
+        try {
+            $runId = (string) Str::uuid();
+            $counts = ['created' => 0, 'service_added' => 0, 'skipped' => 0, 'failed' => 0];
+
+            foreach ($this->plan($batch) as $item) {
+                [$outcome, $customerId, $connectionId, $messages] = $item['action'] === self::SKIP
+                    ? [CustomerImportResult::SKIPPED, $item['customer_id'], null, [...$item['errors'], ...$item['notes']]]
+                    : $this->executeRow($item, $actor);
+
+                CustomerImportResult::query()->create([
+                    'run_id' => $runId,
+                    'batch_id' => $batch->id,
+                    'source_row' => $item['source_row'],
+                    'legacy_customer_id' => $item['legacy_customer_id'],
+                    'outcome' => $outcome,
+                    'customer_id' => $customerId,
+                    'connection_id' => $connectionId,
+                    'messages' => $messages,
+                    'imported_by' => $actor->id,
+                ]);
+
+                $counts[match ($outcome) {
+                    CustomerImportResult::CREATED => 'created',
+                    CustomerImportResult::SERVICE_ADDED => 'service_added',
+                    CustomerImportResult::SKIPPED => 'skipped',
+                    default => 'failed',
+                }]++;
+            }
+
+            return ['run_id' => $runId, ...$counts];
+        } finally {
+            DB::select('SELECT pg_advisory_unlock(?, ?)', [self::LOCK_NAMESPACE, $lockKey]);
+        }
+    }
+
+    /**
+     * @param  array<string,int>  $idCounts
+     * @param  array<string,int>  $meterCounts
+     * @param  array<string,Customer>  $existing
+     * @param  array<string,true>  $existingMeters
+     * @param  array<string,Customer>  $unlinked
+     * @return RowPlan
+     */
+    private function planRow(CustomerImportRow $row, array $idCounts, array $meterCounts, array $existing, array $existingMeters, array $unlinked): array
+    {
+        $values = $row->normalized_values;
+        $legacyId = $values['CustomerID'];
+        $errors = [];
+        foreach ($row->issues as $issue) {
+            if ($issue['severity'] === 'error' && ! in_array($issue['code'], self::SNAPSHOT_ISSUES, true)) {
+                $errors[] = $issue['field'].': '.$issue['message'];
+            }
+        }
+        if ($legacyId !== null && mb_strlen($legacyId) > 50) {
+            $errors[] = 'CustomerID: must be at most 50 characters.';
+        }
+        if ($values['Phone'] !== null && mb_strlen($values['Phone']) > 30) {
+            $errors[] = 'Phone: must be at most 30 characters.';
+        }
+        if ($legacyId !== null && ($idCounts[$legacyId] ?? 0) > 1) {
+            $errors[] = 'CustomerID: appears on '.$idCounts[$legacyId].' rows in this file. Keep one row per customer.';
+        }
+
+        $action = self::SKIP;
+        $customerId = $customerNumber = $service = null;
+        $notes = [];
+
+        if ($errors === []) {
+            $service = $this->planService($values, $meterCounts, $existingMeters, $notes);
+            $customer = $existing[(string) $legacyId] ?? null;
+            $match = $customer === null && $values['Phone'] !== null
+                ? ($unlinked[$this->namePhoneKey((string) $values['Name'], $values['Phone'])] ?? null)
+                : null;
+
+            if ($customer !== null) {
+                $customerId = $customer->id;
+                $customerNumber = $customer->customer_number;
+                if ($customer->connections_count > 0) {
+                    $notes = ['Already imported as '.$customerNumber.' with a connection; nothing to change.'];
+                } elseif ($service === null) {
+                    array_unshift($notes, 'Already imported as '.$customerNumber.'; no service data to add.');
+                } else {
+                    $action = self::ADD_SERVICE;
+                    array_unshift($notes, 'Customer '.$customerNumber.' already exists; its connection and meter will be added.');
+                    if (mb_strtolower($customer->name) !== mb_strtolower((string) $values['Name'])) {
+                        $notes[] = 'Name in the file differs from the existing customer; the existing name is kept.';
+                    }
+                }
+            } elseif ($match !== null) {
+                $notes = ['Possible duplicate of existing customer '.$match->customer_number.' (same name and phone, added manually). Not imported, to avoid a duplicate account.'];
+            } else {
+                $action = self::CREATE;
+            }
+
+            if ($action !== self::SKIP && $values['OpeningArrears'] !== null && (float) $values['OpeningArrears'] !== 0.0) {
+                $notes[] = 'OpeningArrears is not imported. Record the opening balance separately once reconciled.';
+            }
+        }
+
+        return [
+            'source_row' => $row->source_row,
+            'legacy_customer_id' => $legacyId,
+            'name' => $values['Name'],
+            'phone' => $values['Phone'],
+            'meter' => $values['MeterNo'],
+            'action' => $action,
+            'customer_id' => $customerId,
+            'customer_number' => $customerNumber,
+            'service' => $action === self::SKIP ? null : $service,
+            'errors' => $errors,
+            'notes' => $notes,
+        ];
+    }
+
+    /**
+     * @param  array<string,?string>  $values
+     * @param  array<string,int>  $meterCounts
+     * @param  array<string,true>  $existingMeters
+     * @param  list<string>  $notes
+     * @return ServicePlan|null
+     */
+    private function planService(array $values, array $meterCounts, array $existingMeters, array &$notes): ?array
+    {
+        $meter = $values['MeterNo'];
+        $status = $values['Status'] ?? 'ACTIVE';
+
+        $problem = match (true) {
+            $meter === null => 'No meter number, so no connection is created.',
+            preg_match('/\A0+\z/', $meter) === 1 => 'Meter number is a placeholder (all zeros); add the connection manually.',
+            mb_strlen($meter) > 50 => 'Meter number is longer than 50 characters; add the connection manually.',
+            ($meterCounts[$meter] ?? 0) > 1 => 'Meter '.$meter.' appears on '.$meterCounts[$meter].' rows in this file; add the connection manually to the correct customer.',
+            isset($existingMeters[$meter]) => 'Meter '.$meter.' is already registered; add the connection manually.',
+            $values['ConnectionDate'] === null => 'ConnectionDate is missing, so no connection was created.',
+            $values['OpeningReading'] === null => 'OpeningReading is missing, so no meter was installed.',
+            ! in_array($status, ['ACTIVE', 'DISCONNECTED'], true) => 'Status '.$status.' is not imported; add the connection manually.',
+            default => null,
+        };
+
+        if ($problem !== null) {
+            $notes[] = $problem;
+
+            return null;
+        }
+
+        if ($values['Status'] === null) {
+            $notes[] = 'Status is blank; the connection is imported as ACTIVE.';
+        }
+
+        $disconnectedNotes = null;
+        if ($status === 'DISCONNECTED') {
+            $disconnectedNotes = implode("\n", array_filter([
+                $values['DisconnectedNote'],
+                $values['DisconnectedBy'] !== null ? 'Disconnected by (source): '.$values['DisconnectedBy'] : null,
+                $values['DisconnectedDate'] === null ? 'Source had no disconnection date; recorded on the import date.' : null,
+            ]));
+            $notes[] = 'Connection will be recorded as disconnected'.($values['DisconnectedDate'] !== null ? ' on '.$values['DisconnectedDate'] : '').'.';
+        } elseif ($values['DisconnectedDate'] !== null || $values['ReconnectedDate'] !== null) {
+            $notes[] = 'Past disconnection/reconnection dates are not imported as history.';
+        }
+
+        return [
+            'connectedAt' => $values['ConnectionDate'],
+            'zone' => $values['Zone'],
+            'address' => $values['Address'] === '0' ? null : $values['Address'],
+            'meterNumber' => $meter,
+            'initialReading' => $values['OpeningReading'],
+            'status' => $status,
+            'disconnectedDate' => $values['DisconnectedDate'],
+            'disconnectedReason' => $values['DisconnectedReason'],
+            'disconnectedNotes' => $disconnectedNotes !== '' ? $disconnectedNotes : null,
+        ];
+    }
+
+    /**
+     * @param  RowPlan  $item
+     * @return array{0:string, 1:?int, 2:?int, 3:list<string>}
+     */
+    private function executeRow(array $item, User $actor): array
+    {
+        $notes = $item['notes'];
+
+        try {
+            return DB::transaction(function () use ($item, $actor, &$notes): array {
+                if ($item['action'] === self::CREATE) {
+                    $customer = $this->lifecycle->saveCustomer(null, [
+                        'name' => (string) $item['name'],
+                        'phone' => $item['phone'],
+                        'status' => 'ACTIVE',
+                        'legacy_customer_id' => $item['legacy_customer_id'],
+                    ]);
+                    $outcome = CustomerImportResult::CREATED;
+                } else {
+                    $customer = Customer::query()->lockForUpdate()->findOrFail($item['customer_id']);
+                    if ($customer->connections()->exists()) {
+                        return [CustomerImportResult::SKIPPED, $customer->id, null, ['Customer '.$customer->customer_number.' already has a connection; nothing to change.']];
+                    }
+                    $outcome = CustomerImportResult::SERVICE_ADDED;
+                }
+
+                $connection = null;
+                if ($item['service'] !== null) {
+                    try {
+                        $connection = DB::transaction(fn (): Connection => $this->createService($customer, $item['service'], $actor));
+                    } catch (ValidationException|UniqueConstraintViolationException $exception) {
+                        if ($item['action'] === self::ADD_SERVICE) {
+                            throw $exception;
+                        }
+                        // The customer is still useful on its own; the service can be added by hand.
+                        $notes[] = 'Customer created, but the connection was not: '.$this->describe($exception);
+                    }
+                }
+
+                return [$outcome, $customer->id, $connection?->id, $notes];
+            });
+        } catch (UniqueConstraintViolationException) {
+            return [CustomerImportResult::SKIPPED, null, null, ['This customer was imported by another request at the same time; nothing was duplicated.']];
+        } catch (ValidationException $exception) {
+            return [CustomerImportResult::FAILED, $item['customer_id'], null, [$this->describe($exception)]];
+        } catch (Throwable $exception) {
+            Log::error('Customer import row failed.', ['source_row' => $item['source_row'], 'exception' => $exception]);
+
+            return [CustomerImportResult::FAILED, $item['customer_id'], null, ['Unexpected error while importing this row. Nothing was saved for it; see the application log.']];
+        }
+    }
+
+    /** @param ServicePlan $service */
+    private function createService(Customer $customer, array $service, User $actor): Connection
+    {
+        $connection = $this->lifecycle->createConnectionWithMeter($customer->id, [
+            'connectedAt' => $service['connectedAt'],
+            'zone' => $service['zone'],
+            'address' => $service['address'],
+            'meterNumber' => $service['meterNumber'],
+            'initialReading' => $service['initialReading'],
+        ], $actor->id);
+
+        if ($service['status'] === 'DISCONNECTED') {
+            $this->statuses->disconnect(
+                $connection,
+                $service['disconnectedDate'] !== null ? CarbonImmutable::parse($service['disconnectedDate']) : CarbonImmutable::today(),
+                $service['disconnectedReason'] ?? 'Disconnected before import',
+                $actor,
+                $service['disconnectedNotes'],
+            );
+            $connection->refresh();
+        }
+
+        return $connection;
+    }
+
+    private function describe(Throwable $exception): string
+    {
+        if ($exception instanceof ValidationException) {
+            return implode(' ', array_merge(...array_values($exception->errors())));
+        }
+
+        return 'That meter or customer number is already in use.';
+    }
+
+    private function namePhoneKey(string $name, ?string $phone): string
+    {
+        return mb_strtolower(trim($name)).'|'.$phone;
+    }
+}

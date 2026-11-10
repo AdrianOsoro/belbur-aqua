@@ -262,7 +262,7 @@ final class CustomerIdentityPilotWorkspaceTest extends TestCase
 
     private function workspace(): Testable
     {
-        return Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $this->pilotPlan->batch_id)
+        return Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $this->pilotPlan->batch_id)
             ->call('selectIdentityPlan', $this->pilotPlan->id);
     }
 

@@ -375,7 +375,7 @@ final class CustomerIdentityLocalImportTest extends TestCase
             'batch' => $remainder->batch_id, 'plan' => $remainder->id, 'tab' => 'approval',
         ]))->assertOk()->assertSee('No checkbox selection is needed.');
 
-        Livewire::test('admin.customers.import-customers')
+        Livewire::test('admin.customers.import-customers-legacy')
             ->call('selectExistingBatch', $remainder->batch_id)
             ->call('selectIdentityPlan', $remainder->id)
             ->assertSet('executionPurpose', 'REMAINDER')

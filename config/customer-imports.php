@@ -7,6 +7,9 @@ return [
     // Keep disabled until human pilot confirmation; a verified local grant is also required.
     'identity_local_enabled' => env('CUSTOMER_IDENTITY_IMPORT_ENABLED', false),
 
+    // Stage B is separately gated and never enabled in production by default.
+    'service_execution_enabled' => env('CUSTOMER_SERVICE_IMPORT_ENABLED', false),
+
     // Phase 1 is a bounded synchronous preview, never an operational import job.
     'max_file_kb' => 5120,
     'max_rows' => 5000,

@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Imports\Customers\FinancialSourceNormalizer;
 use App\Imports\Customers\Readers\CustomerSourceReader;
 use App\Imports\Customers\Readers\ReaderMemoryBudget;
 use Illuminate\Config\Repository;
@@ -158,6 +159,40 @@ final class CustomerImportReaderTest extends TestCase
         self::assertSame([4, 6], array_column($result['rows'], 'row_number'));
         self::assertSame('0001', $result['rows'][0]['values']['CustomerID']);
         self::assertArrayNotHasKey('FormLabel', $result['rows'][0]['types']);
+    }
+
+    public function test_financial_worksheet_cells_are_read_losslessly_and_normalized_without_formula_evaluation(): void
+    {
+        $workbook = '<workbook xmlns="'.$this->mainNamespace().'" xmlns:r="'.$this->officeNamespace().'">'
+            .'<sheets><sheet name="Customers" sheetId="1" r:id="customers"/><sheet name="Payments_Log" sheetId="2" r:id="payments"/></sheets></workbook>';
+        $relations = $this->relationships([
+            ['customers', 'worksheet', 'worksheets/sheet1.xml'],
+            ['payments', 'worksheet', 'worksheets/sheet2.xml'],
+            ['styles', 'styles', 'styles.xml'],
+        ]);
+        $paymentSheet = $this->worksheet(
+            '<row r="1">'.$this->text('A1', 'Historical payments').'</row>'
+            .'<row r="3">'.implode('', $this->headers(3, ['CustomerID', 'BillMonth', 'AmountPaid', 'MpesaRef', 'PaymentDate'])).'</row>'
+            .'<row r="4">'.$this->text('A4', '00042').$this->text('B4', '2026-09').$this->number('C4', '9007199254740993.25')
+            .$this->text('D4', 'SYNTHETIC-REF').'<c r="E4"><f>DATE(2026,9,1)</f><v>2026-09-01</v></c></row>'
+        );
+        $file = $this->workbook([1 => $this->headers(1)], [
+            'xl/workbook.xml' => $workbook,
+            'xl/_rels/workbook.xml.rels' => $relations,
+            'xl/worksheets/sheet2.xml' => $paymentSheet,
+        ]);
+        $reader = new CustomerSourceReader;
+        self::assertSame(['Payments_Log'], $reader->availableFinancialWorksheets($file->getPathname()));
+        $source = $reader->readFinancialWorksheet($file->getPathname(), 'Payments_Log');
+
+        $normalized = (new FinancialSourceNormalizer)->normalize($source['sheet'], $source['rows']);
+
+        self::assertSame('Payments_Log', $source['sheet']);
+        self::assertSame(3, $normalized['header_row']);
+        self::assertSame('00042', $normalized['rows'][0]['values']['CustomerID']);
+        self::assertSame('9007199254740993.25', $normalized['rows'][0]['values']['AmountPaid']);
+        self::assertSame('=DATE(2026,9,1)', $normalized['rows'][0]['values']['PaymentDate']);
+        self::assertContains('FORMULA_CELL:PaymentDate', $normalized['rows'][0]['issues']);
     }
 
     public function test_long_source_form_label_header_is_ignored_without_importing_its_formula(): void

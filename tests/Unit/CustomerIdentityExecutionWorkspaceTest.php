@@ -216,7 +216,7 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
     public function test_direct_execution_actions_require_a_selected_server_plan(string $action): void
     {
         $this->enableExecution();
-        Livewire::test('admin.customers.import-customers')->call($action)->assertNotFound();
+        Livewire::test('admin.customers.import-customers-legacy')->call($action)->assertNotFound();
     }
 
     public static function executionActions(): iterable
@@ -533,7 +533,7 @@ final class CustomerIdentityExecutionWorkspaceTest extends TestCase
 
     private function workspace(CustomerImportRun $plan): Testable
     {
-        return Livewire::test('admin.customers.import-customers')->call('selectExistingBatch', $plan->batch_id)
+        return Livewire::test('admin.customers.import-customers-legacy')->call('selectExistingBatch', $plan->batch_id)
             ->call('selectIdentityPlan', $plan->id);
     }
 
