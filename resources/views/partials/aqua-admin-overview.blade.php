@@ -1,47 +1,4 @@
-@php
-    use Illuminate\Support\Facades\Cache;
-
-    $cacheKey = 'belbur.overview';
-
-    $aggregates = Cache::remember($cacheKey, 60, function () {
-        return [
-            'totalCustomers' => \App\Models\Customer::count(),
-            'activeConnections' => \App\Models\Connection::where('status', 'ACTIVE')->count(),
-            'disconnectedConnections' => \App\Models\Connection::where('status', 'DISCONNECTED')->count(),
-            // Exact NUMERIC sum kept as a decimal string; never summed through floats.
-            'monthPayments' => \App\Support\Decimal::normalize((string) \App\Models\Payment::whereBetween('paid_at', [now()->startOfMonth(), now()->endOfMonth()])->sum('amount')),
-        ];
-    });
-
-    $totalCustomers = $aggregates['totalCustomers'];
-    $activeConnections = $aggregates['activeConnections'];
-    $disconnectedConnections = $aggregates['disconnectedConnections'];
-    $monthPayments = $aggregates['monthPayments'];
-
-    $recentConnections = \App\Models\Connection::with('customer')
-        ->latest()
-        ->limit(8)
-        ->get();
-
-    // One grouped query for the last seven days (app timezone is UTC, matching stored timestamps).
-    $readingsByDay = \App\Models\MeterReading::query()
-        ->where('created_at', '>=', now()->subDays(6)->startOfDay())
-        ->selectRaw('DATE(created_at) AS day, COUNT(*) AS total')
-        ->groupBy('day')
-        ->pluck('total', 'day');
-
-    $dailyCounts = collect(range(6, 0))->map(fn ($offset) => [
-        'label' => now()->subDays($offset)->format('D'),
-        'count' => (int) ($readingsByDay[now()->subDays($offset)->toDateString()] ?? 0),
-    ]);
-
-    $axisStep = max(
-        1,
-        (int) ceil($dailyCounts->max('count') / 4)
-    );
-
-    $axisMax = $axisStep * 4;
-@endphp
+{{-- Data comes from App\Queries\AdminOverview via the dashboard route. --}}
 
 
 <div class="ba-overview">
