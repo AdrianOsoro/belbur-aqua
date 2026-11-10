@@ -7,7 +7,6 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 
 /** @property bool $migration_hold
  * @property string|null $customer_number
@@ -32,16 +31,6 @@ class Customer extends Model
 
     protected static function booted(): void
     {
-        static::updating(function (Customer $customer): void {
-            if (
-                $customer->getRawOriginal('migration_hold')
-                && $customer->isDirty('migration_hold')
-                && ! $customer->migration_hold
-            ) {
-                throw ValidationException::withMessages(['customer' => 'Migration holds cannot be released here.']);
-            }
-        });
-
         static::creating(function (Customer $customer) {
 
             /*

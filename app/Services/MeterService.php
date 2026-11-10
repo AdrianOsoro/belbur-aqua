@@ -9,7 +9,6 @@ use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\User;
-use App\Support\CustomerMigrationHold;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -52,7 +51,6 @@ class MeterService
             }
             $storedConnection = Connection::query()->whereKey($storedInstallation->connection_id)->firstOrFail();
             $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
-            CustomerMigrationHold::assertClear($customer);
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             $oldInstallation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
             if ($connection->customer_id !== $customer->id) {

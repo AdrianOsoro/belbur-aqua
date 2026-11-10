@@ -6,7 +6,6 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
-use App\Support\CustomerMigrationHold;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +13,7 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerConnectionLifecycleService
 {
-    /** @param array{status: string, name?: string, phone?: string|null} $attributes */
+    /** @param array{status: string, name?: string, phone?: string|null, legacy_customer_id?: string|null} $attributes */
     public function saveCustomer(?int $customerId, array $attributes): Customer
     {
         return DB::transaction(function () use ($customerId, $attributes) {
@@ -87,7 +86,6 @@ class CustomerConnectionLifecycleService
     {
         return DB::transaction(function () use ($customerId, $attributes, $createdBy) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customerId);
-            CustomerMigrationHold::assertClear($customer);
             $this->assertActiveCustomer($customer);
             $this->validateNotFuture(CarbonImmutable::parse($attributes['connectedAt'])->startOfDay(), 'connectedAt');
 

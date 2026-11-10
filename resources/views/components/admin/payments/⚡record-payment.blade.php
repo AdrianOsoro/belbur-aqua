@@ -354,11 +354,6 @@ new class extends Component
     {{-- Selected customer --}}
     @if ($selectedCustomer)
 
-        @if ($selectedCustomer->migration_hold && ! $errors->has('customer'))
-            <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-                This customer is on migration hold. Customer-specific service and financial operations are unavailable. Migration holds cannot be released here.
-            </div>
-        @endif
 
         <div class="rounded-lg border p-4">
 

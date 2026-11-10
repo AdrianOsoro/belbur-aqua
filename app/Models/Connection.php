@@ -43,8 +43,8 @@ class Connection extends Model
             }
 
             do {
-                $connectionNumber =
-                    'CON-'.Str::upper(
+                $connectionNumber
+                    = 'CON-'.Str::upper(
                         Str::random(8)
                     );
 
@@ -55,8 +55,8 @@ class Connection extends Model
                 )->exists()
             );
 
-            $connection->connection_number =
-                $connectionNumber;
+            $connection->connection_number
+                = $connectionNumber;
         });
     }
 
