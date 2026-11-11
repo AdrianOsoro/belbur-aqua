@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
@@ -54,7 +55,19 @@ final class AdminOverview
             ->where('paid_at', '<', $month->addMonth()->utc())
             ->sum('amount');
 
-        $overdue = $this->overdueByCustomer($today);
+        // The worklist rows carry the full count and total (window functions run before LIMIT),
+        // so the overdue figures cost one scan instead of three.
+        $overdue = DB::query()->fromSub($this->overdueByCustomer($today), 'o')
+            ->select('o.*')
+            ->selectRaw('COUNT(*) OVER () AS overdue_count, SUM(o.overdue) OVER () AS overdue_total')
+            ->orderByDesc('overdue')->orderBy('id')
+            ->limit(self::WORKLIST_SIZE)
+            ->get();
+        $overdueCount = (int) ($overdue->first()->overdue_count ?? 0);
+        $overdueTotal = Decimal::normalize((string) ($overdue->first()->overdue_total ?? '0'));
+        $overdue->each(function (\stdClass $row): void {
+            unset($row->overdue_count, $row->overdue_total);
+        });
 
         return [
             'month' => $month,
@@ -66,21 +79,26 @@ final class AdminOverview
             'activeCustomers' => Customer::query()->where('status', 'ACTIVE')->count(),
             'disconnected' => Connection::query()->where('status', 'DISCONNECTED')->count(),
             'toRead' => collect($this->billingRun->missingReadings($month, self::WORKLIST_SIZE)->items()),
-            'overdueAccounts' => (clone $overdue)->orderByDesc('overdue')->limit(self::WORKLIST_SIZE)->get(),
-            'overdueCount' => DB::query()->fromSub($overdue, 'o')->count(),
-            'overdueTotal' => Decimal::normalize((string) DB::query()->fromSub($overdue, 'o')->sum('overdue')),
+            'overdueAccounts' => $overdue,
+            'overdueCount' => $overdueCount,
+            'overdueTotal' => $overdueTotal,
             'reconnections' => ReconnectionRequest::query()->where('status', 'APPROVED')
                 ->with('connection.customer')->oldest('updated_at')->limit(self::WORKLIST_SIZE)->get(),
             'pendingReconnections' => ReconnectionRequest::query()->where('status', 'PENDING')->count(),
         ];
     }
 
-    /** Customers with water bills past their due date and not fully paid: amount and oldest due date. */
+    /**
+     * Customers with water bills past their due date and not fully paid: amount and oldest due date.
+     * Bill status is kept current by every allocation write (and checked by Data Health), so only
+     * UNPAID and PARTIALLY_PAID bills are read; the outstanding amount is still computed from allocations.
+     */
     private function overdueByCustomer(CarbonImmutable $today): Builder
     {
         $unpaid = DB::table('bills')
             ->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
+            ->whereIn('bills.status', Bill::OPEN_STATUSES)
             ->where('bills.due_date', '<', $today->toDateString())
             ->groupBy('bills.id', 'bills.total_charges', 'bills.due_date', 'connections.customer_id')
             ->havingRaw('bills.total_charges > COALESCE(SUM(payment_allocations.amount), 0)')

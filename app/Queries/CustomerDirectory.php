@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\DB;
  * The customer directory: one row per customer with its account balance (from
  * AccountService::balanceQuery()) and connection counts, filtered, sorted and paginated
  * entirely in PostgreSQL.
+ *
+ * Every customer's balance is only computed when a balance filter or sort needs it; otherwise the
+ * page is chosen first and balances are read for its customers alone.
  */
 final class CustomerDirectory
 {
@@ -39,7 +42,8 @@ final class CustomerDirectory
         int $perPage = 50,
         string $pageName = 'customersPage',
     ): LengthAwarePaginator {
-        $customers = $this->rows();
+        $needsBalances = $balance !== 'ALL' || in_array($sort, ['BALANCE_HIGH', 'BALANCE_LOW'], true);
+        $customers = $this->rows(withBalances: $needsBalances);
 
         if ($customerStatus !== 'ALL') {
             $customers->where('customers.status', $customerStatus);
@@ -68,7 +72,12 @@ final class CustomerDirectory
             default => $directory->orderByRaw('LOWER(name) ASC'),
         };
 
-        return $directory->paginate(perPage: $perPage, pageName: $pageName);
+        $page = $directory->paginate(perPage: $perPage, pageName: $pageName);
+        if (! $needsBalances) {
+            $this->attachBalances($page->getCollection());
+        }
+
+        return $page;
     }
 
     /**
@@ -110,14 +119,28 @@ final class CustomerDirectory
         if (mb_strlen(trim($term)) < 2) {
             return collect();
         }
-        $customers = $this->rows();
+        $customers = $this->rows(withBalances: false);
         $this->search($customers, trim($term));
 
-        return $customers->orderBy('customers.name')->limit($limit)->get();
+        return $this->attachBalances($customers->orderBy('customers.name')->limit($limit)->get());
     }
 
-    /** One row per customer: customer columns, account_balance and connection counts. */
-    private function rows(): Builder
+    /**
+     * Set account_balance on rows read without it, in one batched balance query.
+     *
+     * @param  Collection<int, \stdClass>  $rows
+     * @return Collection<int, \stdClass>
+     */
+    private function attachBalances(Collection $rows): Collection
+    {
+        $balances = $this->accounts->accountBalances($rows->pluck('id'));
+        $rows->each(fn (\stdClass $row) => $row->account_balance = $balances->get($row->id, '0.00'));
+
+        return $rows;
+    }
+
+    /** One row per customer: customer columns, connection counts and (when asked for) account_balance. */
+    private function rows(bool $withBalances = true): Builder
     {
         $connectionStats = DB::table('connections')
             ->select('customer_id')
@@ -127,11 +150,15 @@ final class CustomerDirectory
             ->selectRaw("COUNT(*) FILTER (WHERE status = 'PENDING') AS pending_connections_count")
             ->groupBy('customer_id');
 
-        return DB::table('customers')
-            ->leftJoinSub($this->accounts->balanceQuery(), 'balances', 'balances.customer_id', '=', 'customers.id')
+        $rows = DB::table('customers')
             ->leftJoinSub($connectionStats, 'connection_stats', 'connection_stats.customer_id', '=', 'customers.id')
-            ->select('customers.*')
-            ->selectRaw('COALESCE(balances.balance, 0) AS account_balance')
+            ->select('customers.*');
+        if ($withBalances) {
+            $rows->leftJoinSub($this->accounts->balanceQuery(), 'balances', 'balances.customer_id', '=', 'customers.id')
+                ->selectRaw('COALESCE(balances.balance, 0) AS account_balance');
+        }
+
+        return $rows
             ->selectRaw('COALESCE(connection_stats.connections_count, 0) AS connections_count')
             ->selectRaw('COALESCE(connection_stats.active_connections_count, 0) AS active_connections_count')
             ->selectRaw('COALESCE(connection_stats.disconnected_connections_count, 0) AS disconnected_connections_count')

@@ -743,6 +743,11 @@ return new class extends Migration
 
     public function down(): void
     {
+        // Everything this migration created was dropped by 2026_11_14_000002_drop_retired_customer_import_tables.
+        if (! Schema::hasTable('customer_identity_bindings')) {
+            return;
+        }
+
         // PostgreSQL's migration transaction holds these locks until all rollback DDL is finished.
         DB::statement('LOCK TABLE customer_identity_bindings, customer_identity_outcomes, customer_identity_local_authorizations, customer_identity_permits, customer_identity_reconciliations IN ACCESS EXCLUSIVE MODE');
         foreach (['customer_identity_local_authorizations', 'customer_identity_permits', 'customer_identity_reconciliations'] as $table) {

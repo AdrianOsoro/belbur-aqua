@@ -52,7 +52,16 @@ CustomerID,Name,MeterNo,Phone,Zone,Address,ConnectionDate,OpeningReading,Opening
 | ZIP entries / expanded XLSX | 512 / 32 MiB |
 | Text per cell | 4,096 characters |
 
-Import runs synchronously in the request (bounded by the row limit). Host PHP `upload_max_filesize` must be at least 5 MiB.
+Host PHP `upload_max_filesize` must be at least 5 MiB.
+
+## Background import
+
+Pressing **Import** records a `customer_import_tasks` row and queues `App\Jobs\RunCustomerImport`; the page polls and shows progress, and the administrator can leave and come back (reopening the upload shows the run in progress or its results). A 5,000-row file takes roughly a minute, which is too long to hold a web request open.
+
+- **Production needs a queue worker**, for example `php artisan queue:work --tries=1` under Supervisor or systemd. Without one, imports stay queued and the page warns after two minutes. `composer dev` already runs a worker locally.
+- The job times out after 900 s and is never retried automatically. The database queue's `retry_after` (`DB_QUEUE_RETRY_AFTER`, default 960 s) must stay above that timeout, or a worker could start a second copy of a running import.
+- Only one import of an upload can be queued or running at a time (a partial unique index enforces this). A failed or interrupted run keeps the rows it finished; starting the import again skips them.
+- The preview plan is reused between clicks for up to 10 minutes, encrypted with `APP_KEY` in the cache. The import itself always re-plans against the live database.
 
 ## Private storage
 
@@ -60,7 +69,7 @@ Uploads use the private `customer-imports` disk (`storage/app/private/customer-i
 
 ## History
 
-An earlier staged workflow (identity plans, approvals, pilots, local authorizations, migration holds, a staged service import and a historical financial ledger) was removed in November 2026; its code is preserved in Git history at commit `983d2e2`. Its database tables and evidence were left in place. `2026_11_11_000000_release_customer_migration_holds` cleared the holds it created, and `2026_11_11_000002_drop_legacy_service_import_guards` removed its triggers from live tables. The `customers.migration_hold` column remains but is no longer used.
+An earlier staged workflow (identity plans, approvals, pilots, local authorizations, migration holds, a staged service import and a historical financial ledger) was removed in November 2026; its code is preserved in Git history at commit `983d2e2`. `2026_11_11_000000_release_customer_migration_holds` cleared the holds it created and `2026_11_11_000002_drop_legacy_service_import_guards` removed its triggers from live tables. `2026_11_14_000002_drop_retired_customer_import_tables` then dropped its tables, their records, functions and triggers, and the `customers.migration_hold` column. That drop cannot be undone from the application: restore from a backup taken before it if those records are ever needed.
 
 ## Tests
 

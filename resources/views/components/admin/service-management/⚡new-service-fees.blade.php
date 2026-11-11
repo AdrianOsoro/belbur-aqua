@@ -1,8 +1,9 @@
 <?php
 
 use App\Models\Connection;
+use App\Queries\ConnectionSearch;
+use App\Queries\ServiceFeeWorkspace;
 use App\Services\ServiceFeeService;
-use App\Support\Decimal;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
@@ -174,203 +175,17 @@ new class extends Component
     |--------------------------------------------------------------------------
     */
 
-    public function with(): array
+    public function with(ConnectionSearch $search, ServiceFeeWorkspace $workspace): array
     {
-        $connections = collect();
-
-
-        if (strlen(trim($this->search)) >= 2) {
-
-            $search = trim($this->search);
-
-
-            $connections = Connection::query()
-
-                ->with([
-                    'customer',
-                    'serviceFee',
-                ])
-
-                ->where(function ($query) use ($search) {
-
-                    $query
-                        ->where(
-                            'connection_number',
-                            'ilike',
-                            "%{$search}%"
-                        )
-
-                        ->orWhere(
-                            'zone',
-                            'ilike',
-                            "%{$search}%"
-                        )
-
-                        ->orWhereHas(
-                            'customer',
-                            function ($query) use ($search) {
-
-                                $query
-                                    ->where(
-                                        'name',
-                                        'ilike',
-                                        "%{$search}%"
-                                    )
-
-                                    ->orWhere(
-                                        'customer_number',
-                                        'ilike',
-                                        "%{$search}%"
-                                    )
-
-                                    ->orWhere(
-                                        'phone',
-                                        'ilike',
-                                        "%{$search}%"
-                                    );
-                            }
-                        );
-                })
-
-                ->orderBy('connection_number')
-
-                ->limit(20)
-
-                ->get();
-        }
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Service fees requiring attention
-        |--------------------------------------------------------------------------
-        | When no connection is selected, the page becomes a lightweight worklist.
-        | Fully-paid fees are intentionally excluded.
-        */
-
-        $serviceFeeAttention = collect();
-
-        if (! $this->selectedConnectionId) {
-            $serviceFeeAttention = Connection::query()
-                ->where(function ($query) {
-                    $query->whereDoesntHave('serviceFee')
-                        ->orWhereHas('serviceFee', function ($query) {
-                            $query->whereRaw('standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)');
-                        });
-                })
-                ->whereHas('customer', function ($query) {
-                    $query->where('status', 'ACTIVE');
-                })
-                ->with([
-                    'customer',
-                    'serviceFee' => function ($query) {
-                        $query->withSum('allocations', 'amount');
-                    },
-                ])
-                ->orderBy('connection_number')
-                ->paginate(25, ['*'], 'attentionPage')
-                ->through(function (Connection $connection) {
-                    $fee = $connection->serviceFee;
-
-                    if (! $fee) {
-                        $connection->fee_attention_status = 'UNALLOCATED';
-                        $connection->fee_required = null;
-                        $connection->fee_paid = null;
-                        $connection->fee_balance = null;
-
-                        return $connection;
-                    }
-
-                    $required = Decimal::add($fee->standard_fee, $fee->piping_fee, 2);
-                    $paid = Decimal::normalize((string) ($fee->allocations_sum_amount ?? '0'));
-                    $balance = Decimal::subtract($required, $paid, 2);
-
-                    $connection->fee_attention_status = Decimal::compare($paid, '0.00', 2) > 0
-                        ? 'PARTIALLY PAID'
-                        : 'UNPAID';
-                    $connection->fee_required = $required;
-                    $connection->fee_paid = $paid;
-                    $connection->fee_balance = $balance;
-
-                    return $connection;
-                });
-        }
-
-
-        $selectedConnection = null;
-
-        $serviceFee = null;
-
-        $required = '0.00';
-
-        $paid = '0.00';
-
-        $balance = '0.00';
-
-        $status = null;
-
-        $payments = collect();
-
-
-        if ($this->selectedConnectionId) {
-
-            $selectedConnection = Connection::query()
-
-                ->with([
-                    'customer',
-                    'serviceFee' => function ($query) {
-                        $query->withSum('allocations', 'amount');
-                    },
-                ])
-
-                ->find($this->selectedConnectionId);
-
-
-            if ($selectedConnection?->serviceFee) {
-
-                $serviceFee =
-                    $selectedConnection->serviceFee;
-
-
-                $required = Decimal::add($serviceFee->standard_fee, $serviceFee->piping_fee, 2);
-                $paid = Decimal::normalize((string) ($serviceFee->allocations_sum_amount ?? '0'));
-                $balance = Decimal::subtract($required, $paid, 2);
-                $status = Decimal::compare($paid, '0.00', 2) === 0
-                    ? 'UNPAID'
-                    : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : 'PARTIALLY_PAID');
-
-                $payments = $serviceFee->payments()
-                    ->orderByDesc('payments.paid_at')
-                    ->orderByDesc('payments.id')
-                    ->paginate(25, ['*'], 'paymentsPage');
-            }
-        }
-
+        $selected = $this->selectedConnectionId !== null
+            ? $workspace->forConnection($this->selectedConnectionId)
+            : ['selectedConnection' => null, 'serviceFee' => null, 'required' => '0.00', 'paid' => '0.00', 'balance' => '0.00', 'status' => null, 'payments' => collect()];
 
         return [
-            'connections' => $connections,
-
-            'payments' => $payments,
-
-            'serviceFeeAttention' => $serviceFeeAttention,
-
-            'selectedConnection' =>
-                $selectedConnection,
-
-            'serviceFee' =>
-                $serviceFee,
-
-            'required' =>
-                $required,
-
-            'paid' =>
-                $paid,
-
-            'balance' =>
-                $balance,
-
-            'status' =>
-                $status,
+            'connections' => $search->find($this->search, limit: 20, with: ['customer', 'serviceFee'], requireTerm: true),
+            // With no connection selected the page is a worklist of fees still owed (fully paid fees excluded).
+            'serviceFeeAttention' => $this->selectedConnectionId === null ? $workspace->attention() : collect(),
+            ...$selected,
         ];
     }
 };

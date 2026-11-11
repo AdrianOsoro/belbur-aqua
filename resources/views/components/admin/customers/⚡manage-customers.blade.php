@@ -6,6 +6,8 @@ use App\Services\CustomerConnectionLifecycleService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -162,6 +164,8 @@ new class extends Component
             $this->editingCustomerId
                 ? 'Customer updated successfully.'
                 : 'Customer created successfully.';
+
+        $this->forgetStats();
 
         $this->dispatch('toast', message: $this->successMessage, type: 'success');
 
@@ -323,6 +327,8 @@ new class extends Component
             'billing, payment and service records '.
             'have been preserved.';
 
+        $this->forgetStats();
+
         $this->dispatch('toast', message: $this->successMessage, type: 'success');
 
         $this->actionError = null;
@@ -345,6 +351,8 @@ new class extends Component
         $this->successMessage =
             $customer->name.
             ' has been reactivated.';
+
+        $this->forgetStats();
 
         $this->dispatch('toast', message: $this->successMessage, type: 'success');
 
@@ -388,6 +396,22 @@ new class extends Component
     |--------------------------------------------------------------------------
     */
 
+    /**
+     * Directory-wide tiles. They need every customer's balance, so they are computed once per page
+     * visit and kept until this page changes a customer or connection, not on every filter or keystroke.
+     */
+    #[Computed(persist: true, seconds: 300)]
+    public function stats(): array
+    {
+        return app(CustomerDirectory::class)->stats();
+    }
+
+    #[On('connection-created')]
+    public function forgetStats(): void
+    {
+        unset($this->stats);
+    }
+
     public function with(CustomerDirectory $directory): array
     {
         return [
@@ -398,7 +422,7 @@ new class extends Component
                 balance: in_array($this->balanceFilter, CustomerDirectory::BALANCE_FILTERS, true) ? $this->balanceFilter : 'ALL',
                 sort: in_array($this->sort, CustomerDirectory::SORTS, true) ? $this->sort : 'NAME',
             ),
-            'stats' => $directory->stats(),
+            'stats' => $this->stats,
             'selectedCustomer' => $this->selectedCustomerId === null ? null
                 : Customer::query()->withCount('connections')->with('connections')->find($this->selectedCustomerId),
         ];

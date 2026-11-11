@@ -2,14 +2,21 @@
 
 use App\Imports\Customers\CustomerImporter;
 use App\Imports\Customers\CustomerImportPreview;
+use App\Jobs\RunCustomerImport;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
+use App\Models\CustomerImportTask;
 use App\Models\User;
 use App\Support\Staff;
 use Flux\Flux;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -29,11 +36,20 @@ new class extends Component
 
     private const PER_PAGE = 50;
 
+    /** How long the preview plan of an upload is reused between clicks; the import always re-plans. */
+    private const PLAN_CACHE_SECONDS = 600;
+
+    /** A queued import not picked up within this many seconds suggests no queue worker is running. */
+    private const WORKER_WAIT_WARNING_SECONDS = 120;
+
     #[Locked]
     public ?string $batchId = null;
 
     #[Locked]
     public ?string $runId = null;
+
+    #[Locked]
+    public ?string $runStatus = null;
 
     public $upload;
 
@@ -51,7 +67,7 @@ new class extends Component
         if ($batchId !== null) {
             abort_unless(is_string($batchId) && Str::isUuid($batchId), 404);
             $this->batchId = (string) CustomerImportBatch::query()->findOrFail($batchId)->id;
-            $this->runId = $this->latestRunId();
+            $this->showLatestRun();
         }
     }
 
@@ -81,9 +97,8 @@ new class extends Component
             FileUploadConfiguration::storage()->delete(FileUploadConfiguration::path($this->upload->getFilename().'.json'));
         }
 
-        $this->reset('upload', 'actionFilter');
+        $this->reset('upload', 'actionFilter', 'runId', 'runStatus');
         $this->batchId = (string) $batch->getKey();
-        $this->runId = null;
         $this->resetPage();
     }
 
@@ -92,38 +107,73 @@ new class extends Component
         $this->administrator();
         abort_unless(Str::isUuid($uuid), 404);
         $this->batchId = (string) CustomerImportBatch::query()->findOrFail($uuid)->id;
-        $this->runId = $this->latestRunId();
+        $this->showLatestRun();
         $this->reset('actionFilter');
         $this->resetPage();
     }
 
     public function clearBatch(): void
     {
-        $this->reset('batchId', 'runId', 'actionFilter');
+        $this->reset('batchId', 'runId', 'runStatus', 'actionFilter');
         $this->resetPage();
     }
 
+    /** Queue the import of the open upload; checkImport() follows it until it finishes. */
     public function import(CustomerImporter $importer): void
     {
         $actor = $this->administrator();
         abort_unless($this->batchId !== null, 404);
         $batch = CustomerImportBatch::query()->findOrFail($this->batchId);
+        if ($batch->status !== 'PREVIEWED') {
+            throw ValidationException::withMessages(['import' => 'This upload could not be read, so there is nothing to import. Fix the file and upload it again.']);
+        }
 
-        // Synchronous by design: bounded by the 5,000-row upload limit.
-        @set_time_limit(300);
-        $result = $importer->import($batch, $actor);
+        $totalRows = count($this->plan($importer, $batch));
+        try {
+            // Its own transaction (a savepoint when nested), so a refused duplicate leaves no aborted transaction behind.
+            $task = DB::transaction(fn (): CustomerImportTask => CustomerImportTask::query()->create([
+                'batch_id' => $batch->id,
+                'status' => CustomerImportTask::QUEUED,
+                'total_rows' => $totalRows,
+                'requested_by' => $actor->id,
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['import' => 'This file is already being imported. Wait for it to finish.']);
+        }
 
-        $this->runId = $result['run_id'];
+        $this->runId = $task->id;
+        $this->runStatus = CustomerImportTask::QUEUED;
         $this->actionFilter = '';
         $this->resetPage();
-
-        $message = sprintf(
-            'Import finished: %d customers created, %d existing customers given a connection, %d skipped, %d failed.',
-            $result['created'], $result['service_added'], $result['skipped'], $result['failed'],
-        );
         Flux::modal('confirm-import')->close();
-        $this->dispatch('toast', message: $message, type: $result['failed'] > 0 ? 'warning' : 'success');
-        session()->flash('import-finished', $message);
+
+        RunCustomerImport::dispatch($task->id);
+        $this->checkImport();
+    }
+
+    /** Polled while an import runs: announce the outcome once, then refresh the preview. */
+    public function checkImport(): void
+    {
+        $this->administrator();
+        $task = $this->runId !== null ? CustomerImportTask::query()->find($this->runId) : null;
+        if ($task === null || $task->status === $this->runStatus) {
+            return;
+        }
+        $this->runStatus = $task->status;
+
+        if ($task->status === CustomerImportTask::FINISHED) {
+            $this->forgetPlan();
+            $counts = $task->counts ?? [];
+            $message = sprintf(
+                'Import finished: %d customers created, %d existing customers given a connection, %d skipped, %d failed.',
+                $counts['created'] ?? 0, $counts['service_added'] ?? 0, $counts['skipped'] ?? 0, $counts['failed'] ?? 0,
+            );
+            $this->dispatch('toast', message: $message, type: ($counts['failed'] ?? 0) > 0 ? 'warning' : 'success');
+            session()->flash('import-finished', $message);
+        } elseif ($task->status === CustomerImportTask::FAILED) {
+            $this->forgetPlan();
+            $this->dispatch('toast', message: $task->error ?? 'The import failed.', type: 'error');
+        }
     }
 
     public function updatedActionFilter(): void
@@ -156,7 +206,7 @@ new class extends Component
     public function with(CustomerImporter $importer): array
     {
         $batch = $this->batchId !== null ? CustomerImportBatch::query()->find($this->batchId) : null;
-        $plan = $batch !== null ? $importer->plan($batch) : [];
+        $plan = $batch !== null && $batch->status === 'PREVIEWED' ? $this->plan($importer, $batch) : [];
 
         $counts = [CustomerImporter::CREATE => 0, CustomerImporter::ADD_SERVICE => 0, CustomerImporter::SKIP => 0];
         $withService = 0;
@@ -169,7 +219,9 @@ new class extends Component
         $page = $this->getPage();
         $rows = new LengthAwarePaginator(array_slice($visible, ($page - 1) * self::PER_PAGE, self::PER_PAGE), count($visible), self::PER_PAGE, $page);
 
-        $results = $this->runId !== null
+        $task = $this->runId !== null ? CustomerImportTask::query()->find($this->runId) : null;
+        $running = $task?->isActive() ?? false;
+        $results = $this->runId !== null && ! $running
             ? CustomerImportResult::query()->where('run_id', $this->runId)->with('customer:id,customer_number')->orderBy('source_row')->get()
             : collect();
 
@@ -179,6 +231,11 @@ new class extends Component
             'withService' => $withService,
             'rows' => $rows,
             'results' => $results,
+            'task' => $task,
+            'running' => $running,
+            'processedRows' => $running ? CustomerImportResult::query()->where('run_id', $this->runId)->count() : 0,
+            'workerLate' => $task?->status === CustomerImportTask::QUEUED
+                && $task->created_at?->lt(now()->subSeconds(self::WORKER_WAIT_WARNING_SECONDS)),
             'resultCounts' => $results->countBy('outcome'),
             'recentBatches' => CustomerImportBatch::query()->latest()->limit(10)
                 ->get(['id', 'source_name', 'source_type', 'status', 'created_at', 'summary']),
@@ -186,9 +243,49 @@ new class extends Component
         ];
     }
 
-    private function latestRunId(): ?string
+    /** Show the newest import of the open upload: a run in progress, or the last one's results. */
+    private function showLatestRun(): void
     {
-        return CustomerImportResult::query()->where('batch_id', $this->batchId)->latest('id')->value('run_id');
+        $task = CustomerImportTask::query()->where('batch_id', $this->batchId)->latest('created_at')->first();
+        // Imports from before background runs have results but no task.
+        $this->runId = $task->id ?? CustomerImportResult::query()->where('batch_id', $this->batchId)->latest('id')->value('run_id');
+        $this->runStatus = $task?->status;
+    }
+
+    /**
+     * What importing the upload would do now. Planning re-reads the whole upload, so the plan is
+     * reused between clicks for a few minutes; it holds customer data, so it is cached encrypted.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function plan(CustomerImporter $importer, CustomerImportBatch $batch): array
+    {
+        $key = $this->planCacheKey((string) $batch->id);
+        $cached = Cache::get($key);
+        if (is_string($cached)) {
+            try {
+                return Crypt::decrypt($cached);
+            } catch (DecryptException) {
+                // APP_KEY rotated: plan again below.
+            }
+        }
+
+        $plan = $importer->plan($batch);
+        Cache::put($key, Crypt::encrypt($plan), self::PLAN_CACHE_SECONDS);
+
+        return $plan;
+    }
+
+    private function forgetPlan(): void
+    {
+        if ($this->batchId !== null) {
+            Cache::forget($this->planCacheKey($this->batchId));
+        }
+    }
+
+    private function planCacheKey(string $batchId): string
+    {
+        return 'customer-import-plan:'.$this->getId().':'.$batchId;
     }
 
     private function administrator(): User
@@ -270,7 +367,7 @@ new class extends Component
 
                 <div class="flex flex-wrap items-center gap-3">
                     <flux:modal.trigger name="confirm-import">
-                        <flux:button variant="primary" :disabled="$toImport === 0">
+                        <flux:button variant="primary" :disabled="$toImport === 0 || $running">
                             Import {{ number_format($toImport) }} {{ Str::plural('customer', $toImport) }}
                         </flux:button>
                     </flux:modal.trigger>
@@ -280,15 +377,34 @@ new class extends Component
                             <dt class="text-zinc-500">Existing customers getting a connection</dt><dd class="font-medium">{{ number_format($counts['ADD_SERVICE']) }}</dd>
                             <dt class="text-zinc-500">Rows skipped</dt><dd>{{ number_format($counts['SKIP']) }}</dd>
                         </dl>
-                        <p>Opening arrears are not imported. Large files can take a minute; keep this page open.</p>
+                        <p>Opening arrears are not imported. The import runs in the background; you can leave this page and come back.</p>
                     </x-ui.confirm>
-                    <span wire:loading wire:target="import" role="status" class="text-sm text-zinc-500">Importing… this can take a minute for large files.</span>
-                    @if ($toImport === 0)
+                    @error('import')
+                        <flux:text class="text-red-600">{{ $message }}</flux:text>
+                    @enderror
+                    @if ($running)
+                        <flux:text>An import of this file is in progress.</flux:text>
+                    @elseif ($toImport === 0)
                         <flux:text>Nothing left to import from this file.</flux:text>
                     @else
                         <flux:text>{{ number_format($withService) }} will also get a connection and meter. Opening arrears are not imported.</flux:text>
                     @endif
                 </div>
+
+                @if ($running)
+                    <div wire:poll.2s="checkImport" role="status" class="rounded-lg border border-sky-300 bg-sky-50 p-4 text-sm text-sky-900 dark:bg-sky-950 dark:text-sky-100">
+                        @if ($task->status === \App\Models\CustomerImportTask::QUEUED)
+                            Import queued, waiting to start…
+                            @if ($workerLate)
+                                <strong>It has not started after two minutes.</strong> The background queue worker may not be running; ask whoever runs the server to check <code>php artisan queue:work</code>.
+                            @endif
+                        @else
+                            Importing… {{ number_format($processedRows) }} of {{ number_format($task->total_rows) }} rows done. You can leave this page; the import keeps going.
+                        @endif
+                    </div>
+                @elseif ($task?->status === \App\Models\CustomerImportTask::FAILED)
+                    <div role="alert" class="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:bg-red-950 dark:text-red-100">{{ $task->error }}</div>
+                @endif
 
                 @if (session('import-finished'))
                     <div role="status" class="rounded-lg border border-green-300 bg-green-50 p-4 text-sm text-green-900 dark:bg-green-950 dark:text-green-100">{{ session('import-finished') }}</div>

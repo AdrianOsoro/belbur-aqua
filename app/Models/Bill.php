@@ -20,6 +20,9 @@ use Illuminate\Support\Carbon;
  */
 class Bill extends Model
 {
+    /** Statuses of a bill that still owes money; matches the bills_unpaid_due_date_idx partial index. */
+    public const OPEN_STATUSES = ['UNPAID', 'PARTIALLY_PAID'];
+
     protected $fillable = [
         'bill_number',
         'connection_id',
