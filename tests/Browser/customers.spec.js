@@ -10,7 +10,7 @@ for (const entry of ['fresh load', 'wire:navigate away and back']) {
         await page.goto('/admin/customers');
         await expectContentHeading(page.locator('main'), 'Customers');
         if (entry !== 'fresh load') {
-            await navigateSidebar(page, 'Payments', '/admin/payments', 'Record Payment');
+            await navigateSidebar(page, 'Record payment', '/admin/payments', 'Record payment');
             await navigateSidebar(page, 'Customers', '/admin/customers', 'Customers');
         }
 
@@ -31,11 +31,14 @@ for (const entry of ['fresh load', 'wire:navigate away and back']) {
             await changeFilter(page, 'Connection status', 'connectionFilter', 'ALL');
             await expect(customerRows(page)).toHaveCount(fixtures.activeCount);
 
-            for (const [balance, key] of [['OWING', 'owing'], ['CREDIT', 'credit']]) {
-                await changeFilter(page, 'Account position', 'balanceFilter', balance);
-                await expect(customerRows(page)).toHaveCount(1);
-                await expect(customerRows(page).first()).toContainText(fixtures.customers[key].number);
-            }
+            // Owing includes the unpaid new-service fee, which is part of the account balance.
+            await changeFilter(page, 'Account position', 'balanceFilter', 'OWING');
+            await expect(customerRows(page)).toHaveCount(2);
+            await expect(customerRows(page).filter({ hasText: fixtures.customers.owing.number })).toHaveCount(1);
+            await expect(customerRows(page).filter({ hasText: fixtures.customers.fee.number })).toHaveCount(1);
+            await changeFilter(page, 'Account position', 'balanceFilter', 'CREDIT');
+            await expect(customerRows(page)).toHaveCount(1);
+            await expect(customerRows(page).first()).toContainText(fixtures.customers.credit.number);
             await changeFilter(page, 'Account position', 'balanceFilter', 'CLEAR');
             await expect(customerRows(page)).toHaveCount(fixtures.clearCount);
             await changeFilter(page, 'Account position', 'balanceFilter', 'ALL');

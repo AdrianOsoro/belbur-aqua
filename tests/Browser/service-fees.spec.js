@@ -3,8 +3,8 @@ import { expect, expectContentHeading, livewireUpdate, test } from './helpers.js
 
 async function selectFeeConnection(page, fixtures) {
     const main = page.locator('main');
-    await expectContentHeading(main, 'New Service Fees');
-    await livewireUpdate(page, () => page.getByPlaceholder('Search...', { exact: true }).fill(fixtures.customers.fee.connection.number), { property: 'search' });
+    await expectContentHeading(main, 'New service fees');
+    await livewireUpdate(page, () => page.getByLabel('Search connections', { exact: true }).fill(fixtures.customers.fee.connection.number), { property: 'search' });
     const connection = main.getByRole('button').filter({ hasText: fixtures.customers.fee.connection.number });
     await expect(connection).toHaveCount(1);
     await livewireUpdate(page, () => connection.click(), { method: 'selectConnection' });
@@ -19,26 +19,33 @@ async function assertSinglePayment(page, reference) {
     await expect(page.getByText('Remaining balance: KES 60.00', { exact: true })).toBeVisible();
 }
 
-test('service-fee payment double-click and exact signed request retries record money only once', async ({ page, fixtures }) => {
+test('service-fee payments go through Record payment and a double-click or signed retry records money once', async ({ page, fixtures }) => {
     await page.goto('/admin/service-management/new-service-fees');
     await selectFeeConnection(page, fixtures);
     await expect(page.getByText('No payments have been recorded yet.', { exact: true })).toBeVisible();
 
-    const form = page.locator('main form[wire\\:submit="recordPayment"]');
+    // The fee page hands over to the one payment screen with the fee already chosen.
+    await page.locator('main').getByRole('link', { name: 'Record payment', exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\/payments\?/);
+    const form = page.locator('main form[wire\\:submit="review"]');
     await expect(form).toBeVisible();
-    const operationKey = await form.evaluate(element => {
+
+    const reference = fixtures.paymentReference;
+    await form.getByLabel('Amount received (KES)', { exact: true }).fill('40.00');
+    await form.getByLabel('Method', { exact: true }).selectOption('CASH');
+    await form.getByLabel('Reference', { exact: true }).fill(reference);
+    await livewireUpdate(page, () => form.getByRole('button', { name: 'Review payment', exact: true }).click(), { method: 'review' });
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('Record this payment?', { exact: true })).toBeVisible();
+    const operationKey = await page.locator('main form[wire\\:submit="review"]').evaluate(element => {
         const component = element.closest('[wire\\:snapshot]');
         return JSON.parse(component.getAttribute('wire:snapshot')).data.operationKey;
     });
     expect(operationKey, 'The component must expose its locked operationKey contract').toMatch(/^[A-Za-z0-9._:-]{1,100}$/);
 
-    const reference = fixtures.paymentReference;
-    await form.getByLabel('Amount (KES)', { exact: true }).fill('40.00');
-    await form.getByLabel('Payment Method', { exact: true }).selectOption('CASH');
-    await form.getByLabel('Transaction Reference', { exact: true }).fill(reference);
-    const response = await livewireUpdate(page, () => form.getByRole('button', { name: 'Record Payment', exact: true }).dblclick(), { method: 'recordPayment' });
-    await expect(page.getByText('New Service Fee payment recorded successfully.', { exact: true })).toBeVisible();
-    await assertSinglePayment(page, reference);
+    const response = await livewireUpdate(page, () => dialog.getByRole('button', { name: 'Record payment', exact: true }).dblclick(), { method: 'recordPayment' });
+    await expect(page.getByText(`Payment of KES 40.00 recorded for ${fixtures.customers.fee.name}.`, { exact: true })).toBeVisible();
 
     const request = response.request();
     expect(new URL(request.url()).origin).toBe(new URL(baseURL).origin);
@@ -46,22 +53,17 @@ test('service-fee payment double-click and exact signed request retries record m
     expect(JSON.parse(component.snapshot).data.operationKey).toBe(operationKey);
 
     // Retransmit the unmodified signed snapshot and CSRF token, as a client retry would.
-    // Both requests are issued by the real browser; no synthesized keys or direct service calls.
     const retries = await page.evaluate(async ({ url, body, headers }) => Promise.all([0, 1].map(async () => {
         const result = await fetch(url, { method: 'POST', body, headers, credentials: 'same-origin' });
-        const data = await result.json();
-        return {
-            status: result.status,
-            success: data.components?.some(value => value.effects?.html?.includes('New Service Fee payment recorded successfully.')) ?? false,
-        };
+        return { status: result.status };
     })), {
         url: request.url(),
         body: request.postData(),
         headers: Object.fromEntries(Object.entries(request.headers()).filter(([name]) => name === 'content-type' || name.startsWith('x-'))),
     });
-    expect(retries).toEqual([{ status: 200, success: true }, { status: 200, success: true }]);
+    expect(retries).toEqual([{ status: 200 }, { status: 200 }]);
 
-    await page.reload();
+    await page.goto('/admin/service-management/new-service-fees');
     await selectFeeConnection(page, fixtures);
     await assertSinglePayment(page, reference);
 });

@@ -94,7 +94,7 @@ it('permits deactivation after disconnection and reactivation without losing his
 
 it('rejects creation for inactive customers through the component without subordinate writes', function () {
     $this->connection->update(['status' => 'DISCONNECTED']);
-    $this->lifecycle->saveCustomer($this->customer->id, ['status' => 'INACTIVE']);
+    $this->lifecycle->saveCustomer($this->customer->id, ['status' => 'INACTIVE'], $this->admin);
     $counts = [Connection::count(), Meter::count(), MeterInstallation::count()];
     $component = Livewire::test('admin.customers.customer-connections', ['customerId' => $this->customer->id]);
     foreach ($this->creation as $field => $value) {
@@ -121,7 +121,7 @@ it('creates a connection and initial meter preserving generated numbers and read
 it('rejects future connection creation with no partial writes', function () {
     $counts = [Connection::count(), Meter::count(), MeterInstallation::count()];
     $this->creation['connectedAt'] = '2026-10-12';
-    expect(fn () => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin->id))
+    expect(fn () => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin))
         ->toThrow(ValidationException::class);
     expect([Connection::count(), Meter::count(), MeterInstallation::count()])->toBe($counts);
 });
@@ -129,7 +129,7 @@ it('rejects future connection creation with no partial writes', function () {
 it('rolls back connection creation if the meter write fails', function () {
     Meter::create(['meter_number' => $this->creation['meterNumber'], 'status' => 'AVAILABLE']);
     $count = Connection::count();
-    expect(fn () => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin->id))
+    expect(fn () => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin))
         ->toThrow(QueryException::class);
     expect(Connection::count())->toBe($count);
 });
@@ -206,7 +206,7 @@ it('rolls back status when preserving the event fails', function (string $operat
         ->and($this->connection->statusEvents()->count())->toBe($count);
 })->with(['disconnect']);
 
-it('preserves status reason and fee guards without writes', function (string $operation, string $status, string $argument) {
+it('preserves status and reason guards without writes', function (string $operation, string $status, string $argument) {
     $this->connection->update(['status' => $status]);
     expect(fn () => $this->service->{$operation}($this->connection, Carbon::today(), $argument, $this->admin))
         ->toThrow(ValidationException::class);
@@ -214,7 +214,6 @@ it('preserves status reason and fee guards without writes', function (string $op
         ->and($this->connection->statusEvents()->count())->toBe(0);
 })->with([
     ['disconnect', 'DISCONNECTED', 'Reason'], ['disconnect', 'ACTIVE', '   '],
-    ['reconnect', 'ACTIVE', '0.00'], ['reconnect', 'DISCONNECTED', '-1.00'],
 ]);
 
 it('accepts connection-date equality and same-day transitions', function () {
@@ -244,12 +243,12 @@ it('locks the customer first inside the transaction for all lifecycle writers', 
             $this->connection->update(['status' => 'DISCONNECTED']);
             ($this->reconnect)(Carbon::today());
         })(),
-        'create' => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin->id),
+        'create' => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin),
         'deactivate' => (function () {
             $this->connection->update(['status' => 'DISCONNECTED']);
-            $this->lifecycle->saveCustomer($this->customer->id, ['status' => 'INACTIVE']);
+            $this->lifecycle->saveCustomer($this->customer->id, ['status' => 'INACTIVE'], $this->admin);
         })(),
-        'edit' => $this->lifecycle->saveCustomer($this->customer->id, ['status' => 'ACTIVE', 'name' => 'Updated']),
+        'edit' => $this->lifecycle->saveCustomer($this->customer->id, ['status' => 'ACTIVE', 'name' => 'Updated'], $this->admin),
     };
     expect($locks[0][0])->toContain('"customers"')->and($locks[0][1])->toBeGreaterThan(1);
     if (in_array($operation, ['disconnect', 'reconnect'])) {

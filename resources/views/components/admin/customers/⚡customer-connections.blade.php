@@ -41,7 +41,7 @@ new class extends Component
     {
         $this->resetConnectionForm();
 
-        $this->connectedAt = now()->toDateString();
+        $this->connectedAt = \App\Support\BusinessDate::today()->toDateString();
         $this->showConnectionForm = true;
         $this->successMessage = null;
     }
@@ -105,7 +105,7 @@ new class extends Component
         app(CustomerConnectionLifecycleService::class)->createConnectionWithMeter(
             $this->customerId,
             $validated,
-            Auth::id(),
+            Auth::user(),
         );
 
         $this->successMessage =
@@ -177,7 +177,7 @@ new class extends Component
     <div class="flex items-center justify-between">
 
         <flux:heading size="sm">
-            Water Connections
+            Water connections
         </flux:heading>
 
         <flux:button
@@ -185,7 +185,7 @@ new class extends Component
             variant="primary"
             wire:click="createConnection"
         >
-            Add Connection
+            Add connection
         </flux:button>
 
     </div>
@@ -197,11 +197,7 @@ new class extends Component
     @enderror
 
     @if ($successMessage)
-
-        <div class="rounded-lg border p-4">
-            {{ $successMessage }}
-        </div>
-
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
     @if ($showConnectionForm)
@@ -212,7 +208,7 @@ new class extends Component
         >
 
             <flux:heading size="lg">
-                New Water Connection
+                New water connection
             </flux:heading>
 
             <flux:text>
@@ -229,7 +225,7 @@ new class extends Component
                 <flux:input
                     wire:model="connectedAt"
                     type="date"
-                    label="Connection Date"
+                    label="Connection date"
                 />
 
                 <flux:input
@@ -248,20 +244,20 @@ new class extends Component
             <div class="border-t pt-5">
 
                 <flux:heading size="sm">
-                    Meter Installation
+                    Meter installation
                 </flux:heading>
 
                 <div class="mt-4 grid gap-4 md:grid-cols-2">
 
                     <flux:input
                         wire:model="meterNumber"
-                        label="Meter Number"
+                        label="Meter number"
                         placeholder="e.g. MTR-002"
                     />
 
                     <flux:input
                         wire:model="initialReading"
-                        label="Initial Meter Reading"
+                        label="Initial meter reading"
                         type="number"
                         min="0"
                         step="0.0001"
@@ -327,10 +323,9 @@ new class extends Component
         {{ $connection->connection_number }}
     </div>
 
-    <div class="mt-1 text-sm text-zinc-500">
+    <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
         {{ $connection->zone ?? 'No zone' }}
-        ·
-        {{ $connection->status }}
+        <x-ui.status-badge :status="$connection->status" />
     </div>
 
     @if ($connection->address)
@@ -347,7 +342,7 @@ new class extends Component
         <div class="mt-3 border-t pt-3">
 
             <div class="text-sm text-zinc-500">
-                Active Meter
+                Active meter
             </div>
 
             <div class="font-medium">
@@ -358,11 +353,7 @@ new class extends Component
 
             <div class="mt-1 text-sm text-zinc-500">
                 Initial reading:
-                {{ number_format(
-                    (float) $activeInstallation
-                        ->initial_reading,
-                    4
-                ) }}
+                {{ \App\Support\Decimal::format((string) $activeInstallation->initial_reading, 4) }}
             </div>
 
 
@@ -382,7 +373,7 @@ new class extends Component
                         size="sm"
                         wire:click="selectReplacement({{ $activeInstallation->id }})"
                     >
-                        Replace Meter
+                        Replace meter
                     </flux:button>
                 @endif
 
@@ -404,7 +395,7 @@ new class extends Component
     <div class="mt-4 border-t pt-4">
 
         <flux:heading size="sm">
-            Meter History
+            Meter history
         </flux:heading>
 
         <div class="mt-3 space-y-3">
@@ -462,11 +453,7 @@ new class extends Component
                         class="mt-2 text-sm text-zinc-500"
                     >
                         Initial reading:
-                        {{ number_format(
-                            (float) $installation
-                                ->initial_reading,
-                            4
-                        ) }}
+                        {{ \App\Support\Decimal::format((string) $installation->initial_reading, 4) }}
                     </div>
 
 
@@ -491,11 +478,7 @@ new class extends Component
                                 class="mt-1 text-sm text-zinc-500"
                             >
                                 Final reading:
-                                {{ number_format(
-                                    (float) $installation
-                                        ->final_reading,
-                                    4
-                                ) }}
+                                {{ \App\Support\Decimal::format((string) $installation->final_reading, 4) }}
                             </div>
 
                         @endif

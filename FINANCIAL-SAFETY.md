@@ -10,11 +10,7 @@ Apply migrations before serving the updated application:
 php artisan migrate
 ```
 
-The financial-operation migration adds nullable operation keys to payments and account adjustments, and an allocation-operation ledger. Existing rows remain unchanged. The bill-revision migration adds correction snapshots; it does not recalculate old bills or reconstruct missing history.
-
-The `2026_10_12` migrations add financial lookup indexes, nullable service-fee payment operation keys/payload hashes with a global unique key, and a PostgreSQL tariff-period exclusion constraint. Existing service-fee payments remain unkeyed. Rolling back the operation-key migration removes replay metadata; reapplying it does not restore protection for earlier keyed payments.
-
-Rehearse these migrations on a backed-up staging copy and schedule a maintenance window. Lookup/unique indexes are built non-concurrently and can block affected writers. The tariff migration takes `ACCESS EXCLUSIVE` on `tariff_schedules`, blocking tariff reads and writes while inspecting history and installing the constraint. Existing overlapping periods abort that migration with the conflicting IDs; no records are repaired automatically. Resolve the schedule deliberately before retrying. This is not a guaranteed zero-downtime rollout.
+Rehearse migrations on a backed-up staging copy and schedule a maintenance window: some build indexes non-concurrently or take exclusive table locks (for example the tariff-period exclusion constraint, which aborts with the conflicting IDs if periods overlap). Never use destructive fresh-migration commands on real data.
 
 ## Financial arithmetic
 
@@ -22,7 +18,7 @@ Use `App\Support\Decimal` for business arithmetic. Readings/consumption use four
 
 ## Account snapshot reads
 
-`AccountService::summary()`, `accountBalance()`, and each non-empty `accountBalances()` call obtain their financial totals in one SQL statement. An empty balance batch issues no query. `paginatedLedger()` obtains both its total and page rows from one statement, including empty/out-of-range pages. These results cannot mix commits between constituent reads; separate method calls or page requests still have independent snapshots. The full `ledger()` method remains a multi-query read.
+`AccountService::summary()`, `accountBalance()`, and each non-empty `accountBalances()` call obtain their financial totals in one SQL statement. An empty balance batch issues no query. `paginatedLedger()` obtains both its total and page rows from one statement, including empty/out-of-range pages. These results cannot mix commits between constituent reads; separate method calls or page requests still have independent snapshots. `AccountService::balanceQuery()` defines the per-customer balance used by the customer directory, `accountBalance(s)()` and the disconnection screen; `summary()` derives the same figure from its component totals, and tests assert both agree. A collection-based reference implementation used to cross-check these queries lives in `tests/Support/ReferenceAccountService.php`, not in production code.
 
 Ledger running balances cover the customer's lifetime history before pagination, so old bill corrections and adjustments still affect later pages. Do not move the limit ahead of the window calculation without a correct opening balance. The query still processes history; returning a small page does not imply constant database work.
 
@@ -32,6 +28,14 @@ Payment accounting dates and ledger sort timestamps use UTC independently of the
 
 Financial writers discover ownership from persisted records and lock the customer before subordinate connection, installation, reading, bill, payment, fee, and allocation records. Successful nested operations retain locks until the outermost transaction ends. PostgreSQL rollback to a savepoint releases locks acquired after that savepoint; never reuse cached financial totals after a failed operation on the assumption its locks remain held. New writers must follow this protocol; querying an allocation sum without the corresponding customer lock cannot enforce aggregate limits under concurrency. Concurrency verification exercises PostgreSQL READ COMMITTED; the services do not impose or verify stronger isolation for an enclosing caller transaction.
 
+## Staff authorization and errors
+
+Administrators perform every operation; **meter agents may only record meter readings**. Every domain writer checks this through `App\Support\Staff` (`Staff::admin()`, or `Staff::readingRecorder()` for readings only), re-reading the acting user inside its transaction. Route middleware is a second layer, not the only one. A failed check throws `AuthorizationException` (HTTP 403).
+
+Business-rule failures throw a field-keyed `ValidationException`, which Livewire shows beside the relevant input; screens report anything else as an unexpected error with a generic message. Services do not use plain `RuntimeException` for user-facing rules.
+
+"Cannot be in the future" checks (readings, service and replacement dates, imports) all use `App\Support\BusinessDate::today()` in `app.business_timezone` (`APP_BUSINESS_TIMEZONE`, default UTC; set `Africa/Nairobi` for local operating days).
+
 Fresh staff authorization uses `FOR SHARE` on the user row. This prevents role/active changes during the transaction without conflicting with creator/recorder foreign-key `KEY SHARE` locks. Do not upgrade that actor lock by writing profile or last-login fields inside a financial transaction. Tariff supersession checks the actor before locking the predecessor; bill issuance locks tariff selection and retries a fresh READ COMMITTED selection after a supersession handoff.
 
 ## Billing corrections
@@ -40,7 +44,11 @@ A monthly correction recalculates its bill and the immediate following billing r
 
 Payments are never reduced. Excess allocations are released newest first, retaining allocation rows (even at zero) and writing allocation adjustment history. Released amounts become unallocated customer credit and can cover a subsequently generated monthly bill. Corrections do not automatically redistribute credit to existing bills. Growing bills may become partially paid or unpaid.
 
-Before/after bill snapshots are linked to the reading correction in `bill_revisions`. Old corrections predate these snapshots. This remains a recalculation workflow, not a closed-period accounting system. The approved future policy distinguishes consumption billing months from accounting posting periods: closed-period corrections must preserve originals and post audited differences to an open period. Accounting-period closure and that adjustment workflow are not implemented by this change. Do not use the existing correction action as closed-books protection.
+Before/after bill snapshots are linked to the reading correction in `bill_revisions`. Old corrections predate these snapshots.
+
+## Billing run and month close
+
+**Billing run** (`/admin/billing/run`) shows, for a month, the bills issued and every active installed connection still missing its billing reading (linked to Record Reading). An administrator can **close** the month (a reason is required while readings are missing) and **reopen** it with a reason; `billing_period_events` keeps every close/reopen. A closed month accepts no new bill and no reading correction that would revise one of its bills (a correction revises its own bill and the following one, so both months must be open). Differences discovered after closing belong in an account adjustment in an open month. Bill writers share-lock the month's `billing_periods` row and close/reopen update-lock it, so a reading cannot be billed into a month while it closes. Missing readings are listed, not estimated: estimation is a separate tariff policy decision.
 
 **Retired meters:** an installation with `removed_at` set has an immutable retirement final reading. A missing `final_reading` blocks every correction pending explicit reconciliation; a corrected value above it is rejected. The latest BILLING reading on the retired installation cannot change, even when later MONITORING readings exist. Earlier billing readings can still be corrected within the preceding/following billing bounds and final reading, using the usual bill revisions and allocation reconciliation. Monitoring corrections remain non-financial and must stay within the inclusive initial-to-final range. Active-meter behavior is unchanged. Historical retirement mismatches are not silently repaired.
 
@@ -56,13 +64,15 @@ Credit selection filters for positive available payment credit in SQL before loc
 
 Existing allocations to every target are fetched and locked once per payment batch, including retained zero-value rows. Exactly one bill, reconnection request or debit/opening adjustment is required per allocation by a database check; each payment/target pair is unique. All targets consume the same receipt availability, so fee payments cannot be reused as water credit. Missing pairs are stabilized by parent locks, not by locks on nonexistent rows.
 
-Active administrators may target a receipt to a specific eligible charge. Transfers record the administrator, target, amount, allocation mode and reason in allocation history. Receipt excess then follows FIFO before becoming credit. The legacy explicit-amount `allocate()` API is an exact, audited transfer of existing credit, not a new-receipt command. Automatic transfers reuse locked balances/rows and update each changed bill once. Do not reuse cached financial state outside its transaction.
+Active administrators may target a receipt to a specific eligible charge. Transfers record the administrator, target, amount, allocation mode and reason in allocation history. Receipt excess then follows FIFO before becoming credit. Automatic transfers reuse locked balances/rows and update each changed bill once. Do not reuse cached financial state outside its transaction.
 
 `VOID` bills are quarantined from receipt allocation, including manual targets. A status-only change is not an implemented cancellation/reversal workflow: historical charges remain in account statements and balances until explicitly reconciled. This release must not silently forgive historical debt based on that flag.
 
 ## Consolidated reconnection charges and eligibility
 
-The configurable reconnection fee defaults to KES 1,000. `reconnection_requests` is the authoritative financial charge; its eventual status event is operational history, not another debit. Water totals remain water-only, while account balances, directory balances and statements include reconnection charges. Existing arrears are carried by existing entries, never charged again.
+The configurable reconnection fee defaults to KES 1,000. `reconnection_requests` is the authoritative financial charge; its eventual status event is operational history, not another debit. Water totals remain water-only, while account balances, directory balances and statements include reconnection charges and new-service fees.
+
+New-service fees (`service_fees`) are account charges: each fee is a statement debit and is in the account balance and summary (`service_fee_outstanding`). Receipts for them are ordinary `payments` allocated to the fee (`payment_allocations.service_fee_id`), recorded either on the fee screen or by targeting the fee on Record Payment, so all money is in one table. A fee-targeted receipt may not exceed the fee's remaining balance, and automatic FIFO credit never spends water credit on new-service fees (`eligibleCharges()` includes them only for administrator targeting). Water arrears for reconnection eligibility exclude outstanding reconnection and new-service fees. Fee status is derived from its allocations, not stored. Migration `2026_11_12_000000` copied the former `service_fee_payments` rows into `payments` (provenance in `payments.legacy_service_fee_payment_id`); the old table is kept read-only as the rollback source.
 
 The existing active `ADMIN` role assesses a fee, approves the request, and confirms actual reconnection. Assessment and approval leave the connection DISCONNECTED. Standard approval requires water arrears and the applicable fee to be settled. Independent water-arrears and unpaid-fee exceptions require an approval reason; append-only approval records retain the administrator, exact outstanding amounts, flags and timestamp. Confirmation rechecks eligibility, ownership and operational state. Neither approval nor confirmation reduces or writes off debt.
 
@@ -102,15 +112,9 @@ Tariff schedule periods are globally non-overlapping, including inactive schedul
 
 New schedules start on the first day of a calendar month. Each monthly bill uses the schedule effective on that month's first day and one whole-consumption bracket; there is no automatic monthly rate change or mid-month proration. Active ADMIN supersession closes an ongoing schedule and creates its successor atomically, preserving old rates and issued bills. A boundary in/before an already issued predecessor billing month is rejected. Legacy mid-month starts are not silently rewritten.
 
-## Concurrency and performance verification
+## Concurrency and performance tests
 
-`tests/Unit/AutomaticCreditPostgresTest.php` uses two independent PHP workers and observes PostgreSQL lock waiting to test same-customer credit serialization. It requires an explicit `belbur_aqua_test` PostgreSQL connection, commits uniquely marked fixtures for worker visibility, and removes them in `finally`. Never point this test at development or production. Run database suites serially, not concurrently with migrations or schema-reset tests.
-
-The credit-history benchmark compares the old history scan with positive-credit filtering for 0/1/10/100/205 available payments, with and without 10,000 exhausted payments by default. It uses rotated samples, exact financial/FIFO checks, and plans for all candidate batches. Compact results are printed; full samples, SQL and plans are written to ignored `storage/framework/testing/credit-history-benchmark.json`. Local warm-cache measurements show substantial history-heavy improvements but do not establish a universal win: short-history workloads can be slower. Measurements exclude fixture setup and are not production latency guarantees.
-
-`tests/Benchmarks/AccountLedgerPerformance.md` records three serial ledger benchmark runs with seven samples per alternative at 264/2,640/13,200 entries, including first/middle/last/out-of-range pages and old corrections. Retain the single-snapshot lifetime window: alternative opening-balance/page and count-window strategies did not demonstrate a safe all-page improvement. Warm-cache synthetic data, changing/stale statistics, and limited tail samples constrain the evidence; PHP memory measurements do not bound database memory.
-
-Exact `#reading-ID` corrections searches bypass related-text search and use the primary key; bare numeric searches retain both ID and text matching. Broader text-search performance still needs representative-data query plans before adding indexes.
+`tests/Unit/AutomaticCreditPostgresTest.php` runs two PHP workers against PostgreSQL to prove same-customer credit serializes. It requires the `belbur_aqua_test` database; run database suites one at a time. Benchmarks in `tests/Benchmarks/` compare query strategies on synthetic data; they are evidence for the current designs, not production latency guarantees.
 
 ## Portable CI and browser verification
 
@@ -120,13 +124,11 @@ Browser tests cover real login and guest protection, same-document Livewire navi
 
 ## Retry safety
 
-`PaymentService::recordAndAllocate()`, `AccountAdjustmentService::record()`, and `ServiceFeeService::recordPayment()` accept an optional trailing `operationKey`. Payment/adjustment/service-fee forms provide locked UUID keys, retained on failure and rotated after success.
+`PaymentService::recordAndAllocate()`, `AccountAdjustmentService::record()`, `ServiceFeeService::recordPayment()`, `ConnectionStatusService::disconnect()` and `ReconnectionService::request()` accept an optional operation key, all handled by `App\Support\Idempotency`: one key format (1–100 letters, digits, `.`, `_`, `:` or `-`; forms use UUIDs, retained on failure and rotated after success), one payload hash, one replay rule. The same key and payload returns the original record without repeating writes; the same key with a different payload is rejected; omitting the key gives no retry protection. Keys are unique per table, not per customer, so a race on the same key is resolved by re-reading after the failed transaction rolls back.
 
-The same key and normalized payload returns the original result without repeating financial writes. Reusing a key for a different payload fails. Future import/API callers must persist and reuse a stable key for each intended operation; omitting it does not provide retry protection.
+Replay identity includes every input that changes the outcome (customer/fee, actor, normalized amount, method, dates, reference and notes); `NULL` and empty metadata are distinct. An identical retry returns the original payment even after its charge is settled. Provider transaction references are not globally unique because their scope requires a provider-specific policy.
 
-Service-fee keys are unique across all service-fee payments, not scoped to a fee or customer. Replay identity includes the fee, recorder, normalized monetary amount, method, calendar payment date, transaction reference and notes; `NULL` and empty metadata are distinct. An identical retry returns the original payment even after the fee is settled. Conflicting global-key races are resolved only after the failed transaction rolls back. Service-fee payments remain separate from water-payment credit and allocations.
-
-`PaymentService::allocate()` also accepts an optional operation key. A keyed top-up is applied once. Without a key, only an initial allocation for a payment/bill pair is allowed; an existing pair is rejected rather than silently doubled. Provider transaction references are not globally unique because their scope requires a provider-specific policy.
+Receipts are allocated only when they are recorded (to an administrator-selected charge, then FIFO). There is no separate API for moving existing credit between charges.
 
 ## Seeding and launch
 

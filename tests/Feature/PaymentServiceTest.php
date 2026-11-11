@@ -13,10 +13,12 @@ use App\Models\User;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 
 uses(RefreshDatabase::class);
@@ -111,24 +113,19 @@ function createPayment(
     ]);
 }
 
-it('rejects void bill targets without changing receipts allocations or audit history', function (string $path) {
+it('rejects void bill targets without changing receipts allocations or audit history', function () {
     $this->bill->update(['status' => 'VOID']);
     $payment = createPayment($this->admin, $this->customer, $this->connection, 'VOID-GUARD', '500.00');
     $service = app(PaymentService::class);
 
-    if ($path === 'legacy') {
-        expect(fn () => $service->allocate($payment, $this->bill, '100.00', actor: $this->admin))
-            ->toThrow(RuntimeException::class, 'Void bills');
-    } else {
-        expect(fn () => $service->recordAndAllocate(
-            $this->customer, $this->bill, '100.00', 'CASH', Carbon::today(), $this->admin,
-        ))->toThrow(RuntimeException::class, 'Void bills');
-    }
+    expect(fn () => $service->recordAndAllocate(
+        $this->customer, $this->bill, '100.00', 'CASH', Carbon::today(), $this->admin,
+    ))->toThrow(ValidationException::class, 'Void bills');
     expect($this->bill->fresh()->status)->toBe('VOID')
         ->and(Payment::count())->toBe(1)
         ->and($payment->allocations()->count())->toBe(0)
         ->and(DB::table('payment_allocation_operations')->count())->toBe(0);
-})->with(['legacy', 'receipt']);
+});
 
 it('rejects new and replayed unassigned receipts from a persistently inactive recorder', function (bool $replay) {
     $service = app(PaymentService::class);
@@ -144,7 +141,7 @@ it('rejects new and replayed unassigned receipts from a persistently inactive re
 
     expect(fn () => $service->recordAndAllocate(
         $this->customer, null, '100.00', 'CASH', Carbon::today(), $this->admin, operationKey: 'active-recorder',
-    ))->toThrow(RuntimeException::class, 'active staff');
+    ))->toThrow(AuthorizationException::class, 'Only active administrators');
     expect(Payment::count())->toBe($payments)
         ->and(DB::table('payment_allocations')->count())->toBe($allocations)
         ->and(DB::table('payment_allocation_operations')->count())->toBe($operations);
@@ -187,18 +184,17 @@ it('targets a fee while old water remains and applies its excess to the water bi
     expect(app(PaymentService::class)->outstanding($this->bill))->toBe('940.00');
 });
 
-it('requires a fresh ADMIN for selected bills but allows worker FIFO receipts', function () {
-    $worker = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+it('lets only active administrators record payments; meter agents only record readings', function () {
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $service = app(PaymentService::class);
-    expect(fn () => $service->recordAndAllocate(
-        $this->customer, $this->bill, '100.00', 'CASH', Carbon::today(), $worker,
-    ))->toThrow(RuntimeException::class);
-    $payment = $service->recordAndAllocate($this->customer, null, '100.00', 'CASH', Carbon::today(), $worker);
-    expect($payment->allocations()->sole()->bill_id)->toBe($this->bill->id);
+    expect(fn () => $service->recordAndAllocate($this->customer, null, '100.00', 'CASH', Carbon::today(), $agent))
+        ->toThrow(AuthorizationException::class)
+        ->and(fn () => $service->recordAndAllocate($this->customer, $this->bill, '100.00', 'CASH', Carbon::today(), $agent))
+        ->toThrow(AuthorizationException::class);
     $this->admin->update(['active' => false]);
-    expect(fn () => $service->recordAndAllocate(
-        $this->customer, $this->bill, '100.00', 'CASH', Carbon::today(), $this->admin,
-    ))->toThrow(RuntimeException::class);
+    expect(fn () => $service->recordAndAllocate($this->customer, $this->bill, '100.00', 'CASH', Carbon::today(), $this->admin))
+        ->toThrow(AuthorizationException::class)
+        ->and(Payment::count())->toBe(0);
 });
 
 it('targets opening or debit adjustments and rejects credit adjustment targets atomically', function () {
@@ -219,299 +215,46 @@ it('targets opening or debit adjustments and rejects credit adjustment targets a
     expect(fn () => $service->recordAndAllocate(
         $this->customer, null, '100.00', 'CASH', Carbon::today(), $this->admin,
         accountAdjustment: $credit,
-    ))->toThrow(RuntimeException::class);
+    ))->toThrow(ValidationException::class);
     expect(Payment::count())->toBe(1)
         ->and(DB::table('payment_allocations')->where('account_adjustment_id', $credit->id)->count())->toBe(0);
 });
 
 it('partially pays a bill', function () {
-    $payment = createPayment(
-        $this->admin,
-        $this->customer,
-        $this->connection,
-        'PAY-001',
-        '500.00'
-    );
-
     $service = app(PaymentService::class);
+    $payment = $service->recordAndAllocate($this->customer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin);
 
-    $service->allocate($payment, $this->bill, '500.00');
-
-    expect($this->bill->fresh()->status)
-        ->toBe('PARTIALLY_PAID');
-
-    expect($service->outstanding($this->bill->fresh()))
-        ->toBe('940.00');
-
+    expect($this->bill->fresh()->status)->toBe('PARTIALLY_PAID')
+        ->and($service->outstanding($this->bill->fresh()))->toBe('940.00');
     $this->assertDatabaseHas('payment_allocations', [
-        'payment_id' => $payment->id,
-        'bill_id' => $this->bill->id,
-        'amount' => '500.00',
+        'payment_id' => $payment->id, 'bill_id' => $this->bill->id, 'amount' => '500.00',
     ]);
 });
 
 it('fully settles a bill using multiple payments', function () {
     $service = app(PaymentService::class);
+    $service->recordAndAllocate($this->customer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin);
+    $service->recordAndAllocate($this->customer, $this->bill, '940.00', 'MPESA', Carbon::today(), $this->admin);
 
-    $firstPayment = createPayment(
-        $this->admin,
-        $this->customer,
-        $this->connection,
-        'PAY-002',
-        '500.00'
-    );
-
-    $service->allocate(
-        $firstPayment,
-        $this->bill,
-        '500.00'
-    );
-
-    $secondPayment = createPayment(
-        $this->admin,
-        $this->customer,
-        $this->connection,
-        'PAY-003',
-        '940.00'
-    );
-
-    $service->allocate(
-        $secondPayment,
-        $this->bill,
-        '940.00'
-    );
-
-    expect($this->bill->fresh()->status)
-        ->toBe('PAID');
-
-    expect($service->outstanding($this->bill->fresh()))
-        ->toBe('0.00');
+    expect($this->bill->fresh()->status)->toBe('PAID')
+        ->and($service->outstanding($this->bill->fresh()))->toBe('0.00');
 });
 
-it('rejects allocating more than the payment contains', function () {
-    $payment = createPayment(
-        $this->admin,
-        $this->customer,
-        $this->connection,
-        'PAY-004',
-        '500.00'
-    );
-
-    app(PaymentService::class)
-        ->allocate($payment, $this->bill, '600.00');
-})->throws(
-    RuntimeException::class,
-    'Allocation exceeds the remaining payment amount.'
-);
-
 it('leaves overpayment money unallocated', function () {
-    $payment = createPayment(
-        $this->admin,
-        $this->customer,
-        $this->connection,
-        'PAY-005',
-        '2000.00'
-    );
-
     $service = app(PaymentService::class);
+    $payment = $service->recordAndAllocate($this->customer, $this->bill, '2000.00', 'MPESA', Carbon::today(), $this->admin);
 
-    $service->allocate(
-        $payment,
-        $this->bill,
-        '1440.00'
-    );
-
-    $allocated = $payment->allocations()
-        ->sum('amount');
-
-    $unallocated =
-        (float) $payment->amount - (float) $allocated;
-
-    expect($this->bill->fresh()->status)
-        ->toBe('PAID');
-
-    expect($service->outstanding($this->bill->fresh()))
-        ->toBe('0.00');
-
-    expect(number_format($unallocated, 2, '.', ''))
-        ->toBe('560.00');
+    expect($this->bill->fresh()->status)->toBe('PAID')
+        ->and($service->outstanding($this->bill->fresh()))->toBe('0.00')
+        ->and((string) $payment->allocations()->sum('amount'))->toBe('1440.00');
 });
 
 it('rejects paying another customers bill', function () {
-    $otherCustomer = Customer::create([
-        'customer_number' => 'CUST-PAY-002',
-        'name' => 'Different Customer',
-        'status' => 'ACTIVE',
-    ]);
+    $otherCustomer = Customer::create(['customer_number' => 'CUST-PAY-002', 'name' => 'Different Customer', 'status' => 'ACTIVE']);
 
-    $otherConnection = Connection::create([
-        'connection_number' => 'CON-PAY-002',
-        'customer_id' => $otherCustomer->id,
-        'status' => 'ACTIVE',
-    ]);
-
-    $payment = createPayment(
-        $this->admin,
-        $otherCustomer,
-        $otherConnection,
-        'PAY-006',
-        '500.00'
-    );
-
-    app(PaymentService::class)
-        ->allocate($payment, $this->bill, '500.00');
-})->throws(
-    RuntimeException::class,
-    'Payment and bill belong to different customers.'
-);
-
-it('uses exact decimals and increments an existing allocation with stale models', function () {
-    $this->bill->update(['total_charges' => '0.30']);
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-DECIMAL', '0.30');
-    $service = app(PaymentService::class);
-    $service->allocate($payment, $this->bill, '0.10');
-    expect($service->outstanding($this->bill->fresh()))->toBe('0.20');
-    $payment->amount = '100.00';
-    $this->bill->total_charges = '100.00';
-    $service->allocate($payment, $this->bill, '0.20', operationKey: 'decimal-top-up');
-    expect($payment->allocations()->count())->toBe(1)
-        ->and($payment->allocations()->first()->amount)->toBe('0.30')
-        ->and($this->bill->fresh()->status)->toBe('PAID');
-    expect(fn () => $service->allocate($payment, $this->bill, '0.01', operationKey: 'decimal-over-allocation'))
-        ->toThrow(RuntimeException::class, 'Allocation exceeds the remaining payment amount.');
-});
-
-it('replays keyed allocations without writes even after an intervening top-up', function () {
-    $this->bill->update(['total_charges' => '0.30']);
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-REPLAY', '0.30');
-    $service = app(PaymentService::class);
-    $service->allocate($payment, $this->bill, '0.100', operationKey: 'first-allocation');
-    $allocation = $payment->allocations()->first();
-    $operation = DB::table('payment_allocation_operations')->where('operation_key', 'first-allocation')->first();
-    expect($operation->payment_allocation_id)->toBe($allocation->id)
-        ->and($operation->amount)->toBe('0.10')
-        ->and(strlen($operation->payload_hash))->toBe(64);
-
-    $writes = [];
-    DB::listen(function ($query) use (&$writes) {
-        if (preg_match('/^\s*(insert|update|delete)\b/i', $query->sql)) {
-            $writes[] = $query->sql;
-        }
-    });
-    $service->allocate($payment, $this->bill, '0.10', operationKey: 'first-allocation');
-    expect($writes)->toBe([]);
-    $service->allocate($payment, $this->bill, '0.20', operationKey: 'second-allocation');
-    $writes = [];
-    $service->allocate($payment, $this->bill, '0.10', operationKey: 'first-allocation');
-    $service->allocate($payment, $this->bill, '0.200', operationKey: 'second-allocation');
-    expect($writes)->toBe([])
-        ->and($allocation->fresh()->amount)->toBe('0.30')
-        ->and($payment->allocations()->count())->toBe(1)
-        ->and(DB::table('payment_allocation_operations')->count())->toBe(2)
-        ->and($this->bill->fresh()->status)->toBe('PAID');
-});
-
-it('rejects an unkeyed retry or top-up without changing the first allocation', function () {
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-UNKEYED', '1.00');
-    $service = app(PaymentService::class);
-    $service->allocate($payment, $this->bill, '0.10');
-    $allocation = $payment->allocations()->first();
-    $before = $allocation->getAttributes();
-    $billBefore = $this->bill->fresh()->getAttributes();
-    foreach (['0.10', '0.20'] as $amount) {
-        expect(fn () => $service->allocate($payment, $this->bill, $amount))
-            ->toThrow(RuntimeException::class, 'An operation key is required for an intentional top-up.');
-    }
-    expect($allocation->fresh()->getAttributes())->toBe($before)
-        ->and($this->bill->fresh()->getAttributes())->toBe($billBefore)
-        ->and(DB::table('payment_allocation_operations')->count())->toBe(1);
-    $service->allocate($payment, $this->bill, '0.20', operationKey: 'intentional-top-up');
-    expect($allocation->fresh()->amount)->toBe('0.30');
-});
-
-it('rejects allocation key reuse with a changed payload', function (string $field) {
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-CONFLICT', '1.00');
-    $service = app(PaymentService::class);
-    $service->allocate($payment, $this->bill, '0.10', operationKey: 'allocation-conflict');
-    $arguments = ['payment' => $payment, 'bill' => $this->bill, 'amount' => '0.10', 'operationKey' => 'allocation-conflict'];
-    if ($field === 'amount') {
-        $arguments['amount'] = '0.20';
-    } elseif ($field === 'payment') {
-        $arguments['payment'] = createPayment($this->admin, $this->customer, $this->connection, 'PAY-CONFLICT-OTHER', '1.00');
-    } else {
-        $reading = $this->reading->replicate();
-        $reading->billing_period = '2026-11-01';
-        $reading->save();
-        $bill = $this->bill->replicate();
-        $bill->bill_number = 'BILL-CONFLICT-OTHER';
-        $bill->meter_reading_id = $reading->id;
-        $bill->billing_period = '2026-11-01';
-        $bill->save();
-        $arguments['bill'] = $bill;
-    }
-    expect(fn () => $service->allocate(...$arguments))
-        ->toThrow(RuntimeException::class, 'different payment allocation');
-    expect($payment->allocations()->first()->amount)->toBe('0.10')
-        ->and(DB::table('payment_allocations')->count())->toBe(1)
-        ->and(DB::table('payment_allocation_operations')->count())->toBe(1);
-})->with(['amount', 'payment', 'bill']);
-
-it('rejects globally reused allocation keys across different customers', function () {
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-GLOBAL', '1.00');
-    $service = app(PaymentService::class);
-    $service->allocate($payment, $this->bill, '0.10', operationKey: 'global-allocation');
-    $other = Customer::create(['customer_number' => 'GLOBAL-OWNER', 'name' => 'Other', 'status' => 'ACTIVE']);
-    Connection::whereKey($this->connection->id)->update(['customer_id' => $other->id]);
-    $otherPayment = createPayment($this->admin, $other, $this->connection, 'PAY-GLOBAL-OTHER', '1.00');
-    expect(fn () => $service->allocate($otherPayment, $this->bill, '0.10', operationKey: 'global-allocation'))
-        ->toThrow(RuntimeException::class, 'different payment allocation');
-    expect($otherPayment->allocations()->count())->toBe(0)
-        ->and(DB::table('payment_allocation_operations')->count())->toBe(1);
-});
-
-it('rolls back a keyed top-up when its ledger insert fails', function () {
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-LEDGER-ROLLBACK', '1.00');
-    $service = app(PaymentService::class);
-    $service->allocate($payment, $this->bill, '0.10');
-    $allocation = $payment->allocations()->first();
-    $before = $allocation->getAttributes();
-    $billBefore = $this->bill->fresh()->getAttributes();
-    DB::statement('SAVEPOINT before_ledger_failure');
-    DB::statement('ALTER TABLE payment_allocation_operations ADD CONSTRAINT test_ledger_failure CHECK (amount > 1) NOT VALID');
-    expect(fn () => $service->allocate($payment, $this->bill, '0.20', operationKey: 'ledger-rollback'))
-        ->toThrow(QueryException::class);
-    expect($allocation->fresh()->getAttributes())->toBe($before)
-        ->and($this->bill->fresh()->getAttributes())->toBe($billBefore)
-        ->and(DB::table('payment_allocation_operations')->count())->toBe(1);
-    DB::statement('ROLLBACK TO SAVEPOINT before_ledger_failure');
-    $service->allocate($payment, $this->bill, '0.20', operationKey: 'ledger-rollback');
-    expect($allocation->fresh()->amount)->toBe('0.30')
-        ->and(DB::table('payment_allocation_operations')->count())->toBe(2);
-});
-
-it('validates allocation keys before writing', function (string $key) {
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-INVALID-KEY', '1.00');
-    expect(fn () => app(PaymentService::class)->allocate($payment, $this->bill, '0.10', operationKey: $key))
-        ->toThrow(RuntimeException::class, 'Operation key must contain');
-    expect($payment->allocations()->count())->toBe(0)
-        ->and(DB::table('payment_allocation_operations')->count())->toBe(0);
-})->with(['', str_repeat('a', 101), 'invalid key']);
-
-it('locks aggregate parents in order before summing allocations', function () {
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-LOCKS', '1.00');
-    $queries = [];
-    DB::listen(function ($query) use (&$queries) {
-        $queries[] = $query->sql;
-    });
-    app(PaymentService::class)->allocate($payment, $this->bill, '0.10');
-    $locks = array_values(array_filter($queries, fn ($sql) => str_contains($sql, 'for update')));
-    expect($locks[0])->toContain('"customers"')
-        ->and($locks[1])->toContain('"connections"')
-        ->and($locks[2])->toContain('"bills"')
-        ->and($locks[3])->toContain('"payments"');
-    $firstSum = array_find_key($queries, fn ($sql) => str_contains($sql, 'sum('));
-    $paymentLock = array_find_key($queries, fn ($sql) => str_contains($sql, '"payments"') && str_contains($sql, 'for update'));
-    expect($paymentLock)->toBeLessThan($firstSum);
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($otherCustomer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin))
+        ->toThrow(ValidationException::class, 'The selected bill does not belong to this customer.');
+    expect(Payment::count())->toBe(0);
 });
 
 it('retries a normalized payment without allocating again and rejects changed payloads', function () {
@@ -524,7 +267,7 @@ it('retries a normalized payment without allocating again and rejects changed pa
     $first = $record('0.300');
     expect($record('0.30')->id)->toBe($first->id)
         ->and($first->allocations()->count())->toBe(1);
-    expect(fn () => $record('0.31'))->toThrow(RuntimeException::class, 'different payment');
+    expect(fn () => $record('0.31'))->toThrow(ValidationException::class, 'already used for a different request');
     expect(Payment::count())->toBe(1);
     // References are not idempotency keys.
     $record('0.30', key: 'another-payment');
@@ -555,7 +298,7 @@ it('rolls back a payment and its operation key when allocation fails', function 
 it('validates payment amounts methods and keys before writing', function (string $amount, string $method, ?string $key) {
     expect(fn () => app(PaymentService::class)->recordAndAllocate(
         $this->customer, null, $amount, $method, now(), $this->admin, operationKey: $key,
-    ))->toThrow(RuntimeException::class);
+    ))->toThrow(ValidationException::class);
     expect(Payment::count())->toBe(0);
 })->with([
     ['0.004', 'CASH', null], ['1e2', 'CASH', null], ['10000000000', 'CASH', null],
@@ -587,28 +330,24 @@ it('fingerprints every payment input rather than only its value', function (stri
     $arguments[$field] = match ($field) {
         'customer' => Customer::create(['customer_number' => 'PAYLOAD-CUSTOMER', 'name' => 'Other', 'status' => 'ACTIVE']),
         'bill' => $this->bill,
-        'recordedBy' => User::factory()->create(),
+        'recordedBy' => User::factory()->create(['role' => 'ADMIN', 'active' => true]),
         'paidAt' => $arguments['paidAt']->copy()->addSecond(),
         'method' => 'BANK',
         'transactionReference' => 'OTHER-REF',
         'notes' => 'Other notes',
     };
-    expect(fn () => $service->recordAndAllocate(...$arguments))->toThrow(RuntimeException::class, 'different payment');
+    expect(fn () => $service->recordAndAllocate(...$arguments))->toThrow(ValidationException::class, 'already used for a different request');
     expect(Payment::count())->toBe(1);
 })->with(['customer', 'bill', 'recordedBy', 'paidAt', 'method', 'transactionReference', 'notes']);
 
-it('rejects stale bill ownership and stale charge totals', function () {
-    $service = app(PaymentService::class);
-    $payment = createPayment($this->admin, $this->customer, $this->connection, 'PAY-STALE-BILL', '1.00');
-    Bill::whereKey($this->bill->id)->update(['total_charges' => '0.10']);
-    expect(fn () => $service->allocate($payment, $this->bill, '0.20'))
-        ->toThrow(RuntimeException::class, 'bill outstanding balance');
+it('rejects stale bill ownership', function () {
     $other = Customer::create(['customer_number' => 'STALE-OWNER', 'name' => 'Other', 'status' => 'ACTIVE']);
     Connection::whereKey($this->connection->id)->update(['customer_id' => $other->id]);
     $this->bill->setRelation('connection', $this->connection);
-    expect(fn () => $service->allocate($payment, $this->bill, '0.10'))
-        ->toThrow(RuntimeException::class, 'different customers');
-    expect($payment->allocations()->count())->toBe(0);
+
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($this->customer, $this->bill, '0.10', 'CASH', Carbon::today(), $this->admin))
+        ->toThrow(ValidationException::class, 'does not belong to this customer');
+    expect(Payment::count())->toBe(0);
 });
 
 it('hides payment database errors and retains the retry key', function () {

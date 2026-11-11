@@ -78,7 +78,7 @@ final class AccountSnapshotConcurrencyTest extends AccountSnapshotTestCase
             self::assertNotSame($before, $after, 'A subsequent snapshot must see the committed changes.');
             self::assertSame([
                 'total_billed' => '30.00', 'total_payments_received' => '7.00', 'total_allocated' => '5.00',
-                'unallocated_credit' => '2.00', 'total_outstanding' => '25.00', 'account_balance' => '24.50',
+                'unallocated_credit' => '2.00', 'total_outstanding' => '25.00', 'service_fee_outstanding' => '0.00', 'account_balance' => '24.50',
             ], $this->service->summary($customer));
             self::assertSame($this->fixture->expectedLedger($customer), $this->fullLedger($customer));
             $this->finish($writer);

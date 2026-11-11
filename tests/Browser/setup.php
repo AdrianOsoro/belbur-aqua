@@ -185,7 +185,8 @@ try {
             'paymentReference' => $prefix.'-PAYMENT',
             'sessionCookies' => [],
             'activeCount' => 28,
-            'clearCount' => 26,
+            // The fee customer's unpaid new-service fee is account debt, so it is not "clear".
+            'clearCount' => 25,
         ];
     });
 

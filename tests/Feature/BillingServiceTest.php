@@ -12,6 +12,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 uses(RefreshDatabase::class);
 
@@ -83,7 +84,7 @@ it('rejects a reading lower than the previous reading', function () {
         '100.0000'
     );
 })->throws(
-    RuntimeException::class,
+    ValidationException::class,
     'Current reading cannot be lower than previous reading.'
 );
 
@@ -140,7 +141,7 @@ it('only creates bills for billing readings through the complete Belbur domain',
     if ($purpose === 'MONITORING') {
         $originalReading = $reading->fresh()->getAttributes();
         expect(fn () => app(BillingService::class)->createBill($reading, '100.0000'))
-            ->toThrow(RuntimeException::class, 'Monitoring readings cannot generate bills.');
+            ->toThrow(ValidationException::class, 'Monitoring readings cannot generate bills.');
 
         expect($reading->fresh()->getAttributes())->toBe($originalReading)
             ->and($reading->bill()->exists())->toBeFalse();
@@ -253,7 +254,7 @@ it('uses the supplied historical tariff and preserves even a zero standing fee',
 
 it('rejects readings and calculated charges exceeding database precision', function (string $previous, string $current) {
     expect(fn () => app(BillingService::class)->calculateForTariff(TariffSchedule::firstOrFail(), $previous, $current))
-        ->toThrow(RuntimeException::class);
+        ->toThrow(ValidationException::class);
 })->with([['0', '100000000'], ['0', '99999999.9999'], ['-0.00001', '1'], ['0', '99999999.99995']]);
 
 function persistedBaselineFixture(): MeterReading
@@ -284,7 +285,7 @@ it('rejects a fabricated initial or prior billing baseline without financial wri
         ]);
     }
     expect(fn () => app(BillingService::class)->createBill($reading, $hasPrior ? '100' : '99'))
-        ->toThrow(RuntimeException::class, 'Previous reading does not match the persisted billing baseline.');
+        ->toThrow(ValidationException::class, 'Previous reading does not match the persisted billing baseline.');
     $this->assertDatabaseCount('bills', 0);
     $this->assertDatabaseCount('payment_allocation_operations', 0);
 })->with([false, true]);
@@ -310,7 +311,7 @@ it('rejects direct bill insertion before any later billing reading even one miss
         'recorded_by' => $reading->recorded_by,
     ]);
     expect(fn () => app(BillingService::class)->createBill($reading, '100'))
-        ->toThrow(RuntimeException::class, 'A later billing reading exists.');
+        ->toThrow(ValidationException::class, 'A later billing reading exists.');
     $this->assertDatabaseCount('bills', 0);
 });
 
@@ -350,7 +351,7 @@ it('aborts bill creation if persisted ownership changes during lock discovery', 
         }
     });
     expect(fn () => app(BillingService::class)->createBill($reading, '100'))
-        ->toThrow(RuntimeException::class, 'Meter reading ownership changed while creating the bill. Please retry.');
+        ->toThrow(ValidationException::class, 'Meter reading ownership changed while creating the bill. Please retry.');
     expect($changed)->toBeTrue()->and(Bill::count())->toBe(0)
         ->and($reading->fresh()->meter_installation_id)->toBe($installation->id);
 })->with(['customer', 'connection', 'installation']);

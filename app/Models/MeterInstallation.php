@@ -59,4 +59,10 @@ class MeterInstallation extends Model
     {
         return $this->hasMany(MeterReading::class);
     }
+
+    /** @return HasMany<CutoverEvent, $this> */
+    public function cutoverEvents(): HasMany
+    {
+        return $this->hasMany(CutoverEvent::class);
+    }
 }

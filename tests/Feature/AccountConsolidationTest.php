@@ -13,7 +13,6 @@ use App\Models\ReconnectionRequest;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Services\AccountAdjustmentService;
-use App\Services\AccountService;
 use App\Services\DataHealthService;
 use App\Services\PaymentService;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -21,13 +20,14 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Tests\Support\ReferenceAccountService;
 
 beforeEach(function () {
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->actingAs($this->admin);
     $this->customer = Customer::factory()->create(['customer_number' => 'CONSOLIDATED', 'name' => 'Consolidated Customer']);
     $this->connection = Connection::factory()->create(['customer_id' => $this->customer->id]);
-    $this->accounts = app(AccountService::class);
+    $this->accounts = app(ReferenceAccountService::class);
     $this->fee = fn (string $number = 'CONSOLIDATED-FEE', ?int $connectionId = null) => ReconnectionRequest::create([
         'request_number' => $number, 'customer_id' => $this->customer->id,
         'connection_id' => $connectionId ?? $this->connection->id, 'fee_amount' => '1000.00',
@@ -72,7 +72,7 @@ it('keeps water metrics distinct while summary batch directory and statement inc
     expect($this->accounts->summary($this->customer))->toBe([
         'total_billed' => '100.00', 'total_payments_received' => '400.00',
         'total_allocated' => '400.00', 'unallocated_credit' => '0.00',
-        'total_outstanding' => '100.00', 'account_balance' => '875.00',
+        'total_outstanding' => '100.00', 'service_fee_outstanding' => '0.00', 'account_balance' => '875.00',
     ])->and($this->accounts->reconnectionTotals($this->customer))->toBe([
         'charged' => '1000.00', 'paid' => '400.00', 'outstanding' => '600.00',
     ])->and($this->accounts->waterArrears($this->customer))->toBe('275.00')

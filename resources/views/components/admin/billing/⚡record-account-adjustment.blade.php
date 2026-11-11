@@ -1,12 +1,12 @@
 <?php
 
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Customer;
 use App\Services\AccountAdjustmentService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
 use Livewire\Attributes\Locked;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -32,7 +32,7 @@ new class extends Component
     {
         $this->operationKey = (string) Str::uuid();
         $this->adjustmentDate =
-            now()->toDateString();
+            \App\Support\BusinessDate::today()->toDateString();
     }
 
 
@@ -82,20 +82,8 @@ new class extends Component
                 reference: filled($validated['reference'] ?? null) ? $validated['reference'] : null,
                 operationKey: $this->operationKey,
             );
-        } catch (ValidationException $e) {
+        } catch (ValidationException|AuthorizationException $e) {
             throw $e;
-        } catch (QueryException $e) {
-            report($e);
-            $this->addError('amount', 'Unable to record adjustment. Please try again.');
-            return;
-        } catch (\RuntimeException $e) {
-            if ($e::class !== \RuntimeException::class) {
-                report($e);
-            }
-            $this->addError('amount', $e::class === \RuntimeException::class
-                ? $e->getMessage()
-                : 'Unable to record adjustment. Please try again.');
-            return;
         } catch (\Throwable $e) {
             report($e);
             $this->addError('amount', 'Unable to record adjustment. Please try again.');
@@ -123,7 +111,7 @@ new class extends Component
 <div class="rounded-lg border p-4">
 
     <flux:heading size="sm">
-        Record Account Adjustment
+        Record account adjustment
     </flux:heading>
 
     <flux:text class="mt-1">
@@ -150,19 +138,19 @@ new class extends Component
             <flux:select.option
                 value="OPENING_BALANCE"
             >
-                Opening Balance
+                Opening balance
             </flux:select.option>
 
             <flux:select.option
                 value="DEBIT_ADJUSTMENT"
             >
-                Debit Adjustment
+                Debit adjustment
             </flux:select.option>
 
             <flux:select.option
                 value="CREDIT_ADJUSTMENT"
             >
-                Credit Adjustment
+                Credit adjustment
             </flux:select.option>
         </flux:select>
 
@@ -208,7 +196,7 @@ new class extends Component
                 variant="primary"
                 wire:loading.attr="disabled"
             >
-                Record Adjustment
+                Record adjustment
             </flux:button>
 
         </div>

@@ -13,14 +13,18 @@ use App\Models\PaymentAllocationAdjustment;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\Decimal;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
-use RuntimeException;
 
 class MeterReadingCorrectionService
 {
-    public function __construct(private BillingService $billingService) {}
+    public function __construct(
+        private BillingService $billingService,
+        private BillingPeriodService $periods,
+    ) {}
 
     public function correct(
         MeterReading $reading,
@@ -29,18 +33,12 @@ class MeterReadingCorrectionService
         string $reason,
     ): MeterReadingCorrection {
         try {
-            $newValue = Decimal::normalize($correctedValue, 4);
-        } catch (InvalidArgumentException $e) {
-            throw new RuntimeException('Corrected reading must be a valid decimal.', previous: $e);
-        }
-        if (Decimal::compare($correctedValue, '0', strlen($correctedValue)) < 0) {
-            throw new RuntimeException('Corrected reading cannot be negative.');
-        }
-        if (Decimal::compare($newValue, '99999999.9999', 4) > 0) {
-            throw new RuntimeException('Corrected reading exceeds the supported range.');
+            $newValue = Decimal::nonNegative($correctedValue, 4);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages(['correctedValue' => 'Enter a valid non-negative corrected reading below 100,000,000.']);
         }
         if (blank(trim($reason))) {
-            throw new RuntimeException('A correction reason is required.');
+            throw ValidationException::withMessages(['reason' => 'A correction reason is required.']);
         }
 
         return DB::transaction(function () use ($reading, $newValue, $correctedBy, $reason) {
@@ -49,35 +47,36 @@ class MeterReadingCorrectionService
             $storedInstallation = MeterInstallation::query()->findOrFail($storedReading->meter_installation_id);
             $storedConnection = Connection::query()->findOrFail($storedInstallation->connection_id);
             $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
+            $correctedBy = Staff::admin($correctedBy);
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             $installation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
             $reading = MeterReading::query()->whereKey($storedReading->id)->lockForUpdate()->firstOrFail();
             if ($connection->customer_id !== $customer->id
                 || $installation->connection_id !== $connection->id
                 || $reading->meter_installation_id !== $installation->id) {
-                throw new RuntimeException('Meter reading ownership changed while correcting the reading. Please retry.');
+                throw ValidationException::withMessages(['correctedValue' => 'Meter reading ownership changed while correcting the reading. Please retry.']);
             }
             if ($installation->removed_at !== null) {
                 if ($installation->final_reading === null) {
-                    throw new RuntimeException('This retired meter has no recorded final reading. Contact billing support to reconcile the retirement record before correcting any readings.');
+                    throw ValidationException::withMessages(['correctedValue' => 'This retired meter has no recorded final reading. Contact billing support to reconcile the retirement record before correcting any readings.']);
                 }
                 if (Decimal::compare($newValue, (string) $installation->final_reading, 4) > 0) {
-                    throw new RuntimeException('Corrected reading cannot be higher than the retired meter final reading ('.$installation->final_reading.'). The retirement final reading cannot be changed.');
+                    throw ValidationException::withMessages(['correctedValue' => 'Corrected reading cannot be higher than the retired meter final reading ('.$installation->final_reading.'). The retirement final reading cannot be changed.']);
                 }
             }
 
             $oldValue = (string) $reading->reading_value;
             if (Decimal::compare($newValue, $oldValue, 4) === 0) {
-                throw new RuntimeException('Corrected reading must be different from the current reading.');
+                throw ValidationException::withMessages(['correctedValue' => 'Corrected reading must be different from the current reading.']);
             }
 
             $purpose = $reading->reading_purpose ?? 'BILLING';
             if ($purpose === 'MONITORING') {
                 if ($reading->bill()->exists()) {
-                    throw new RuntimeException('A monitoring reading must not have a bill. Resolve the linked bill before correcting it.');
+                    throw ValidationException::withMessages(['correctedValue' => 'A monitoring reading must not have a bill. Resolve the linked bill before correcting it.']);
                 }
                 if (Decimal::compare($newValue, (string) $installation->initial_reading, 4) < 0) {
-                    throw new RuntimeException('Monitoring reading cannot be lower than the meter initial reading.');
+                    throw ValidationException::withMessages(['correctedValue' => 'Monitoring reading cannot be lower than the meter initial reading.']);
                 }
                 $correction = $this->recordCorrection($reading, $oldValue, $newValue, $correctedBy, $reason);
                 $reading->update(['reading_value' => $newValue]);
@@ -85,20 +84,20 @@ class MeterReadingCorrectionService
                 return $correction;
             }
             if ($purpose !== 'BILLING') {
-                throw new RuntimeException('Unsupported reading purpose.');
+                throw ValidationException::withMessages(['correctedValue' => 'Unsupported reading purpose.']);
             }
 
             $previousReading = $this->adjacentBillingReading($reading, true);
             $nextReading = $this->adjacentBillingReading($reading, false);
             if ($installation->removed_at !== null && ! $nextReading) {
-                throw new RuntimeException('The latest billing reading on a retired meter cannot be changed. It must remain equal to the retirement final reading ('.$installation->final_reading.'). Contact billing support if the retirement record needs reconciliation.');
+                throw ValidationException::withMessages(['correctedValue' => 'The latest billing reading on a retired meter cannot be changed. It must remain equal to the retirement final reading ('.$installation->final_reading.'). Contact billing support if the retirement record needs reconciliation.']);
             }
             $previousValue = (string) ($previousReading->reading_value ?? $installation->initial_reading);
             if (Decimal::compare($newValue, $previousValue, 4) < 0) {
-                throw new RuntimeException('Corrected reading cannot be lower than the previous reading.');
+                throw ValidationException::withMessages(['correctedValue' => 'Corrected reading cannot be lower than the previous reading.']);
             }
             if ($nextReading && Decimal::compare($newValue, (string) $nextReading->reading_value, 4) > 0) {
-                throw new RuntimeException('Corrected reading cannot be higher than the next reading.');
+                throw ValidationException::withMessages(['correctedValue' => 'Corrected reading cannot be higher than the next reading.']);
             }
 
             $readingIds = [$reading->id];
@@ -108,17 +107,19 @@ class MeterReadingCorrectionService
             $bills = Bill::query()->whereIn('meter_reading_id', $readingIds)->orderBy('id')->lockForUpdate()->get()->keyBy('meter_reading_id');
             $bill = $bills->get($reading->id);
             if (! $bill) {
-                throw new RuntimeException('This billing reading has no bill to recalculate.');
+                throw ValidationException::withMessages(['correctedValue' => 'This billing reading has no bill to recalculate.']);
             }
             $nextBill = $nextReading ? $bills->get($nextReading->id) : null;
             if ($nextReading && ! $nextBill) {
-                throw new RuntimeException('The following billing reading has no bill. Resolve it before correcting this reading.');
+                throw ValidationException::withMessages(['correctedValue' => 'The following billing reading has no bill. Resolve it before correcting this reading.']);
             }
 
             foreach ($bills as $affectedBill) {
                 if ($affectedBill->connection_id !== $connection->id) {
-                    throw new RuntimeException('Bill ownership does not match the corrected reading.');
+                    throw ValidationException::withMessages(['correctedValue' => 'Bill ownership does not match the corrected reading.']);
                 }
+                // A correction recalculates this bill and the next one; both months must be open.
+                $this->periods->assertOpen($affectedBill->billing_period, 'correctedValue');
             }
 
             $correction = $this->recordCorrection($reading, $oldValue, $newValue, $correctedBy, $reason);
@@ -179,7 +180,7 @@ class MeterReadingCorrectionService
                 $excess = Decimal::subtract($excess, $released);
             }
             if (Decimal::compare($excess, '0') > 0) {
-                throw new RuntimeException('Unable to reconcile payment allocations with the corrected bill.');
+                throw ValidationException::withMessages(['correctedValue' => 'Unable to reconcile payment allocations with the corrected bill.']);
             }
         }
         $finalAllocated = (string) $bill->paymentAllocations()->sum('amount');

@@ -1,15 +1,10 @@
 <?php
 
 use App\Models\Connection;
-use App\Models\ServiceFee;
 use App\Services\ServiceFeeService;
 use App\Support\Decimal;
 use Carbon\Carbon;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
-use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -37,25 +32,6 @@ new class extends Component
 
     /*
     |--------------------------------------------------------------------------
-    | Payment Form
-    |--------------------------------------------------------------------------
-    */
-
-    #[Locked]
-    public string $operationKey;
-
-    public string $paymentAmount = '';
-
-    public string $paymentDate = '';
-
-    public string $paymentMethod = 'MPESA';
-
-    public string $transactionReference = '';
-
-    public string $paymentNotes = '';
-
-    /*
-    |--------------------------------------------------------------------------
     | UI State
     |--------------------------------------------------------------------------
     */
@@ -65,11 +41,17 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->operationKey = (string) Str::uuid();
+        $this->assessedAt = \App\Support\BusinessDate::today()->toDateString();
 
-        $this->assessedAt = now()->toDateString();
-
-        $this->paymentDate = now()->toDateString();
+        // Opened from a customer's page: start with that connection selected.
+        $connectionId = request()->query('connection');
+        if (is_string($connectionId) && ctype_digit($connectionId)) {
+            try {
+                $this->selectConnection((int) $connectionId);
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                // Not eligible on this screen (for example, already disconnected): start with a search.
+            }
+        }
     }
 
 
@@ -102,8 +84,6 @@ new class extends Component
         $this->resetValidation();
 
         $this->resetFeeForm();
-
-        $this->resetPaymentForm();
     }
 
 
@@ -172,107 +152,6 @@ new class extends Component
 
     /*
     |--------------------------------------------------------------------------
-    | Record Payment
-    |--------------------------------------------------------------------------
-    */
-
-    public function recordPayment(
-        ServiceFeeService $service
-    ): void {
-        $this->successMessage = null;
-
-        $this->validate([
-            'selectedConnectionId' => [
-                'required',
-                'integer',
-                'exists:connections,id',
-            ],
-
-            'paymentAmount' => [
-                'required',
-                'numeric',
-                'gt:0',
-            ],
-
-            'paymentDate' => [
-                'required',
-                'date',
-            ],
-
-            'paymentMethod' => [
-                'required',
-                'in:MPESA,CASH,BANK,OTHER',
-            ],
-
-            'transactionReference' => [
-                'nullable',
-                'string',
-                'max:255',
-            ],
-
-            'paymentNotes' => [
-                'nullable',
-                'string',
-                'max:2000',
-            ],
-        ]);
-
-
-        try {
-            $serviceFee = ServiceFee::query()
-                ->where(
-                    'connection_id',
-                    $this->selectedConnectionId
-                )
-                ->firstOrFail();
-
-            $service->recordPayment(
-                $serviceFee,
-                $this->paymentAmount,
-                Carbon::parse($this->paymentDate),
-                $this->paymentMethod,
-                Auth::user(),
-                $this->transactionReference ?: null,
-                $this->paymentNotes ?: null,
-                operationKey: $this->operationKey,
-            );
-        } catch (ValidationException $e) {
-            foreach ($e->errors() as $field => $messages) {
-                $property = match ($field) {
-                    'customer' => 'customer',
-                    'method' => 'paymentMethod',
-                    'transaction_reference' => 'transactionReference',
-                    'notes' => 'paymentNotes',
-                    default => 'paymentAmount',
-                };
-                foreach ($messages as $message) {
-                    $this->addError($property, $message);
-                }
-            }
-            return;
-        } catch (QueryException $e) {
-            report($e);
-            $this->addError('paymentAmount', 'Unable to record service fee payment. Please try again.');
-            return;
-        } catch (\Throwable $e) {
-            report($e);
-            $this->addError('paymentAmount', 'Unable to record service fee payment. Please try again.');
-            return;
-        }
-
-        $this->operationKey = (string) Str::uuid();
-
-
-        $this->successMessage =
-            'New Service Fee payment recorded successfully.';
-
-
-        $this->resetPaymentForm();
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
     | Form Resets
     |--------------------------------------------------------------------------
     */
@@ -283,23 +162,9 @@ new class extends Component
 
         $this->pipingFee = '0.00';
 
-        $this->assessedAt = now()->toDateString();
+        $this->assessedAt = \App\Support\BusinessDate::today()->toDateString();
 
         $this->feeNotes = '';
-    }
-
-
-    private function resetPaymentForm(): void
-    {
-        $this->paymentAmount = '';
-
-        $this->paymentDate = now()->toDateString();
-
-        $this->paymentMethod = 'MPESA';
-
-        $this->transactionReference = '';
-
-        $this->paymentNotes = '';
     }
 
 
@@ -390,7 +255,7 @@ new class extends Component
                 ->where(function ($query) {
                     $query->whereDoesntHave('serviceFee')
                         ->orWhereHas('serviceFee', function ($query) {
-                            $query->whereRaw('standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM service_fee_payments WHERE service_fee_payments.service_fee_id = service_fees.id), 0)');
+                            $query->whereRaw('standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)');
                         });
                 })
                 ->whereHas('customer', function ($query) {
@@ -399,7 +264,7 @@ new class extends Component
                 ->with([
                     'customer',
                     'serviceFee' => function ($query) {
-                        $query->withSum('payments', 'amount');
+                        $query->withSum('allocations', 'amount');
                     },
                 ])
                 ->orderBy('connection_number')
@@ -417,7 +282,7 @@ new class extends Component
                     }
 
                     $required = Decimal::add($fee->standard_fee, $fee->piping_fee, 2);
-                    $paid = Decimal::normalize((string) ($fee->payments_sum_amount ?? '0'));
+                    $paid = Decimal::normalize((string) ($fee->allocations_sum_amount ?? '0'));
                     $balance = Decimal::subtract($required, $paid, 2);
 
                     $connection->fee_attention_status = Decimal::compare($paid, '0.00', 2) > 0
@@ -454,7 +319,7 @@ new class extends Component
                 ->with([
                     'customer',
                     'serviceFee' => function ($query) {
-                        $query->withSum('payments', 'amount');
+                        $query->withSum('allocations', 'amount');
                     },
                 ])
 
@@ -468,15 +333,15 @@ new class extends Component
 
 
                 $required = Decimal::add($serviceFee->standard_fee, $serviceFee->piping_fee, 2);
-                $paid = Decimal::normalize((string) ($serviceFee->payments_sum_amount ?? '0'));
+                $paid = Decimal::normalize((string) ($serviceFee->allocations_sum_amount ?? '0'));
                 $balance = Decimal::subtract($required, $paid, 2);
                 $status = Decimal::compare($paid, '0.00', 2) === 0
                     ? 'UNPAID'
                     : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : 'PARTIALLY_PAID');
 
                 $payments = $serviceFee->payments()
-                    ->orderByDesc('payment_date')
-                    ->orderByDesc('id')
+                    ->orderByDesc('payments.paid_at')
+                    ->orderByDesc('payments.id')
                     ->paginate(25, ['*'], 'paymentsPage');
             }
         }
@@ -514,23 +379,12 @@ new class extends Component
 
 <div class="space-y-6">
 
-    {{-- Page Header --}}
-    <div>
-        <flux:heading size="xl">
-            New Service Fees
-        </flux:heading>
-
-        <flux:text class="mt-1">
-            Manage initial service fees and installment payments for customer connections.
-        </flux:text>
-    </div>
+    <x-ui.page-header title="New service fees" description="Manage initial service fees and installment payments for customer connections." />
 
 
     {{-- Success --}}
     @if ($successMessage)
-        <div class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-            {{ $successMessage }}
-        </div>
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
 
@@ -540,7 +394,7 @@ new class extends Component
         </div>
     @enderror
 
-    <div class="grid gap-6 {{ $selectedConnection ? 'lg:grid-cols-[340px_minmax(0,1fr)]' : 'lg:grid-cols-[260px_minmax(0,1fr)]' }}">
+    <div class="grid gap-6 {{ $selectedConnection ? 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : 'lg:grid-cols-[260px_minmax(0,1fr)]' }}">
 
         {{-- ========================================================= --}}
         {{-- LEFT: CONNECTION SEARCH --}}
@@ -551,7 +405,7 @@ new class extends Component
             <div class="rounded-xl border bg-white p-4 dark:bg-zinc-900">
 
                 <flux:heading size="lg">
-                    Find Connection
+                    Find connection
                 </flux:heading>
 
                 <flux:text class="mt-1">
@@ -561,7 +415,9 @@ new class extends Component
                 <div class="mt-4">
                     <flux:input
                         wire:model.live.debounce.300ms="search"
-                        placeholder="Search..."
+                        label="Search connections"
+                        icon="magnifying-glass"
+                        placeholder="Name, number, phone or zone"
                     />
                 </div>
 
@@ -700,35 +556,23 @@ new class extends Component
                                             </td>
 
                                             @if ($connection->fee_attention_status === 'UNALLOCATED')
-                                                <td class="px-5 py-4 text-zinc-400">—</td>
-                                                <td class="px-5 py-4 text-zinc-400">—</td>
-                                                <td class="px-5 py-4 text-zinc-400">—</td>
+                                                <td class="px-5 py-4 text-zinc-500">—</td>
+                                                <td class="px-5 py-4 text-zinc-500">—</td>
+                                                <td class="px-5 py-4 text-zinc-500">—</td>
                                             @else
                                                 <td class="whitespace-nowrap px-5 py-4">
-                                                    KES {{ number_format((float) $connection->fee_required, 2) }}
+                                                    <x-ui.money :amount="(string) ($connection->fee_required)" />
                                                 </td>
                                                 <td class="whitespace-nowrap px-5 py-4">
-                                                    KES {{ number_format((float) $connection->fee_paid, 2) }}
+                                                    <x-ui.money :amount="(string) ($connection->fee_paid)" />
                                                 </td>
                                                 <td class="whitespace-nowrap px-5 py-4 font-medium">
-                                                    KES {{ number_format((float) $connection->fee_balance, 2) }}
+                                                    <x-ui.money :amount="(string) ($connection->fee_balance)" />
                                                 </td>
                                             @endif
 
                                             <td class="px-5 py-4">
-                                                @if ($connection->fee_attention_status === 'PARTIALLY PAID')
-                                                    <span class="inline-flex whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-700">
-                                                        PARTIALLY PAID
-                                                    </span>
-                                                @elseif ($connection->fee_attention_status === 'UNPAID')
-                                                    <span class="inline-flex whitespace-nowrap rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700">
-                                                        UNPAID
-                                                    </span>
-                                                @else
-                                                    <span class="inline-flex whitespace-nowrap rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600">
-                                                        UNALLOCATED
-                                                    </span>
-                                                @endif
+                                                <x-ui.status-badge :status="$connection->fee_attention_status ?: 'UNALLOCATED'" />
                                             </td>
                                         </tr>
                                     @endforeach
@@ -804,7 +648,7 @@ new class extends Component
                         <div class="rounded-xl border bg-white p-5 dark:bg-zinc-900">
 
                             <flux:heading size="lg">
-                                Create New Service Fee
+                                Create new service fee
                             </flux:heading>
 
                             <flux:text class="mt-1">
@@ -821,7 +665,7 @@ new class extends Component
 
                                     <flux:input
                                         wire:model="standardFee"
-                                        label="Standard Fee (KES)"
+                                        label="Standard fee (KES)"
                                         type="number"
                                         min="0"
                                         step="0.01"
@@ -829,7 +673,7 @@ new class extends Component
 
                                     <flux:input
                                         wire:model="pipingFee"
-                                        label="Piping Fee (KES)"
+                                        label="Piping fee (KES)"
                                         type="number"
                                         min="0"
                                         step="0.01"
@@ -840,7 +684,7 @@ new class extends Component
 
                                 <flux:input
                                     wire:model="assessedAt"
-                                    label="Assessment Date"
+                                    label="Assessment date"
                                     type="date"
                                 />
 
@@ -858,7 +702,7 @@ new class extends Component
                                         type="submit"
                                         variant="primary"
                                     >
-                                        Create New Service Fee
+                                        Create new service fee
                                     </flux:button>
 
                                 </div>
@@ -879,29 +723,11 @@ new class extends Component
                             <div class="flex flex-wrap items-center justify-between gap-3">
 
                                 <flux:heading size="lg">
-                                    New Service Fee
+                                    New service fee
                                 </flux:heading>
 
 
-                                @if ($status === 'PAID')
-
-                                    <span class="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-                                        PAID
-                                    </span>
-
-                                @elseif ($status === 'PARTIALLY_PAID')
-
-                                    <span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-700">
-                                        PARTIALLY PAID
-                                    </span>
-
-                                @else
-
-                                    <span class="rounded-full bg-zinc-100 px-3 py-1 text-xs font-semibold text-zinc-700">
-                                        UNPAID
-                                    </span>
-
-                                @endif
+                                <x-ui.status-badge :status="$status" />
 
                             </div>
 
@@ -910,33 +736,33 @@ new class extends Component
 
                                 <div>
                                     <div class="text-xs uppercase tracking-wide text-zinc-500">
-                                        Standard Fee
+                                        Standard fee
                                     </div>
 
                                     <div class="mt-1 text-lg font-semibold">
-                                        KES {{ number_format((float) $serviceFee->standard_fee, 2) }}
+                                        <x-ui.money :amount="(string) ($serviceFee->standard_fee)" />
                                     </div>
                                 </div>
 
 
                                 <div>
                                     <div class="text-xs uppercase tracking-wide text-zinc-500">
-                                        Piping Fee
+                                        Piping fee
                                     </div>
 
                                     <div class="mt-1 text-lg font-semibold">
-                                        KES {{ number_format((float) $serviceFee->piping_fee, 2) }}
+                                        <x-ui.money :amount="(string) ($serviceFee->piping_fee)" />
                                     </div>
                                 </div>
 
 
                                 <div>
                                     <div class="text-xs uppercase tracking-wide text-zinc-500">
-                                        Total Paid
+                                        Total paid
                                     </div>
 
                                     <div class="mt-1 text-lg font-semibold">
-                                        KES {{ number_format((float) $paid, 2) }}
+                                        <x-ui.money :amount="(string) ($paid)" />
                                     </div>
                                 </div>
 
@@ -947,7 +773,7 @@ new class extends Component
                                     </div>
 
                                     <div class="mt-1 text-lg font-semibold">
-                                        KES {{ number_format((float) $balance, 2) }}
+                                        <x-ui.money :amount="(string) ($balance)" />
                                     </div>
                                 </div>
 
@@ -958,7 +784,7 @@ new class extends Component
 
                                 Total required:
                                 <span class="font-medium text-zinc-900 dark:text-zinc-100">
-                                    KES {{ number_format((float) $required, 2) }}
+                                    <x-ui.money :amount="(string) ($required)" />
                                 </span>
 
                                 · Assessed:
@@ -973,98 +799,18 @@ new class extends Component
                         {{-- RECORD PAYMENT --}}
                         {{-- ================================================= --}}
 
-                        @if ($status !== 'PAID' || $errors->has('paymentAmount'))
-
-                            <div class="rounded-xl border bg-white p-5 dark:bg-zinc-900">
-
-                                <flux:heading size="lg">
-                                    Record Payment
-                                </flux:heading>
-
-                                <flux:text class="mt-1">
-                                    Remaining balance:
-                                    KES {{ number_format((float) $balance, 2) }}
-                                </flux:text>
-
-
-                                <form
-                                    wire:submit="recordPayment"
-                                    class="mt-5 space-y-4"
-                                >
-
-                                    <div class="grid gap-4 md:grid-cols-2">
-
-                                        <flux:input
-                                            wire:model="paymentAmount"
-                                            label="Amount (KES)"
-                                            type="number"
-                                            min="0.01"
-                                            step="0.01"
-                                        />
-
-                                        <flux:input
-                                            wire:model="paymentDate"
-                                            label="Payment Date"
-                                            type="date"
-                                        />
-
-                                    </div>
-
-
-                                    <div class="grid gap-4 md:grid-cols-2">
-
-                                        <flux:select
-                                            wire:model="paymentMethod"
-                                            label="Payment Method"
-                                        >
-                                            <flux:select.option value="MPESA">
-                                                M-Pesa
-                                            </flux:select.option>
-
-                                            <flux:select.option value="CASH">
-                                                Cash
-                                            </flux:select.option>
-
-                                            <flux:select.option value="BANK">
-                                                Bank
-                                            </flux:select.option>
-
-                                            <flux:select.option value="OTHER">
-                                                Other
-                                            </flux:select.option>
-                                        </flux:select>
-
-
-                                        <flux:input
-                                            wire:model="transactionReference"
-                                            label="Transaction Reference"
-                                        />
-
-                                    </div>
-
-
-                                    <flux:textarea
-                                        wire:model="paymentNotes"
-                                        label="Notes"
-                                        rows="2"
-                                    />
-
-
-                                    <div class="flex justify-end">
-
-                                        <flux:button
-                                            type="submit"
-                                            variant="primary"
-                                        >
-                                            Record Payment
-                                        </flux:button>
-
-                                    </div>
-
-                                </form>
-
+                        @if ($status !== 'PAID')
+                            {{-- Fee payments use the one Record payment screen, so they get the same
+                                 checks, confirmation step and receipt as every other payment. --}}
+                            <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5">
+                                <div>
+                                    <flux:heading size="lg">Record a payment</flux:heading>
+                                    <flux:text class="mt-1">Remaining balance: <x-ui.money :amount="(string) ($balance)" /></flux:text>
+                                </div>
+                                <flux:button variant="primary" icon="banknotes"
+                                    :href="route('admin.payments.record', ['customer' => $selectedConnection->customer_id, 'charge' => 'service_fee_id:'.$serviceFee->id])"
+                                    wire:navigate>Record payment</flux:button>
                             </div>
-
                         @endif
 
 
@@ -1077,7 +823,7 @@ new class extends Component
                             <div class="border-b px-5 py-4">
 
                                 <flux:heading size="lg">
-                                    Payment History
+                                    Payment history
                                 </flux:heading>
 
                             </div>
@@ -1113,6 +859,8 @@ new class extends Component
                                                 <th class="px-5 py-3 text-right">
                                                     Amount
                                                 </th>
+
+                                                <th class="px-5 py-3"><span class="sr-only">Actions</span></th>
                                             </tr>
 
                                         </thead>
@@ -1125,11 +873,11 @@ new class extends Component
                                                 <tr>
 
                                                     <td class="px-5 py-3">
-                                                        {{ $payment->payment_date->format('d M Y') }}
+                                                        {{ $payment->paid_at->format('d M Y') }}
                                                     </td>
 
                                                     <td class="px-5 py-3">
-                                                        {{ $payment->method }}
+                                                        {{ ['MPESA' => 'M-Pesa', 'CASH' => 'Cash', 'BANK' => 'Bank', 'OTHER' => 'Other'][$payment->method] ?? $payment->method }}
                                                     </td>
 
                                                     <td class="px-5 py-3 text-zinc-500">
@@ -1137,7 +885,11 @@ new class extends Component
                                                     </td>
 
                                                     <td class="px-5 py-3 text-right font-medium">
-                                                        KES {{ number_format((float) $payment->amount, 2) }}
+                                                        <x-ui.money :amount="(string) ($payment->pivot->amount)" />
+                                                    </td>
+
+                                                    <td class="px-5 py-3 text-right">
+                                                        <a href="{{ route('admin.payments.receipt', $payment) }}" target="_blank" rel="noopener" class="ba-touch-link text-sm font-medium text-teal-700 underline-offset-2 hover:underline">Receipt</a>
                                                     </td>
 
                                                 </tr>

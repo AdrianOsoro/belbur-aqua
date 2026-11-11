@@ -16,6 +16,9 @@ use Illuminate\Support\Carbon;
  */
 class Payment extends Model
 {
+    /** Accepted receipt methods for water and service-fee payments. */
+    public const METHODS = ['MPESA', 'CASH', 'BANK', 'OTHER'];
+
     protected $fillable = [
         'payment_number',
         'customer_id',

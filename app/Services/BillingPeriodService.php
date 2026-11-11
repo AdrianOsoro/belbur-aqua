@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\BillingPeriod;
+use App\Models\User;
+use App\Queries\BillingRun;
+use App\Support\BusinessDate;
+use App\Support\Staff;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Closing a billing month freezes its bills: no new bill and no correction that would change one
+ * of its bills. Bill writers take a share lock on the month's row and closing takes an update lock,
+ * so a reading cannot slip into a month while it is being closed.
+ */
+class BillingPeriodService
+{
+    public function __construct(private BillingRun $run) {}
+
+    /** Call inside the bill writer's transaction, after its customer lock. */
+    public function assertOpen(CarbonInterface $month, string $field = 'billingPeriod'): void
+    {
+        if ($this->lockedPeriod($month, forUpdate: false)->isClosed()) {
+            throw ValidationException::withMessages([$field => 'Billing for '.$this->label($month).' is closed. Ask an administrator to reopen the month, or record an account adjustment in an open month.']);
+        }
+    }
+
+    public function close(CarbonInterface $month, User $actor, ?string $reason = null): BillingPeriod
+    {
+        $period = $this->month($month);
+        if ($period->greaterThan(BusinessDate::today()->startOfMonth())) {
+            throw ValidationException::withMessages(['month' => 'A future month cannot be closed.']);
+        }
+
+        return DB::transaction(function () use ($period, $actor, $reason) {
+            $actor = Staff::admin($actor);
+            $billingPeriod = $this->lockedPeriod($period, forUpdate: true);
+            if ($billingPeriod->isClosed()) {
+                throw ValidationException::withMessages(['month' => $this->label($period).' is already closed.']);
+            }
+            $summary = $this->run->summary($period);
+            $reason = filled($reason) ? trim($reason) : null;
+            if ($summary['missing_readings'] > 0 && $reason === null) {
+                throw ValidationException::withMessages(['reason' => $summary['missing_readings'].' active connection(s) have no billing reading for '.$this->label($period).'. Record them, or give a reason to close anyway.']);
+            }
+            $snapshot = ['bills' => $summary['bills'], 'total_charges' => $summary['total_charges'], 'missing_readings' => $summary['missing_readings']];
+
+            $billingPeriod->update(['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $actor->id, 'summary' => $snapshot]);
+            $billingPeriod->events()->create(['action' => 'CLOSE', 'reason' => $reason, 'summary' => $snapshot, 'acted_by' => $actor->id]);
+
+            return $billingPeriod;
+        });
+    }
+
+    public function reopen(CarbonInterface $month, User $actor, string $reason): BillingPeriod
+    {
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw ValidationException::withMessages(['reason' => 'A reason is required to reopen a closed month.']);
+        }
+
+        return DB::transaction(function () use ($month, $actor, $reason) {
+            $actor = Staff::admin($actor);
+            $billingPeriod = $this->lockedPeriod($month, forUpdate: true);
+            if (! $billingPeriod->isClosed()) {
+                throw ValidationException::withMessages(['month' => $this->label($month).' is not closed.']);
+            }
+            $billingPeriod->update(['status' => 'OPEN', 'closed_at' => null, 'closed_by' => null]);
+            $billingPeriod->events()->create(['action' => 'REOPEN', 'reason' => $reason, 'acted_by' => $actor->id]);
+
+            return $billingPeriod;
+        });
+    }
+
+    /** Ensure the month's row exists, then lock it (share for bill writers, update for close/reopen). */
+    private function lockedPeriod(CarbonInterface $month, bool $forUpdate): BillingPeriod
+    {
+        $period = $this->month($month)->toDateString();
+        DB::table('billing_periods')->insertOrIgnore(['period' => $period, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
+        $query = BillingPeriod::query()->whereDate('period', $period);
+
+        return ($forUpdate ? $query->lockForUpdate() : $query->sharedLock())->firstOrFail();
+    }
+
+    private function month(CarbonInterface $month): CarbonImmutable
+    {
+        return CarbonImmutable::parse($month->toDateString())->startOfMonth();
+    }
+
+    private function label(CarbonInterface $month): string
+    {
+        return $this->month($month)->format('F Y');
+    }
+}

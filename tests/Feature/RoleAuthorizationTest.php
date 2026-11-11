@@ -4,10 +4,10 @@ use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
 beforeEach(function () {
-    Route::middleware(['web', 'auth', 'role:ADMIN'])
+    Route::middleware(['web', 'auth', 'ability:manage'])
         ->get('/test-admin-only', fn () => 'Admin Area');
 
-    Route::middleware(['web', 'auth', 'role:ADMIN,METER_AGENT'])
+    Route::middleware(['web', 'auth', 'ability:record-readings'])
         ->get('/test-meter-readings', fn () => 'Meter Readings');
 });
 

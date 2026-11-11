@@ -16,6 +16,7 @@ class PaymentAllocation extends Model
         'bill_id',
         'reconnection_request_id',
         'account_adjustment_id',
+        'service_fee_id',
         'amount',
     ];
 
@@ -48,6 +49,12 @@ class PaymentAllocation extends Model
     public function accountAdjustment(): BelongsTo
     {
         return $this->belongsTo(AccountAdjustment::class);
+    }
+
+    /** @return BelongsTo<ServiceFee, $this> */
+    public function serviceFee(): BelongsTo
+    {
+        return $this->belongsTo(ServiceFee::class);
     }
 
     /** @return HasMany<PaymentAllocationAdjustment, $this> */

@@ -36,7 +36,6 @@ final class CustomerImportNormalizerTest extends TestCase
         self::assertSame('Synthetic Customer', $result['normalized']['Name']);
         self::assertSame('0001234567', $result['normalized']['Phone']);
         self::assertSame([], $result['issues']);
-        self::assertFalse($result['deferred']);
 
         foreach (array_diff(self::HEADERS, ['CustomerID', 'Name', 'Phone']) as $field) {
             self::assertNull($result['normalized'][$field]);
@@ -49,7 +48,6 @@ final class CustomerImportNormalizerTest extends TestCase
 
         $this->assertIssue($result, 'REQUIRED', 'CustomerID');
         $this->assertIssue($result, 'REQUIRED', 'Name');
-        self::assertFalse($result['deferred']);
         self::assertSame(array_fill_keys(self::HEADERS, null), $result['normalized']);
 
         $result = $this->normalize(['CustomerID' => '', 'Name' => '   ']);
@@ -62,7 +60,6 @@ final class CustomerImportNormalizerTest extends TestCase
     {
         $result = $this->normalize(array_fill_keys(array_diff(self::HEADERS, ['CustomerID', 'Name']), ''));
 
-        self::assertFalse($result['deferred']);
         self::assertSame([], $result['issues']);
         self::assertNull($result['normalized']['OpeningReading']);
         self::assertNull($result['normalized']['OpeningArrears']);
@@ -184,7 +181,6 @@ final class CustomerImportNormalizerTest extends TestCase
 
             self::assertNull($result['normalized']['Phone']);
             $this->assertIssue($result, 'NUMERIC_PHONE', 'Phone');
-            self::assertFalse($result['deferred']);
         }
     }
 
@@ -196,7 +192,6 @@ final class CustomerImportNormalizerTest extends TestCase
             self::assertSame($value, $result['normalized']['Phone']);
             $this->assertIssue($result, 'PHONE_FORMAT', 'Phone', 'warning');
             $this->assertNoErrors($result);
-            self::assertFalse($result['deferred']);
         }
     }
 
@@ -291,14 +286,12 @@ final class CustomerImportNormalizerTest extends TestCase
         $this->assertIssue($result, 'INVALID_TEXT_ENCODING', 'Name');
     }
 
-    public function test_source_zero_address_is_preserved_with_an_unresolved_policy_issue(): void
+    public function test_source_zero_address_is_preserved_as_text(): void
     {
         foreach ([['0', 'text'], ['0', 'number'], [0, 'number'], [' 0 ', 'text']] as [$value, $type]) {
             $result = $this->normalize(['Address' => $value], ['Address' => $type]);
 
             self::assertSame('0', $result['normalized']['Address']);
-            $this->assertIssue($result, 'ADDRESS_POLICY_UNRESOLVED', 'Address', 'deferred');
-            self::assertTrue($result['deferred']);
             $this->assertNoErrors($result);
         }
     }
@@ -311,49 +304,6 @@ final class CustomerImportNormalizerTest extends TestCase
         self::assertSame('0', $result['normalized']['Zone']);
         self::assertSame('0', $result['normalized']['DisconnectedNote']);
         $this->assertNoErrors($result);
-        self::assertTrue($result['deferred']);
-    }
-
-    public function test_all_zero_meters_are_deferred_placeholders(): void
-    {
-        foreach ([['0', 'text'], ['000000', 'text'], ['0e2', 'number'], [0, 'number']] as [$value, $type]) {
-            $result = $this->normalize(['MeterNo' => $value], ['MeterNo' => $type]);
-
-            $this->assertIssue($result, 'PLACEHOLDER_METER', 'MeterNo', 'deferred');
-            self::assertTrue($result['deferred']);
-            $this->assertNoErrors($result);
-        }
-    }
-
-    #[DataProvider('serviceEvidence')]
-    public function test_every_service_or_evidence_field_defers_the_row(string $field, string $value): void
-    {
-        $result = $this->normalize([$field => $value]);
-
-        self::assertTrue($result['deferred']);
-        $this->assertIssue($result, 'UNVERIFIED_SERVICE_DATA', $field, 'deferred');
-        $this->assertNoErrors($result);
-
-        if ($field !== 'MeterNo') {
-            self::assertNull($result['normalized']['MeterNo']);
-            $this->assertIssue($result, 'MISSING_METER', 'MeterNo', 'deferred');
-        }
-    }
-
-    public static function serviceEvidence(): iterable
-    {
-        yield ['MeterNo', 'M-SYNTHETIC'];
-        yield ['Zone', 'Synthetic Zone'];
-        yield ['Address', 'Synthetic Address'];
-        yield ['ConnectionDate', '2020-01-01'];
-        yield ['OpeningReading', '0'];
-        yield ['OpeningArrears', '0'];
-        yield ['Status', 'ACTIVE'];
-        yield ['DisconnectedDate', '2021-01-01'];
-        yield ['DisconnectedReason', 'Synthetic reason'];
-        yield ['ReconnectedDate', '2022-01-01'];
-        yield ['DisconnectedBy', 'Synthetic actor'];
-        yield ['DisconnectedNote', 'Synthetic note'];
     }
 
     #[DataProvider('statuses')]
@@ -364,7 +314,6 @@ final class CustomerImportNormalizerTest extends TestCase
         self::assertSame($expected, $result['normalized']['Status']);
         self::assertSame(self::HEADERS, array_keys($result['normalized']));
         $this->assertNoErrors($result);
-        self::assertTrue($result['deferred']);
 
         if (trim($source) !== $expected) {
             $this->assertIssue($result, 'STATUS_NORMALIZED', 'Status', 'warning');
@@ -404,7 +353,6 @@ final class CustomerImportNormalizerTest extends TestCase
         self::assertSame(self::HEADERS, array_keys($result['normalized']));
         self::assertNull($result['normalized']['MeterNo']);
         self::assertNull($result['normalized']['OpeningReading']);
-        self::assertTrue($result['deferred']);
         $this->assertNoErrors($result);
     }
 
@@ -454,7 +402,6 @@ final class CustomerImportNormalizerTest extends TestCase
         $result = $this->normalize($dates);
 
         $this->assertIssue($result, 'DATE_CHRONOLOGY', $field);
-        self::assertTrue($result['deferred']);
     }
 
     public static function invalidChronologies(): iterable
@@ -471,12 +418,11 @@ final class CustomerImportNormalizerTest extends TestCase
 
         self::assertSame($expected, $result['normalized'][$field]);
         $this->assertNoErrors($result);
-        self::assertTrue($result['deferred']);
 
         if ($field === 'OpeningReading') {
-            $this->assertIssue($result, 'UNVERIFIED_OPENING_READING', $field, 'deferred');
+
         } else {
-            $this->assertIssue($result, 'FINANCIAL_DATA_EXCLUDED', $field, 'warning');
+
         }
     }
 
@@ -529,7 +475,6 @@ final class CustomerImportNormalizerTest extends TestCase
 
         self::assertNull($result['normalized'][$field]);
         $this->assertIssue($result, $code, $field);
-        self::assertTrue($result['deferred']);
     }
 
     public static function invalidDecimals(): iterable
@@ -561,28 +506,6 @@ final class CustomerImportNormalizerTest extends TestCase
         yield ['OpeningReading', '2020-01-01', 'date', 'INVALID_DECIMAL'];
     }
 
-    public function test_historical_opening_readings_always_remain_unverified_even_if_invalid(): void
-    {
-        foreach ([['0', 'text'], [0, 'number'], ['invalid', 'text'], ['0', 'formula'], [null, 'error']] as [$value, $type]) {
-            $result = $this->normalize(['OpeningReading' => $value], ['OpeningReading' => $type]);
-
-            $this->assertIssue($result, 'UNVERIFIED_OPENING_READING', 'OpeningReading', 'deferred');
-            self::assertTrue($result['deferred']);
-            self::assertSame(self::HEADERS, array_keys($result['normalized']));
-        }
-    }
-
-    public function test_opening_arrears_are_excluded_from_financial_writes_even_when_invalid(): void
-    {
-        foreach (['0', '-12.34', 'invalid'] as $value) {
-            $result = $this->normalize(['OpeningArrears' => $value]);
-
-            $this->assertIssue($result, 'FINANCIAL_DATA_EXCLUDED', 'OpeningArrears', 'warning');
-            self::assertTrue($result['deferred']);
-            self::assertSame(self::HEADERS, array_keys($result['normalized']));
-        }
-    }
-
     public function test_formula_and_error_cells_are_rejected_including_empty_cached_results(): void
     {
         foreach (self::HEADERS as $field) {
@@ -594,9 +517,6 @@ final class CustomerImportNormalizerTest extends TestCase
                     $this->assertIssue($result, $code, $field);
                     self::assertStringNotContainsString('SYNTHETIC-CACHED-VALUE', json_encode($result['issues'], JSON_THROW_ON_ERROR));
 
-                    if (! in_array($field, ['CustomerID', 'Name', 'Phone'], true)) {
-                        self::assertTrue($result['deferred']);
-                    }
                 }
             }
         }
@@ -639,7 +559,7 @@ final class CustomerImportNormalizerTest extends TestCase
         foreach ($result['issues'] as $issue) {
             self::assertSame(['code', 'field', 'message', 'severity'], array_keys($issue));
             self::assertContains($issue['field'], self::HEADERS);
-            self::assertContains($issue['severity'], ['error', 'warning', 'deferred']);
+            self::assertContains($issue['severity'], ['error', 'warning']);
             self::assertNotSame('', $issue['code']);
             self::assertStringNotContainsString($marker, $issue['message']);
         }
@@ -656,12 +576,10 @@ final class CustomerImportNormalizerTest extends TestCase
 
         self::assertSame($originalValues, $values);
         self::assertSame($originalTypes, $types);
-        self::assertTrue($first['deferred']);
         self::assertSame($first, $normalizer->normalize($values, $types));
 
         $second = $normalizer->normalize(['CustomerID' => 'SYNTHETIC-002', 'Name' => 'Synthetic Second'], []);
         self::assertSame([], $second['issues']);
-        self::assertFalse($second['deferred']);
         self::assertNull($second['normalized']['OpeningReading']);
     }
 

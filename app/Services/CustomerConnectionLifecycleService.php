@@ -6,6 +6,9 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\User;
+use App\Support\BusinessDate;
+use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -14,12 +17,13 @@ use Illuminate\Validation\ValidationException;
 class CustomerConnectionLifecycleService
 {
     /** @param array{status: string, name?: string, phone?: string|null, legacy_customer_id?: string|null} $attributes */
-    public function saveCustomer(?int $customerId, array $attributes): Customer
+    public function saveCustomer(?int $customerId, array $attributes, User $actor): Customer
     {
-        return DB::transaction(function () use ($customerId, $attributes) {
+        return DB::transaction(function () use ($customerId, $attributes, $actor) {
             $customer = $customerId === null
                 ? new Customer
                 : Customer::query()->lockForUpdate()->findOrFail($customerId);
+            Staff::admin($actor);
 
             if ($attributes['status'] === 'INACTIVE' && $customer->exists
                 && $customer->connections()->where('status', 'ACTIVE')->exists()) {
@@ -82,10 +86,11 @@ class CustomerConnectionLifecycleService
     }
 
     /** @param array{connectedAt: string, zone: string|null, address: string|null, meterNumber: string, initialReading: string|int|float} $attributes */
-    public function createConnectionWithMeter(int $customerId, array $attributes, int $createdBy): Connection
+    public function createConnectionWithMeter(int $customerId, array $attributes, User $actor): Connection
     {
-        return DB::transaction(function () use ($customerId, $attributes, $createdBy) {
+        return DB::transaction(function () use ($customerId, $attributes, $actor) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customerId);
+            $actor = Staff::admin($actor);
             $this->assertActiveCustomer($customer);
             $this->validateNotFuture(CarbonImmutable::parse($attributes['connectedAt'])->startOfDay(), 'connectedAt');
 
@@ -105,7 +110,7 @@ class CustomerConnectionLifecycleService
                 'meter_id' => $meter->id,
                 'installed_at' => $attributes['connectedAt'],
                 'initial_reading' => $attributes['initialReading'],
-                'created_by' => $createdBy,
+                'created_by' => $actor->id,
             ]);
 
             return $connection;
@@ -114,7 +119,7 @@ class CustomerConnectionLifecycleService
 
     private function validateNotFuture(CarbonImmutable $date, string $field): void
     {
-        if ($date->gt(CarbonImmutable::today())) {
+        if (BusinessDate::isFuture($date)) {
             throw ValidationException::withMessages([
                 $field => 'Future service dates are not supported. Choose today or an earlier date.',
             ]);

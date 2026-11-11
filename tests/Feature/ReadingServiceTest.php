@@ -10,6 +10,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Services\ReadingService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -688,10 +689,13 @@ it('accepts a legitimate late entry across a month boundary', function () {
     expect($bill->billing_period->toDateString())->toBe('2026-09-01');
 });
 
-it('checks fresh recorder eligibility rather than a stale caller', function (string $attribute, mixed $value) {
-    User::whereKey($this->admin->id)->update([$attribute => $value]);
-    ($this->assertReadingRejected)(fn () => ($this->record)('2026-09-01', '2026-09-03', '108'), 'readingPurpose');
-})->with([['active', false]]);
+it('checks fresh recorder eligibility rather than a stale caller', function () {
+    User::whereKey($this->admin->id)->update(['active' => false]);
+    $readings = MeterReading::count();
+    expect(fn () => ($this->record)('2026-09-01', '2026-09-03', '108'))->toThrow(AuthorizationException::class)
+        ->and(MeterReading::count())->toBe($readings)
+        ->and(Bill::count())->toBe(0);
+});
 
 it('rejects an operational reading when its previously authorised administrator becomes a meter agent', function () {
     User::whereKey($this->admin->id)->update(['role' => 'METER_AGENT']);

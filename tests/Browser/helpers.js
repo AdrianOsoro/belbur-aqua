@@ -102,12 +102,6 @@ export async function wireNavigate(page, link, pathname, heading) {
 
 export async function navigateSidebar(page, label, pathname, heading) {
     const sidebar = page.locator('aside.ba-sidebar');
-    if (['Service fees', 'Disconnect service', 'Reconnect service'].includes(label)) {
-        const directory = sidebar.locator('details.ba-nav-subdirectory');
-        if (await directory.getAttribute('open') === null) {
-            await directory.locator(':scope > summary').click();
-        }
-    }
     await wireNavigate(page, sidebar.getByRole('link', { name: label, exact: true }), pathname, heading);
 }
 
@@ -116,7 +110,7 @@ export function customerRows(page) {
 }
 
 export async function assertManageScroll(page, customer) {
-    const manage = customerRows(page).filter({ hasText: customer.number }).getByRole('button', { name: 'Manage →', exact: true });
+    const manage = customerRows(page).filter({ hasText: customer.number }).getByRole('button', { name: 'Edit details', exact: true });
     await expect(manage).toHaveCount(1);
     await manage.scrollIntoViewIfNeeded();
     const before = await page.evaluate(() => ({

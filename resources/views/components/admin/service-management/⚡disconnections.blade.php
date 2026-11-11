@@ -1,9 +1,11 @@
 <?php
 
+use App\Queries\ConnectionSearch;
 use App\Models\Connection;
 use App\Services\AccountService;
 use App\Services\ConnectionStatusService;
 use Carbon\Carbon;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
@@ -33,7 +35,17 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->effectiveDate = now()->toDateString();
+        $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
+
+        // Opened from a customer's page: start with that connection selected.
+        $connectionId = request()->query('connection');
+        if (is_string($connectionId) && ctype_digit($connectionId)) {
+            try {
+                $this->selectConnection((int) $connectionId);
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                // Not eligible on this screen (for example, already disconnected): start with a search.
+            }
+        }
     }
 
 
@@ -48,7 +60,7 @@ new class extends Component
         $this->expectedStatusEventId = $connection->statusEvents()->orderByDesc('id')->value('id');
         $this->operationKey = (string) Str::uuid();
 
-        $this->effectiveDate = now()->toDateString();
+        $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
 
         $this->reason = 'Non-payment of bills';
 
@@ -67,7 +79,7 @@ new class extends Component
         $this->expectedStatusEventId = null;
         $this->operationKey = null;
 
-        $this->effectiveDate = now()->toDateString();
+        $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
 
         $this->reason = 'Non-payment of bills';
 
@@ -79,9 +91,46 @@ new class extends Component
     }
 
 
+    /** Validate the form, then ask the administrator to confirm before anything changes. */
+    public function review(): void
+    {
+        $this->successMessage = null;
+        $this->validateDisconnection();
+        Flux::modal('confirm-disconnect')->show();
+    }
+
     public function disconnect(
         ConnectionStatusService $service
     ): void {
+        $this->validateDisconnection();
+
+
+        $connection = Connection::query()
+            ->findOrFail($this->selectedConnectionId);
+
+
+        $customerName = $connection->customer->name;
+
+
+        $service->disconnect(
+            $connection,
+            Carbon::parse($this->effectiveDate),
+            $this->reason,
+            Auth::user(),
+            $this->notes ?: null,
+            $this->operationKey,
+            $this->expectedStatusEventId,
+        );
+
+
+        $currentStatus = $connection->fresh()->status;
+        $this->successMessage =
+            "Disconnection recorded for {$customerName}. Current service status: {$currentStatus}. Replaying this action does not change the current status.";
+        Flux::modal('confirm-disconnect')->close();
+    }
+
+    private function validateDisconnection(): void
+    {
         $this->validate([
             'operationKey' => ['required', 'uuid'],
             'selectedConnectionId' => [
@@ -107,137 +156,24 @@ new class extends Component
                 'max:2000',
             ],
         ]);
-
-
-        $connection = Connection::query()
-            ->findOrFail($this->selectedConnectionId);
-
-
-        $customerName = $connection->customer->name;
-
-
-        $service->disconnect(
-            $connection,
-            Carbon::parse($this->effectiveDate),
-            $this->reason,
-            Auth::user(),
-            $this->notes ?: null,
-            $this->operationKey,
-            $this->expectedStatusEventId,
-        );
-
-
-        $currentStatus = $connection->fresh()->status;
-        $this->successMessage =
-            "Disconnection recorded for {$customerName}. Current service status: {$currentStatus}. Replaying this action does not change the current status.";
     }
 
 
-    public function with(): array
+    public function with(ConnectionSearch $search, AccountService $accounts): array
     {
-        $accountService = app(AccountService::class);
+        $connections = $search->find($this->search, status: 'ACTIVE');
+        $balances = $accounts->accountBalances($connections->pluck('customer_id'));
+        $connections->each(fn ($connection) => $connection->account_balance = $balances->get($connection->customer_id));
 
-        $query = Connection::query()
-            ->with('customer')
-            ->where('status', 'ACTIVE');
-
-
-        if (strlen(trim($this->search)) >= 2) {
-
-            $search = trim($this->search);
-
-            $query->where(function ($query) use ($search) {
-
-                $query
-                    ->where(
-                        'connection_number',
-                        'ilike',
-                        "%{$search}%"
-                    )
-
-                    ->orWhere(
-                        'zone',
-                        'ilike',
-                        "%{$search}%"
-                    )
-
-                    ->orWhereHas(
-                        'customer',
-                        function ($query) use ($search) {
-
-                            $query
-                                ->where(
-                                    'name',
-                                    'ilike',
-                                    "%{$search}%"
-                                )
-
-                                ->orWhere(
-                                    'customer_number',
-                                    'ilike',
-                                    "%{$search}%"
-                                )
-
-                                ->orWhere(
-                                    'phone',
-                                    'ilike',
-                                    "%{$search}%"
-                                );
-                        }
-                    );
-            });
-        }
-
-
-        $connections = $query
-            ->orderBy('connection_number')
-            ->limit(50)
-            ->get();
-
-        $balances = $accountService->accountBalances(
-            $connections->pluck('customer_id')
-        );
-
-        $connections->each(function ($connection) use ($balances) {
-            $connection->account_balance = $balances->get($connection->customer_id);
-        });
-
-
-        $selectedConnection = null;
-
-        $selectedBalance = '0.00';
-
-
-        if ($this->selectedConnectionId) {
-
-            $selectedConnection = Connection::query()
-                ->with([
-                    'customer',
-                    'statusEvents' => function ($query) {
-                        $query
-                            ->orderByDesc('effective_date')
-                            ->orderByDesc('id');
-                    },
-                ])
-                ->find($this->selectedConnectionId);
-
-
-            if ($selectedConnection) {
-
-                $selectedBalance = $balances->get($selectedConnection->customer_id)
-                    ?? $accountService->accountBalance($selectedConnection->customer);
-            }
-        }
-
+        $selectedConnection = $this->selectedConnectionId === null ? null : Connection::query()
+            ->with(['customer', 'statusEvents' => fn ($query) => $query->orderByDesc('effective_date')->orderByDesc('id')])
+            ->find($this->selectedConnectionId);
 
         return [
             'connections' => $connections,
-
-            'selectedConnection' =>
-                $selectedConnection,
-
-            'selectedBalance' =>
-                $selectedBalance,
+            'selectedConnection' => $selectedConnection,
+            'selectedBalance' => $selectedConnection === null ? '0.00'
+                : ($balances->get($selectedConnection->customer_id) ?? $accounts->accountBalance($selectedConnection->customer)),
         ];
     }
 };
@@ -246,201 +182,34 @@ new class extends Component
 
 <div class="space-y-6">
 
-    {{-- =============================================================
-         PAGE HEADER
-    ============================================================== --}}
-
-    <div>
-        <flux:heading size="xl">
-            Disconnections
-        </flux:heading>
-
-        <flux:text class="mt-1">
-            Review active customer connections and record service disconnections.
-        </flux:text>
-    </div>
-
+    <x-ui.page-header title="Disconnections" description="Review an active connection's balance, then record the day water was turned off." />
 
     @if ($successMessage)
-
-        <div
-            class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
-        >
-            {{ $successMessage }}
-        </div>
-
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
+    <div class="max-w-md">
+        <flux:input wire:model.live.debounce.300ms="search" label="Search active connections" icon="magnifying-glass" placeholder="Search customer or connection..." />
+    </div>
 
-    <div
-        class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]"
-    >
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 
-        {{-- =========================================================
-             ACTIVE CONNECTIONS
-        ========================================================== --}}
-
-        <div class="space-y-4">
-
-            <div
-                class="rounded-xl border bg-white p-4 dark:bg-zinc-900"
-            >
-                <div
-                    class="flex flex-wrap items-end justify-between gap-4"
-                >
-                    <div>
-                        <flux:heading size="lg">
-                            Active Connections
-                        </flux:heading>
-
-                        <flux:text class="mt-1">
-                            Review balances before deciding whether to disconnect service.
-                        </flux:text>
+        <ul class="space-y-3" aria-label="Active connections">
+            @forelse ($connections as $connection)
+                <li @class(['rounded-xl border bg-white p-4', 'border-teal-300 ring-2 ring-teal-100' => $selectedConnection?->id === $connection->id, 'border-zinc-200' => $selectedConnection?->id !== $connection->id])>
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="font-semibold text-zinc-900">{{ $connection->customer->name }}</div>
+                            <div class="text-sm text-zinc-500">{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</div>
+                            <div class="mt-1 text-sm"><x-ui.money :amount="(string) $connection->account_balance" balance /></div>
+                        </div>
+                        <flux:button size="sm" wire:click="selectConnection({{ $connection->id }})">Review</flux:button>
                     </div>
-
-                    <div class="w-full sm:w-80">
-                        <flux:input
-                            wire:model.live.debounce.300ms="search"
-                            placeholder="Search customer or connection..."
-                        />
-                    </div>
-                </div>
-            </div>
-
-
-            <div
-                class="overflow-hidden rounded-xl border bg-white dark:bg-zinc-900"
-            >
-
-                <div class="overflow-x-auto">
-
-                    <table class="w-full text-sm">
-
-                        <thead
-                            class="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                        >
-                            <tr>
-                                <th class="px-4 py-3">
-                                    Customer
-                                </th>
-
-                                <th class="px-4 py-3">
-                                    Connection
-                                </th>
-
-                                <th class="px-4 py-3">
-                                    Zone
-                                </th>
-
-                                <th class="px-4 py-3 text-right">
-                                    Account Balance
-                                </th>
-
-                                <th class="px-4 py-3"></th>
-                            </tr>
-                        </thead>
-
-
-                        <tbody class="divide-y">
-
-                            @forelse ($connections as $connection)
-
-                                <tr>
-
-                                    <td class="px-4 py-3">
-
-                                        <div class="font-medium">
-                                            {{ $connection->customer->name }}
-                                        </div>
-
-                                        <div
-                                            class="text-xs text-zinc-500"
-                                        >
-                                            {{ $connection->customer->customer_number }}
-                                        </div>
-
-                                    </td>
-
-
-                                    <td class="px-4 py-3">
-                                        {{ $connection->connection_number }}
-                                    </td>
-
-
-                                    <td class="px-4 py-3 text-zinc-500">
-                                        {{ $connection->zone ?: '—' }}
-                                    </td>
-
-
-                                    <td
-                                        class="px-4 py-3 text-right font-medium"
-                                    >
-
-                                        @if ((float) $connection->account_balance > 0)
-
-                                            <span class="text-red-600">
-                                                KES
-                                                {{ number_format(
-                                                    (float) $connection->account_balance,
-                                                    2
-                                                ) }}
-                                            </span>
-
-                                        @elseif ((float) $connection->account_balance < 0)
-
-                                            <span class="text-green-600">
-                                                CR KES
-                                                {{ number_format(
-                                                    abs((float) $connection->account_balance),
-                                                    2
-                                                ) }}
-                                            </span>
-
-                                        @else
-
-                                            KES 0.00
-
-                                        @endif
-
-                                    </td>
-
-
-                                    <td class="px-4 py-3 text-right">
-
-                                        <flux:button
-                                            size="sm"
-                                            wire:click="selectConnection({{ $connection->id }})"
-                                        >
-                                            Review
-                                        </flux:button>
-
-                                    </td>
-
-                                </tr>
-
-                            @empty
-
-                                <tr>
-                                    <td
-                                        colspan="5"
-                                        class="px-4 py-8 text-center text-zinc-500"
-                                    >
-                                        No active connections found.
-                                    </td>
-                                </tr>
-
-                            @endforelse
-
-                        </tbody>
-
-                    </table>
-
-                </div>
-
-            </div>
-
-        </div>
-
+                </li>
+            @empty
+                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">No active connections found.</li>
+            @endforelse
+        </ul>
 
         {{-- =========================================================
              REVIEW / DISCONNECT
@@ -499,52 +268,27 @@ new class extends Component
                         class="mt-5 rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800"
                     >
                         <div
-                            class="text-xs uppercase tracking-wide text-zinc-500"
+                            class="text-xs font-medium text-zinc-500"
                         >
-                            Current Account Balance
+                            Account balance
                         </div>
 
                         <div class="mt-1 text-xl font-semibold">
 
-                            @if ((float) $selectedBalance > 0)
-
-                                <span class="text-red-600">
-                                    KES
-                                    {{ number_format(
-                                        (float) $selectedBalance,
-                                        2
-                                    ) }}
-                                    owing
-                                </span>
-
-                            @elseif ((float) $selectedBalance < 0)
-
-                                <span class="text-green-600">
-                                    CR KES
-                                    {{ number_format(
-                                        abs((float) $selectedBalance),
-                                        2
-                                    ) }}
-                                </span>
-
-                            @else
-
-                                KES 0.00
-
-                            @endif
+                            <x-ui.money :amount="$selectedBalance" balance />
 
                         </div>
                     </div>
 
 
                     <form
-                        wire:submit="disconnect"
+                        wire:submit="review"
                         class="mt-5 space-y-4"
                     >
 
                         <flux:input
                             wire:model="effectiveDate"
-                            label="Disconnection Date"
+                            label="Disconnection date"
                             type="date"
                         />
 
@@ -596,11 +340,7 @@ new class extends Component
                         <div
                             class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
                         >
-                            This will change the connection status from
-                            <strong>ACTIVE</strong>
-                            to
-                            <strong>DISCONNECTED</strong>
-                            and permanently record the event.
+                            This marks the connection <strong>disconnected</strong> from the date above and keeps the event in its history permanently.
                         </div>
 
 
@@ -610,12 +350,23 @@ new class extends Component
                                 type="submit"
                                 variant="danger"
                             >
-                                Disconnect Service
+                                Review disconnection
                             </flux:button>
 
                         </div>
 
                     </form>
+
+                    <x-ui.confirm name="confirm-disconnect" title="Disconnect this connection?" action="disconnect" confirmLabel="Disconnect service" danger>
+                        <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                            <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedConnection->customer->name }}</dd>
+                            <dt class="text-zinc-500">Connection</dt><dd>{{ $selectedConnection->connection_number }}</dd>
+                            <dt class="text-zinc-500">Date</dt><dd>{{ $effectiveDate ? \Carbon\Carbon::parse($effectiveDate)->format('d M Y') : '—' }}</dd>
+                            <dt class="text-zinc-500">Reason</dt><dd>{{ $reason }}</dd>
+                            <dt class="text-zinc-500">Balance</dt><dd><x-ui.money :amount="$selectedBalance" balance /></dd>
+                        </dl>
+                        <p>Service stops from this date and the event is kept permanently in the connection history.</p>
+                    </x-ui.confirm>
 
                 </div>
 

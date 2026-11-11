@@ -2,9 +2,11 @@
 
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\Payment;
 use App\Models\ServiceFee;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -21,10 +23,17 @@ beforeEach(function () {
         'connection_id' => $connection->id, 'standard_fee' => $standard, 'piping_fee' => $piping,
         'assessed_at' => '2026-10-01', 'created_by' => $this->admin->id,
     ]);
-    $this->payment = fn ($fee, $amount, $reference = null) => $fee->payments()->create([
-        'amount' => $amount, 'payment_date' => '2026-10-01', 'method' => 'CASH',
-        'recorded_by' => $this->admin->id, 'transaction_reference' => $reference,
-    ]);
+    // A fee receipt is an ordinary payment allocated to the fee.
+    $this->payment = function ($fee, $amount, $reference = null) {
+        $payment = Payment::create([
+            'payment_number' => 'PAY-'.Str::uuid(), 'customer_id' => $fee->connection->customer_id,
+            'connection_id' => $fee->connection_id, 'amount' => $amount, 'method' => 'CASH',
+            'paid_at' => '2026-10-01', 'recorded_by' => $this->admin->id, 'transaction_reference' => $reference,
+        ]);
+        $payment->allocations()->create(['service_fee_id' => $fee->id, 'amount' => $amount]);
+
+        return $payment;
+    };
 });
 
 it('filters exact balances before paginating and preserves customer eligibility and ordering', function () {

@@ -1,13 +1,12 @@
 <?php
 
-use App\Exceptions\MeterReplacementException;
+use App\Queries\MeterReadings;
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\MeterInstallation;
-use App\Models\MeterReading;
 use App\Services\MeterService;
 use Carbon\Carbon;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -75,7 +74,7 @@ new class extends Component
             );
 
         $this->replacementDate =
-            now()->toDateString();
+            \App\Support\BusinessDate::today()->toDateString();
 
         $this->oldMeterFinalReading = '';
 
@@ -180,17 +179,8 @@ new class extends Component
                 Auth::user(),
                 $validated['replacementReason'],
             );
-        } catch (ValidationException $exception) {
+        } catch (ValidationException|AuthorizationException $exception) {
             throw $exception;
-        } catch (QueryException $exception) {
-            report($exception);
-            $this->addError('replacement', 'We could not replace the meter. Please try again, or contact support if this continues.');
-
-            return;
-        } catch (MeterReplacementException $exception) {
-            $this->addError($exception->field, $exception->userMessage);
-
-            return;
         } catch (\Throwable $exception) {
             report($exception);
             $this->addError('replacement', 'We could not replace the meter. Please try again, or contact support if this continues.');
@@ -216,7 +206,7 @@ new class extends Component
     }
 
 
-    public function with(): array
+    public function with(MeterReadings $readings): array
     {
         if (! $this->showForm) {
             return [
@@ -226,32 +216,16 @@ new class extends Component
             ];
         }
 
-        $installation =
-            MeterInstallation::query()
-                ->with(['meter', 'connection:id,customer_id'])
-                ->where(
-                    'connection_id',
-                    $this->connectionId
-                )
-                ->find(
-                    $this->installationId
-                );
-
-
+        $installation = MeterInstallation::query()->with(['meter', 'connection:id,customer_id'])
+            ->where('connection_id', $this->connectionId)->find($this->installationId);
         $validDate = ! Validator::make(['date' => $this->replacementDate], ['date' => ['required', 'date_format:Y-m-d']])->fails();
         $date = $validDate ? Carbon::parse($this->replacementDate) : now();
         $period = $date->copy()->startOfMonth()->toDateString();
-        $existingBill = Bill::query()->where('connection_id', $this->connectionId)
-            ->where('billing_period', $period)->first(['meter_reading_id']);
-        $lastBillingReading = $installation
-            ? MeterReading::query()->where('meter_installation_id', $installation->id)
-                ->where('reading_purpose', 'BILLING')
-                ->orderByDesc('billing_period')->orderByDesc('id')->first(['id', 'reading_value'])
-            : null;
+        $existingBill = Bill::query()->where('connection_id', $this->connectionId)->where('billing_period', $period)->first(['meter_reading_id']);
 
         return [
             'installation' => $installation,
-            'lastBilledReading' => $lastBillingReading?->reading_value ?? $installation?->initial_reading,
+            'lastBilledReading' => $installation ? $readings->lastBillingValue($installation) : null,
             'hasMonthlyBill' => $existingBill !== null,
             'billingUrl' => route('readings.record', [
                 'connection' => $this->connectionId,
@@ -273,11 +247,7 @@ new class extends Component
 <div class="space-y-3">
 
     @if ($successMessage)
-
-        <div class="rounded-lg border p-3 text-sm">
-            {{ $successMessage }}
-        </div>
-
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
 
@@ -299,7 +269,7 @@ new class extends Component
                 size="sm"
                 wire:click="openForm"
             >
-                Replace Meter
+                Replace meter
             </flux:button>
 
         @endif
@@ -314,7 +284,7 @@ new class extends Component
             <div>
 
                 <flux:heading size="lg">
-                    Replace Meter
+                    Replace meter
                 </flux:heading>
 
                 @if ($installation)
@@ -366,7 +336,7 @@ new class extends Component
                 <flux:input
                     wire:model.live="replacementDate"
                     type="date"
-                    label="Replacement Date"
+                    label="Replacement date"
                 />
 
 
@@ -375,7 +345,7 @@ new class extends Component
                     type="number"
                     min="0"
                     step="0.0001"
-                    label="Old Meter Final Reading"
+                    label="Old meter final reading"
                 />
 
             </div>
@@ -384,7 +354,7 @@ new class extends Component
             <div class="border-t pt-5">
 
                 <flux:heading size="sm">
-                    New Meter
+                    New meter
                 </flux:heading>
 
 
@@ -394,7 +364,7 @@ new class extends Component
 
                     <flux:input
                         wire:model="newMeterNumber"
-                        label="New Meter Number"
+                        label="New meter number"
                         placeholder="e.g. MTR-017"
                     />
 
@@ -404,7 +374,7 @@ new class extends Component
                         type="number"
                         min="0"
                         step="0.0001"
-                        label="New Meter Initial Reading"
+                        label="New meter initial reading"
                     />
 
                 </div>
@@ -414,7 +384,7 @@ new class extends Component
 
             <flux:textarea
                 wire:model="replacementReason"
-                label="Replacement Reason"
+                label="Replacement reason"
                 placeholder="e.g. Damaged meter"
             />
 
@@ -432,7 +402,7 @@ new class extends Component
                     type="submit"
                     variant="primary"
                 >
-                    Confirm Replacement
+                    Confirm replacement
                 </flux:button>
 
 

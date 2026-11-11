@@ -2,12 +2,15 @@
 
 namespace App\Providers;
 
-use App\Http\Middleware\EnsureUserHasRole;
+use App\Http\Middleware\EnsureUserCan;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Models\User;
+use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Livewire\Livewire;
@@ -33,8 +36,12 @@ class AppServiceProvider extends ServiceProvider
 
         Livewire::addPersistentMiddleware([
             EnsureUserIsActive::class,
-            EnsureUserHasRole::class,
+            EnsureUserCan::class,
         ]);
+
+        foreach (array_keys(Staff::ABILITIES) as $ability) {
+            Gate::define($ability, fn (User $user): bool => Staff::permits($user, $ability));
+        }
 
         /*
          * Development-only SQL performance logging.

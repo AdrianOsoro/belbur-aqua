@@ -7,8 +7,8 @@ use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\Decimal;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -38,7 +38,7 @@ class TariffService
                 $brackets,
                 $createdBy
             ) {
-                $createdBy = $this->activeAdmin($createdBy);
+                $createdBy = Staff::admin($createdBy);
                 $name = trim($name);
 
                 if ($name === '') {
@@ -48,11 +48,6 @@ class TariffService
                 }
 
                 $standingFee = $this->decimal($standingFee, 2, 'standingFee');
-                if (Decimal::compare($standingFee, '0.00') < 0) {
-                    throw ValidationException::withMessages([
-                        'standingFee' => 'The standing fee cannot be negative.',
-                    ]);
-                }
 
                 if ($dueDays < 0) {
                     throw ValidationException::withMessages([
@@ -186,7 +181,7 @@ class TariffService
         User $createdBy,
     ): TariffSchedule {
         return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy) {
-            $actor = $this->activeAdmin($createdBy);
+            $actor = Staff::admin($createdBy);
 
             $previous = TariffSchedule::query()->whereKey($ongoing->id)->lockForUpdate()->firstOrFail();
             if ($previous->effective_to !== null) {
@@ -219,29 +214,13 @@ class TariffService
         });
     }
 
-    private function activeAdmin(User $actor): User
-    {
-        $actor = User::query()->whereKey($actor->id)->sharedLock()->firstOrFail();
-        if ($actor->role !== 'ADMIN' || ! $actor->active) {
-            throw new AuthorizationException('Only active administrators may manage tariffs.');
-        }
-
-        return $actor;
-    }
-
     private function decimal(string $value, int $scale, string $field): string
     {
         try {
-            $normalized = Decimal::normalize($value, $scale);
+            return Decimal::nonNegative($value, $scale);
         } catch (InvalidArgumentException) {
-            throw ValidationException::withMessages([$field => 'Enter a valid decimal value.']);
+            throw ValidationException::withMessages([$field => 'Enter a non-negative decimal within the supported range.']);
         }
-        $maximum = $scale === 4 ? '99999999.9999' : '9999999999.99';
-        if (Decimal::compare($value, '0', strlen($value)) < 0 || Decimal::compare($normalized, $maximum, $scale) > 0) {
-            throw ValidationException::withMessages([$field => 'The value is outside the non-negative database decimal range.']);
-        }
-
-        return $normalized;
     }
 
     /** @param array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}> $brackets */

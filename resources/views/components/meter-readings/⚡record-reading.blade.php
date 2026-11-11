@@ -1,8 +1,15 @@
 <?php
 
+use Illuminate\Support\Facades\Gate;
+use App\Queries\BillingRun;
+use App\Queries\MeterReadings;
+use App\Support\BusinessDate;
+use App\Queries\ConnectionSearch;
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Support\Decimal;
 use Livewire\Component;
+use Livewire\WithPagination;
 use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -11,6 +18,8 @@ use Livewire\Attributes\Locked;
 
 new class extends Component
 {
+    use WithPagination;
+
     public string $search = '';
     public ?int $selectedConnectionId = null;
     #[Locked]
@@ -28,8 +37,8 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->billingPeriod = now()->startOfMonth()->toDateString();
-        $this->readingDate = now()->toDateString();
+        $this->billingPeriod = \App\Support\BusinessDate::today()->startOfMonth()->toDateString();
+        $this->readingDate = \App\Support\BusinessDate::today()->toDateString();
 
         $query = request()->query();
         $connectionId = $query['connection'] ?? null;
@@ -172,9 +181,9 @@ new class extends Component
                 $creditApplied = (string) $bill->paymentAllocations()->sum('amount');
                 $outstanding = app(\App\Services\PaymentService::class)->outstanding($bill);
                 $this->successMessage = 'Reading recorded and bill generated. '.$bill->billing_period->format('F Y')
-                    .' · Bill '.$bill->bill_number.' · Charges: KES '.number_format((float) $bill->total_charges, 2)
-                    .' · Credit applied: KES '.number_format((float) $creditApplied, 2)
-                    .' · Outstanding: KES '.number_format((float) $outstanding, 2)
+                    .' · Bill '.$bill->bill_number.' · Charges: KES '.\App\Support\Decimal::format((string) $bill->total_charges)
+                    .' · Credit applied: KES '.\App\Support\Decimal::format((string) $creditApplied)
+                    .' · Outstanding: KES '.\App\Support\Decimal::format((string) $outstanding)
                     .' · Status: '.str_replace('_', ' ', $bill->status);
             } else {
                 $this->successMessage = 'Monitoring reading saved. No bill was generated or changed.';
@@ -201,6 +210,8 @@ new class extends Component
                 }
             }
             throw $e;
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             report($e);
             $this->pendingConfirmation = [];
@@ -208,73 +219,35 @@ new class extends Component
         }
     }
 
-    public function with(): array
+    public function with(ConnectionSearch $search, MeterReadings $readings, BillingRun $billingRun): array
     {
-        $connections = collect();
+        // Meter agents only see active service; administrators can also find non-active connections.
+        $connections = $this->selectedConnectionId ? collect() : $search->find(
+            $this->search,
+            status: Gate::allows('manage') ? null : 'ACTIVE',
+            limit: 10,
+            with: ['customer', 'meterInstallations.meter'],
+            matchMeters: true,
+            requireTerm: true,
+        );
 
-        if (! $this->selectedConnectionId && strlen(trim($this->search)) >= 2) {
-            $search = trim($this->search);
-
-            $connections = Connection::query()
-                ->with([
-                    'customer',
-                    'meterInstallations.meter',
-                ])
-                ->when(Auth::user()->role !== 'ADMIN', fn ($query) => $query->where('status', 'ACTIVE'))
-                ->where(function ($query) use ($search) {
-                    $query
-                        ->where('connection_number', 'ilike', "%{$search}%")
-                        ->orWhereHas('customer', function ($query) use ($search) {
-                            $query
-                                ->where('name', 'ilike', "%{$search}%")
-                                ->orWhere('customer_number', 'ilike', "%{$search}%");
-                        })
-                        ->orWhereHas('meterInstallations.meter', function ($query) use ($search) {
-                            $query->where('meter_number', 'ilike', "%{$search}%");
-                        });
-                })
-                ->limit(10)
-                ->get();
-        }
-
-        $selectedConnection = null;
-        $activeInstallation = null;
-        $previousReading = null;
-
-        if ($this->selectedConnectionId) {
-            $selectedConnection = Connection::query()
-                ->with([
-                    'customer',
-                    'meterInstallations.meter',
-
-                ])
-                ->find($this->selectedConnectionId);
-
-            if ($selectedConnection) {
-                $activeInstallation = $selectedConnection
-                    ->meterInstallations
-                    ->firstWhere('id', $this->selectedInstallationId);
-
-                if ($activeInstallation) {
-                    $previousReading = $activeInstallation
-                        ->readings()
-                        ->where('reading_purpose', 'BILLING')
-                        ->orderByDesc('billing_period')
-                        ->first()
-                        ?->reading_value
-                        ?? $activeInstallation->initial_reading;
-                }
-            }
-        }
+        $selectedConnection = $this->selectedConnectionId
+            ? Connection::query()->with(['customer', 'meterInstallations.meter'])->find($this->selectedConnectionId)
+            : null;
+        $activeInstallation = $selectedConnection?->meterInstallations->firstWhere('id', $this->selectedInstallationId);
 
         return [
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
-            'previousReading' => $previousReading,
-            'recentReadings' => $activeInstallation
-                ? $activeInstallation->readings()->with('bill')->orderByDesc('reading_date')->orderByDesc('id')->limit(20)->get()
-                : collect(),
+            'previousReading' => $activeInstallation ? $readings->lastBillingValue($activeInstallation) : null,
+            'recentReadings' => $activeInstallation ? $readings->recent($activeInstallation) : collect(),
+            'typicalUse' => $activeInstallation ? $readings->typicalConsumption($activeInstallation) : null,
+            // The walk list: this month's meters still to read, in zone and connection order.
+            'routeMonth' => BusinessDate::today()->startOfMonth(),
+            'stillToRead' => $selectedConnection === null && strlen(trim($this->search)) < 2
+                ? $billingRun->missingReadings(BusinessDate::today(), 15, 'routePage')
+                : null,
         ];
     }
 };
@@ -282,15 +255,7 @@ new class extends Component
 
 <div class="space-y-6">
 
-    <div>
-        <flux:heading size="xl">
-            Record Meter Reading
-        </flux:heading>
-
-        <flux:text class="mt-2">
-            Search for a customer, connection or meter.
-        </flux:text>
-    </div>
+    <x-ui.page-header title="Record meter reading" description="Pick the next meter on the list below, or search for a customer, connection or meter." />
 
     @error('customer')
         <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
@@ -360,6 +325,35 @@ new class extends Component
 
             </div>
 
+        @elseif ($stillToRead)
+
+            <section aria-labelledby="route-heading" class="space-y-3">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <flux:heading id="route-heading" size="lg">Still to read for {{ $routeMonth->format('F') }}</flux:heading>
+                    <flux:text>{{ number_format($stillToRead->total()) }} {{ Str::plural('meter', $stillToRead->total()) }}, by zone</flux:text>
+                </div>
+                @if ($stillToRead->isEmpty())
+                    <x-ui.notice>Every meter has a reading for {{ $routeMonth->format('F') }}.</x-ui.notice>
+                @else
+                    <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                        @foreach ($stillToRead as $stop)
+                            <li>
+                                <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                                    <span class="min-w-0">
+                                        <span class="block truncate font-medium text-zinc-900">{{ $stop->customer_name }}</span>
+                                        <span class="block text-sm text-zinc-500">{{ $stop->connection_number }}@if ($stop->zone) · {{ $stop->zone }}@endif</span>
+                                    </span>
+                                    <flux:icon name="chevron-right" class="size-5 shrink-0 text-zinc-400" />
+                                </button>
+                            </li>
+                        @endforeach
+                    </ul>
+                    @if ($stillToRead->hasPages())
+                        <div>{{ $stillToRead->links() }}</div>
+                    @endif
+                @endif
+            </section>
+
         @endif
 
     @else
@@ -420,7 +414,7 @@ new class extends Component
 
                 <div>
                     <div class="text-sm text-zinc-500">
-                        Previous Billing Reading
+                        Previous billing reading
                     </div>
 
                     <div class="font-medium">
@@ -441,62 +435,103 @@ new class extends Component
 <form wire:submit="recordReading" class="space-y-5 pt-4">
 
     @if ($successMessage)
-        <div class="rounded-lg border p-4">
+        <x-ui.notice>
             {{ $successMessage }}
-            @if ($billNumber && Auth::user()->role === 'ADMIN')
-                <a class="underline ml-2" href="{{ route('admin.billing.accounts.show', $selectedConnection->customer_id) }}" wire:navigate>View bill in customer account</a>
+            @if ($billNumber && Gate::allows('manage'))
+                <a class="ml-2 font-medium underline" href="{{ route('admin.billing.accounts.show', ['customer' => $selectedConnection->customer_id, 'tab' => 'bills']) }}" wire:navigate>View bill in customer account</a>
             @endif
-        </div>
+        </x-ui.notice>
     @endif
 
-    <flux:select wire:model.live="readingPurpose" label="Reading Purpose">
-        <flux:select.option value="BILLING">Monthly billing</flux:select.option>
-        <flux:select.option value="MONITORING">Monitoring only</flux:select.option>
-    </flux:select>
-    <flux:text>
-        {{ $readingPurpose === 'BILLING' ? 'Records the reading and generates the bill for the selected billing month.' : 'Records the reading for tracking. No bill will be generated or changed.' }}
+    <flux:radio.group wire:model.live="readingPurpose" label="What is this reading for?" variant="segmented">
+        <flux:radio value="BILLING" label="Monthly bill" />
+        <flux:radio value="MONITORING" label="Check only (no bill)" />
+    </flux:radio.group>
+    <flux:text class="-mt-2">
+        {{ $readingPurpose === 'BILLING' ? 'Saves the reading and creates the bill for the month below.' : 'Saves the reading for tracking. No bill is created or changed.' }}
     </flux:text>
 
-    @if (Auth::user()->role === 'ADMIN')
-        <flux:select wire:model="operationalContext" label="Operational context (Monitoring only)">
-            <flux:select.option value="">Ordinary reading</flux:select.option>
-            <flux:select.option value="FINAL">Final</flux:select.option>
-            <flux:select.option value="VERIFICATION">Verification</flux:select.option>
-            <flux:select.option value="INVESTIGATION">Investigation</flux:select.option>
-        </flux:select>
-    @endif
-    <flux:textarea wire:model="notes" label="Reason / notes (required for operational readings)" />
-
-    <div class="grid gap-4 md:grid-cols-2">
+    <div class="grid gap-4 sm:grid-cols-2">
         @if ($readingPurpose === 'BILLING')
+            {{-- A month picker: the billing period is always the first day of the month. --}}
             <flux:input
-                wire:model="billingPeriod"
-                type="date"
-                label="Billing Period"
+                type="month"
+                label="Billing month"
+                placeholder="YYYY-MM"
+                x-data
+                x-bind:value="$wire.billingPeriod ? $wire.billingPeriod.slice(0, 7) : ''"
+                x-on:change="$wire.billingPeriod = $event.target.value ? $event.target.value + '-01' : ''"
             />
         @endif
 
         <flux:input
             wire:model="readingDate"
             type="date"
-            label="Reading Date"
+            label="Date read"
         />
-
     </div>
+    @error('billingPeriod')<flux:text class="-mt-3 text-red-600">{{ $message }}</flux:text>@enderror
 
     <flux:input
         wire:model="currentReading"
+        data-reading-input
+        class:input="text-lg"
         type="number"
+        inputmode="decimal"
         step="0.0001"
         min="0"
-        label="Current Meter Reading"
-        placeholder="Enter meter reading"
+        label="Meter reading (m³)"
+        placeholder="Number shown on the meter"
+    />
+
+    {{-- Live check while typing: water used since the last bill, and a warning for unlikely numbers.
+         Advice only; the server still decides what can be saved. --}}
+    <div
+        x-data="{
+            value: @js($currentReading),
+            previous: {{ (float) ($previousReading ?? 0) }},
+            typical: {{ $typicalUse !== null ? (float) $typicalUse : 'null' }},
+            get used() { const v = parseFloat(this.value); return isNaN(v) ? null : Math.round((v - this.previous) * 10000) / 10000; },
+        }"
+        x-on:input.window="if ($event.target.closest('[data-reading-input]')) value = $event.target.value"
+        x-show="used !== null"
+        x-cloak
+        aria-live="polite"
+        class="-mt-2 space-y-2 text-sm"
+    >
+        <div class="flex justify-between rounded-lg bg-zinc-50 px-3 py-2">
+            <span class="text-zinc-600">Water used since last bill</span>
+            <strong class="tabular-nums text-zinc-900"><span x-text="used"></span> m³</strong>
+        </div>
+        <p x-show="used !== null && used < 0" class="rounded-lg bg-red-50 px-3 py-2 text-red-800">
+            This is lower than the last reading ({{ $previousReading ?? '—' }}). Check the number, or report a replaced or faulty meter.
+        </p>
+        <p x-show="used !== null && used >= 0 && typical !== null && typical > 0 && used > typical * 3" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+            That is more than three times this meter's usual <span x-text="typical"></span> m³. Check the number before saving.
+        </p>
+        <p x-show="used === 0" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">No water used since the last bill. Check the meter is working.</p>
+    </div>
+
+    {{-- Operational context applies to check-only readings, so it only shows for those
+         (or if one is already chosen, so nothing is ever submitted unseen). --}}
+    @if (Gate::allows('manage') && ($readingPurpose === 'MONITORING' || $operationalContext !== ''))
+        <flux:select wire:model.live="operationalContext" label="Type of check">
+            <flux:select.option value="">Ordinary check</flux:select.option>
+            <flux:select.option value="FINAL">Final reading</flux:select.option>
+            <flux:select.option value="VERIFICATION">Verification</flux:select.option>
+            <flux:select.option value="INVESTIGATION">Investigation</flux:select.option>
+        </flux:select>
+    @endif
+    <flux:textarea
+        wire:model="notes"
+        rows="2"
+        :label="$operationalContext !== '' ? 'Reason (required)' : 'Notes (optional)'"
     />
 
     @if ($pendingConfirmation)
-        <div role="alert" class="rounded-lg border border-amber-400 p-4 space-y-3">
+        <div role="alert" class="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
             <p>This meter already has a reading for {{ $pendingConfirmation['date'] }}.</p>
-            <p>Latest reading: {{ $pendingConfirmation['value'] }} · {{ $pendingConfirmation['purpose'] === 'BILLING' ? 'Monthly billing' : 'Monitoring only' }}.</p>
+            <p>Latest reading: {{ $pendingConfirmation['value'] }} · {{ $pendingConfirmation['purpose'] === 'BILLING' ? 'Monthly bill' : 'Check only' }}.</p>
             <p>Do you want to record another reading? {{ $readingPurpose === 'BILLING' ? 'This will generate the monthly bill.' : 'No bill will be generated or changed.' }}</p>
             <flux:button type="button" wire:click="confirmReading" wire:loading.attr="disabled" variant="primary">Confirm and save</flux:button>
             <flux:button type="button" wire:click="cancelConfirmation" wire:loading.attr="disabled">Cancel</flux:button>
@@ -510,11 +545,11 @@ new class extends Component
         wire:loading.attr="disabled"
     >
         <span wire:loading.remove wire:target="recordReading">
-            {{ $readingPurpose === 'BILLING' ? 'Record Reading & Generate Bill' : 'Save Monitoring Reading' }}
+            {{ $readingPurpose === 'BILLING' ? 'Save reading and create bill' : 'Save check reading' }}
         </span>
 
         <span wire:loading wire:target="recordReading">
-            Recording...
+            Saving…
         </span>
     </flux:button>
     @endif
@@ -531,15 +566,15 @@ new class extends Component
                 <tr wire:key="reading-{{ $reading->id }}" class="border-t">
                     <td class="p-2">{{ $reading->reading_date->format('d M Y') }} · #{{ $reading->id }}</td>
                     <td class="p-2">{{ $reading->reading_value }}</td>
-                    <td class="p-2">{{ $reading->reading_purpose === 'BILLING' ? 'Monthly billing · '.$reading->billing_period->format('M Y') : 'Monitoring only' }}</td>
+                    <td class="p-2">{{ $reading->reading_purpose === 'BILLING' ? 'Monthly bill · '.$reading->billing_period->format('M Y') : 'Check only' }}</td>
                     <td class="p-2">
                         @if ($reading->bill)
-                            @if (Auth::user()->role === 'ADMIN')
+                            @if (Gate::allows('manage'))
                                 <a class="underline" href="{{ route('admin.billing.accounts.show', $selectedConnection->customer_id) }}" wire:navigate>{{ $reading->bill->bill_number }}</a>
                             @else
                                 {{ $reading->bill->bill_number }}
                             @endif
-                            · {{ $reading->bill->status }}
+                            <x-ui.status-badge :status="$reading->bill->status" />
                         @else
                             {{ $reading->reading_purpose === 'MONITORING' ? 'Not billed' : 'No bill linked' }}
                         @endif

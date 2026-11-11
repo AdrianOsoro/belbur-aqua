@@ -8,7 +8,9 @@ use App\Models\Customer;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\User;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\Staff;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -30,10 +32,10 @@ class ReadingService
         ?string $operationalContext = null,
         ?int $expectedConnectionId = null,
     ): ?Bill {
-        if ($readingDate->toDateString() > now()->toDateString()) {
+        if (BusinessDate::isFuture($readingDate)) {
             throw ValidationException::withMessages(['readingDate' => 'The actual reading date cannot be in the future.']);
         }
-        if ($billingPeriod->copy()->startOfMonth()->toDateString() > now()->startOfMonth()->toDateString()) {
+        if ($billingPeriod->copy()->startOfMonth()->toDateString() > BusinessDate::today()->startOfMonth()->toDateString()) {
             throw ValidationException::withMessages(['billingPeriod' => 'The billing month cannot be in the future.']);
         }
         $billingPeriod = ($readingPurpose === 'MONITORING' ? $readingDate : $billingPeriod)->copy()->startOfMonth();
@@ -51,17 +53,14 @@ class ReadingService
                 throw ValidationException::withMessages(['currentReading' => 'Meter ownership changed while recording the reading. Please retry.']);
             }
 
-            $recordedBy = User::query()->whereKey($recordedBy->id)->sharedLock()->firstOrFail();
-            if (! $recordedBy->active || ! in_array($recordedBy->role, ['ADMIN', 'METER_AGENT'], true)) {
-                throw ValidationException::withMessages(['readingPurpose' => 'Only active administrators and meter agents may record readings.']);
-            }
+            $recordedBy = Staff::readingRecorder($recordedBy);
             if (! in_array($readingPurpose, ['BILLING', 'MONITORING'], true)) {
                 throw ValidationException::withMessages(['readingPurpose' => 'Choose a valid reading purpose.']);
             }
             if ($operationalContext !== null && (
                 ! in_array($operationalContext, ['FINAL', 'VERIFICATION', 'INVESTIGATION'], true)
                 || $readingPurpose !== 'MONITORING'
-                || $recordedBy->role !== 'ADMIN'
+                || ! Staff::permits($recordedBy, 'manage')
                 || trim($notes ?? '') === ''
             )) {
                 throw ValidationException::withMessages(['operationalContext' => 'Operational readings require an administrator, Monitoring purpose, a valid context and a reason.']);
@@ -73,14 +72,10 @@ class ReadingService
                 throw ValidationException::withMessages(['currentReading' => 'The selected meter has been retired or replaced. Reselect the connection and enter the reading for that meter.']);
             }
             try {
-                $normalizedReading = Decimal::normalize($readingValue, 4);
+                $readingValue = Decimal::nonNegative($readingValue, 4);
             } catch (InvalidArgumentException) {
                 throw ValidationException::withMessages(['currentReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
             }
-            if (Decimal::compare($readingValue, '0', strlen($readingValue)) < 0 || Decimal::compare($normalizedReading, '99999999.9999', 4) > 0) {
-                throw ValidationException::withMessages(['currentReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
-            }
-            $readingValue = $normalizedReading;
             if ($readingDate->toDateString() < $installation->installed_at->toDateString()) {
                 throw ValidationException::withMessages(['readingDate' => 'The reading date cannot be before the meter installation date.']);
             }

@@ -59,6 +59,12 @@ class Customer extends Model
         return $this->hasMany(Connection::class);
     }
 
+    /** @return HasMany<CutoverEvent, $this> */
+    public function cutoverEvents(): HasMany
+    {
+        return $this->hasMany(CutoverEvent::class);
+    }
+
     /** @return HasMany<AccountAdjustment, $this> */
     public function accountAdjustments(): HasMany
     {

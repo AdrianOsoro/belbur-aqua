@@ -1,0 +1,109 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Customer;
+use App\Models\CutoverEvent;
+use App\Models\MeterInstallation;
+use App\Models\User;
+use App\Support\Decimal;
+use App\Support\Staff;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+
+/**
+ * Go-live steps for customers migrated from the spreadsheet: verify each meter's opening reading
+ * (the baseline for its first bill) and confirm each customer's opening balance once.
+ */
+class CutoverService
+{
+    public function __construct(private AccountAdjustmentService $adjustments) {}
+
+    /**
+     * Confirm the installation's opening reading, correcting it if it is still unused. Once any
+     * reading has been recorded against the meter, the baseline can only be confirmed as-is.
+     */
+    public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null): CutoverEvent
+    {
+        try {
+            $reading = Decimal::nonNegative($reading, 4);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages(['openingReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
+        }
+
+        return DB::transaction(function () use ($installation, $reading, $actor, $reason) {
+            $connectionId = MeterInstallation::query()->whereKey($installation->id)->value('connection_id');
+            $customer = Customer::query()->whereHas('connections', fn ($query) => $query->whereKey($connectionId))->lockForUpdate()->firstOrFail();
+            $actor = Staff::admin($actor);
+            $installation = MeterInstallation::query()->lockForUpdate()->findOrFail($installation->id);
+            if (CutoverEvent::query()->where('meter_installation_id', $installation->id)->where('type', CutoverEvent::OPENING_READING)->exists()) {
+                throw ValidationException::withMessages(['openingReading' => 'This opening reading is already verified.']);
+            }
+
+            $previous = (string) $installation->initial_reading;
+            $changed = Decimal::compare($previous, $reading, 4) !== 0;
+            if ($changed) {
+                if ($installation->readings()->exists()) {
+                    throw ValidationException::withMessages(['openingReading' => 'Readings are already recorded against this meter, so its opening reading can no longer change. Use Reading Corrections instead.']);
+                }
+                if (blank($reason)) {
+                    throw ValidationException::withMessages(['openingReading' => 'Give a reason for changing the opening reading.']);
+                }
+                $installation->update(['initial_reading' => $reading]);
+            }
+
+            return CutoverEvent::query()->create([
+                'customer_id' => $customer->id, 'meter_installation_id' => $installation->id,
+                'type' => CutoverEvent::OPENING_READING, 'previous_value' => $changed ? $previous : null,
+                'confirmed_value' => $reading, 'reason' => filled($reason) ? trim($reason) : null, 'recorded_by' => $actor->id,
+            ]);
+        });
+    }
+
+    /**
+     * Confirm a customer's reconciled opening balance once. Positive = the customer owes
+     * (OPENING_BALANCE), negative = credit (CREDIT_ADJUSTMENT), zero = nothing owed.
+     */
+    public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason): CutoverEvent
+    {
+        try {
+            $amount = Decimal::normalize($amount, 2);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance as a plain amount, negative for credit.']);
+        }
+        if (trim($reason) === '') {
+            throw ValidationException::withMessages(['openingBalance' => 'Note where this balance was reconciled from.']);
+        }
+
+        return DB::transaction(function () use ($customer, $amount, $asOf, $actor, $reason) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $actor = Staff::admin($actor);
+            if (CutoverEvent::query()->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+                throw ValidationException::withMessages(['openingBalance' => 'This customer\'s opening balance is already confirmed. Use an account adjustment for later changes.']);
+            }
+
+            $adjustment = null;
+            if (Decimal::compare($amount, '0') !== 0) {
+                $negative = Decimal::compare($amount, '0') < 0;
+                $adjustment = $this->adjustments->record(
+                    $customer,
+                    $negative ? 'CREDIT_ADJUSTMENT' : 'OPENING_BALANCE',
+                    $negative ? Decimal::subtract('0', $amount) : $amount,
+                    $asOf,
+                    $actor,
+                    trim($reason),
+                    reference: 'CUTOVER-'.$customer->customer_number,
+                    operationKey: 'cutover-opening-balance-'.$customer->id,
+                );
+            }
+
+            return CutoverEvent::query()->create([
+                'customer_id' => $customer->id, 'type' => CutoverEvent::OPENING_BALANCE,
+                'confirmed_value' => $amount, 'account_adjustment_id' => $adjustment?->id,
+                'reason' => trim($reason), 'recorded_by' => $actor->id,
+            ]);
+        });
+    }
+}

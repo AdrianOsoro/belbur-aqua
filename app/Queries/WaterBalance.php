@@ -1,0 +1,227 @@
+<?php
+
+namespace App\Queries;
+
+use App\Models\SourceMeter;
+use App\Support\Decimal;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Where the water went each month, and how the money followed it.
+ *
+ * Volumes come from the source meters (cumulative readings, so a month's volume is its reading
+ * less the previous one) and from customers' bills. The arithmetic matches the workbook's
+ * Water_Balance sheet:
+ *   transmission loss = extracted − domestic use − bulk supply
+ *   distribution loss = bulk supply − billed to households
+ *   total loss        = extracted − domestic use − billed to households
+ *   non-revenue water = total loss ÷ extracted
+ *
+ * @phpstan-type Month array{
+ *     period: CarbonImmutable,
+ *     extracted: string|null, domestic: string|null, bulk: string|null, billed: string,
+ *     transmissionLoss: string|null, distributionLoss: string|null, totalLoss: string|null,
+ *     nrw: float|null, complete: bool, hasBills: bool, warnings: list<string>
+ * }
+ */
+final class WaterBalance
+{
+    /** @var list<array{min: int, max: int|null, label: string}> household use per bill, in m³ */
+    public const USAGE_BANDS = [
+        ['min' => 0, 'max' => 5, 'label' => 'Under 5'],
+        ['min' => 5, 'max' => 10, 'label' => '5–10'],
+        ['min' => 10, 'max' => 15, 'label' => '10–15'],
+        ['min' => 15, 'max' => 20, 'label' => '15–20'],
+        ['min' => 20, 'max' => 30, 'label' => '20–30'],
+        ['min' => 30, 'max' => null, 'label' => '30 or more'],
+    ];
+
+    /**
+     * The water balance for each month from $from to $to, oldest first.
+     *
+     * @return list<Month>
+     */
+    public function months(CarbonInterface $from, CarbonInterface $to): array
+    {
+        $from = CarbonImmutable::parse($from->toDateString())->startOfMonth();
+        $to = CarbonImmutable::parse($to->toDateString())->startOfMonth();
+        $volumes = $this->sourceVolumes($to);
+        $billed = DB::table('bills')
+            ->whereBetween('billing_period', [$from->toDateString(), $to->toDateString()])
+            ->groupBy('billing_period')
+            ->selectRaw('billing_period, COALESCE(SUM(consumption), 0) AS m3')
+            ->pluck('m3', 'billing_period')
+            ->mapWithKeys(fn ($m3, $period) => [CarbonImmutable::parse($period)->toDateString() => Decimal::normalize((string) $m3, 4)]);
+        // A month with no bills has no billing data at all, which is not the same as zero use.
+
+        $months = [];
+        for ($period = $from; $period->lessThanOrEqualTo($to); $period = $period->addMonth()) {
+            $key = $period->toDateString();
+            $months[] = $this->balance(
+                $period,
+                $volumes[SourceMeter::EXTRACTION][$key] ?? null,
+                $volumes[SourceMeter::DOMESTIC][$key] ?? null,
+                $volumes[SourceMeter::BULK_SUPPLY][$key] ?? null,
+                $billed[$key] ?? '0.0000',
+                $billed->has($key),
+            );
+        }
+
+        return $months;
+    }
+
+    /** @return Month */
+    public function month(CarbonInterface $period): array
+    {
+        return $this->months($period, $period)[0];
+    }
+
+    /**
+     * Money billed for a month's water and how much of it has been paid.
+     *
+     * @return list<array{period: CarbonImmutable, bills: int, paidBills: int, billed: string, paid: string, outstanding: string}>
+     */
+    public function billing(CarbonInterface $from, CarbonInterface $to): array
+    {
+        $from = CarbonImmutable::parse($from->toDateString())->startOfMonth();
+        $to = CarbonImmutable::parse($to->toDateString())->startOfMonth();
+        $perBill = DB::table('bills')
+            ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
+            ->whereBetween('bills.billing_period', [$from->toDateString(), $to->toDateString()])
+            ->groupBy('bills.id', 'bills.billing_period', 'bills.total_charges')
+            ->selectRaw('bills.billing_period, bills.total_charges, LEAST(COALESCE(SUM(payment_allocations.amount), 0), bills.total_charges) AS paid');
+        $rows = DB::query()->fromSub($perBill, 'b')
+            ->groupBy('billing_period')
+            ->selectRaw('billing_period, COUNT(*) AS bills, COUNT(*) FILTER (WHERE paid >= total_charges) AS paid_bills, SUM(total_charges) AS billed, SUM(paid) AS paid')
+            ->get()->keyBy(fn ($row) => CarbonImmutable::parse($row->billing_period)->toDateString());
+
+        $months = [];
+        for ($period = $from; $period->lessThanOrEqualTo($to); $period = $period->addMonth()) {
+            $row = $rows[$period->toDateString()] ?? null;
+            $billedAmount = Decimal::normalize((string) ($row->billed ?? '0'));
+            $paid = Decimal::normalize((string) ($row->paid ?? '0'));
+            $months[] = [
+                'period' => $period,
+                'bills' => (int) ($row->bills ?? 0),
+                'paidBills' => (int) ($row->paid_bills ?? 0),
+                'billed' => $billedAmount,
+                'paid' => $paid,
+                'outstanding' => Decimal::subtract($billedAmount, $paid),
+            ];
+        }
+
+        return $months;
+    }
+
+    /**
+     * Water billed in a month by zone, largest first.
+     *
+     * @return list<array{zone: string, m3: string, connections: int}>
+     */
+    public function byZone(CarbonInterface $period): array
+    {
+        return array_values(DB::table('bills')
+            ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->whereDate('bills.billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
+            ->groupByRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone')")
+            ->selectRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone') AS zone, SUM(bills.consumption) AS m3, COUNT(DISTINCT bills.connection_id) AS connections")
+            ->orderByDesc('m3')
+            ->get()
+            ->map(fn ($row) => ['zone' => (string) $row->zone, 'm3' => Decimal::normalize((string) $row->m3, 4), 'connections' => (int) $row->connections])
+            ->all());
+    }
+
+    /**
+     * How many households fell into each usage band in a month.
+     *
+     * @return list<array{label: string, bills: int}>
+     */
+    public function usageBands(CarbonInterface $period): array
+    {
+        $consumptions = DB::table('bills')
+            ->whereDate('billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
+            ->pluck('consumption')
+            ->map(fn ($m3) => Decimal::normalize((string) $m3, 4));
+
+        $bands = [];
+        foreach (self::USAGE_BANDS as $band) {
+            $bands[] = ['label' => $band['label'], 'bills' => $consumptions->filter(fn (string $m3) => Decimal::compare($m3, (string) $band['min'], 4) >= 0
+                && ($band['max'] === null || Decimal::compare($m3, (string) $band['max'], 4) < 0))->count()];
+        }
+
+        return $bands;
+    }
+
+    /** The most recent month with bills or source readings, so the page opens on real figures. */
+    public function latestMonthWithData(): ?CarbonImmutable
+    {
+        $latest = DB::query()->fromSub(
+            DB::table('bills')->selectRaw('MAX(billing_period) AS period')
+                ->unionAll(DB::table('source_readings')->selectRaw('MAX(period) AS period')),
+            'latest',
+        )->max('period');
+
+        return $latest === null ? null : CarbonImmutable::parse($latest)->startOfMonth();
+    }
+
+    /**
+     * Each source meter's volume per month: that month's reading less the previous reading
+     * (or the opening reading for the first month).
+     *
+     * @return array<string, array<string, string>> meter code => [period => m³]
+     */
+    private function sourceVolumes(CarbonImmutable $to): array
+    {
+        $meters = SourceMeter::query()->with(['readings' => fn ($query) => $query->whereDate('period', '<=', $to->toDateString())->orderBy('period')])->get();
+        $volumes = [];
+        foreach ($meters as $meter) {
+            $previous = (string) $meter->opening_reading;
+            foreach ($meter->readings as $reading) {
+                $volumes[$meter->code][$reading->period->toDateString()] = Decimal::subtract((string) $reading->reading_value, $previous, 4);
+                $previous = (string) $reading->reading_value;
+            }
+        }
+
+        return $volumes;
+    }
+
+    /** @return Month */
+    private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, string $billed, bool $hasBills): array
+    {
+        $warnings = [];
+        $used = $domestic ?? '0.0000';
+        if ($extracted !== null && $domestic === null) {
+            $warnings[] = 'The domestic homestead meter was not read, so its use counts as zero.';
+        }
+
+        $transmission = $extracted !== null && $bulk !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $bulk, 4) : null;
+        $distribution = $bulk !== null ? Decimal::subtract($bulk, $billed, 4) : null;
+        $total = $extracted !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $billed, 4) : null;
+        $nrw = $extracted !== null && Decimal::compare($extracted, '0', 4) > 0 && $total !== null
+            ? round((float) $total / (float) $extracted * 100, 1)   // a display percentage, never money
+            : null;
+
+        foreach (['transmission loss' => $transmission, 'distribution loss' => $distribution] as $label => $loss) {
+            if ($loss !== null && Decimal::compare($loss, '0', 4) < 0) {
+                $warnings[] = "Negative {$label}: check this month's readings.";
+            }
+        }
+
+        return [
+            'period' => $period,
+            'extracted' => $extracted,
+            'domestic' => $domestic,
+            'bulk' => $bulk,
+            'billed' => $billed,
+            'transmissionLoss' => $transmission,
+            'distributionLoss' => $distribution,
+            'totalLoss' => $total,
+            'nrw' => $nrw,
+            'complete' => $extracted !== null,
+            'hasBills' => $hasBills,
+            'warnings' => $warnings,
+        ];
+    }
+}

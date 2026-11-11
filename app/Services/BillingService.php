@@ -12,11 +12,15 @@ use App\Models\TariffSchedule;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
-use RuntimeException;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 class BillingService
 {
-    public function __construct(private PaymentService $paymentService) {}
+    public function __construct(
+        private PaymentService $paymentService,
+        private BillingPeriodService $periods,
+    ) {}
 
     public function findTariff(
         CarbonInterface $billingPeriod
@@ -40,9 +44,7 @@ class BillingService
         }
 
         if (! $tariff) {
-            throw new RuntimeException(
-                'No tariff schedule exists for this billing period.'
-            );
+            throw ValidationException::withMessages(['billingPeriod' => 'No tariff schedule exists for this billing period.']);
         }
 
         return $tariff;
@@ -63,9 +65,7 @@ class BillingService
             ->first();
 
         if (! $bracket) {
-            throw new RuntimeException(
-                'No tariff bracket exists for this consumption.'
-            );
+            throw ValidationException::withMessages(['currentReading' => 'No tariff bracket exists for this consumption.']);
         }
 
         return $bracket;
@@ -95,9 +95,7 @@ class BillingService
         $currentReading = $this->nonNegativeDecimal($current, 4);
 
         if (Decimal::compare($currentReading, $previousReading, 4) < 0) {
-            throw new RuntimeException(
-                'Current reading cannot be lower than previous reading.'
-            );
+            throw ValidationException::withMessages(['currentReading' => 'Current reading cannot be lower than previous reading.']);
         }
 
         $consumption = Decimal::subtract($currentReading, $previousReading, 4);
@@ -122,13 +120,11 @@ class BillingService
     /** @return numeric-string */
     private function nonNegativeDecimal(string $value, int $scale): string
     {
-        $normalized = Decimal::normalize($value, $scale);
-        $maximum = $scale === 4 ? '99999999.9999' : '9999999999.99';
-        if (Decimal::compare($value, '0', strlen($value)) < 0 || Decimal::compare($normalized, $maximum, $scale) > 0) {
-            throw new RuntimeException('The reading or charge is outside the database decimal range.');
+        try {
+            return Decimal::nonNegative($value, $scale);
+        } catch (InvalidArgumentException $e) {
+            throw ValidationException::withMessages(['currentReading' => 'The reading or charge is outside the database decimal range.']);
         }
-
-        return $normalized;
     }
 
     public function createBill(
@@ -147,23 +143,25 @@ class BillingService
             if ($connection->customer_id !== $customer->id
                 || $installation->connection_id !== $connection->id
                 || $reading->meter_installation_id !== $installation->id) {
-                throw new RuntimeException('Meter reading ownership changed while creating the bill. Please retry.');
+                throw ValidationException::withMessages(['currentReading' => 'Meter reading ownership changed while creating the bill. Please retry.']);
             }
             if (($reading->reading_purpose ?? 'BILLING') !== 'BILLING') {
-                throw new RuntimeException('Monitoring readings cannot generate bills.');
+                throw ValidationException::withMessages(['currentReading' => 'Monitoring readings cannot generate bills.']);
             }
 
             if ($installation->readings()->where('reading_purpose', 'BILLING')
                 ->where('billing_period', '>', $reading->billing_period->toDateString())->exists()) {
-                throw new RuntimeException('A later billing reading exists. Use Reading Corrections instead of backdated billing.');
+                throw ValidationException::withMessages(['currentReading' => 'A later billing reading exists. Use Reading Corrections instead of backdated billing.']);
             }
             $baseline = $installation->readings()->where('reading_purpose', 'BILLING')
                 ->where('billing_period', '<', $reading->billing_period->toDateString())
                 ->orderByDesc('billing_period')->orderByDesc('id')->lockForUpdate()->first();
             $persistedPrevious = (string) ($baseline->reading_value ?? $installation->initial_reading);
             if (Decimal::compare($this->nonNegativeDecimal($previousReading, 4), $persistedPrevious, 4) !== 0) {
-                throw new RuntimeException('Previous reading does not match the persisted billing baseline. Please retry.');
+                throw ValidationException::withMessages(['currentReading' => 'Previous reading does not match the persisted billing baseline. Please retry.']);
             }
+
+            $this->periods->assertOpen($reading->billing_period);
 
             $result = $this->calculate(
                 $reading->billing_period,

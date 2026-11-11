@@ -53,6 +53,35 @@ final class Decimal
         return self::normalize(bcmul($left, $right, max($scale, self::fractionDigits($left) + self::fractionDigits($right))), $scale);
     }
 
+    /**
+     * Normalize a value for a non-negative NUMERIC(12, 2) money or NUMERIC(12, 4) reading column.
+     * Any negative input is rejected, even one that would round to zero.
+     *
+     * @return numeric-string
+     */
+    public static function nonNegative(string $value, int $scale): string
+    {
+        self::validate($value, $scale);
+        $normalized = self::normalize($value, $scale);
+        $maximum = $scale === 4 ? '99999999.9999' : '9999999999.99';
+        if (bccomp($value, '0', self::fractionDigits($value)) < 0 || bccomp($normalized, $maximum, $scale) > 0) {
+            throw new InvalidArgumentException('Expected a non-negative decimal within the supported range.');
+        }
+
+        return $normalized;
+    }
+
+    /** Thousands-separated display string ("1,234.50", "-808.45") without a float round trip. */
+    public static function format(string $value, int $scale = 2): string
+    {
+        $normalized = self::normalize($value === '' ? '0' : $value, $scale);
+        $negative = str_starts_with($normalized, '-');
+        [$integer, $fraction] = array_pad(explode('.', ltrim($normalized, '-')), 2, '');
+        $grouped = ltrim(strrev(implode(',', str_split(strrev($integer), 3))), ',');
+
+        return ($negative ? '-' : '').$grouped.($scale > 0 ? '.'.$fraction : '');
+    }
+
     public static function compare(string $left, string $right, int $scale = 2): int
     {
         return bccomp(self::normalize($left, $scale), self::normalize($right, $scale), $scale);

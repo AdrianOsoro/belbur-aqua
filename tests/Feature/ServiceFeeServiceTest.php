@@ -157,11 +157,14 @@ test('it records an installment payment', function () {
         ->and($service->status($fee))
         ->toBe('PARTIALLY_PAID');
 
-    $this->assertDatabaseHas('service_fee_payments', [
-        'service_fee_id' => $fee->id,
+    $this->assertDatabaseHas('payments', [
+        'id' => $payment->id,
         'amount' => '10000.00',
         'method' => 'MPESA',
         'transaction_reference' => 'TEST-MPESA-001',
+    ]);
+    $this->assertDatabaseHas('payment_allocations', [
+        'payment_id' => $payment->id, 'service_fee_id' => $fee->id, 'amount' => '10000.00',
     ]);
 });
 
@@ -338,13 +341,10 @@ test('new service fee payments remain separate from water payments', function ()
         'TEST-MPESA-002',
     );
 
-    expect(
-        DB::table('payments')->count()
-    )->toBe(0);
-
-    expect(
-        DB::table('service_fee_payments')->count()
-    )->toBe(1);
+    // The receipt is a normal payment, settling only the fee: never water bills or credit.
+    expect(DB::table('payments')->count())->toBe(1)
+        ->and(DB::table('payment_allocations')->whereNotNull('service_fee_id')->sum('amount'))->toEqual('5000.00')
+        ->and(DB::table('payment_allocations')->whereNull('service_fee_id')->count())->toBe(0);
 });
 test('service fees round half cents and settle exact fractional balances', function () {
     $user = createServiceFeeTestUser();
@@ -440,7 +440,7 @@ test('service fee payments discover persisted fee parents instead of stale or ta
         expect($locks[$index][1])->toBe([[$expectedCustomerId, $expectedConnectionId, $fee->id][$index]])
             ->and($locks[$index][2])->toBeGreaterThan(0);
     }
-    expect($payment->service_fee_id)->toBe($fee->id)
+    expect($payment->allocations()->sole()->service_fee_id)->toBe($fee->id)
         ->and($fee->fresh()->connection_id)->toBe($expectedConnectionId)
         ->and($service->balance($fee->fresh()))->toBe('0.90');
 })->with(['tampered', 'stale fee', 'stale customer']);

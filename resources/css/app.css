@@ -16,23 +16,25 @@
     --color-zinc-200: #e5e5e5;
     --color-zinc-300: #d4d4d4;
     --color-zinc-400: #a3a3a3;
-    --color-zinc-500: #737373;
+    /* The muted text colour: 5.1:1 on the page background, 5.7:1 on white (WCAG AA). */
+    --color-zinc-500: #5b6b7f;
     --color-zinc-600: #525252;
     --color-zinc-700: #404040;
     --color-zinc-800: #262626;
     --color-zinc-900: #171717;
     --color-zinc-950: #0a0a0a;
 
-    --color-accent: var(--color-neutral-800);
-    --color-accent-content: var(--color-neutral-800);
+    /* Brand blue for every Flux primary button, link accent and focus ring. */
+    --color-accent: #0f766e;
+    --color-accent-content: #0f766e;
     --color-accent-foreground: var(--color-white);
 }
 
 @layer theme {
     .dark {
-        --color-accent: var(--color-white);
-        --color-accent-content: var(--color-white);
-        --color-accent-foreground: var(--color-neutral-800);
+        --color-accent: var(--color-teal-500);
+        --color-accent-content: var(--color-teal-400);
+        --color-accent-foreground: var(--color-white);
     }
 }
 
@@ -64,3 +66,33 @@ select:focus[data-flux-control] {
 /* \[:where(&)\]:size-4 {
     @apply size-4;
 } */
+
+/* ============================================================
+   Accessibility overrides for Flux controls (WCAG 2.2 AA)
+============================================================ */
+
+/* Placeholder text is still text: 4.8:1 on white instead of 2.5:1. */
+[data-flux-control]::placeholder,
+input::placeholder,
+textarea::placeholder {
+    color: #6b7280;
+    opacity: 1;
+}
+
+/* Field boundaries must be visible (1.4.11): 3.3:1 on white and 3.1:1 on the page background (was 1.3:1). */
+input[data-flux-control]:not([type="checkbox"], [type="radio"], [type="file"]):not(:focus),
+textarea[data-flux-control]:not(:focus),
+select[data-flux-control]:not(:focus),
+[data-flux-checkbox-indicator],
+[data-flux-radio-indicator] {
+    border-color: #848ea0;
+}
+
+/* Destructive buttons: white on #b42318 is 6.6:1 (Flux's red-500 was 3.8:1). */
+[data-flux-button].bg-red-500 {
+    background-color: #b42318;
+}
+
+[data-flux-button].bg-red-500:hover {
+    background-color: #912018;
+}

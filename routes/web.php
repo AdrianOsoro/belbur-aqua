@@ -1,11 +1,18 @@
 <?php
 
+use App\Http\Controllers\PrintableDocumentController;
+use App\Queries\AdminOverview;
+use App\Support\Staff;
 use Illuminate\Support\Facades\Route;
 
-Route::view('/', 'welcome')->name('home');
+Route::redirect('/', '/dashboard')->name('home');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::view('dashboard', 'dashboard')->name('dashboard');
+    // Meter agents only record readings, so they go straight to that screen.
+    Route::get('dashboard', fn (AdminOverview $overview) => Staff::permits(request()->user(), 'manage')
+        ? view('dashboard', $overview->data())
+        : redirect()->route('readings.record')
+    )->name('dashboard');
 });
 
 /*
@@ -19,13 +26,19 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
 Route::middleware([
     'auth',
-    'role:ADMIN,METER_AGENT',
+    'ability:record-readings',
 ])->group(function () {
 
     Route::livewire(
         '/readings',
         'meter-readings.record-reading'
     )->name('readings.record');
+
+    // The scheme's own borehole, domestic and bulk supply meters, read monthly.
+    Route::livewire(
+        '/readings/source',
+        'meter-readings.source-readings'
+    )->name('readings.source');
 });
 
 /*
@@ -40,7 +53,7 @@ Route::middleware([
 
 Route::middleware([
     'auth',
-    'role:ADMIN',
+    'ability:manage',
 ])->prefix('admin')->name('admin.')->group(function () {
 
     Route::livewire(
@@ -49,9 +62,19 @@ Route::middleware([
     )->name('reports.data-health');
 
     Route::livewire(
+        '/reports/water',
+        'admin.reports.water-statistics'
+    )->name('reports.water');
+
+    Route::livewire(
         '/payments',
         'admin.payments.record-payment'
     )->name('payments.record');
+
+    Route::livewire(
+        '/customers/cutover',
+        'admin.customers.cutover'
+    )->name('customers.cutover');
 
     Route::livewire(
         '/customers/import',
@@ -63,10 +86,8 @@ Route::middleware([
         'admin.customers.manage-customers'
     )->name('customers.index');
 
-    Route::livewire(
-        '/billing/accounts',
-        'admin.billing.customer-account'
-    )->name('billing.accounts');
+    // The old account list duplicated Customers; keep the address working for bookmarks.
+    Route::redirect('/billing/accounts', '/admin/customers')->name('billing.accounts');
 
     Route::livewire(
         '/billing/accounts/{customer}',
@@ -92,6 +113,15 @@ Route::middleware([
         '/service-management/reconnections',
         'admin.service-management.reconnections'
     )->name('reconnections.index');
+
+    Route::get('/billing/bills/{bill}/print', [PrintableDocumentController::class, 'bill'])->name('billing.bills.print');
+    Route::get('/payments/{payment}/receipt', [PrintableDocumentController::class, 'receipt'])->name('payments.receipt');
+    Route::get('/customers/{customer}/statement/print', [PrintableDocumentController::class, 'statement'])->name('customers.statement.print');
+
+    Route::livewire(
+        '/billing/run',
+        'admin.billing.billing-run'
+    )->name('billing.run');
 
     Route::livewire(
         '/billing/tariffs',

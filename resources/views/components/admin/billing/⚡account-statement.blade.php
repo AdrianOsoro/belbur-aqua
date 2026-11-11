@@ -1,7 +1,9 @@
 <?php
 
 use App\Models\Customer;
+use App\Queries\BillingDocuments;
 use App\Services\AccountService;
+use App\Support\Decimal;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -36,6 +38,7 @@ new class extends Component
             'ledger' => $accountService->paginatedLedger(
                 $customer
             ),
+            'customer' => $customer,
         ];
     }
 };
@@ -43,265 +46,53 @@ new class extends Component
 ?>
 
 <div>
-
-    <div
-        class="
-            flex
-            items-center
-            justify-between
-            gap-4
-        "
-    >
-
+    <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
-
-            <flux:heading size="sm">
-                Account Statement
-            </flux:heading>
-
-            <flux:text class="mt-1">
-                Chronological history of bills,
-                reconnection fees, payments and account adjustments.
-            </flux:text>
-
+            <flux:heading size="lg">Account statement</flux:heading>
+            <flux:text class="mt-1">Every charge and payment in date order: water bills, reconnection and new service fees, payments and adjustments.</flux:text>
         </div>
-
+        <flux:button size="sm" icon="printer" :href="route('admin.customers.statement.print', $customer)" target="_blank">Print statement</flux:button>
     </div>
 
-
-    <div
-        class="
-            mt-3
-            overflow-x-auto
-            rounded-lg
-            border
-        "
-    >
-
-        <table class="w-full text-sm">
-
-            <thead class="border-b text-left">
-
+    <div class="mt-3 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Account statement, oldest first, with running balance</caption>
+            <thead>
                 <tr>
-
-                    <th class="p-3">
-                        Date
-                    </th>
-
-                    <th class="p-3">
-                        Type
-                    </th>
-
-                    <th class="p-3">
-                        Reference
-                    </th>
-
-                    <th class="p-3">
-                        Connection
-                    </th>
-
-                    <th class="p-3 text-right">
-                        Debit
-                    </th>
-
-                    <th class="p-3 text-right">
-                        Credit
-                    </th>
-
-                    <th class="p-3 text-right">
-                        Balance
-                    </th>
-
+                    <th scope="col">Date</th>
+                    <th scope="col">Entry</th>
+                    <th scope="col">Reference</th>
+                    <th scope="col">Connection</th>
+                    <th scope="col" class="text-right">Charged</th>
+                    <th scope="col" class="text-right">Paid</th>
+                    <th scope="col" class="text-right">Balance</th>
                 </tr>
-
             </thead>
-
-
             <tbody>
-
                 @forelse ($ledger as $entry)
-
-                    <tr
-                        class="
-                            border-b
-                            last:border-b-0
-                        "
-                    >
-
-                        {{-- Date --}}
-                        <td class="p-3">
-
-                            {{ \Illuminate\Support\Carbon::parse(
-                                $entry['date']
-                            )->format('d M Y') }}
-
-                        </td>
-
-
-                        {{-- Transaction type --}}
-                        <td class="p-3">
-
-                            <span class="font-medium">
-
-                                @switch($entry['type'])
-
-                                    @case('BILL')
-                                        Bill
-                                        @break
-
-                                    @case('PAYMENT')
-                                        Payment
-                                        @break
-
-                                    @case('RECONNECTION_FEE')
-                                        Reconnection Fee
-                                        @break
-
-                                    @case('OPENING_BALANCE')
-                                        Opening Balance
-                                        @break
-
-                                    @case('DEBIT_ADJUSTMENT')
-                                        Debit Adjustment
-                                        @break
-
-                                    @case('CREDIT_ADJUSTMENT')
-                                        Credit Adjustment
-                                        @break
-
-                                    @default
-                                        {{ $entry['type'] }}
-
-                                @endswitch
-
-                            </span>
-
-                        </td>
-
-
-                        {{-- Reference --}}
-                        <td class="p-3">
-
-                            {{ $entry['reference']
-                                ?? '—' }}
-
-                        </td>
-
-
-                        {{-- Connection --}}
-                        <td class="p-3">
-
-                            {{ $entry['connection']
-                                ?? '—' }}
-
-                        </td>
-
-
-                        {{-- Debit --}}
-                        <td class="p-3 text-right">
-
-                            @if ($entry['debit'] > 0)
-
-                                KES
-                                {{ number_format(
-                                    $entry['debit'],
-                                    2
-                                ) }}
-
-                            @else
-
-                                —
-
-                            @endif
-
-                        </td>
-
-
-                        {{-- Credit --}}
-                        <td class="p-3 text-right">
-
-                            @if ($entry['credit'] > 0)
-
-                                KES
-                                {{ number_format(
-                                    $entry['credit'],
-                                    2
-                                ) }}
-
-                            @else
-
-                                —
-
-                            @endif
-
-                        </td>
-
-
-                        {{-- Running balance --}}
-                        <td
-                            class="
-                                p-3
-                                text-right
-                                font-medium
-                            "
-                        >
-
-                            @if ($entry['balance'] < 0)
-
-                                KES
-                                {{ number_format(
-                                    abs(
-                                        $entry['balance']
-                                    ),
-                                    2
-                                ) }}
-                                CR
-
-                            @else
-
-                                KES
-                                {{ number_format(
-                                    $entry['balance'],
-                                    2
-                                ) }}
-
-                            @endif
-
-                        </td>
-
-                    </tr>
-
-                @empty
-
                     <tr>
-
-                        <td
-                            colspan="7"
-                            class="
-                                p-6
-                                text-center
-                                text-zinc-500
-                            "
-                        >
-
-                            No account activity recorded.
-
+                        <td data-label="Date" class="whitespace-nowrap">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('d M Y') }}</td>
+                        <td data-label="Entry" class="font-medium text-zinc-900">{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}</td>
+                        <td data-label="Reference">{{ $entry['reference'] ?? '—' }}</td>
+                        <td data-label="Connection">{{ $entry['connection'] ?? '—' }}</td>
+                        <td data-label="Charged" class="text-right">@if (Decimal::compare($entry['debit'], '0') > 0)<x-ui.money :amount="$entry['debit']" />@else <span class="text-zinc-500">—</span> @endif</td>
+                        <td data-label="Paid" class="text-right">@if (Decimal::compare($entry['credit'], '0') > 0)<x-ui.money :amount="$entry['credit']" class="text-green-700" />@else <span class="text-zinc-500">—</span> @endif</td>
+                        <td data-label="Balance" class="text-right font-medium">
+                            @if (Decimal::compare($entry['balance'], '0') < 0)
+                                <x-ui.money :amount="ltrim($entry['balance'], '-')" /> CR
+                            @else
+                                <x-ui.money :amount="$entry['balance']" />
+                            @endif
                         </td>
-
                     </tr>
-
+                @empty
+                    <tr><td colspan="7" class="p-6 text-center text-zinc-500">No account activity yet.</td></tr>
                 @endforelse
-
             </tbody>
-
         </table>
-
     </div>
 
     @if ($ledger->hasPages())
-        <div class="mt-4">
-            {{ $ledger->links() }}
-        </div>
+        <div class="mt-4">{{ $ledger->links() }}</div>
     @endif
-
 </div>

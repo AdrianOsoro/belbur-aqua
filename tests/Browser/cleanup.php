@@ -146,12 +146,17 @@ function cleanupBrowserFixtures(array $manifest, Encrypter $encrypter): array
 
         $feeIds = array_column($manifest['owned']['service_fees'], 'id');
         // Include duplicate submissions if a regression created them, but never another actor/reference.
-        $paymentIds = DB::table('service_fee_payments')->whereIn('service_fee_id', $feeIds)
+        // Fee receipts are ordinary payments allocated to the fixture fee.
+        $paymentIds = DB::table('payments')
+            ->whereIn('id', DB::table('payment_allocations')->whereIn('service_fee_id', $feeIds)->select('payment_id'))
             ->where('recorded_by', $admin->id)->where('transaction_reference', $manifest['paymentReference'])
             ->orderBy('id')->lockForUpdate()->pluck('id')->all();
+        $allocationIds = DB::table('payment_allocations')->whereIn('payment_id', $paymentIds)->pluck('id')->all();
 
         $deleted = [];
-        $deleted['service_fee_payments'] = DB::table('service_fee_payments')->whereIn('id', $paymentIds)->delete();
+        $deleted['payment_allocation_operations'] = DB::table('payment_allocation_operations')->whereIn('payment_allocation_id', $allocationIds)->delete();
+        $deleted['payment_allocations'] = DB::table('payment_allocations')->whereIn('id', $allocationIds)->delete();
+        $deleted['payments'] = DB::table('payments')->whereIn('id', $paymentIds)->delete();
         $deleted['sessions'] = DB::table('sessions')->where(function ($query) use ($admin, $sessionIds): void {
             $query->where('user_id', $admin->id)->orWhereIn('id', $sessionIds);
         })->delete();

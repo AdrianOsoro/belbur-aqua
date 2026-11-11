@@ -2,10 +2,10 @@
 
 namespace App\Imports\Customers;
 
-use Carbon\CarbonImmutable;
+use App\Support\BusinessDate;
 
 /**
- * Normalizes source evidence only; no value here establishes an installation, event, or balance.
+ * Validates and normalizes one source row; CustomerImporter decides what to create from it.
  *
  * @phpstan-type ImportIssue array{code: string, field: string, message: string, severity: string}
  * @phpstan-type ParsedDecimal array{negative: bool, integer: string, fraction: string}
@@ -17,8 +17,6 @@ final class CustomerImportNormalizer
         'OpeningReading', 'OpeningArrears', 'Status', 'DisconnectedDate',
         'DisconnectedReason', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote',
     ];
-
-    private const IDENTITY_FIELDS = ['CustomerID', 'Name', 'Phone'];
 
     private const DATE_FIELDS = ['ConnectionDate', 'DisconnectedDate', 'ReconnectedDate'];
 
@@ -35,24 +33,17 @@ final class CustomerImportNormalizer
      *
      * @param  array<string, mixed>  $values
      * @param  array<string, mixed>  $types
-     * @return array{normalized: array<string, ?string>, issues: list<ImportIssue>, deferred: bool}
+     * @return array{normalized: array<string, ?string>, issues: list<ImportIssue>}
      */
     public function normalize(array $values, array $types): array
     {
         $normalized = [];
         $issues = [];
-        $serviceFields = [];
-        $today = CarbonImmutable::today('UTC')->format('Y-m-d');
+        $today = BusinessDate::today()->format('Y-m-d');
 
         foreach (self::HEADERS as $field) {
             $value = $values[$field] ?? null;
             $type = $types[$field] ?? 'text';
-
-            // Presence is not truthiness: zero and rejected source evidence still require review.
-            if ((($value !== null && $value !== '') || $type === 'formula' || $type === 'error')
-                && ! in_array($field, self::IDENTITY_FIELDS, true)) {
-                $serviceFields[] = $field;
-            }
 
             $normalized[$field] = $this->normalizeCell($field, $value, $type, $today, $issues);
         }
@@ -64,13 +55,8 @@ final class CustomerImportNormalizer
         }
 
         $this->validateChronology($normalized, $issues);
-        $this->deferServiceEvidence($normalized, $serviceFields, $issues);
 
-        return [
-            'normalized' => $normalized,
-            'issues' => $issues,
-            'deferred' => $serviceFields !== [],
-        ];
+        return ['normalized' => $normalized, 'issues' => $issues];
     }
 
     /** @param list<ImportIssue> $issues */
@@ -369,40 +355,6 @@ final class CustomerImportNormalizer
 
         if ($disconnect !== null && $reconnect !== null && strcmp($reconnect, $disconnect) < 0) {
             $issues[] = $this->issue('DATE_CHRONOLOGY', 'ReconnectedDate', 'The historical reconnection date cannot precede the source disconnection date.');
-        }
-    }
-
-    /**
-     * @param  array<string, ?string>  $normalized
-     * @param  list<string>  $serviceFields
-     * @param  list<ImportIssue>  $issues
-     */
-    private function deferServiceEvidence(array $normalized, array $serviceFields, array &$issues): void
-    {
-        if ($serviceFields === []) {
-            return;
-        }
-
-        $issues[] = $this->issue('UNVERIFIED_SERVICE_DATA', $serviceFields[0], 'Service and historical evidence remains source-only until a current installation and cutover are verified.', 'deferred');
-
-        if ($normalized['MeterNo'] === null && array_diff($serviceFields, ['MeterNo']) !== []) {
-            $issues[] = $this->issue('MISSING_METER', 'MeterNo', 'Service evidence without a verified source meter requires review; no meter or installation was invented.', 'deferred');
-        }
-
-        if ($normalized['MeterNo'] !== null && preg_match('/\A0+\z/', $normalized['MeterNo']) === 1) {
-            $issues[] = $this->issue('PLACEHOLDER_METER', 'MeterNo', 'An all-zero source meter is a placeholder requiring review.', 'deferred');
-        }
-
-        if ($normalized['Address'] === '0') {
-            $issues[] = $this->issue('ADDRESS_POLICY_UNRESOLVED', 'Address', 'The source zero address was preserved pending an explicit address policy.', 'deferred');
-        }
-
-        if (in_array('OpeningReading', $serviceFields, true)) {
-            $issues[] = $this->issue('UNVERIFIED_OPENING_READING', 'OpeningReading', 'A historical opening reading is unverified source evidence, not a current installation baseline.', 'deferred');
-        }
-
-        if (in_array('OpeningArrears', $serviceFields, true)) {
-            $issues[] = $this->issue('FINANCIAL_DATA_EXCLUDED', 'OpeningArrears', 'Source opening arrears is excluded from financial business writes and does not establish a balance.', 'warning');
         }
     }
 

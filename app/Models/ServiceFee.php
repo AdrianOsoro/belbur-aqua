@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
@@ -38,10 +39,20 @@ class ServiceFee extends Model
         return $this->belongsTo(Connection::class);
     }
 
-    /** @return HasMany<ServiceFeePayment, $this> */
-    public function payments(): HasMany
+    /**
+     * Receipts applied to this fee (fee payments are ordinary payments allocated here).
+     *
+     * @return HasMany<PaymentAllocation, $this>
+     */
+    public function allocations(): HasMany
     {
-        return $this->hasMany(ServiceFeePayment::class);
+        return $this->hasMany(PaymentAllocation::class);
+    }
+
+    /** @return BelongsToMany<Payment, $this> */
+    public function payments(): BelongsToMany
+    {
+        return $this->belongsToMany(Payment::class, 'payment_allocations')->withPivot('amount');
     }
 
     /** @return BelongsTo<User, $this> */

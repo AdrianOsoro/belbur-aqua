@@ -67,13 +67,13 @@ it('targets a fee ahead of older water debt and shows actor reason and fee balan
         ->call('selectCharge', 'reconnection_request_id', $this->request->id)
         ->call('recordPayment')->assertHasErrors('allocationReason')
         ->set('allocationReason', 'Fee receipt specifically requested')->call('recordPayment')->assertHasNoErrors()
-        ->call('viewAllocationHistory')->assertSee('ADMIN_TARGET')->assertSee($this->admin->name)
+        ->call('viewAllocationHistory')->assertSee('Chosen by '.$this->admin->name)
         ->assertSee('Fee receipt specifically requested')->assertSee($this->request->request_number);
     expect($this->bill->paymentAllocations()->sum('amount'))->toEqual('0')
         ->and($this->request->paymentAllocations()->sum('amount'))->toEqual('1000.00');
     Livewire::test('admin.service-management.reconnections')->call('selectConnection', $this->connection->id)
-        ->assertSee('Fee required: KES 1000.00')->assertSee('Fee paid: KES 1000.00')
-        ->assertSee('Fee outstanding: KES 0.00')->assertSee('WATER arrears: KES 500.00');
+        ->assertSee('Fee required')->assertSee('Fee paid')->assertSee('KES 1,000.00')
+        ->assertSee('Fee outstanding')->assertSee('KES 0.00')->assertSee('Water bills owed')->assertSee('KES 500.00');
 });
 
 it('settles other charges with targeted excess before leaving customer credit', function () {

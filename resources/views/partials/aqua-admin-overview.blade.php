@@ -1,682 +1,123 @@
+{{-- Data comes from App\Queries\AdminOverview via the dashboard route: this month, and today's work. --}}
 @php
-    use Illuminate\Support\Facades\Cache;
+    use App\Support\BusinessDate;
+    use App\Support\Decimal;
 
-    $cacheKey = 'belbur.overview.'.now()->format('Y-m');
-
-    $aggregates = Cache::remember($cacheKey, 60, function () {
-        return [
-            'totalCustomers' => \App\Models\Customer::count(),
-            'activeConnections' => \App\Models\Connection::where('status', 'ACTIVE')->count(),
-            'disconnectedConnections' => \App\Models\Connection::where('status', 'DISCONNECTED')->count(),
-            'monthPayments' => \App\Models\Payment::whereBetween('paid_at', [now()->startOfMonth(), now()->endOfMonth()])->sum('amount'),
-        ];
-    });
-
-    $totalCustomers = $aggregates['totalCustomers'];
-    $activeConnections = $aggregates['activeConnections'];
-    $disconnectedConnections = $aggregates['disconnectedConnections'];
-    $monthPayments = $aggregates['monthPayments'];
-
-    $recentConnections = \App\Models\Connection::with('customer')
-        ->latest()
-        ->limit(8)
-        ->get();
-
-    $dailyCounts = collect(range(6, 0))->map(
-        function ($offset) {
-            $date = now()->subDays($offset);
-
-            return [
-                'label' => $date->format('D'),
-
-                'count' => \App\Models\MeterReading::whereBetween(
-                    'created_at',
-                    [
-                        $date->copy()->startOfDay(),
-                        $date->copy()->endOfDay(),
-                    ]
-                )->count(),
-            ];
-        }
-    );
-
-    $axisStep = max(
-        1,
-        (int) ceil($dailyCounts->max('count') / 4)
-    );
-
-    $axisMax = $axisStep * 4;
+    $readingPercent = $readingsExpected > 0 ? (int) floor($readingsDone * 100 / $readingsExpected) : 100;
+    $today = BusinessDate::today();
 @endphp
 
-
-<link
-    rel="stylesheet"
-    href="{{ asset('css/aqua-overview.css') }}?v={{ filemtime(public_path('css/aqua-overview.css')) }}"
->
-
-
-<div class="ba-overview">
-
-    {{-- =========================================================
-        PAGE TITLE
-    ========================================================== --}}
-
-    <div class="ba-titlebar">
-
+<div class="space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
-            <h1>
-                Business overview
-            </h1>
-
-            <p class="ba-subtitle">
-                Welcome back, {{ auth()->user()->name }}.
-                Your water operations at a glance.
-            </p>
+            <flux:heading size="xl" level="1">Business overview</flux:heading>
+            <flux:text class="mt-1.5">
+                {{ $month->format('F Y') }} · billing month {{ $monthStatus === 'CLOSED' ? 'closed' : 'open' }}
+                · {{ number_format($activeCustomers) }} active customers
+            </flux:text>
         </div>
-
-
-        <div class="flex flex-wrap items-center gap-3">
-            <a
-                class="ba-primary"
-                href="{{ route('admin.customers.index') }}"
-                wire:navigate
-            >
-                ＋ &nbsp; Manage customers
-            </a>
-
-            <a
-                class="ba-link"
-                href="{{ route('admin.customers.import') }}"
-                wire:navigate
-            >
-                Import customers →
-            </a>
+        <div class="flex flex-wrap gap-2">
+            <flux:button icon="clipboard-document-check" :href="route('readings.record')" wire:navigate>Record reading</flux:button>
+            <flux:button variant="primary" icon="banknotes" :href="route('admin.payments.record')" wire:navigate>Record payment</flux:button>
         </div>
-
     </div>
 
-
-    {{-- =========================================================
-        DASHBOARD STATISTICS
-    ========================================================== --}}
-
-    <div class="ba-stats">
-
-        {{-- Total customers --}}
-        <div class="ba-stat">
-
-            <div class="ba-stat-label">
-                Total customers
-
-                <flux:icon.users
-                    class="size-4"
-                />
+    {{-- This month at a glance --}}
+    <section aria-label="This month" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <a href="{{ route('admin.billing.run') }}" wire:navigate class="block rounded-xl border border-zinc-200 bg-white p-5 transition hover:border-zinc-300">
+            <div class="text-sm font-medium text-zinc-500">Meters read this month</div>
+            <div class="mt-2 text-2xl font-semibold text-zinc-900 tabular-nums">{{ number_format($readingsDone) }} <span class="text-base font-normal text-zinc-500">of {{ number_format($readingsExpected) }}</span></div>
+            <div class="mt-3 h-2 overflow-hidden rounded-full bg-zinc-100" role="progressbar" aria-label="Meters read" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $readingPercent }}">
+                <div class="h-full rounded-full bg-[var(--ba-accent)]" style="width: {{ $readingPercent }}%"></div>
             </div>
+            <div class="mt-2 text-xs text-zinc-500">{{ $readingPercent }}% · {{ number_format($readingsExpected - $readingsDone) }} still to read</div>
+        </a>
 
-            <strong>
-                {{ number_format($totalCustomers) }}
-            </strong>
+        <a href="{{ route('admin.billing.run') }}" wire:navigate class="block rounded-xl border border-zinc-200 bg-white p-5 transition hover:border-zinc-300">
+            <div class="text-sm font-medium text-zinc-500">Billed this month</div>
+            <div class="mt-2 text-2xl font-semibold text-zinc-900"><x-ui.money :amount="$billed" /></div>
+            <div class="mt-2 text-xs text-zinc-500">Water bills for {{ $month->format('F') }}</div>
+        </a>
 
-            <small>
-                Customers in your workspace
-            </small>
-
+        <div class="rounded-xl border border-zinc-200 bg-white p-5">
+            <div class="text-sm font-medium text-zinc-500">Collected this month</div>
+            <div class="mt-2 text-2xl font-semibold text-green-700"><x-ui.money :amount="$collected" /></div>
+            <div class="mt-2 text-xs text-zinc-500">All payments received since 1 {{ $month->format('F') }}</div>
         </div>
 
-
-        {{-- Active connections --}}
-        <div class="ba-stat">
-
-            <div class="ba-stat-label">
-                Active connections
-
-                <flux:icon.check-circle
-                    class="size-4"
-                />
-            </div>
-
-            <strong>
-                {{ number_format($activeConnections) }}
-            </strong>
-
-            <small>
-                Connected water accounts
-            </small>
-
+        <div class="rounded-xl border border-zinc-200 bg-white p-5">
+            <div class="text-sm font-medium text-zinc-500">Overdue water bills</div>
+            <div @class(['mt-2 text-2xl font-semibold', 'text-amber-700' => $overdueCount > 0, 'text-zinc-900' => $overdueCount === 0])><x-ui.money :amount="$overdueTotal" /></div>
+            <div class="mt-2 text-xs text-zinc-500">{{ number_format($overdueCount) }} {{ Str::plural('customer', $overdueCount) }} past the due date · {{ number_format($disconnected) }} disconnected</div>
         </div>
-
-
-        {{-- Payments this month --}}
-        <div class="ba-stat">
-
-            <div class="ba-stat-label">
-                Payments this month
-
-                <flux:icon.banknotes
-                    class="size-4"
-                />
-            </div>
-
-            <strong class="ba-money">
-                KES {{ number_format((float) $monthPayments, 2) }}
-            </strong>
-
-            <small>
-                Recorded in {{ now()->format('F Y') }}
-            </small>
-
-        </div>
-
-
-        {{-- Disconnected connections --}}
-        <div class="ba-stat">
-
-            <div class="ba-stat-label">
-                Disconnected connections
-
-                <flux:icon.no-symbol
-                    class="size-4"
-                />
-            </div>
-
-            <strong>
-                {{ number_format($disconnectedConnections) }}
-            </strong>
-
-            <small>
-                Water services currently disconnected
-            </small>
-
-        </div>
-
-    </div>
-
-
-    {{-- =========================================================
-        DASHBOARD MIDDLE SECTION
-    ========================================================== --}}
-
-    <div class="ba-middle">
-
-        {{-- =====================================================
-            METER-READING ACTIVITY
-        ====================================================== --}}
-
-        <section class="ba-card ba-activity">
-
-            <div class="ba-cardtop">
-
-                <div>
-                    <h2>
-                        Meter-reading activity
-                    </h2>
-
-                    <p class="ba-subtitle">
-                        Readings recorded each day
-                    </p>
-                </div>
-
-
-                <span class="ba-pill">
-                    Last 7 days
-                </span>
-
-            </div>
-
-
-            <div
-                class="ba-chart"
-                role="img"
-                aria-label="Daily meter readings: {{
-                    $dailyCounts
-                        ->map(
-                            fn ($day) =>
-                                $day['label'] . ': ' . $day['count']
-                        )
-                        ->implode(', ')
-                }}"
-            >
-
-                {{-- Y axis --}}
-                <div
-                    class="ba-axis"
-                    aria-hidden="true"
-                >
-                    @foreach (range(4, 0) as $tick)
-
-                        <span>
-                            {{ $tick * $axisStep }}
-                        </span>
-
-                    @endforeach
-                </div>
-
-
-                {{-- Plot --}}
-                <div class="ba-plot">
-
-                    <div
-                        class="ba-chart-grid"
-                        aria-hidden="true"
-                    >
-                        @foreach (range(0, 4) as $tick)
-                            <i></i>
-                        @endforeach
-                    </div>
-
-
-                    <div class="ba-chart-columns">
-
-                        @foreach ($dailyCounts as $day)
-
-                            <div class="ba-chart-column">
-
-                                <div
-                                    class="ba-chart-bar"
-                                    style="height: {{
-                                        $day['count'] / $axisMax * 100
-                                    }}%"
-                                    title="{{
-                                        $day['label']
-                                    }}: {{
-                                        $day['count']
-                                    }} readings"
-                                >
-
-                                    @if ($day['count'] > 0)
-
-                                        <span>
-                                            {{ $day['count'] }}
-                                        </span>
-
-                                    @endif
-
-                                </div>
-
-                            </div>
-
-                        @endforeach
-
-                    </div>
-
-                </div>
-
-
-                {{-- X axis labels --}}
-                <div
-                    class="ba-chart-labels"
-                    aria-hidden="true"
-                >
-                    @foreach ($dailyCounts as $day)
-
-                        <span>
-                            {{ $day['label'] }}
-                        </span>
-
-                    @endforeach
-                </div>
-
-            </div>
-
-
-            @if ($dailyCounts->sum('count') === 0)
-
-                <p class="ba-chart-empty">
-                    No readings recorded in the last seven days.
-                </p>
-
-            @endif
-
-
-            <div class="ba-chart-foot">
-
-                <span>
-                    {{ $dailyCounts->sum('count') }}
-                    readings this week
-                </span>
-
-
-                <a
-                    class="ba-link"
-                    href="{{ route('readings.record') }}"
-                    wire:navigate
-                >
-                    Record a reading →
-                </a>
-
-            </div>
-
-        </section>
-
-
-        {{-- =====================================================
-            SERVICE MANAGEMENT
-        ====================================================== --}}
-
-        <section class="ba-card ba-service-compact">
-
-            <div class="ba-cardtop">
-
-                <div>
-                    <h2>
-                        Service management
-                    </h2>
-
-                    <p class="ba-subtitle">
-                        Connection tasks and shortcuts
-                    </p>
-                </div>
-
-
-                <flux:icon.wrench-screwdriver
-                    class="size-5"
-                />
-
-            </div>
-
-
-            <div class="ba-service-status">
-
-                <span class="ba-service-count">
-                    {{ $disconnectedConnections }}
-                </span>
-
-
-                <div>
-
-                    <strong>
-                        Disconnected connections
-                    </strong>
-
-                    <p class="ba-subtitle">
-                        {{
-                            $disconnectedConnections === 0
-                                ? 'No water services are currently disconnected.'
-                                : 'Review disconnected services and reconnection requests.'
-                        }}
-                    </p>
-
-                </div>
-
-            </div>
-
-
-            <div class="ba-service-actions">
-
-                <a
-                    class="ba-quick-action"
-                    href="{{ route('admin.service-fees.index') }}"
-                    wire:navigate
-                >
-
-                    <flux:icon.credit-card
-                        class="size-4"
-                    />
-
-                    <span>
-                        Manage service fees
-                    </span>
-
-                    <span aria-hidden="true">
-                        →
-                    </span>
-
-                </a>
-
-
-                <a
-                    class="ba-quick-action"
-                    href="{{ route('admin.reconnections.index') }}"
-                    wire:navigate
-                >
-
-                    <flux:icon.arrow-path
-                        class="size-4"
-                    />
-
-                    <span>
-                        Reconnections
-                    </span>
-
-                    <span aria-hidden="true">
-                        →
-                    </span>
-
-                </a>
-
-            </div>
-
-        </section>
-
-    </div>
-
-
-    {{-- =========================================================
-        RECENT CONNECTIONS
-    ========================================================== --}}
-
-    <section class="ba-card">
-
-        <div class="ba-cardtop">
-
-            <div>
-
-                <h2>
-                    Recent connections
-                </h2>
-
-                <p class="ba-subtitle">
-                    The latest customer water connections
-                </p>
-
-            </div>
-
-
-            <a
-                class="ba-link"
-                href="{{ route('admin.customers.index') }}"
-                wire:navigate
-            >
-                View customers →
-            </a>
-
-        </div>
-
-
-        <div class="ba-tablewrap">
-
-            <table class="ba-table">
-
-                <thead>
-                    <tr>
-                        <th>
-                            Customer / connection
-                        </th>
-
-                        <th>
-                            Zone
-                        </th>
-
-                        <th>
-                            Created
-                        </th>
-
-                        <th>
-                            Status
-                        </th>
-
-                        <th>
-                            Action
-                        </th>
-                    </tr>
-                </thead>
-
-
-                <tbody>
-
-                    @forelse ($recentConnections as $connection)
-
-                        <tr>
-
-                            <td>
-
-                                <strong>
-                                    {{
-                                        $connection->customer?->name
-                                            ?? 'Unavailable customer'
-                                    }}
-                                </strong>
-
-                                <small>
-                                    {{ $connection->connection_number }}
-                                </small>
-
-                            </td>
-
-
-                            <td>
-                                {{ $connection->zone ?? '—' }}
-                            </td>
-
-
-                            <td>
-                                {{
-                                    $connection->created_at?->format(
-                                        'j M Y'
-                                    ) ?? '—'
-                                }}
-                            </td>
-
-
-                            <td>
-
-                                @php
-                                    $connectionStatus = strtoupper((string) $connection->status);
-                                @endphp
-
-                                @if ($connectionStatus === 'ACTIVE')
-
-                                    <span
-                                        class="
-                                            inline-flex
-                                            rounded-full
-                                            border
-                                            border-emerald-200
-                                            bg-emerald-50
-                                            px-2.5 py-1
-                                            text-xs
-                                            font-semibold
-                                            text-emerald-800
-                                        "
-                                    >
-                                        Active
-                                    </span>
-
-                                @elseif ($connectionStatus === 'DISCONNECTED')
-
-                                    <span
-                                        class="
-                                            inline-flex
-                                            rounded-full
-                                            border
-                                            border-red-200
-                                            bg-red-50
-                                            px-2.5 py-1
-                                            text-xs
-                                            font-semibold
-                                            text-red-800
-                                        "
-                                    >
-                                        Disconnected
-                                    </span>
-
-                                @elseif ($connectionStatus === 'PENDING')
-
-                                    <span
-                                        class="
-                                            inline-flex
-                                            rounded-full
-                                            border
-                                            border-amber-200
-                                            bg-amber-50
-                                            px-2.5 py-1
-                                            text-xs
-                                            font-semibold
-                                            text-amber-900
-                                        "
-                                    >
-                                        Pending
-                                    </span>
-
-                                @else
-
-                                    <span
-                                        class="
-                                            inline-flex
-                                            rounded-full
-                                            border
-                                            border-zinc-200
-                                            bg-zinc-50
-                                            px-2.5 py-1
-                                            text-xs
-                                            font-semibold
-                                            text-zinc-600
-                                        "
-                                    >
-                                        {{
-                                            ucfirst(
-                                                strtolower(
-                                                    $connection->status
-                                                )
-                                            )
-                                        }}
-                                    </span>
-
-                                @endif
-
-                            </td>
-
-
-                            <td>
-
-                                <a
-                                    class="ba-link"
-                                    href="{{ route('admin.customers.index') }}"
-                                    wire:navigate
-                                >
-                                    Manage →
-                                </a>
-
-                            </td>
-
-                        </tr>
-
-                    @empty
-
-                        <tr>
-
-                            <td
-                                colspan="5"
-                                style="
-                                    text-align: center;
-                                    padding: 35px;
-                                    color: var(--ba-muted);
-                                "
-                            >
-                                No connections yet.
-                                Add a customer to get started.
-                            </td>
-
-                        </tr>
-
-                    @endforelse
-
-                </tbody>
-
-            </table>
-
-        </div>
-
     </section>
 
+    {{-- Today's work --}}
+    <div class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-3">
+        <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="to-read-heading">
+            <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
+                <flux:heading id="to-read-heading" size="lg">Meters still to read</flux:heading>
+                <a href="{{ route('admin.billing.run') }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">See all</a>
+            </div>
+            <ul class="divide-y divide-zinc-100">
+                @forelse ($toRead as $connection)
+                    <li class="flex items-center justify-between gap-3 px-5 py-3">
+                        <div class="min-w-0">
+                            <div class="truncate text-sm font-medium text-zinc-900">{{ $connection->customer_name }}</div>
+                            <div class="text-xs text-zinc-500">{{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</div>
+                        </div>
+                        <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id])" wire:navigate>Read</flux:button>
+                    </li>
+                @empty
+                    <li class="px-5 py-8 text-center text-sm text-zinc-500">Every meter has been read for {{ $month->format('F') }}.</li>
+                @endforelse
+            </ul>
+        </section>
+
+        <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="overdue-heading">
+            <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
+                <flux:heading id="overdue-heading" size="lg">Overdue accounts</flux:heading>
+                <a href="{{ route('admin.customers.index') }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">Customers</a>
+            </div>
+            <ul class="divide-y divide-zinc-100">
+                @forelse ($overdueAccounts as $account)
+                    @php($days = (int) \Carbon\CarbonImmutable::parse($account->since, BusinessDate::timezone())->diffInDays($today))
+                    <li>
+                        <a href="{{ route('admin.billing.accounts.show', $account->id) }}" wire:navigate class="flex items-center justify-between gap-3 px-5 py-3 hover:bg-zinc-50">
+                            <div class="min-w-0">
+                                <div class="truncate text-sm font-medium text-zinc-900">{{ $account->name }}</div>
+                                <div class="text-xs text-zinc-500">{{ $account->customer_number }} · {{ $days }} {{ Str::plural('day', $days) }} overdue</div>
+                            </div>
+                            <x-ui.money :amount="Decimal::normalize((string) $account->overdue)" class="text-sm font-semibold text-amber-700" />
+                        </a>
+                    </li>
+                @empty
+                    <li class="px-5 py-8 text-center text-sm text-zinc-500">No water bills are overdue.</li>
+                @endforelse
+            </ul>
+        </section>
+
+        <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="reconnect-heading">
+            <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
+                <flux:heading id="reconnect-heading" size="lg">Reconnections to confirm</flux:heading>
+                <a href="{{ route('admin.reconnections.index') }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">Reconnections</a>
+            </div>
+            <ul class="divide-y divide-zinc-100">
+                @forelse ($reconnections as $request)
+                    <li class="flex items-center justify-between gap-3 px-5 py-3">
+                        <div class="min-w-0">
+                            <div class="truncate text-sm font-medium text-zinc-900">{{ $request->connection->customer->name }}</div>
+                            <div class="text-xs text-zinc-500">{{ $request->connection->connection_number }} · approved, water still off</div>
+                        </div>
+                        <flux:button size="sm" :href="route('admin.reconnections.index', ['connection' => $request->connection_id])" wire:navigate>Confirm</flux:button>
+                    </li>
+                @empty
+                    <li class="px-5 py-8 text-center text-sm text-zinc-500">No approved reconnections waiting.</li>
+                @endforelse
+            </ul>
+            @if ($pendingReconnections > 0)
+                <div class="border-t border-zinc-100 px-5 py-3 text-xs text-zinc-500">{{ $pendingReconnections }} more {{ Str::plural('request', $pendingReconnections) }} waiting for fee payment or approval.</div>
+            @endif
+        </section>
+    </div>
 </div>

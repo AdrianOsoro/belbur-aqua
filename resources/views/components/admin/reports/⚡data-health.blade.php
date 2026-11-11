@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\Gate;
 use App\Services\DataHealthService;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Locked;
@@ -20,7 +21,7 @@ new class extends Component
 
     public function boot(): void
     {
-        abort_unless(Auth::user()?->role === 'ADMIN' && Auth::user()?->active, 403);
+        abort_unless(Gate::allows('manage'), 403);
     }
 
     public function mount(DataHealthService $service): void
@@ -89,14 +90,8 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <a href="{{ route('dashboard') }}" wire:navigate class="inline-flex items-center gap-2 text-sm font-medium text-zinc-500 hover:text-zinc-900">
-        <flux:icon name="arrow-left" class="size-4" /> Back
-    </a>
     <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-            <flux:heading size="xl">Data Health</flux:heading>
-            <flux:text class="mt-2">Review billing, allocation and meter consistency. This report never repairs or changes records.</flux:text>
-        </div>
+        <x-ui.page-header title="Data health" description="Review billing, allocation and meter consistency. This report never repairs or changes records." />
         <flux:button type="button" wire:click="refreshReport" wire:loading.attr="disabled" icon="arrow-path">Refresh checks</flux:button>
     </div>
 

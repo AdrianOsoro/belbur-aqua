@@ -9,6 +9,7 @@ use App\Services\AccountService;
 use App\Services\ConnectionStatusService;
 use App\Services\ReconnectionService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -107,7 +108,7 @@ it('revalidates request ownership and administrator authority before replay', fu
     $key = (string) Str::uuid();
     $request = $this->service->request($this->connection, $this->admin, null, $event->id, $key);
     User::whereKey($this->admin->id)->update(['active' => false]);
-    expect(fn () => $this->service->request($this->connection, $this->admin, null, $event->id, $key))->toThrow(ValidationException::class);
+    expect(fn () => $this->service->request($this->connection, $this->admin, null, $event->id, $key))->toThrow(AuthorizationException::class);
     User::whereKey($this->admin->id)->update(['active' => true]);
     $other = Customer::create(['name' => 'New owner', 'status' => 'ACTIVE']);
     $this->connection->update(['customer_id' => $other->id]);

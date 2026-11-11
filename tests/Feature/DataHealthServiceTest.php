@@ -11,7 +11,6 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Services\BillingService;
 use App\Services\DataHealthService;
-use App\Services\PaymentService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -240,8 +239,8 @@ it('has no false positives for valid billing, monitoring, tariff history, roundi
     $second = $record('2026-04-01', '1.4500'); // whole-consumption second bracket
     $third = $record('2026-05-01', '1.5500');
     $payment = ($this->payment)('1.00'); // unallocated credit is valid
-    app(PaymentService::class)->allocate($payment, $first, '0.22', actor: $this->admin);
-    app(PaymentService::class)->allocate($payment, $second, '0.10', actor: $this->admin);
+    seedBillAllocation($payment, $first, '0.22');
+    seedBillAllocation($payment, $second, '0.10');
     // A changed schedule standing fee must not invalidate bills' stored standing fees.
     $this->tariff->update(['effective_to' => '2026-05-31', 'standing_fee' => '9.00']);
     $newTariff = TariffSchedule::create([

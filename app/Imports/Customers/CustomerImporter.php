@@ -6,11 +6,12 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
-use App\Models\CustomerImportRow;
 use App\Models\Meter;
 use App\Models\User;
 use App\Services\ConnectionStatusService;
 use App\Services\CustomerConnectionLifecycleService;
+use App\Support\BusinessDate;
+use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -41,17 +42,12 @@ final class CustomerImporter
 
     public const SKIP = 'SKIP';
 
-    /** Issues the preview derived from database state at upload time. They are re-checked live. */
-    private const SNAPSHOT_ISSUES = [
-        'DUPLICATE_CUSTOMER_ID', 'DUPLICATE_METER', 'EXISTING_CUSTOMER_ID', 'EXISTING_METER',
-        'POSSIBLE_CUSTOMER_MATCH', 'PRIOR_PREVIEW_CHANGED', 'IDENTICAL_PREVIEW',
-    ];
-
     private const LOCK_NAMESPACE = 72540;
 
     public function __construct(
         private CustomerConnectionLifecycleService $lifecycle,
         private ConnectionStatusService $statuses,
+        private CustomerImportNormalizer $normalizer,
     ) {}
 
     /** @return list<RowPlan> */
@@ -61,12 +57,16 @@ final class CustomerImporter
             return [];
         }
 
-        /** @var list<CustomerImportRow> $rows */
-        $rows = $batch->rows()->orderBy('source_row')->get()->all();
+        // Re-validate the stored raw source with the current rules, so a plan never depends on
+        // diagnostics frozen at upload time.
+        $rows = [];
+        foreach ($batch->rows()->orderBy('source_row')->get() as $row) {
+            $rows[] = [$row->source_row, $this->normalizer->normalize($row->source_values, $row->source_types)];
+        }
 
         $idCounts = $meterCounts = $phones = [];
-        foreach ($rows as $row) {
-            $values = $row->normalized_values;
+        foreach ($rows as [, $result]) {
+            $values = $result['normalized'];
             if ($values['CustomerID'] !== null) {
                 $idCounts[$values['CustomerID']] = ($idCounts[$values['CustomerID']] ?? 0) + 1;
             }
@@ -105,7 +105,7 @@ final class CustomerImporter
         }
 
         return array_map(
-            fn (CustomerImportRow $row): array => $this->planRow($row, $idCounts, $meterCounts, $existing, $existingMeters, $unlinked),
+            fn (array $row): array => $this->planRow($row[0], $row[1], $idCounts, $meterCounts, $existing, $existingMeters, $unlinked),
             $rows,
         );
     }
@@ -115,7 +115,7 @@ final class CustomerImporter
      */
     public function import(CustomerImportBatch $batch, User $actor): array
     {
-        $actor = CustomerImportPreview::assertAdministrator($actor);
+        $actor = Staff::admin($actor);
         if ($batch->status !== 'PREVIEWED') {
             throw ValidationException::withMessages(['import' => 'This upload could not be read, so there is nothing to import. Fix the file and upload it again.']);
         }
@@ -162,6 +162,7 @@ final class CustomerImporter
     }
 
     /**
+     * @param  array{normalized: array<string, ?string>, issues: list<array{code: string, field: string, message: string, severity: string}>}  $result
      * @param  array<string,int>  $idCounts
      * @param  array<string,int>  $meterCounts
      * @param  array<string,Customer>  $existing
@@ -169,13 +170,13 @@ final class CustomerImporter
      * @param  array<string,Customer>  $unlinked
      * @return RowPlan
      */
-    private function planRow(CustomerImportRow $row, array $idCounts, array $meterCounts, array $existing, array $existingMeters, array $unlinked): array
+    private function planRow(int $sourceRow, array $result, array $idCounts, array $meterCounts, array $existing, array $existingMeters, array $unlinked): array
     {
-        $values = $row->normalized_values;
+        $values = $result['normalized'];
         $legacyId = $values['CustomerID'];
         $errors = [];
-        foreach ($row->issues as $issue) {
-            if ($issue['severity'] === 'error' && ! in_array($issue['code'], self::SNAPSHOT_ISSUES, true)) {
+        foreach ($result['issues'] as $issue) {
+            if ($issue['severity'] === 'error') {
                 $errors[] = $issue['field'].': '.$issue['message'];
             }
         }
@@ -226,7 +227,7 @@ final class CustomerImporter
         }
 
         return [
-            'source_row' => $row->source_row,
+            'source_row' => $sourceRow,
             'legacy_customer_id' => $legacyId,
             'name' => $values['Name'],
             'phone' => $values['Phone'],
@@ -315,7 +316,7 @@ final class CustomerImporter
                         'phone' => $item['phone'],
                         'status' => 'ACTIVE',
                         'legacy_customer_id' => $item['legacy_customer_id'],
-                    ]);
+                    ], $actor);
                     $outcome = CustomerImportResult::CREATED;
                 } else {
                     $customer = Customer::query()->lockForUpdate()->findOrFail($item['customer_id']);
@@ -360,12 +361,12 @@ final class CustomerImporter
             'address' => $service['address'],
             'meterNumber' => $service['meterNumber'],
             'initialReading' => $service['initialReading'],
-        ], $actor->id);
+        ], $actor);
 
         if ($service['status'] === 'DISCONNECTED') {
             $this->statuses->disconnect(
                 $connection,
-                $service['disconnectedDate'] !== null ? CarbonImmutable::parse($service['disconnectedDate']) : CarbonImmutable::today(),
+                $service['disconnectedDate'] !== null ? CarbonImmutable::parse($service['disconnectedDate']) : BusinessDate::today(),
                 $service['disconnectedReason'] ?? 'Disconnected before import',
                 $actor,
                 $service['disconnectedNotes'],
