@@ -10,12 +10,13 @@ test('critical admin workspaces and customer account navigation keep the same Li
     await wireNavigate(
         page,
         page.locator('main table a').filter({ hasText: fixtures.customers.owing.name }),
-        `/admin/billing/accounts/${fixtures.customers.owing.id}`,
+        `/admin/customers/${fixtures.customers.owing.id}?list%5Bsearch%5D=${encodeURIComponent(fixtures.customers.owing.number)}`,
         fixtures.customers.owing.name,
     );
     await expect(page.locator('main')).toContainText('12,500.00');
     await expect(page.locator('main')).toContainText(`${fixtures.prefix}-owing`);
-    await wireNavigate(page, page.locator('main').getByRole('link', { name: 'Customers', exact: true }), '/admin/customers', 'Customers');
+    await wireNavigate(page, page.locator('main').getByRole('link', { name: 'Customers', exact: true }),
+        `/admin/customers?search=${encodeURIComponent(fixtures.customers.owing.number)}`, 'Customers');
 
     for (const [label, pathname, heading] of [
         ['Record reading', '/readings', 'Record meter reading'],

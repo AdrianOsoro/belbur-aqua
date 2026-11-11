@@ -1,403 +1,157 @@
 <?php
 
+use App\Livewire\CustomerEditingComponent;
 use App\Models\Customer;
 use App\Queries\CustomerDirectory;
-use App\Services\CustomerConnectionLifecycleService;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Validation\ValidationException;
-use Illuminate\Validation\Rule;
+use App\Support\BusinessDate;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\On;
-use Livewire\Component;
+use Livewire\Attributes\Url;
 use Livewire\WithPagination;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
-new class extends Component
+/**
+ * The Customers overview: how the customer base stands, what needs attention, and the list.
+ * A customer opens on their own page (admin.billing.accounts.show), which receives the list's
+ * filters so Previous / Next walk the same list. Filters live in the address, so Back restores them.
+ */
+new class extends CustomerEditingComponent
 {
     use WithPagination;
-    
-    /*
-    |--------------------------------------------------------------------------
-    | Directory filters
-    |--------------------------------------------------------------------------
-    */
 
+    #[Url(except: '')]
     public string $search = '';
 
+    #[Url(as: 'status', except: 'ACTIVE')]
     public string $customerStatusFilter = 'ACTIVE';
 
+    #[Url(as: 'connection', except: 'ALL')]
     public string $connectionFilter = 'ALL';
 
+    #[Url(as: 'balance', except: 'ALL')]
     public string $balanceFilter = 'ALL';
 
+    #[Url(except: 'NAME')]
     public string $sort = 'NAME';
 
+    #[Url(except: '')]
+    public string $zone = '';
 
-    /*
-    |--------------------------------------------------------------------------
-    | Customer selection
-    |--------------------------------------------------------------------------
-    */
+    /** A needs-attention shortcut, see CustomerDirectory::FLAGS. */
+    #[Url(except: '')]
+    public string $flag = '';
 
-    public ?int $selectedCustomerId = null;
+    /** @var list<int> customers ticked for a group message or export */
+    public array $selected = [];
 
+    /** Shown after adding a customer, linking to their page to add a connection. */
+    public ?int $createdCustomerId = null;
 
-    /*
-    |--------------------------------------------------------------------------
-    | Create / edit form
-    |--------------------------------------------------------------------------
-    */
-
-    public bool $showForm = false;
-
-    public ?int $editingCustomerId = null;
-
-    public string $name = '';
-
-    public string $phone = '';
-
-    public string $status = 'ACTIVE';
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Deactivation confirmation
-    |--------------------------------------------------------------------------
-    */
-
-    public bool $showDeactivateConfirmation = false;
-
-    public ?int $deactivatingCustomerId = null;
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Messages
-    |--------------------------------------------------------------------------
-    */
-
-    public ?string $successMessage = null;
-
-    public ?string $actionError = null;
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Customer form actions
-    |--------------------------------------------------------------------------
-    */
-
-    public function createCustomer(): void
+    public function boot(): void
     {
-        $this->resetForm();
-
-        $this->showForm = true;
-        $this->successMessage = null;
-        $this->actionError = null;
+        abort_unless(Gate::allows('manage'), 403);
     }
 
-
-    public function editCustomer(int $customerId): void
+    public function mount(): void
     {
-        $customer = Customer::findOrFail($customerId);
-
-        $this->editingCustomerId = $customer->id;
-
-        $this->name =
-            $customer->name;
-
-        $this->phone =
-            $customer->phone ?? '';
-
-        $this->status =
-            $customer->status;
-
-        $this->showForm = true;
-
-        $this->successMessage = null;
-        $this->actionError = null;
-
-        $this->cancelDeactivateCustomer();
-    }
-
-
-    public function saveCustomer(): void
-    {
-        $validated = $this->validate([
-            'name' => [
-                'required',
-                'string',
-                'max:150',
-            ],
-    
-            'phone' => [
-                'nullable',
-                'string',
-                'max:30',
-            ],
-    
-            'status' => [
-                'required',
-    
-                Rule::in([
-                    'ACTIVE',
-                    'INACTIVE',
-                ]),
-            ],
-        ]);
-    
-    
-        $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
-            $this->editingCustomerId,
-            [
-                'name' => trim($validated['name']),
-                'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
-                'status' => $validated['status'],
-            ],
-            Auth::user(),
-        );
-
-        $this->selectedCustomerId =
-            $customer->id;
-
-
-        $this->successMessage =
-            $this->editingCustomerId
-                ? 'Customer updated successfully.'
-                : 'Customer created successfully.';
-
-        $this->forgetStats();
-
-        $this->dispatch('toast', message: $this->successMessage, type: 'success');
-
-        $this->actionError = null;
-
-        $this->resetForm();
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Customer selection
-    |--------------------------------------------------------------------------
-    */
-
-    public function selectCustomer(
-        int $customerId
-    ): void {
-        $this->selectedCustomerId =
-            $customerId;
-
-        $this->showForm = false;
-
-        $this->successMessage = null;
-        $this->actionError = null;
-
-        $this->cancelDeactivateCustomer();
-
-        $this->dispatch('customer-selected');
-    }
-
-
-    public function closeCustomer(): void
-    {
-        $this->selectedCustomerId = null;
-
-        $this->successMessage = null;
-        $this->actionError = null;
-
-        $this->resetForm();
-
-        $this->cancelDeactivateCustomer();
-    }
-
-
-    public function cancelForm(): void
-    {
-        $this->resetForm();
-    }
-
-
-    private function resetForm(): void
-    {
-        $this->showForm = false;
-
-        $this->editingCustomerId = null;
-
-        $this->name = '';
-
-        $this->phone = '';
-
-        $this->status = 'ACTIVE';
-
-        $this->resetValidation();
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Customer deactivation
-    |--------------------------------------------------------------------------
-    */
-
-    public function requestDeactivateCustomer(
-        int $customerId
-    ): void {
-        $customer = Customer::query()
-            ->with('connections')
-            ->findOrFail($customerId);
-
-
-        /*
-         * Do not allow a customer account to become
-         * inactive while water service is still active.
-         */
-        $hasActiveConnection =
-            $customer->connections
-                ->contains(
-                    fn ($connection) =>
-                        $connection->status === 'ACTIVE'
-                );
-
-
-        if ($hasActiveConnection) {
-            $this->actionError =
-                'This customer still has an active water '.
-                'connection. Disconnect the active service '.
-                'before deactivating the customer account.';
-
-            $this->dispatch('toast', message: $this->actionError, type: 'error');
-
-            $this->showDeactivateConfirmation = false;
-            $this->deactivatingCustomerId = null;
-
-            return;
+        // Links from the earlier two-pane screen (?customer=12, ?customer=12&edit=1) open the customer's own page.
+        $legacy = request()->integer('customer');
+        if ($legacy > 0 && Customer::query()->whereKey($legacy)->exists()) {
+            $this->redirectRoute('admin.billing.accounts.show', array_filter(['customer' => $legacy, 'edit' => request()->boolean('edit') ? 1 : null]), navigate: true);
         }
-
-
-        $this->deactivatingCustomerId =
-            $customer->id;
-
-        $this->showDeactivateConfirmation = true;
-
-        $this->actionError = null;
-        $this->successMessage = null;
     }
 
-
-    public function cancelDeactivateCustomer(): void
+    public function updated(string $property): void
     {
-        $this->showDeactivateConfirmation = false;
-
-        $this->deactivatingCustomerId = null;
-    }
-
-
-    public function deactivateCustomer(): void
-    {
-        if (! $this->deactivatingCustomerId) {
-            return;
+        if (in_array($property, ['search', 'customerStatusFilter', 'connectionFilter', 'balanceFilter', 'sort', 'zone', 'flag'], true)) {
+            $this->resetPage('customersPage');
         }
+    }
 
-
-        try {
-            $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
-                $this->deactivatingCustomerId,
-                ['status' => 'INACTIVE'],
-                Auth::user(),
-            );
-        } catch (ValidationException $exception) {
-            $this->actionError = $exception->errors()['status'][0];
-            $this->cancelDeactivateCustomer();
-
-            return;
+    /** One click on a summary card: show exactly that group. */
+    public function show(string $group): void
+    {
+        $this->reset('search', 'zone', 'flag', 'sort');
+        [$this->customerStatusFilter, $this->connectionFilter, $this->balanceFilter] = match ($group) {
+            'owing' => ['ACTIVE', 'ALL', 'OWING'],
+            'credit' => ['ACTIVE', 'ALL', 'CREDIT'],
+            'disconnected' => ['ACTIVE', 'DISCONNECTED', 'ALL'],
+            'inactive' => ['INACTIVE', 'ALL', 'ALL'],
+            default => ['ACTIVE', 'ALL', 'ALL'],
+        };
+        if ($group === 'owing') {
+            $this->sort = 'BALANCE_HIGH';
         }
+        if (in_array($group, CustomerDirectory::FLAGS, true)) {
+            $this->flag = $group;
+        }
+        $this->resetPage('customersPage');
+    }
 
+    public function clearFilters(): void
+    {
+        $this->show('all');
+    }
 
-        $customerName =
-            $customer->name;
+    /** @param  list<int|string>  $ids */
+    public function togglePage(array $ids, bool $on): void
+    {
+        $ids = array_map('intval', $ids);
+        $this->selected = $on
+            ? array_values(array_unique([...array_map('intval', $this->selected), ...$ids]))
+            : array_values(array_diff(array_map('intval', $this->selected), $ids));
+    }
 
+    public function messageSelected(): void
+    {
+        $ids = array_slice(array_map('intval', $this->selected), 0, \App\Sms\MessageAudience::MAX_SELECTED);
+        if ($ids !== []) {
+            $this->redirectRoute('admin.messages.compose', ['customers' => implode(',', $ids)], navigate: true);
+        }
+    }
 
-        $this->cancelDeactivateCustomer();
+    public function export(CustomerDirectory $directory): StreamedResponse
+    {
+        $filters = $this->filters();
+        $only = $this->selected === [] ? null : array_map('intval', $this->selected);
 
-        $this->selectedCustomerId = null;
+        return response()->streamDownload(function () use ($directory, $filters, $only): void {
+            $out = fopen('php://output', 'wb');
+            fputcsv($out, ['customer_number', 'name', 'phone', 'status', 'zones', 'connections', 'active_connections', 'disconnected_connections', 'account_balance', 'last_payment_amount', 'last_payment_date'], ',', '"', '');
+            foreach ($directory->export($filters, $only) as $row) {
+                fputcsv($out, [
+                    $row->customer_number, $row->name, $row->phone, $row->status, $row->zones, $row->connections_count,
+                    $row->active_connections_count, $row->disconnected_connections_count, \App\Support\Decimal::normalize((string) $row->account_balance),
+                    $row->last_payment?->amount, $row->last_payment ? \Carbon\CarbonImmutable::parse($row->last_payment->paid_at, 'UTC')->setTimezone(BusinessDate::timezone())->toDateString() : null,
+                ], ',', '"', '');
+            }
+            fclose($out);
+        }, 'customers-'.BusinessDate::today()->toDateString().'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
 
-        $this->successMessage =
-            $customerName.
-            ' has been deactivated. All historical '.
-            'billing, payment and service records '.
-            'have been preserved.';
-
+    protected function customerSaved(Customer $customer, string $message): void
+    {
+        $this->createdCustomerId = $customer->wasRecentlyCreated ? $customer->id : null;
         $this->forgetStats();
-
-        $this->dispatch('toast', message: $this->successMessage, type: 'success');
-
-        $this->actionError = null;
     }
 
-
-    public function reactivateCustomer(
-        int $customerId
-    ): void {
-        $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer(
-            $customerId,
-            ['status' => 'ACTIVE'],
-            Auth::user(),
-        );
-
-
-        $this->selectedCustomerId =
-            $customer->id;
-
-        $this->successMessage =
-            $customer->name.
-            ' has been reactivated.';
-
-        $this->forgetStats();
-
-        $this->dispatch('toast', message: $this->successMessage, type: 'success');
-
-        $this->actionError = null;
-    }
-
-
-    public function updatedSearch(): void
+    /** @return array<string, string> the list as CustomerDirectory and the customer page understand it */
+    private function filters(): array
     {
-        $this->resetPage();
+        return [
+            'search' => trim($this->search),
+            'status' => in_array($this->customerStatusFilter, CustomerDirectory::CUSTOMER_STATUSES, true) ? $this->customerStatusFilter : 'ACTIVE',
+            'connection' => in_array($this->connectionFilter, CustomerDirectory::CONNECTION_FILTERS, true) ? $this->connectionFilter : 'ALL',
+            'balance' => in_array($this->balanceFilter, CustomerDirectory::BALANCE_FILTERS, true) ? $this->balanceFilter : 'ALL',
+            'sort' => in_array($this->sort, CustomerDirectory::SORTS, true) ? $this->sort : 'NAME',
+            'zone' => trim($this->zone),
+            'flag' => in_array($this->flag, CustomerDirectory::FLAGS, true) ? $this->flag : '',
+        ];
     }
-
-
-    public function updatedCustomerStatusFilter(): void
-    {
-        $this->resetPage();
-    }
-
-
-    public function updatedConnectionFilter(): void
-    {
-        $this->resetPage();
-    }
-
-
-    public function updatedBalanceFilter(): void
-    {
-        $this->resetPage();
-    }
-
-
-    public function updatedSort(): void
-    {
-        $this->resetPage();
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Data supplied to the Blade template
-    |--------------------------------------------------------------------------
-    */
 
     /**
-     * Directory-wide tiles. They need every customer's balance, so they are computed once per page
+     * Directory-wide figures. They need every customer's balance, so they are computed once per page
      * visit and kept until this page changes a customer or connection, not on every filter or keystroke.
      */
     #[Computed(persist: true, seconds: 300)]
@@ -406,25 +160,47 @@ new class extends Component
         return app(CustomerDirectory::class)->stats();
     }
 
+    /** @return array<string, int> */
+    #[Computed(persist: true, seconds: 300)]
+    public function attention(): array
+    {
+        return app(CustomerDirectory::class)->attention();
+    }
+
+    /** @return list<string> */
+    #[Computed(persist: true, seconds: 300)]
+    public function zones(): array
+    {
+        return app(CustomerDirectory::class)->zones();
+    }
+
     #[On('connection-created')]
     public function forgetStats(): void
     {
-        unset($this->stats);
+        unset($this->stats, $this->attention, $this->zones);
     }
 
     public function with(CustomerDirectory $directory): array
     {
+        $filters = $this->filters();
+        $customers = $directory->paginate(
+            search: $filters['search'], customerStatus: $filters['status'], connectionStatus: $filters['connection'],
+            balance: $filters['balance'], sort: $filters['sort'], zone: $filters['zone'], flag: $filters['flag'],
+        );
+
         return [
-            'customers' => $directory->paginate(
-                search: $this->search,
-                customerStatus: in_array($this->customerStatusFilter, CustomerDirectory::CUSTOMER_STATUSES, true) ? $this->customerStatusFilter : 'ACTIVE',
-                connectionStatus: in_array($this->connectionFilter, CustomerDirectory::CONNECTION_FILTERS, true) ? $this->connectionFilter : 'ALL',
-                balance: in_array($this->balanceFilter, CustomerDirectory::BALANCE_FILTERS, true) ? $this->balanceFilter : 'ALL',
-                sort: in_array($this->sort, CustomerDirectory::SORTS, true) ? $this->sort : 'NAME',
-            ),
+            'customers' => $customers,
+            'lastPayments' => $directory->lastPayments(collect($customers->items())->pluck('id')->map(fn ($id) => (int) $id)->all()),
             'stats' => $this->stats,
-            'selectedCustomer' => $this->selectedCustomerId === null ? null
-                : Customer::query()->withCount('connections')->with('connections')->find($this->selectedCustomerId),
+            'attention' => $this->attention,
+            'zoneOptions' => $this->zones,
+            // Passed to each customer's page so Previous / Next follow this list.
+            'listContext' => array_filter($filters, fn ($value, $key) => $value !== '' && $value !== match ($key) {
+                'status' => 'ACTIVE', 'connection', 'balance' => 'ALL', 'sort' => 'NAME', default => null,
+            }, ARRAY_FILTER_USE_BOTH),
+            'filtered' => $filters['search'] !== '' || $filters['zone'] !== '' || $filters['flag'] !== ''
+                || $filters['status'] !== 'ACTIVE' || $filters['connection'] !== 'ALL' || $filters['balance'] !== 'ALL',
+            'createdCustomer' => $this->createdCustomerId ? Customer::query()->find($this->createdCustomerId) : null,
         ];
     }
 };
@@ -432,38 +208,24 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-
-    <x-ui.page-header title="Customers" description="Find a customer, open their account, or add someone new.">
+    <x-ui.page-header title="Customers" description="Everyone you supply, where their accounts stand and who needs attention. Open a customer to see and manage everything about them.">
         <x-slot:actions>
             <flux:button icon="arrow-up-tray" :href="route('admin.customers.import')" wire:navigate>Import customers</flux:button>
             <flux:button variant="primary" icon="plus" wire:click="createCustomer">Add customer</flux:button>
         </x-slot:actions>
     </x-ui.page-header>
 
-    @if ($successMessage)
-        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
+    @if ($createdCustomer)
+        <x-ui.notice>
+            {{ $createdCustomer->name }} was added as {{ $createdCustomer->customer_number }}.
+            <a class="font-semibold underline" href="{{ route('admin.billing.accounts.show', $createdCustomer) }}" wire:navigate>Open their page</a> to add a water connection and meter.
+        </x-ui.notice>
     @endif
-
     @if ($actionError)
         <x-ui.notice variant="error">{{ $actionError }}</x-ui.notice>
     @endif
 
-    @include('admin.customers.customer-form')
-
-    @include('admin.customers.selected-customer')
-
+    @include('admin.customers.overview-summary')
     @include('admin.customers.directory')
+    @include('admin.customers.customer-form')
 </div>
-
-@script
-<script>
-    $wire.on('customer-selected', () => {
-        const details = $wire.$el.querySelector('#customer-details');
-
-        details?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-        });
-    });
-</script>
-@endscript

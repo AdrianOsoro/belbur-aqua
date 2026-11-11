@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new #[Title('New message')] class extends Component
@@ -24,9 +25,26 @@ new #[Title('New message')] class extends Component
 
     public string $body = '';
 
+    /** Customers ticked on the Customers page (?customers=1,2,3). */
+    #[Url(as: 'customers', except: '')]
+    public string $customerIds = '';
+
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function mount(): void
+    {
+        if ($this->chosen() !== []) {
+            $this->audience = MessageAudience::SELECTED;
+        }
+    }
+
+    /** @return list<int> */
+    private function chosen(): array
+    {
+        return MessageAudience::selectedIds(['customer_ids' => explode(',', $this->customerIds)]);
     }
 
     public function review(MessageAudience $audiences): void
@@ -65,7 +83,10 @@ new #[Title('New message')] class extends Component
         $sample = trim($this->body);
 
         return [
-            'audiences' => MessageAudience::AUDIENCES,
+            'audiences' => ($chosen = $this->chosen()) === [] ? MessageAudience::AUDIENCES
+                : [MessageAudience::SELECTED => 'Customers chosen on the Customers page'] + MessageAudience::AUDIENCES,
+            'chosenNames' => $chosen === [] ? collect() : DB::table('customers')->whereIntegerInRaw('id', array_slice($chosen, 0, 6))->orderBy('name')->pluck('name'),
+            'chosenCount' => count($chosen),
             'zones' => DB::table('connections')->whereNotNull('zone')->where('status', 'ACTIVE')->distinct()->orderBy('zone')->pluck('zone'),
             'count' => $count,
             'countError' => $error,
@@ -75,12 +96,13 @@ new #[Title('New message')] class extends Component
         ];
     }
 
-    /** @return array{zone?: string|null, min_balance?: string|null} */
+    /** @return array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>} */
     private function options(): array
     {
         return match ($this->audience) {
             'zone' => ['zone' => $this->zone],
             'owing' => ['min_balance' => trim($this->minBalance)],
+            MessageAudience::SELECTED => ['customer_ids' => $this->chosen()],
             default => [],
         };
     }
@@ -105,6 +127,10 @@ new #[Title('New message')] class extends Component
                 </flux:select>
             @elseif ($audience === 'owing')
                 <flux:input wire:model.live.debounce.400ms="minBalance" label="Owing at least (KES)" inputmode="decimal" />
+            @elseif ($audience === 'selected')
+                <div class="text-sm text-zinc-600 md:col-span-2 md:pt-7">
+                    {{ $chosenNames->join(', ') }}@if ($chosenCount > $chosenNames->count()) and {{ number_format($chosenCount - $chosenNames->count()) }} more @endif
+                </div>
             @endif
         </div>
         <flux:text>

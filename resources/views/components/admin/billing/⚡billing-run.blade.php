@@ -26,6 +26,12 @@ new class extends Component
 
     public string $reason = '';
 
+    /** The held bill text being edited, and its new wording. */
+    #[\Livewire\Attributes\Locked]
+    public ?int $editingTextId = null;
+
+    public string $textBody = '';
+
     /** Zone to print or export bills for; empty means every zone. */
     public string $zone = '';
 
@@ -56,6 +62,43 @@ new class extends Component
         $this->reset('reason');
         Flux::modal('confirm-close-month')->close();
         $this->dispatch('toast', message: $this->period()->format('F Y').' is closed. Its bills can no longer change.', type: 'success');
+    }
+
+    public function editText(int $messageId): void
+    {
+        $message = $this->heldTexts()->findOrFail($messageId);
+        $this->editingTextId = $message->id;
+        $this->textBody = $message->body;
+    }
+
+    public function saveText(): void
+    {
+        \App\Support\Staff::admin(Auth::user());
+        $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH]]);
+        $this->heldTexts()->findOrFail($this->editingTextId)->update(['body' => trim($this->textBody), 'edited_at' => now()]);
+        $this->reset('editingTextId', 'textBody');
+    }
+
+    public function skipText(int $messageId): void
+    {
+        $actor = \App\Support\Staff::admin(Auth::user());
+        $this->heldTexts()->findOrFail($messageId)->update(['status' => 'SKIPPED', 'error' => 'Not sent: skipped by '.$actor->name.' when reviewing bill texts.']);
+    }
+
+    public function sendTexts(\App\Sms\Messenger $messenger): void
+    {
+        \App\Support\Staff::admin(Auth::user());
+        $sent = $messenger->release($this->heldTexts()->orderBy('id')->get());
+        $this->reset('editingTextId', 'textBody');
+        Flux::modal('confirm-send-texts')->close();
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' sent for '.$this->period()->format('F Y').'.');
+    }
+
+    /** Bill texts for this month still waiting for review. */
+    private function heldTexts(): \Illuminate\Database\Eloquent\Builder
+    {
+        return \App\Models\SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')
+            ->whereIn('subject', DB::table('bills')->whereDate('billing_period', $this->period()->toDateString())->selectRaw("CONCAT('bill:', id)"));
     }
 
     /** The month's bills as a spreadsheet, for distribution lists or the accountant. */
@@ -118,6 +161,7 @@ new class extends Component
             'summary' => $summary,
             'missing' => $run->missingReadings($period),
             'estimatedBills' => $run->estimatedBills($period),
+            'heldTexts' => $this->heldTexts()->with('customer:id,name,customer_number')->orderBy('id')->paginate(25, pageName: 'textsPage'),
             'zones' => DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
                 ->whereDate('bills.billing_period', $period->toDateString())->whereNotNull('connections.zone')
                 ->distinct()->orderBy('connections.zone')->pluck('connections.zone'),
@@ -240,6 +284,52 @@ new class extends Component
             {{ $missing->links() }}
         @endif
     </section>
+
+    @if ($heldTexts->total() > 0)
+        <section class="space-y-3 rounded-xl border border-sky-300 p-5" aria-labelledby="bill-texts">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <flux:heading id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
+                    <flux:text class="mt-1">Check the wording, edit or skip any, then send. Texts you have not edited are refreshed with each account's latest balance when sent.</flux:text>
+                </div>
+                <flux:modal.trigger name="confirm-send-texts">
+                    <flux:button variant="primary" icon="paper-airplane">Send all {{ number_format($heldTexts->total()) }}</flux:button>
+                </flux:modal.trigger>
+            </div>
+            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill texts?" action="sendTexts" confirmLabel="Send texts">
+                <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
+            </x-ui.confirm>
+            <div class="overflow-x-auto rounded-lg border">
+                <table class="min-w-full text-left text-sm">
+                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Message</th><th class="p-2">Size</th><th class="p-2"></th></tr></thead>
+                    <tbody>
+                        @foreach ($heldTexts as $text)
+                            <tr class="border-t align-top" wire:key="held-{{ $text->id }}">
+                                <td class="p-2 whitespace-nowrap">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
+                                <td class="p-2">
+                                    @if ($editingTextId === $text->id)
+                                        <form wire:submit="saveText" class="space-y-2">
+                                            <flux:textarea wire:model="textBody" rows="6" />
+                                            <div class="flex gap-2"><flux:button type="submit" size="sm" variant="primary">Save</flux:button><flux:button type="button" size="sm" variant="ghost" wire:click="$set('editingTextId', null)">Cancel</flux:button></div>
+                                        </form>
+                                    @else
+                                        <div class="whitespace-pre-line">{{ $text->body }}</div>
+                                        @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>@endif
+                                    @endif
+                                </td>
+                                <td class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
+                                <td class="p-2 whitespace-nowrap space-x-2">
+                                    <button type="button" class="text-xs underline" wire:click="editText({{ $text->id }})">Edit</button>
+                                    <button type="button" class="text-xs underline" wire:click="skipText({{ $text->id }})">Skip</button>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+            {{ $heldTexts->links() }}
+        </section>
+    @endif
 
     @if ($estimatedBills->total() > 0)
         <section class="space-y-3 rounded-xl border border-amber-300 p-5" aria-labelledby="estimated-bills">

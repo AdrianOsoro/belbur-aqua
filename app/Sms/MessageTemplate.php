@@ -4,14 +4,16 @@ namespace App\Sms;
 
 use App\Models\Customer;
 use App\Support\Decimal;
+use App\Support\PaymentInstructions;
 
 /**
  * Fills a message written by staff for one customer. Placeholders: {name}, {first_name},
- * {customer_number}, {balance}, {paybill}. Unknown placeholders are left as typed.
+ * {customer_number}, {balance}, {paybill}, {account} and {pay} ("Paybill 522533, Account 8104670").
+ * Unknown placeholders are left as typed.
  */
 final class MessageTemplate
 {
-    public const PLACEHOLDERS = ['{name}', '{first_name}', '{customer_number}', '{balance}', '{paybill}'];
+    public const PLACEHOLDERS = ['{name}', '{first_name}', '{customer_number}', '{balance}', '{paybill}', '{account}', '{pay}'];
 
     public static function render(string $body, Customer $customer, ?string $balance = null): string
     {
@@ -23,7 +25,9 @@ final class MessageTemplate
             '{first_name}' => strtok($customer->name, ' ') ?: $customer->name,
             '{customer_number}' => (string) $customer->customer_number,
             '{balance}' => $owed,
-            '{paybill}' => (string) config('billing.business.mpesa_paybill', ''),
+            '{paybill}' => PaymentInstructions::paybill(),
+            '{account}' => PaymentInstructions::account($customer),
+            '{pay}' => PaymentInstructions::text($customer),
         ]);
     }
 

@@ -317,25 +317,36 @@ class PaymentService
     }
 
     /**
-     * A reference already on another payment usually means the same money entered twice. M-Pesa codes
-     * are unique, so a repeat is always refused; other references need the administrator to confirm.
+     * A reference already on another payment usually means the same money entered twice:
+     * - for the same customer it is always refused (record one payment for the total instead);
+     * - for another customer it is allowed only when the administrator confirms the money is being
+     *   split (one M-Pesa payment for several meters) or, for other methods, that it is a different payment.
      * Call after lockReference(), whose transaction-scoped lock serializes concurrent entries of a code.
+     *
+     * @return bool whether the reference is a confirmed share of an earlier payment's
      */
-    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated): void
+    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer): bool
     {
         if ($reference === null) {
-            return;
+            return false;
         }
-        $key = strtoupper(trim($reference));
         $existing = Payment::query()->with('customer:id,customer_number,name')
-            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->first();
-        if ($existing === null || ($method !== 'MPESA' && $allowRepeated)) {
-            return;
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->orderBy('id')->get();
+        if ($existing->isEmpty()) {
+            return false;
         }
-        $where = $existing->payment_number.' for '.$existing->customer->customer_number.' on '.$existing->paid_at->format('j M Y');
-        throw ValidationException::withMessages(['transactionReference' => $method === 'MPESA'
-            ? "This M-Pesa code is already recorded ({$where}). The same payment cannot be entered twice."
-            : "This reference is already used ({$where}). If this really is a different payment, confirm it and save again."]);
+        $first = $existing->first();
+        $where = $first->payment_number.' for '.$first->customer->customer_number.' on '.$first->paid_at->format('j M Y');
+        if ($method === 'MPESA' && $existing->contains('customer_id', $customer->id)) {
+            throw ValidationException::withMessages(['transactionReference' => "This M-Pesa code is already recorded for this customer ({$where}). Record one payment for the full amount instead."]);
+        }
+        if (! $allowRepeated) {
+            throw ValidationException::withMessages(['transactionReference' => $method === 'MPESA'
+                ? "This M-Pesa code is already recorded ({$where}). If one payment is being split between customers, confirm the split and save again."
+                : "This reference is already used ({$where}). If this really is a different payment, confirm it and save again."]);
+        }
+
+        return true;
     }
 
     private function lockReference(?string $reference): void
@@ -407,7 +418,7 @@ class PaymentService
                 if ($existing = Idempotency::replay(Payment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
-                $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference);
+                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer);
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,
@@ -415,6 +426,7 @@ class PaymentService
                     'transaction_reference' => $transactionReference, 'recorded_by' => $recordedBy->id,
                     'notes' => $notes, 'operation_key' => $operationKey,
                     'operation_payload_hash' => $operationKey === null ? null : $hash,
+                    'reference_shared' => $shared,
                 ]);
                 if ($target !== null && $column !== null) {
                     $this->allocateToTarget($payment, $target, $column, $recordedBy, $allocationReason);

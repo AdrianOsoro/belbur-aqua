@@ -2,7 +2,7 @@
 @php
     $customer = $bill->connection->customer;
     $money = fn (string $amount): string => 'KES '.\App\Support\Decimal::format($amount);
-    $paybill = config('billing.business.mpesa_paybill');
+    $pay = \App\Support\PaymentInstructions::text($customer);
 @endphp
     <div class="grid">
         <div>
@@ -57,7 +57,7 @@
         @if ($bill->meterReading?->is_estimated)
             <div style="margin-top: 8px"><strong>This bill is estimated</strong> because your meter could not be read ({{ $bill->meterReading->estimate_basis }}). Your next actual meter reading will correct it: you will only ever pay for the water you really used.</div>
         @endif
-        @if (filled($paybill))
-            <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ $paybill }}</strong>, account number <strong>{{ $customer->customer_number }}</strong>.</div>
+        @if ($pay !== '')
+            <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ \App\Support\PaymentInstructions::paybill() }}</strong>, Account <strong>{{ \App\Support\PaymentInstructions::account($customer) }}</strong>. Your customer number is <strong>{{ $customer->customer_number }}</strong>.</div>
         @endif
     </div>

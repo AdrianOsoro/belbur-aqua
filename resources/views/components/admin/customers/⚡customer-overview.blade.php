@@ -1,0 +1,133 @@
+<?php
+
+use App\Models\Customer;
+use App\Queries\CustomerTimeline;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
+use Livewire\Component;
+
+/** The first tab of a customer's page: water use over the year and one timeline of everything. */
+new class extends Component
+{
+    #[Locked]
+    public int $customerId;
+
+    public int $limit = 25;
+
+    /** Narrow the timeline to one kind of event, or '' for everything. */
+    public string $kind = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function more(): void
+    {
+        $this->limit = min($this->limit + 25, 300);
+    }
+
+    #[On('customer-notes-changed')]
+    #[On('account-adjustment-recorded')]
+    #[On('customer-message-sent')]
+    public function refresh(): void {}
+
+    public function with(CustomerTimeline $timeline): array
+    {
+        $customer = Customer::query()->findOrFail($this->customerId);
+        $events = $timeline->for($customer, $this->kind === '' ? $this->limit : 300);
+        $filtered = $this->kind === '' ? $events : $events->where('kind', $this->kind)->take($this->limit)->values();
+        $use = $timeline->monthlyUse($customer);
+        $billed = array_values(array_filter($use, fn ($month) => $month['consumption'] > 0));
+
+        return [
+            'events' => $filtered,
+            'hasMore' => $events->count() >= ($this->kind === '' ? $this->limit : 300) || ($this->kind !== '' && $events->where('kind', $this->kind)->count() > $this->limit),
+            'use' => $use,
+            'peak' => max(1, ...array_map(fn ($month) => $month['consumption'], $use)),
+            'average' => $billed === [] ? 0 : array_sum(array_column($billed, 'consumption')) / count($billed),
+            'kinds' => ['' => 'Everything', 'bill' => 'Bills', 'payment' => 'Payments', 'reading' => 'Readings', 'message' => 'Texts', 'note' => 'Notes', 'adjustment' => 'Adjustments', 'change' => 'Changes'],
+        ];
+    }
+};
+?>
+
+<div class="space-y-5">
+    {{-- Twelve months of water use: estimated months are hatched so they are never mistaken for a real reading. --}}
+    <section class="ba-card p-4" aria-labelledby="use-heading">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 id="use-heading" class="text-sm font-semibold text-zinc-900">Water use, last 12 months</h3>
+            <p class="text-xs text-zinc-500">
+                @if ($average > 0)Average {{ number_format($average, 1) }} m³ a billed month @else No bills in this period @endif
+                <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm bg-teal-600"></span> Read</span>
+                <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm bg-amber-400"></span> Estimated</span>
+            </p>
+        </div>
+        <ol class="mt-4 grid h-36 grid-cols-12 items-end gap-1.5" aria-label="Cubic metres billed each month">
+            @foreach ($use as $month)
+                @php $height = $month['consumption'] > 0 ? max(4, round($month['consumption'] / $peak * 100)) : 0; @endphp
+                <li class="flex h-full flex-col items-center justify-end gap-1" title="{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} m³{{ $month['estimated'] ? ' (estimated)' : '' }}">
+                    <span class="text-[10px] tabular-nums text-zinc-500">{{ $month['consumption'] > 0 ? rtrim(rtrim(number_format($month['consumption'], 1), '0'), '.') : '' }}</span>
+                    <span @class(['w-full rounded-t', 'bg-teal-600' => ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-zinc-100' => $height === 0])
+                        style="height: {{ $height === 0 ? 2 : $height }}%"></span>
+                    <span class="sr-only">{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} cubic metres{{ $month['estimated'] ? ', estimated' : '' }}</span>
+                </li>
+            @endforeach
+        </ol>
+        <div class="mt-1 grid grid-cols-12 gap-1.5 text-center text-[10px] text-zinc-500" aria-hidden="true">
+            @foreach ($use as $month)<span>{{ $month['month']->format('M') }}</span>@endforeach
+        </div>
+    </section>
+
+    <section class="ba-card p-4" aria-labelledby="timeline-heading">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h3 id="timeline-heading" class="text-sm font-semibold text-zinc-900">Timeline</h3>
+            <div class="flex flex-wrap gap-1" role="group" aria-label="Show in timeline">
+                @foreach ($kinds as $value => $label)
+                    <button type="button" wire:click="$set('kind', '{{ $value }}')" aria-pressed="{{ $kind === $value ? 'true' : 'false' }}"
+                        @class(['rounded-full px-2.5 py-0.5 text-xs font-medium transition', 'bg-zinc-900 text-white' => $kind === $value, 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200' => $kind !== $value])>{{ $label }}</button>
+                @endforeach
+            </div>
+        </div>
+
+        @php
+            $tones = [
+                'blue' => 'bg-blue-50 text-blue-700', 'green' => 'bg-green-50 text-green-700', 'amber' => 'bg-amber-50 text-amber-700',
+                'zinc' => 'bg-zinc-100 text-zinc-600', 'violet' => 'bg-violet-50 text-violet-700', 'sky' => 'bg-sky-50 text-sky-700',
+                'red' => 'bg-red-50 text-red-700', 'yellow' => 'bg-yellow-50 text-yellow-700',
+            ];
+            $lastDay = null;
+        @endphp
+        <ol class="mt-4 space-y-1" wire:loading.class="opacity-60" wire:target="kind,more">
+            @forelse ($events as $event)
+                @if ($lastDay !== $event['at']->format('Y-m-d'))
+                    @php $lastDay = $event['at']->format('Y-m-d'); @endphp
+                    <li class="pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-zinc-400 first:pt-0">{{ $event['at']->isToday() ? 'Today' : ($event['at']->isYesterday() ? 'Yesterday' : $event['at']->format('j F Y')) }}</li>
+                @endif
+                <li wire:key="{{ $event['key'] }}" class="flex gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50">
+                    <span class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full {{ $tones[$event['tone']] ?? $tones['zinc'] }}">
+                        <flux:icon :name="$event['icon']" variant="micro" class="size-4" />
+                    </span>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+                            <p class="text-sm font-medium text-zinc-900">{{ $event['title'] }}</p>
+                            @if ($event['amount'] !== null)
+                                <span @class(['text-sm font-semibold tabular-nums', 'text-green-700' => $event['kind'] === 'payment', 'text-zinc-900' => $event['kind'] !== 'payment'])>
+                                    {{ $event['kind'] === 'payment' ? '−' : '' }}<x-ui.money :amount="$event['amount']" />
+                                </span>
+                            @endif
+                        </div>
+                        @if ($event['detail'])<p class="mt-0.5 break-words text-sm text-zinc-600">{{ $event['detail'] }}</p>@endif
+                        <p class="mt-0.5 text-xs text-zinc-400">{{ $event['at']->format('H:i') }}@if ($event['by']) · {{ $event['by'] }}@endif</p>
+                    </div>
+                </li>
+            @empty
+                <li class="py-6 text-center text-sm text-zinc-500">Nothing recorded yet.</li>
+            @endforelse
+        </ol>
+        @if ($hasMore)
+            <div class="mt-3 text-center"><flux:button size="sm" variant="ghost" wire:click="more">Show older</flux:button></div>
+        @endif
+    </section>
+</div>

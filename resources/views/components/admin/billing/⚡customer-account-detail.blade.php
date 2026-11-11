@@ -1,90 +1,236 @@
 <?php
 
+use App\Livewire\CustomerEditingComponent;
 use App\Models\Customer;
+use App\Models\CustomerNote;
+use App\Queries\CustomerDirectory;
 use App\Queries\CustomerSnapshot;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
-use Livewire\Component;
 
-new class extends Component
+/**
+ * A customer's page: who they are, where their account stands, what needs attention, every action
+ * that applies to them, and every record in tabs. Opened from the Customers list, which passes its
+ * filters (?list[...]) so Previous / Next walk the same list.
+ */
+new class extends CustomerEditingComponent
 {
+
     public Customer $customer;
 
+    /** @var array<string, string> the Customers list this page was opened from */
+    #[Locked]
+    public array $list = [];
 
-    public function mount(
-        Customer $customer
-    ): void {
-        $this->customer = $customer->load([
-            'connections' => fn ($query) =>
-                $query->orderBy('connection_number'),
-        ]);
+    #[Locked]
+    public ?int $previousId = null;
+
+    #[Locked]
+    public ?int $nextId = null;
+
+    #[Locked]
+    public ?int $position = null;
+
+    #[Locked]
+    public int $listTotal = 0;
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
     }
 
-    /** Keep the header's balance current when an adjustment is recorded on this page. */
-    #[On('account-adjustment-recorded')]
-    public function refreshHeader(): void {}
-
-    public function with(CustomerSnapshot $snapshot): array
+    public function mount(Customer $customer): void
     {
-        return $snapshot->for($this->customer);
+        $this->customer = $customer;
+        \App\Http\Controllers\CustomerLookupController::remember($customer->id);
+        $this->list = collect((array) request()->query('list', []))
+            ->only(['search', 'status', 'connection', 'balance', 'sort', 'zone', 'flag'])
+            ->map(fn ($value) => is_scalar($value) ? (string) $value : '')->filter(fn ($value) => $value !== '')->all();
+        $this->locate();
+        if (request()->boolean('edit')) {
+            $this->editCustomer($customer->id);
+        }
+    }
+
+    /** Where this customer sits in the list they came from, for Previous / Next. */
+    private function locate(): void
+    {
+        $ids = app(CustomerDirectory::class)->ids($this->list);
+        $index = array_search($this->customer->id, $ids, true);
+        if ($index === false) {
+            return;
+        }
+        $this->position = $index + 1;
+        $this->listTotal = count($ids);
+        $this->previousId = $ids[$index - 1] ?? null;
+        $this->nextId = $ids[$index + 1] ?? null;
+    }
+
+    /** Keep the header current when something on the page changes the account. */
+    #[On('account-adjustment-recorded')]
+    #[On('customer-notes-changed')]
+    #[On('connection-created')]
+    public function refreshHeader(): void
+    {
+        $this->customer->refresh();
+    }
+
+    protected function customerSaved(Customer $customer, string $message): void
+    {
+        $this->customer = $customer->fresh();
+    }
+
+    public function with(CustomerSnapshot $snapshot, CustomerDirectory $directory): array
+    {
+        $this->customer->loadMissing(['connections' => fn ($query) => $query->orderBy('connection_number')]);
+
+        return $snapshot->for($this->customer) + [
+            'lastPayment' => $directory->lastPayments([$this->customer->id])->get($this->customer->id),
+            'pinned' => CustomerNote::query()->where('customer_id', $this->customer->id)->where('pinned', true)->latest('id')->limit(2)->get(),
+            'estimated' => $directory->flagged('estimated')->where('customer_id', $this->customer->id)->exists(),
+        ];
     }
 };
 
 ?>
 
+@php
+    $readable = $connections->filter(fn ($c) => $c->status === 'ACTIVE' && $c->has_meter);
+    $active = $connections->where('status', 'ACTIVE');
+    $disconnected = $connections->where('status', 'DISCONNECTED');
+    $overdueDays = $overdueSince ? (int) $overdueSince->diffInDays(\App\Support\BusinessDate::today()) : 0;
+    $zones = $connections->pluck('zone')->filter()->unique()->join(', ');
+    $addresses = $connections->pluck('address')->filter()->unique()->join('; ');
+    $digits = preg_replace('/[^0-9+]/', '', (string) $customer->phone);
+    $reachable = strlen(preg_replace('/\D/', '', (string) $customer->phone)) >= 9;
+    $initials = collect(preg_split('/\s+/', trim($customer->name)))->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->join('');
+    $listQuery = $list === [] ? [] : ['list' => $list];
+    $connectionActions = [
+        ['label' => 'Record reading', 'icon' => 'clipboard-document-check', 'route' => 'readings.record', 'list' => $readable],
+        ['label' => 'Disconnect', 'icon' => 'no-symbol', 'route' => 'admin.disconnections.index', 'list' => $active],
+        ['label' => 'Reconnect', 'icon' => 'arrow-path', 'route' => 'admin.reconnections.index', 'list' => $disconnected],
+    ];
+    $flags = array_filter([
+        $disconnected->isNotEmpty() ? ['red', 'no-symbol', $disconnected->pluck('connection_number')->join(', ', ' and ').' '.($disconnected->count() === 1 ? 'is' : 'are').' disconnected. Water is off until a reconnection is confirmed.'] : null,
+        \App\Support\Decimal::compare($overdue, '0') > 0 && $overdueDays >= (int) config('billing.collections.disconnect_after_days', 30) && \App\Support\Decimal::compare($overdue, (string) config('billing.collections.disconnect_min_arrears', '1000.00')) >= 0 && $active->isNotEmpty()
+            ? ['red', 'exclamation-triangle', 'Due for disconnection: '.number_format((float) $overdue, 2).' overdue for '.$overdueDays.' days.'] : null,
+        $estimated ? ['amber', 'calculator', 'The last bill used an estimated reading. Read the meter on the next round.'] : null,
+        ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,
+        \App\Support\Decimal::compare($serviceFeeOutstanding, '0') > 0 ? ['blue', 'wrench-screwdriver', 'New service fee still due: KES '.\App\Support\Decimal::format($serviceFeeOutstanding).'.'] : null,
+        $customer->sms_opt_out ? ['zinc', 'speaker-x-mark', 'Asked not to receive announcements. Bills and receipts are still texted.'] : null,
+        $connections->isEmpty() ? ['zinc', 'link-slash', 'No water connection yet. Add one under Connections and meters.'] : null,
+    ]);
+    $flagTones = ['red' => 'border-red-200 bg-red-50 text-red-900', 'amber' => 'border-amber-200 bg-amber-50 text-amber-900', 'blue' => 'border-blue-200 bg-blue-50 text-blue-900', 'zinc' => 'border-zinc-200 bg-zinc-50 text-zinc-700'];
+@endphp
+
 <div class="space-y-6">
-    <a href="{{ route('admin.customers.index') }}" wire:navigate class="ba-touch-link inline-flex items-center gap-2 text-sm font-medium text-zinc-500 hover:text-zinc-900">
-        <flux:icon name="arrow-left" class="size-4" /> Customers
-    </a>
-
-    @php
-        $readable = $connections->filter(fn ($c) => $c->status === 'ACTIVE' && $c->has_meter);
-        $active = $connections->where('status', 'ACTIVE');
-        $disconnected = $connections->where('status', 'DISCONNECTED');
-        $overdueDays = $overdueSince ? (int) $overdueSince->diffInDays(\App\Support\BusinessDate::today()) : 0;
-        $connectionActions = [
-            ['label' => 'Record reading', 'icon' => 'clipboard-document-check', 'route' => 'readings.record', 'list' => $readable],
-            ['label' => 'Disconnect', 'icon' => 'no-symbol', 'route' => 'admin.disconnections.index', 'list' => $active],
-            ['label' => 'Reconnect', 'icon' => 'arrow-path', 'route' => 'admin.reconnections.index', 'list' => $disconnected],
-        ];
-    @endphp
-
-    {{-- Who this is, where the account stands, and what can be done from here. --}}
-    <div class="flex flex-wrap items-start justify-between gap-5">
-        <div class="min-w-0 space-y-2">
-            <flux:heading size="xl" level="1">{{ $customer->name }}</flux:heading>
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-600">
-                <span>{{ $customer->customer_number }}</span>
-                @if ($customer->phone)<span>{{ $customer->phone }}</span>@endif
-                @if ($customer->legacy_customer_id)<span>Spreadsheet ID {{ $customer->legacy_customer_id }}</span>@endif
-                <x-ui.status-badge :status="$customer->status" />
-            </div>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-xl border border-zinc-200 bg-white px-5 py-4">
-            <div>
-                <div class="text-xs font-medium text-zinc-500">Account balance</div>
-                <div class="mt-0.5 text-2xl"><x-ui.money :amount="$balance" balance /></div>
-            </div>
-            @if (\App\Support\Decimal::compare($overdue, '0') > 0)
-                <div>
-                    <div class="text-xs font-medium text-zinc-500">Overdue</div>
-                    <div class="mt-1 inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-sm font-semibold text-amber-800">
-                        <x-ui.money :amount="$overdue" /> · {{ $overdueDays }} {{ Str::plural('day', $overdueDays) }}
-                    </div>
-                </div>
-            @endif
-        </div>
+    {{-- Back to the list, and Previous / Next through it --}}
+    <div class="flex flex-wrap items-center justify-between gap-3 text-sm">
+        <a href="{{ route('admin.customers.index', array_filter([
+                'search' => $list['search'] ?? null, 'status' => $list['status'] ?? null, 'connection' => $list['connection'] ?? null,
+                'balance' => $list['balance'] ?? null, 'sort' => $list['sort'] ?? null, 'zone' => $list['zone'] ?? null, 'flag' => $list['flag'] ?? null,
+            ])) }}" wire:navigate class="ba-touch-link inline-flex items-center gap-2 font-medium text-zinc-500 hover:text-zinc-900"><flux:icon name="arrow-left" class="size-4" />Customers</a>
+        @if ($position)
+            {{-- ← and → step through the list, unless typing in a field. --}}
+            <nav class="flex items-center gap-2" aria-label="Move through the customer list"
+                x-data
+                x-on:keydown.window="
+                    if (['INPUT', 'TEXTAREA', 'SELECT'].includes($event.target.tagName) || $event.target.isContentEditable || $event.metaKey || $event.ctrlKey || $event.altKey) return;
+                    const step = { ArrowLeft: 'previous', ArrowRight: 'next' }[$event.key];
+                    const link = step && $el.querySelector('a[data-step=' + step + ']');
+                    if (link) { $event.preventDefault(); link.click(); }
+                ">
+                <span class="text-zinc-500 tabular-nums">{{ number_format($position) }} of {{ number_format($listTotal) }}</span>
+                <flux:button size="sm" icon="chevron-left" :href="$previousId ? route('admin.billing.accounts.show', ['customer' => $previousId] + $listQuery) : null" wire:navigate :disabled="! $previousId" aria-label="Previous customer" data-step="previous" />
+                <flux:button size="sm" icon="chevron-right" :href="$nextId ? route('admin.billing.accounts.show', ['customer' => $nextId] + $listQuery) : null" wire:navigate :disabled="! $nextId" aria-label="Next customer" data-step="next" />
+            </nav>
+        @endif
     </div>
 
+    {{-- Who they are, and where their account stands --}}
+    <header class="ba-card grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <div class="flex min-w-0 gap-4">
+            <div class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-teal-700 text-lg font-semibold text-white" aria-hidden="true">{{ $initials }}</div>
+            <div class="min-w-0 space-y-2">
+                <div class="flex flex-wrap items-center gap-2">
+                    <flux:heading size="xl" level="1">{{ $customer->name }}</flux:heading>
+                    <x-ui.status-badge :status="$customer->status" />
+                </div>
+                <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm text-zinc-600">
+                    <div><dt class="sr-only">Customer number</dt><dd class="font-medium text-zinc-800">{{ $customer->customer_number }}</dd></div>
+                    <div><dt class="sr-only">Phone</dt><dd>
+                        @if ($customer->phone)
+                            {{ $customer->phone }}
+                            <a class="ml-1 font-medium text-teal-700 hover:underline" href="tel:{{ $digits }}">Call</a>
+                            @if ($reachable)<button type="button" class="ml-1 font-medium text-teal-700 hover:underline" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Text</button>@endif
+                        @else
+                            <span class="text-amber-700">No phone number</span>
+                        @endif
+                    </dd></div>
+                    @if ($zones !== '')<div><dt class="sr-only">Zone</dt><dd><flux:icon name="map-pin" variant="micro" class="inline size-4 text-zinc-400" /> {{ $zones }}</dd></div>@endif
+                    @if ($addresses !== '')<div><dt class="sr-only">Address</dt><dd>{{ $addresses }}</dd></div>@endif
+                    <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->format('M Y') }}</dd></div>
+                    @if ($customer->legacy_customer_id)<div><dt class="sr-only">Spreadsheet ID</dt><dd>Sheet ID {{ $customer->legacy_customer_id }}</dd></div>@endif
+                </dl>
+                @php
+                    $payTo = \App\Support\PaymentInstructions::text($customer);
+                @endphp
+                {{-- What to tell a customer on the phone; copied in one click. --}}
+                @if ($payTo !== '')
+                <div class="inline-flex flex-wrap items-center gap-2 rounded-lg bg-teal-50 px-3 py-1.5 text-sm text-teal-900"
+                    x-data="{ copied: false }">
+                    <flux:icon name="device-phone-mobile" variant="micro" class="size-4" />
+                    <span>Pays to <strong class="font-semibold">{{ $payTo }}</strong></span>
+                    <button type="button" class="text-xs font-medium underline"
+                        x-on:click="navigator.clipboard?.writeText(@js($payTo)); copied = true; setTimeout(() => copied = false, 1500)"
+                        x-text="copied ? 'Copied' : 'Copy'">Copy</button>
+                </div>
+                @endif
+            </div>
+        </div>
+
+        <dl class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:min-w-[26rem]">
+            <div class="rounded-xl bg-zinc-50 p-3">
+                <dt class="text-xs font-medium text-zinc-500">Account balance</dt>
+                <dd class="mt-1 text-lg"><x-ui.money :amount="$balance" balance /></dd>
+            </div>
+            <div @class(['rounded-xl p-3', 'bg-amber-50' => \App\Support\Decimal::compare($overdue, '0') > 0, 'bg-zinc-50' => \App\Support\Decimal::compare($overdue, '0') <= 0])>
+                <dt class="text-xs font-medium text-zinc-500">Overdue</dt>
+                <dd class="mt-1 text-lg font-semibold">
+                    @if (\App\Support\Decimal::compare($overdue, '0') > 0)
+                        <span class="text-amber-800"><x-ui.money :amount="$overdue" /></span>
+                        <span class="block text-xs font-normal text-amber-800">{{ $overdueDays }} {{ Str::plural('day', $overdueDays) }}</span>
+                    @else
+                        <span class="text-sm font-normal text-zinc-500">Nothing overdue</span>
+                    @endif
+                </dd>
+            </div>
+            <div class="col-span-2 rounded-xl bg-zinc-50 p-3 sm:col-span-1">
+                <dt class="text-xs font-medium text-zinc-500">Last payment</dt>
+                <dd class="mt-1 text-lg font-semibold">
+                    @if ($lastPayment)
+                        <x-ui.money :amount="(string) $lastPayment->amount" />
+                        <span class="block text-xs font-normal text-zinc-500">{{ \Carbon\CarbonImmutable::parse($lastPayment->paid_at, 'UTC')->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}</span>
+                    @else
+                        <span class="text-sm font-normal text-zinc-500">None yet</span>
+                    @endif
+                </dd>
+            </div>
+        </dl>
+    </header>
+
+    {{-- Everything that can be done for this customer --}}
     <div class="flex flex-wrap gap-2">
         <flux:button :href="route('admin.payments.record', ['customer' => $customer->id])" wire:navigate variant="primary" icon="banknotes">Record payment</flux:button>
+        <flux:button icon="chat-bubble-left-right" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Send message</flux:button>
         @foreach ($connectionActions as $action)
+            @continue($action['label'] !== 'Record reading')
             @if ($action['list']->count() === 1)
-                <flux:button :href="route($action['route'], ['connection' => $action['list']->first()->id])" wire:navigate :icon="$action['icon']"
-                    :class="$action['label'] === 'Disconnect' ? '!text-red-700' : ''">{{ $action['label'] }}</flux:button>
+                <flux:button :href="route($action['route'], ['connection' => $action['list']->first()->id])" wire:navigate :icon="$action['icon']">{{ $action['label'] }}</flux:button>
             @elseif ($action['list']->count() > 1)
                 <flux:dropdown>
-                    <flux:button :icon="$action['icon']" icon:trailing="chevron-down" :class="$action['label'] === 'Disconnect' ? '!text-red-700' : ''">{{ $action['label'] }}</flux:button>
+                    <flux:button :icon="$action['icon']" icon:trailing="chevron-down">{{ $action['label'] }}</flux:button>
                     <flux:menu>
                         @foreach ($action['list'] as $connection)
                             <flux:menu.item :href="route($action['route'], ['connection' => $connection->id])" wire:navigate>{{ $connection->connection_number }}</flux:menu.item>
@@ -93,30 +239,72 @@ new class extends Component
                 </flux:dropdown>
             @endif
         @endforeach
-        @if ($feeConnectionId)
-            <flux:button :href="route('admin.service-fees.index', ['connection' => $feeConnectionId])" wire:navigate icon="wrench-screwdriver">Service fee</flux:button>
-        @endif
+        <flux:button icon="pencil-square" wire:click="editCustomer({{ $customer->id }})">Edit details</flux:button>
+        <flux:dropdown>
+            <flux:button icon="ellipsis-horizontal" icon:trailing="chevron-down">More</flux:button>
+            <flux:menu>
+                <flux:menu.item icon="printer" :href="route('admin.customers.statement.print', $customer)" target="_blank">Print statement</flux:menu.item>
+                @if ($feeConnectionId)
+                    <flux:menu.item icon="wrench-screwdriver" :href="route('admin.service-fees.index', ['connection' => $feeConnectionId])" wire:navigate>New service fee</flux:menu.item>
+                @endif
+                @foreach ($connectionActions as $action)
+                    @continue($action['label'] === 'Record reading')
+                    @foreach ($action['list'] as $connection)
+                        <flux:menu.item :icon="$action['icon']" :href="route($action['route'], ['connection' => $connection->id])" wire:navigate
+                            :variant="$action['label'] === 'Disconnect' ? 'danger' : 'default'">{{ $action['label'] }}{{ $action['list']->count() > 1 ? ' '.$connection->connection_number : '' }}</flux:menu.item>
+                    @endforeach
+                @endforeach
+                <flux:menu.separator />
+                @if ($customer->status === 'ACTIVE')
+                    <flux:menu.item icon="archive-box" variant="danger" wire:click="requestDeactivateCustomer({{ $customer->id }})">Deactivate customer</flux:menu.item>
+                @else
+                    <flux:menu.item icon="arrow-uturn-left" wire:click="reactivateCustomer({{ $customer->id }})">Reactivate customer</flux:menu.item>
+                @endif
+            </flux:menu>
+        </flux:dropdown>
     </div>
 
-    @if ($disconnected->isNotEmpty())
-        <x-ui.notice variant="warning">
-            {{ $disconnected->pluck('connection_number')->join(', ', ' and ') }} {{ $disconnected->count() === 1 ? 'is' : 'are' }} disconnected. Water is off until a reconnection is confirmed.
-        </x-ui.notice>
+    @if ($actionError)
+        <x-ui.notice variant="error">{{ $actionError }}</x-ui.notice>
     @endif
-    @if (\App\Support\Decimal::compare($serviceFeeOutstanding, '0') > 0)
-        <x-ui.notice variant="info">New service fee still due: <x-ui.money :amount="$serviceFeeOutstanding" class="font-semibold" />.</x-ui.notice>
+
+    @if ($showDeactivateConfirmation && $deactivatingCustomerId === $customer->id)
+        <div class="space-y-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900" role="alertdialog" aria-labelledby="deactivate-heading">
+            <p id="deactivate-heading" class="font-semibold">Deactivate {{ $customer->name }}?</p>
+            <p>They leave the default customer list. Bills, payments, connections, meters and all history are kept, and they can be reactivated at any time.</p>
+            <div class="flex gap-2">
+                <flux:button size="sm" variant="ghost" wire:click="cancelDeactivateCustomer">Cancel</flux:button>
+                <flux:button size="sm" variant="danger" wire:click="deactivateCustomer">Confirm deactivation</flux:button>
+            </div>
+        </div>
+    @endif
+
+    {{-- What needs attention, and what the team noted --}}
+    @if ($flags !== [] || $pinned->isNotEmpty())
+        <ul class="grid gap-2 md:grid-cols-2" aria-label="Needs attention">
+            @foreach ($flags as [$tone, $icon, $text])
+                <li class="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm {{ $flagTones[$tone] }}"><flux:icon :name="$icon" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span>{{ $text }}</span></li>
+            @endforeach
+            @foreach ($pinned as $note)
+                <li class="flex items-start gap-2 rounded-lg border border-yellow-200 bg-yellow-50 px-3 py-2 text-sm text-yellow-900"><flux:icon name="bookmark" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span class="whitespace-pre-line">{{ Str::limit($note->body, 200) }}</span></li>
+            @endforeach
+        </ul>
     @endif
 
     {{-- Tabs; the selected tab is kept in the URL so a refresh or shared link reopens it. --}}
+    @php
+        $tabs = ['overview' => 'Overview', 'statement' => 'Statement', 'bills' => 'Bills', 'payments' => 'Payments', 'connections' => 'Connections and meters', 'adjustments' => 'Adjustments', 'messages' => 'Messages', 'history' => 'History'];
+    @endphp
     <div
         x-data="{
-            tab: new URLSearchParams(location.search).get('tab') || 'summary',
+            tab: (() => { const t = new URLSearchParams(location.search).get('tab'); return @js(array_keys($tabs)).includes(t) ? t : 'overview'; })(),
             select(key) { this.tab = key; const url = new URL(location.href); url.searchParams.set('tab', key); history.replaceState(history.state, '', url); },
         }"
+        x-on:open-customer-tab.window="select($event.detail.tab); $nextTick(() => $el.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
         class="space-y-6"
     >
-        <div class="flex flex-wrap gap-x-1 border-b border-zinc-200" role="tablist" aria-label="Customer account">
-            @foreach (['summary' => 'Summary', 'connections' => 'Connections', 'statement' => 'Statement', 'bills' => 'Bills', 'payments' => 'Payments', 'adjustments' => 'Adjustments', 'messages' => 'Messages'] as $key => $label)
+        <div class="flex gap-x-1 overflow-x-auto border-b border-zinc-200" role="tablist" aria-label="Customer account">
+            @foreach ($tabs as $key => $label)
                 <button type="button" role="tab" id="tab-{{ $key }}" aria-controls="panel-{{ $key }}"
                     x-on:click="select('{{ $key }}')"
                     x-bind:aria-selected="tab === '{{ $key }}'"
@@ -125,15 +313,34 @@ new class extends Component
             @endforeach
         </div>
 
-        <div x-show="tab === 'summary'" x-cloak role="tabpanel" id="panel-summary" aria-labelledby="tab-summary">
+        <div x-show="tab === 'overview'" x-cloak role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+            <div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
+                <livewire:admin.customers.customer-overview :customer-id="$customer->id" :key="'customer-overview-'.$customer->id" />
+                <div class="space-y-5">
+                    <livewire:admin.customers.customer-notes :customer-id="$customer->id" :key="'customer-notes-'.$customer->id" />
+                    <section class="ba-card space-y-3 p-4" aria-labelledby="side-connections-heading">
+                        <div class="flex items-center justify-between">
+                            <h3 id="side-connections-heading" class="text-sm font-semibold text-zinc-900">Connections</h3>
+                            <button type="button" class="text-xs font-medium text-teal-700 hover:underline" x-on:click="select('connections')">Manage</button>
+                        </div>
+                        @forelse ($connections as $connection)
+                            <div class="flex items-start justify-between gap-3 text-sm">
+                                <div class="min-w-0">
+                                    <p class="font-medium text-zinc-900">{{ $connection->connection_number }}</p>
+                                    <p class="text-xs text-zinc-500">{{ collect([$connection->zone, $connection->address])->filter()->join(' · ') ?: 'No zone or address' }}@unless ($connection->has_meter) · no meter @endunless</p>
+                                </div>
+                                <x-ui.status-badge :status="$connection->status" />
+                            </div>
+                        @empty
+                            <p class="text-sm text-zinc-500">No connections yet.</p>
+                        @endforelse
+                    </section>
+                </div>
+            </div>
+        </div>
+
+        <div x-show="tab === 'statement'" x-cloak role="tabpanel" id="panel-statement" aria-labelledby="tab-statement" class="space-y-6">
             <livewire:admin.billing.account-summary :customer-id="$customer->id" :key="'account-summary-'.$customer->id" />
-        </div>
-
-        <div x-show="tab === 'connections'" x-cloak role="tabpanel" id="panel-connections" aria-labelledby="tab-connections">
-            <livewire:admin.customers.customer-connections :customer-id="$customer->id" :key="'account-connections-'.$customer->id" />
-        </div>
-
-        <div x-show="tab === 'statement'" x-cloak role="tabpanel" id="panel-statement" aria-labelledby="tab-statement">
             <livewire:admin.billing.account-statement :customer-id="$customer->id" :key="'account-statement-'.$customer->id" />
         </div>
 
@@ -145,6 +352,10 @@ new class extends Component
             <livewire:admin.billing.account-payments :customer-id="$customer->id" :key="'account-payments-'.$customer->id" />
         </div>
 
+        <div x-show="tab === 'connections'" x-cloak role="tabpanel" id="panel-connections" aria-labelledby="tab-connections">
+            <livewire:admin.customers.customer-connections :customer-id="$customer->id" :key="'account-connections-'.$customer->id" />
+        </div>
+
         <div x-show="tab === 'adjustments'" x-cloak role="tabpanel" id="panel-adjustments" aria-labelledby="tab-adjustments">
             <livewire:admin.billing.record-account-adjustment :customer-id="$customer->id" :key="'account-adjustment-'.$customer->id" />
         </div>
@@ -153,5 +364,10 @@ new class extends Component
             <livewire:admin.billing.customer-messages :customer-id="$customer->id" :key="'account-messages-'.$customer->id" />
         </div>
 
+        <div x-show="tab === 'history'" x-cloak role="tabpanel" id="panel-history" aria-labelledby="tab-history">
+            <livewire:admin.customers.customer-history :customer-id="$customer->id" :key="'account-history-'.$customer->id" />
+        </div>
     </div>
+
+    @include('admin.customers.customer-form')
 </div>

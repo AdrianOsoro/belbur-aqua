@@ -170,3 +170,7 @@ Bills, payments, overdue reminders and disconnection warnings queue a text messa
 
 Administrators can text one customer from their account (Messages tab) or a group (all active customers, a zone, customers owing at least an amount, or those due for disconnection) from Messages → New message. Group announcements skip customers who stopped announcements (`customers.sms_opt_out`); bills, receipts, reminders, warnings and one-to-one messages still reach them. Each announcement is recorded in `sms_campaigns` and sends at most one message per customer even if rerun.
 
+## Split payments and KCB collections
+
+Customers pay through KCB's Paybill into one bank account, so a payment's account reference rarely identifies the customer. Statement rows are matched by an account reference after `#`, then by the payer's full phone number when exactly one active customer has it; name matches are only suggestions an administrator confirms. One M-Pesa receipt may pay for several customers: an M-Pesa code can be recorded again only for a **different** customer and only when the administrator confirms the split (`allowRepeatedReference`), which marks the later payments `reference_shared`. The same code twice for one customer is always refused. The M-Pesa queue's *Split* records all parts in one transaction and requires them to add up to the receipt. Data health's duplicate-reference check ignores confirmed splits.
+

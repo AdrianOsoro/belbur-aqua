@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use App\Sms\AfricasTalkingGateway;
+use App\Sms\MessageTemplate;
 use App\Sms\PhoneNumber;
 use App\Sms\SmsGateway;
 use Carbon\Carbon;
@@ -20,7 +21,9 @@ use Livewire\Livewire;
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
-    config(['billing.business.name' => 'Belbur Aqua', 'billing.business.mpesa_paybill' => '123456']);
+    // Bill texts are sent straight away here; the review flow is tested on its own below.
+    config(['billing.business.name' => 'Belbur Aqua', 'billing.business.mpesa_paybill' => '522533', 'billing.business.mpesa_account' => '8104670',
+        'billing.business.phone' => '0720000000', 'sms.bill_review' => false]);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $tariff = TariffSchedule::create(['name' => 'SMS', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
     $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 50]);
@@ -50,7 +53,17 @@ it('texts the customer when a bill is issued, logging it while no provider is se
     $message = SmsMessage::query()->sole();
     expect($message->kind)->toBe('bill_issued')->and($message->subject)->toBe('bill:'.$bill->id)
         ->and($message->phone)->toBe('+254712345678')->and($message->status)->toBe('LOGGED')
-        ->and($message->body)->toBe('Belbur Aqua: Oct 2026 water bill KES 600.00 for 10.00 m3, due 16 Oct 2026. Account balance KES 600.00. Pay via M-Pesa Paybill 123456, account SMS-1.');
+        ->and($message->body)->toBe(implode("\n", [
+            'Dear Texted 1, your Belbur Aqua water bill for October 2026 is ready.',
+            'Meter SMS-M-1: Prev 0.00 m3 -> Curr 10.00 m3 | Used 10.00 m3',
+            'Charge: KES 500.00 | Standing fee: KES 100.00 | Bill: KES 600.00',
+            'Arrears: KES 0.00 | TOTAL DUE: KES 600.00',
+            'Pay via M-Pesa: Paybill 522533, Account 8104670',
+            'Due date: 16 Oct 2026. Queries: 0720000000',
+        ]))
+        // Plain characters only, so each part holds 153 characters (3 parts, not the 5 that ³ or → would need).
+        ->and(MessageTemplate::parts($message->body))->toBe((int) ceil(mb_strlen($message->body) / 153))
+        ->and(MessageTemplate::parts($message->body))->toBe(3);
 });
 
 it('records customers without a usable number as skipped, and never blocks the bill', function () {
@@ -70,7 +83,7 @@ it('thanks the customer for a payment once, even when the payment is retried', f
     $pay();
 
     expect(SmsMessage::query()->where('kind', 'payment_received')->sole()->body)
-        ->toBe('Belbur Aqua: payment of KES 600.00 (ref QK12AB34CD) received on 20 Nov 2026. Thank you. Account fully paid.');
+        ->toBe('Dear Texted 3, payment of KES 600.00 received (Ref: QK12AB34CD, 20 Nov 2026). New balance: KES 0.00. Thank you - Belbur Aqua.');
 });
 
 it('can switch a kind of message off', function () {
@@ -113,7 +126,7 @@ it('reminds once about recently overdue bills and warns customers due for discon
     // but together they are over 30 days overdue and above KES 1,000: one warning this month.
     expect(SmsMessage::query()->where('kind', 'overdue_reminder')->pluck('subject')->all())->toBe(['bill:'.$october->id])
         ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)
-        ->toBe('Belbur Aqua: account SMS-8 has KES 4,300.00 overdue since 16 Aug 2026. Your water supply may be disconnected unless this is paid. Pay via M-Pesa Paybill 123456, account SMS-8.');
+        ->toBe('Dear Texted 8, your Belbur Aqua account has an outstanding balance of KES 4,300.00, overdue since 16 Aug 2026. To avoid disconnection, please pay via M-Pesa Paybill 522533, Account 8104670 promptly. Queries: 0720000000.');
 });
 
 it('lists customers due for disconnection and every message for administrators', function () {

@@ -162,31 +162,43 @@ new class extends Component
     @endif
 
     <div class="max-w-md">
-        <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, customer number or connection" />
+        <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, customer number, phone, connection or zone" />
     </div>
 
     <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <ul class="space-y-3" aria-label="Disconnected connections">
-            @forelse ($connections as $connection)
-                <li @class(['rounded-xl border bg-white p-4', 'border-teal-300 ring-2 ring-teal-100' => $selectedConnection?->id === $connection->id, 'border-zinc-200' => $selectedConnection?->id !== $connection->id])>
-                    <div class="flex items-start justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="font-semibold text-zinc-900">{{ $connection->customer->name }}</div>
-                            <div class="text-sm text-zinc-500">{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}</div>
-                            <div class="mt-1 text-sm text-zinc-600">
-                                Disconnected {{ $connection->latestDisconnection?->effective_date->format('d M Y') ?? '—' }}
-                                @if ($connection->latestDisconnection?->reason) · {{ $connection->latestDisconnection->reason }} @endif
-                            </div>
-                        </div>
-                        <flux:button size="sm" wire:click="selectConnection({{ $connection->id }})">Review</flux:button>
-                    </div>
-                </li>
-            @empty
-                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">No disconnected connections.</li>
-            @endforelse
-        </ul>
+        <div class="self-start overflow-hidden rounded-xl border border-zinc-200 bg-white">
+            <p class="border-b border-zinc-100 px-4 py-2 text-xs font-medium text-zinc-500">
+                {{ $connections->count() }} disconnected {{ Str::plural('connection', $connections->count()) }}{{ trim($search) !== '' ? ' match' : '' }}@if ($connections->count() >= 50) · showing the first 50, search to narrow @endif
+            </p>
+            <ul class="max-h-[70vh] divide-y divide-zinc-100 overflow-y-auto" aria-label="Disconnected connections">
+                @forelse ($connections as $connection)
+                    @php
+                        $open = $selectedConnection?->id === $connection->id;
+                    @endphp
+                    <li wire:key="reconnect-{{ $connection->id }}">
+                        <button type="button" wire:click="selectConnection({{ $connection->id }})" aria-current="{{ $open ? 'true' : 'false' }}"
+                            @class(['flex w-full items-start justify-between gap-3 px-4 py-3 text-left transition', 'bg-teal-50' => $open, 'hover:bg-zinc-50' => ! $open])>
+                            <span class="min-w-0">
+                                <span class="block font-semibold text-zinc-900">{{ $connection->customer->name }}</span>
+                                <span class="block text-xs text-zinc-500">{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</span>
+                            </span>
+                            <span class="shrink-0 text-right text-xs text-zinc-500">
+                                @if ($connection->latestDisconnection)
+                                    Off since {{ $connection->latestDisconnection->effective_date->format('d M Y') }}
+                                    @if ($connection->latestDisconnection->reason)<span class="block">{{ Str::limit($connection->latestDisconnection->reason, 28) }}</span>@endif
+                                @else
+                                    Off since —
+                                @endif
+                            </span>
+                        </button>
+                    </li>
+                @empty
+                    <li class="p-6 text-center text-sm text-zinc-500">{{ trim($search) !== '' ? 'No disconnected connection matches.' : 'No disconnected connections.' }}</li>
+                @endforelse
+            </ul>
+        </div>
 
-        <section class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5" aria-live="polite">
+        <section class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5 lg:sticky lg:top-4 lg:self-start" aria-live="polite">
             @if ($selectedConnection)
                 <div class="flex items-start justify-between gap-3">
                     <div>

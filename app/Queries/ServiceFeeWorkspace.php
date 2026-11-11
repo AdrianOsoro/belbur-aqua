@@ -6,6 +6,7 @@ use App\Models\Connection;
 use App\Models\ServiceFee;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 
 /** Read side of the New service fees screen: the worklist of fees still owed and one connection's fee. */
 final class ServiceFeeWorkspace
@@ -16,14 +17,9 @@ final class ServiceFeeWorkspace
      *
      * @return LengthAwarePaginator<int, Connection>
      */
-    public function attention(int $perPage = 25, string $pageName = 'attentionPage'): LengthAwarePaginator
+    public function attention(int $perPage = 25, string $pageName = 'attentionPage', string $view = 'all'): LengthAwarePaginator
     {
-        return Connection::query()
-            ->where(fn ($query) => $query->whereDoesntHave('serviceFee')
-                ->orWhereHas('serviceFee', fn ($query) => $query->whereRaw(
-                    'standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)'
-                )))
-            ->whereHas('customer', fn ($query) => $query->where('status', 'ACTIVE'))
+        return $this->attentionQuery($view)
             ->with(['customer', 'serviceFee' => fn ($query) => $query->withSum('allocations', 'amount')])
             ->orderBy('connection_number')
             ->paginate($perPage, ['*'], $pageName)
@@ -42,6 +38,32 @@ final class ServiceFeeWorkspace
                     'fee_balance' => $balance,
                 ]);
             });
+    }
+
+    /**
+     * How many connections each attention view holds: fees still owed, and connections with no fee set.
+     *
+     * @return array{owed: int, unset: int}
+     */
+    public function attentionCounts(): array
+    {
+        return ['owed' => $this->attentionQuery('owed')->count(), 'unset' => $this->attentionQuery('unset')->count()];
+    }
+
+    /** @return Builder<Connection> */
+    private function attentionQuery(string $view): Builder
+    {
+        $owed = fn ($query) => $query->whereHas('serviceFee', fn ($query) => $query->whereRaw(
+            'standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)'
+        ));
+
+        return Connection::query()
+            ->where(fn ($query) => match ($view) {
+                'owed' => $owed($query),
+                'unset' => $query->whereDoesntHave('serviceFee'),
+                default => $query->whereDoesntHave('serviceFee')->orWhere(fn ($query) => $owed($query)),
+            })
+            ->whereHas('customer', fn ($query) => $query->where('status', 'ACTIVE'));
     }
 
     /**

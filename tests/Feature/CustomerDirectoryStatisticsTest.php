@@ -80,7 +80,7 @@ it('preserves global balances and counts customers once per connection category'
     expect(app(AccountService::class)->accountBalance($owing))->toBe('100.30');
     $expected = [
         'total' => 4, 'connected' => 1, 'disconnected' => 2, 'owing' => 1,
-        'credit' => 1, 'inactive' => 1, 'total_outstanding' => 100.30,
+        'credit' => 1, 'inactive' => 1, 'total_outstanding' => 100.30, 'total_credit' => 10.10,
     ];
 
     Livewire::test('admin.customers.manage-customers')
@@ -137,6 +137,6 @@ it('recomputes the statistics after the page adds or changes a customer', functi
 it('returns zero statistics for an empty directory', function () {
     Livewire::test('admin.customers.manage-customers')->assertViewHas('stats', [
         'total' => 0, 'connected' => 0, 'disconnected' => 0, 'owing' => 0,
-        'credit' => 0, 'inactive' => 0, 'total_outstanding' => 0.0,
+        'credit' => 0, 'inactive' => 0, 'total_outstanding' => 0.0, 'total_credit' => 0.0,
     ]);
 });

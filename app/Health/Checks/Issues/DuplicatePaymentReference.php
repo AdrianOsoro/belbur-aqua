@@ -20,7 +20,7 @@ final class DuplicatePaymentReference extends Check
 
     public function description(): string
     {
-        return 'Payments that share a transaction reference (such as an M-Pesa code) with another payment. Usually the same receipt entered twice.';
+        return 'Payments that share a transaction reference (such as an M-Pesa code) with another payment, other than a confirmed split between customers. Usually the same receipt entered twice.';
     }
 
     public function guidance(): string
@@ -40,7 +40,9 @@ final class DuplicatePaymentReference extends Check
         $placeholder = '^(M-?PESA|MPESA|CASH|BANK|CHEQUE|N/?A|NONE|NIL|-+|0+)$';
         $shared = DB::table('payments')->selectRaw("{$key} as reference_key, COUNT(*) as uses, STRING_AGG(payment_number, ', ' ORDER BY id) as payments")
             ->whereNotNull('transaction_reference')->whereRaw("LENGTH({$key}) >= 4")->whereRaw("{$key} !~ ?", [$placeholder])
-            ->groupByRaw($key)->havingRaw('COUNT(*) > 1');
+            ->groupByRaw($key)
+            // A confirmed split (later payments marked reference_shared, all for different customers) is fine.
+            ->havingRaw('COUNT(*) > 1 AND (COUNT(DISTINCT customer_id) < COUNT(*) OR COUNT(*) FILTER (WHERE NOT reference_shared) > 1)');
         $query = DB::table('payments as p')
             ->join('customers as customer', 'customer.id', '=', 'p.customer_id')
             ->joinSub($shared, 'shared', fn ($join) => $join->whereRaw('shared.reference_key = UPPER(TRIM(p.transaction_reference))'));

@@ -22,8 +22,13 @@ final class AccountMatcher
 
     public function customerId(?string $reference): ?int
     {
+        // "8104670#CUS-0042": the bank account, then the customer's own reference.
+        if ($reference !== null && str_contains($reference, '#')) {
+            $reference = substr($reference, strrpos($reference, '#') + 1);
+        }
         $key = self::key($reference);
-        if ($key === '') {
+        // Everyone paying through KCB types the same bank account number: it identifies nobody.
+        if ($key === '' || $key === self::key((string) config('billing.business.mpesa_account', ''))) {
             return null;
         }
         $this->index ??= $this->build();

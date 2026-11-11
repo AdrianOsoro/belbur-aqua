@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CustomerLookupController;
 use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\PrintableDocumentController;
 use App\Http\Controllers\ReadingPhotoController;
@@ -105,10 +106,14 @@ Route::middleware([
     // The old account list duplicated Customers; keep the address working for bookmarks.
     Route::redirect('/billing/accounts', '/admin/customers')->name('billing.accounts');
 
+    // A customer's page. The route name is kept from when it lived under Billing; old links redirect.
     Route::livewire(
-        '/billing/accounts/{customer}',
+        '/customers/{customer}',
         'admin.billing.customer-account-detail'
-    )->name('billing.accounts.show');
+    )->whereNumber('customer')->name('billing.accounts.show');
+
+    Route::get('/billing/accounts/{customer}', fn (string $customer) => redirect()->route('admin.billing.accounts.show', $customer, 301))
+        ->whereNumber('customer');
 
     Route::livewire(
         '/readings/corrections',
@@ -133,6 +138,7 @@ Route::middleware([
     Route::get('/billing/bills/{bill}/print', [PrintableDocumentController::class, 'bill'])->name('billing.bills.print');
     Route::get('/billing/run/{month}/bills/print', [PrintableDocumentController::class, 'bills'])->name('billing.run.bills.print');
     Route::get('/payments/{payment}/receipt', [PrintableDocumentController::class, 'receipt'])->name('payments.receipt');
+    Route::get('/customers/lookup', CustomerLookupController::class)->name('customers.lookup');
     Route::get('/customers/{customer}/statement/print', [PrintableDocumentController::class, 'statement'])->name('customers.statement.print');
 
     Route::livewire(

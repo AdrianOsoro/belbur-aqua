@@ -37,7 +37,8 @@ it('prints a bill with readings, charges, amount due, account balance and paymen
         ->assertSeeInOrder(['Previous reading', '100.0000', 'Current reading', '110.0000', 'Water used', '10.0000'])
         ->assertSeeInOrder(['Bill total', 'KES 600.00', 'Paid towards this bill', 'KES 200.00', 'Amount due on this bill', 'KES 400.00'])
         ->assertSee('KES 400.00 owed')
-        ->assertSee('Paybill <strong>123456</strong>, account number <strong>CUS-DOCS0001</strong>', false);
+        // Without a shared collection account, the customer number is the account.
+        ->assertSee('Paybill <strong>123456</strong>, Account <strong>CUS-DOCS0001</strong>', false);
 });
 
 it('prints a receipt showing what the payment settled and any credit left', function () {

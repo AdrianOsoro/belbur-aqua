@@ -8,9 +8,11 @@ use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
- * Reads a Paybill statement exported from the M-Pesa organisation portal as CSV. Statements have a
- * few lines about the account before the table, and column names vary between exports, so the
- * header row is found by its columns and each column is recognised by several names.
+ * Reads a statement of Paybill payments as CSV: the M-Pesa organisation portal's export, or a KCB
+ * account statement (Belbur collects through KCB's Paybill 522533). Statements have a few lines about
+ * the account before the table and column names vary, so the header row is found by its columns and
+ * each column is recognised by several names. When there is no receipt column (bank statements), the
+ * M-Pesa code is taken from the transaction description.
  *
  * Only completed money received is kept; withdrawals, charges and failed transactions are skipped.
  */
@@ -18,13 +20,13 @@ final class StatementReader
 {
     /** Recognised column names, compared without case, spaces or punctuation. */
     public const COLUMNS = [
-        'receipt' => ['receiptno', 'receipt', 'receiptnumber', 'transactionid', 'transid', 'mpesareceiptnumber', 'transactioncode', 'mpesacode'],
-        'time' => ['completiontime', 'transactiontime', 'transtime', 'completiondate', 'transactiondate', 'date', 'initiationtime', 'time'],
-        'amount' => ['paidin', 'amount', 'credit', 'transamount', 'amountpaid', 'amountkes'],
+        'receipt' => ['receiptno', 'receipt', 'receiptnumber', 'transactionid', 'transid', 'mpesareceiptnumber', 'transactioncode', 'mpesacode', 'mpesaref', 'mpesareference'],
+        'time' => ['completiontime', 'transactiontime', 'transtime', 'completiondate', 'transactiondate', 'postingdate', 'valuedate', 'datetime', 'date', 'initiationtime', 'time'],
+        'amount' => ['paidin', 'moneyin', 'amount', 'credit', 'credits', 'creditamount', 'deposit', 'deposits', 'transamount', 'amountpaid', 'amountkes'],
         'account' => ['acno', 'accountno', 'accountnumber', 'account', 'billrefnumber', 'accountreference', 'reference', 'acnumber'],
         'payer' => ['otherpartyinfo', 'otherparty', 'payer', 'customername', 'name', 'sender', 'msisdn', 'phonenumber'],
         'status' => ['transactionstatus', 'status'],
-        'details' => ['details', 'reasontype', 'transactiontype', 'description', 'narrative'],
+        'details' => ['details', 'transactiondetails', 'description', 'narrative', 'narration', 'particulars', 'remarks', 'reasontype', 'transactiontype'],
     ];
 
     /**
@@ -79,6 +81,9 @@ final class StatementReader
                 }
                 $receipt = strtoupper((string) preg_replace('/\s+/', '', $value('receipt')));
                 if (preg_match('/\A[A-Z0-9]{10}\z/', $receipt) !== 1) {
+                    $receipt = $this->codeFromDetails($value('details'));
+                }
+                if (preg_match('/\A[A-Z0-9]{10}\z/', $receipt) !== 1) {
                     $skipped['no valid receipt number']++;
 
                     continue;
@@ -98,7 +103,8 @@ final class StatementReader
                     'row' => $line, 'receipt' => $receipt, 'paid_at' => $paidAt,
                     'amount' => number_format((float) $amount, 2, '.', ''),
                     'account' => $account !== '' ? mb_substr($account, 0, 100) : null,
-                    'payer' => $value('payer') !== '' ? mb_substr($value('payer'), 0, 150) : null,
+                    // Bank statements have no payer column: the description names the payer.
+                    'payer' => ($value('payer') !== '' ? $value('payer') : $value('details')) !== '' ? mb_substr($value('payer') !== '' ? $value('payer') : $value('details'), 0, 150) : null,
                     'raw' => $raw,
                 ];
             }
@@ -133,7 +139,7 @@ final class StatementReader
             }
         }
 
-        return isset($map['receipt'], $map['amount'], $map['time']) ? [$map, $cells] : null;
+        return (isset($map['receipt']) || isset($map['details'])) && isset($map['amount'], $map['time']) ? [$map, $cells] : null;
     }
 
     private function time(string $value): ?CarbonImmutable
@@ -157,6 +163,13 @@ final class StatementReader
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /** The M-Pesa code inside a description such as "MPS 254712345678 UGB82AX6B1 JANE DOE"; '' if none. */
+    private function codeFromDetails(string $details): string
+    {
+        // Ten letters and digits, starting with a letter and containing at least one digit and two letters.
+        return preg_match('/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z][A-Z0-9]*[A-Z])[A-Z][A-Z0-9]{9}\b/', strtoupper($details), $match) === 1 ? $match[0] : '';
     }
 
     /** "Pay Bill Online from 2547…  - JANE DOE Acc. CUS-0042" → "CUS-0042". */

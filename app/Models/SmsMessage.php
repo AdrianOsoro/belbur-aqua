@@ -22,6 +22,9 @@ use Illuminate\Support\Carbon;
  */
 class SmsMessage extends Model
 {
+    /** Waiting for an administrator to review it (bill texts, see config sms.bill_review). */
+    public const HELD = 'HELD';
+
     public const QUEUED = 'QUEUED';
 
     public const SENT = 'SENT';
@@ -46,7 +49,7 @@ class SmsMessage extends Model
 
     protected function casts(): array
     {
-        return ['sent_at' => 'datetime', 'attempts' => 'integer'];
+        return ['sent_at' => 'datetime', 'edited_at' => 'datetime', 'attempts' => 'integer'];
     }
 
     /** @return BelongsTo<User, $this> */

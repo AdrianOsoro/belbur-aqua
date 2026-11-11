@@ -30,7 +30,13 @@ return [
         'address' => env('BILLING_BUSINESS_ADDRESS', ''),
         'phone' => env('BILLING_BUSINESS_PHONE', ''),
         'email' => env('BILLING_BUSINESS_EMAIL', ''),
-        // M-Pesa payment instructions on bills, e.g. paybill number with the customer number as account.
+        // M-Pesa payment instructions on bills and texts. Belbur collects through KCB's Paybill (522533)
+        // into one bank account, so every customer pays to the same account number; leave the account
+        // empty only with a Paybill of Belbur's own, where the customer number is the account.
         'mpesa_paybill' => env('BILLING_MPESA_PAYBILL', ''),
+        'mpesa_account' => env('BILLING_MPESA_ACCOUNT', ''),
+        // Shown on printed bills, receipts and statements.
+        'kra_pin' => env('BILLING_KRA_PIN', ''),
+        'slogan' => env('BILLING_SLOGAN', ''),
     ],
 ];

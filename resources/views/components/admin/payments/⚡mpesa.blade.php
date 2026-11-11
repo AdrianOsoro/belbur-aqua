@@ -43,6 +43,12 @@ new #[Title('M-Pesa payments')] class extends Component
     #[Locked]
     public ?int $ignoringId = null;
 
+    #[Locked]
+    public ?int $splittingId = null;
+
+    /** @var list<array{customer: string, amount: string}> customer or connection number and amount per part */
+    public array $parts = [];
+
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
@@ -102,9 +108,55 @@ new #[Title('M-Pesa payments')] class extends Component
         $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'.');
     }
 
+    public function startSplit(int $transactionId): void
+    {
+        $transaction = MpesaTransaction::query()->findOrFail($transactionId);
+        $this->cancel();
+        $this->splittingId = $transaction->id;
+        $first = $transaction->customer?->customer_number ?? '';
+        $this->parts = [['customer' => $first, 'amount' => ''], ['customer' => '', 'amount' => '']];
+    }
+
+    public function addPart(): void
+    {
+        $this->parts[] = ['customer' => '', 'amount' => ''];
+    }
+
+    public function removePart(int $index): void
+    {
+        unset($this->parts[$index]);
+        $this->parts = array_values($this->parts);
+    }
+
+    public function split(MpesaPayments $mpesa, \App\Mpesa\AccountMatcher $matcher): void
+    {
+        $resolved = [];
+        foreach ($this->parts as $index => $part) {
+            if (trim($part['customer'] ?? '') === '' && trim($part['amount'] ?? '') === '') {
+                continue;
+            }
+            $customer = $matcher->customer($part['customer'] ?? '');
+            if ($customer === null) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['split' => 'Line '.($index + 1).': no customer has the number "'.($part['customer'] ?? '').'".']);
+            }
+            $resolved[] = ['customer' => $customer, 'amount' => trim((string) preg_replace('/[,\s]|KES/i', '', $part['amount'] ?? ''))];
+        }
+        $transaction = $mpesa->split(MpesaTransaction::query()->findOrFail($this->splittingId), $resolved, Auth::user());
+        $this->cancel();
+        $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.count($resolved).' customers.');
+    }
+
+    /** One click from a suggestion: record for that customer, oldest charge first. */
+    public function assignTo(int $transactionId, int $customerId, MpesaPayments $mpesa): void
+    {
+        $transaction = $mpesa->assign(MpesaTransaction::query()->findOrFail($transactionId), Customer::query()->findOrFail($customerId), Auth::user());
+        $this->cancel();
+        $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'.');
+    }
+
     public function startIgnore(int $transactionId): void
     {
-        $this->reset('assigningId', 'reason');
+        $this->reset('assigningId', 'reason', 'splittingId', 'parts');
         $this->resetValidation();
         $this->ignoringId = MpesaTransaction::query()->findOrFail($transactionId)->id;
     }
@@ -118,7 +170,7 @@ new #[Title('M-Pesa payments')] class extends Component
 
     public function cancel(): void
     {
-        $this->reset('assigningId', 'ignoringId', 'customerId', 'customerSearch', 'target', 'reason');
+        $this->reset('assigningId', 'ignoringId', 'splittingId', 'parts', 'customerId', 'customerSearch', 'target', 'reason');
         $this->resetValidation();
     }
 
@@ -142,6 +194,7 @@ new #[Title('M-Pesa payments')] class extends Component
             'charges' => $chosen ? $payments->eligibleCharges($chosen, includeServiceFees: true)->limit(50)->get() : collect(),
             'automatic' => config('mpesa.c2b.enabled'),
             'autoRecord' => config('mpesa.c2b.auto_record') && $mpesa->systemUser() !== null,
+            'mpesa' => $mpesa,
         ];
     }
 };
@@ -167,7 +220,7 @@ new #[Title('M-Pesa payments')] class extends Component
     @if (! $import)
         <form wire:submit="upload" class="space-y-3 rounded-xl border p-5">
             <flux:heading size="lg">Upload a Paybill statement</flux:heading>
-            <flux:text>From the M-Pesa organisation portal, export the Paybill statement for the period as <strong>CSV</strong> (in Excel: File → Save As → CSV). Money received is matched to customers by the account number they paid with; payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
+            <flux:text>Download the statement of the collection account (KCB, or the M-Pesa portal) for the period and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Each payment is matched by the account reference the payer typed (e.g. 8104670#CUS-0042) or their phone number; the rest wait below with suggested customers. Payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
             <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />
             @error('statement')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
             <flux:button type="submit" variant="primary" icon="arrow-up-tray">Read statement</flux:button>
@@ -257,9 +310,17 @@ new #[Title('M-Pesa payments')] class extends Component
                             <td class="p-3 whitespace-nowrap">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
                             <td class="p-3 tabular-nums"><x-ui.money :amount="(string) $row->amount" /></td>
                             <td class="p-3">{{ $row->account_reference ?? '—' }}<div class="text-xs text-zinc-500">{{ $row->payer }}</div></td>
-                            <td class="p-3 text-zinc-600">{{ $row->status === 'MATCHED' ? 'Matched '.$row->customer?->name.'; confirm to record.' : $row->note }}</td>
+                            <td class="p-3 text-zinc-600">
+                                {{ $row->status === 'MATCHED' ? 'Matched '.$row->customer?->name.'; confirm to record.' : $row->note }}
+                                @if ($row->status === 'NEEDS_REVIEW')
+                                    @foreach ($mpesa->suggestions($row) as $suggested)
+                                        <button type="button" class="mt-1 block text-left text-xs text-teal-700 underline" wire:click="assignTo({{ $row->id }}, {{ $suggested->id }})" wire:confirm="Record KES {{ $row->amount }} for {{ $suggested->name }} ({{ $suggested->customer_number }}), oldest charge first?">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
+                                    @endforeach
+                                @endif
+                            </td>
                             <td class="p-3 space-x-2 whitespace-nowrap">
                                 <flux:button size="sm" wire:click="startAssign({{ $row->id }})">Assign</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="startSplit({{ $row->id }})">Split</flux:button>
                                 <button type="button" class="text-xs underline" wire:click="startIgnore({{ $row->id }})">Not a customer payment</button>
                             </td>
                         </tr>
@@ -293,6 +354,28 @@ new #[Title('M-Pesa payments')] class extends Component
                                     <div class="flex gap-2">
                                         <flux:button type="submit" variant="primary" size="sm" :disabled="! $chosen">Record payment</flux:button>
                                         <flux:button type="button" variant="ghost" size="sm" wire:click="cancel">Cancel</flux:button>
+                                    </div>
+                                </form>
+                            </td></tr>
+                        @elseif ($splittingId === $row->id)
+                            <tr wire:key="split-{{ $row->id }}"><td colspan="6" class="bg-zinc-50 p-4">
+                                <form wire:submit="split" class="space-y-3">
+                                    <flux:text>Split <x-ui.money :amount="(string) $row->amount" /> between customers who shared one M-Pesa payment. Each part is recorded on that customer's account, oldest charge first.</flux:text>
+                                    @foreach ($parts as $index => $part)
+                                        <div class="flex flex-wrap items-end gap-2" wire:key="part-{{ $row->id }}-{{ $index }}">
+                                            <flux:input wire:model="parts.{{ $index }}.customer" label="Customer or connection number" class="w-64" />
+                                            <flux:input wire:model.live.debounce.300ms="parts.{{ $index }}.amount" label="Amount (KES)" inputmode="decimal" class="w-40" />
+                                            @if (count($parts) > 2)<flux:button size="sm" variant="ghost" type="button" wire:click="removePart({{ $index }})">Remove</flux:button>@endif
+                                        </div>
+                                    @endforeach
+                                    @php($entered = collect($parts)->sum(fn ($p) => is_numeric(preg_replace('/[,\s]|KES/i', '', $p['amount'] ?? '')) ? (float) preg_replace('/[,\s]|KES/i', '', $p['amount']) : 0))
+                                    <flux:text class="text-xs">Entered KES {{ number_format($entered, 2) }} of {{ number_format((float) $row->amount, 2) }}.</flux:text>
+                                    @error('split')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                                    @error('transactionReference')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                                    <div class="flex gap-2">
+                                        <flux:button type="button" size="sm" variant="ghost" wire:click="addPart">Add a customer</flux:button>
+                                        <flux:button type="submit" size="sm" variant="primary">Record split</flux:button>
+                                        <flux:button type="button" size="sm" variant="ghost" wire:click="cancel">Cancel</flux:button>
                                     </div>
                                 </form>
                             </td></tr>

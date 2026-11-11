@@ -13,10 +13,12 @@ use App\Models\ServiceFee;
 use App\Models\User;
 use App\Services\PaymentService;
 use App\Support\BusinessDate;
+use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -118,6 +120,61 @@ final class MpesaPayments
         return $transaction;
     }
 
+    /**
+     * Record one M-Pesa payment as several customers' payments (someone paying for more than one
+     * meter). The parts must add up to the receipt exactly; all are recorded or none.
+     *
+     * @param  list<array{customer: Customer, amount: string}>  $parts
+     */
+    public function split(MpesaTransaction $transaction, array $parts, User $actor): MpesaTransaction
+    {
+        $actor = Staff::admin($actor);
+        if (! in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
+            throw ValidationException::withMessages(['split' => 'This payment has already been dealt with.']);
+        }
+        if (count($parts) < 2) {
+            throw ValidationException::withMessages(['split' => 'A split needs at least two customers.']);
+        }
+        $customers = array_map(fn (array $part) => $part['customer']->id, $parts);
+        if (count(array_unique($customers)) !== count($customers)) {
+            throw ValidationException::withMessages(['split' => 'Each customer can appear only once; give them one part for their total.']);
+        }
+        $total = '0.00';
+        foreach ($parts as $part) {
+            try {
+                $amount = Decimal::nonNegative($part['amount'], 2);
+            } catch (\InvalidArgumentException) {
+                throw ValidationException::withMessages(['split' => 'Enter each part as an amount, e.g. 800.00.']);
+            }
+            if (Decimal::compare($amount, '0') <= 0) {
+                throw ValidationException::withMessages(['split' => 'Every part must be more than zero.']);
+            }
+            $total = Decimal::add($total, $amount);
+        }
+        if (Decimal::compare($total, (string) $transaction->amount) !== 0) {
+            throw ValidationException::withMessages(['split' => 'The parts add up to KES '.Decimal::format($total).' but the payment is KES '.Decimal::format((string) $transaction->amount).'.']);
+        }
+
+        return DB::transaction(function () use ($transaction, $parts, $actor) {
+            $payments = [];
+            foreach ($parts as $index => $part) {
+                $payments[] = $this->payments->recordAndAllocate(
+                    $part['customer'], null, Decimal::normalize($part['amount']), 'MPESA', $transaction->paid_at, $actor, $transaction->trans_id,
+                    notes: 'Part of M-Pesa '.$transaction->trans_id.' split between '.count($parts).' customers'.($transaction->payer ? ' · '.$transaction->payer : ''),
+                    operationKey: 'mpesa:'.$transaction->trans_id.':'.$part['customer']->id,
+                    allowRepeatedReference: $index > 0,
+                );
+            }
+            $transaction->update([
+                'status' => MpesaTransaction::RECORDED, 'payment_id' => $payments[0]->id, 'customer_id' => $parts[0]['customer']->id,
+                'note' => 'Split: '.collect($parts)->map(fn ($part) => $part['customer']->customer_number.' KES '.Decimal::format(Decimal::normalize($part['amount'])))->join('; '),
+                'resolved_by' => $actor->id, 'resolved_at' => now(),
+            ]);
+
+            return $transaction;
+        });
+    }
+
     public function ignore(MpesaTransaction $transaction, User $actor, string $reason): void
     {
         $actor = Staff::admin($actor);
@@ -167,6 +224,39 @@ final class MpesaPayments
         return $transaction;
     }
 
+    /**
+     * Likely customers for a payment nobody could match: the payer's phone number first, then
+     * customers whose name appears in the payer details. Suggestions only; never recorded automatically.
+     *
+     * @return Collection<int, Customer>
+     */
+    public function suggestions(MpesaTransaction $transaction, int $limit = 3): Collection
+    {
+        $payer = trim((string) $transaction->payer);
+        if ($payer === '') {
+            return collect();
+        }
+        $byPhone = ($id = $this->customerByPhone($payer)) !== null ? Customer::query()->whereKey($id)->get() : collect();
+        $words = trim((string) preg_replace('/[^A-Za-z ]+/', ' ', $payer));
+        $byName = $words === '' ? collect() : Customer::query()->where('status', 'ACTIVE')
+            ->whereRaw('word_similarity(LOWER(name), LOWER(?)) >= 0.5', [$words])
+            ->orderByRaw('word_similarity(LOWER(name), LOWER(?)) DESC', [$words])->limit($limit)->get();
+
+        return $byPhone->concat($byName)->unique('id')->take($limit)->values();
+    }
+
+    /** The one active customer whose phone number appears in full in the payer details, if any. */
+    private function customerByPhone(?string $payer): ?int
+    {
+        if ($payer === null || preg_match('/(?<!\d)(?:254|0)([17]\d{8})(?!\d)/', (string) preg_replace('/[\s-]+/', '', $payer), $match) !== 1) {
+            return null; // masked numbers such as 2547****678 identify nobody
+        }
+        $ids = DB::table('customers')->where('status', 'ACTIVE')
+            ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ?", [$match[1]])->limit(2)->pluck('id');
+
+        return $ids->count() === 1 ? (int) $ids->first() : null;
+    }
+
     /** The account automatic payments are recorded as (php artisan mpesa:system-user), when set up. */
     public function systemUser(): ?User
     {
@@ -178,6 +268,10 @@ final class MpesaPayments
     {
         $recorded = Payment::query()->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->value('id');
         $customerId = $recorded === null ? $this->matcher->customerId($account) : null;
+        $byPhone = false;
+        if ($recorded === null && $customerId === null && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
+            [$customerId, $byPhone] = [$phoneMatch, true];
+        }
 
         return MpesaTransaction::query()->create([
             'source' => $source, 'import_id' => $importId, 'source_row' => $row, 'trans_id' => $receipt,
@@ -189,7 +283,14 @@ final class MpesaPayments
             },
             'customer_id' => $customerId,
             'payment_id' => null,
-            'note' => $recorded !== null ? 'This receipt was already recorded as a payment.' : ($customerId === null ? 'No customer has the account number "'.($account ?? '').'".' : null),
+            'note' => match (true) {
+                $recorded !== null => 'This receipt was already recorded as a payment.',
+                $byPhone => 'Matched by the payer\'s phone number.',
+                $customerId === null => filled($account) && AccountMatcher::key($account) !== AccountMatcher::key((string) config('billing.business.mpesa_account', ''))
+                    ? 'No customer has the account number "'.$account.'".'
+                    : 'Paid to the shared account, so the customer must be chosen.',
+                default => null,
+            },
         ]);
     }
 

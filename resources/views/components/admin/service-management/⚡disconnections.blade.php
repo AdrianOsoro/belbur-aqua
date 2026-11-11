@@ -68,6 +68,8 @@ new class extends Component
 
         $this->reason = 'Non-payment of bills';
 
+        $this->dispatch('connection-selected');
+
         $this->notes = '';
 
         $this->successMessage = null;
@@ -165,7 +167,7 @@ new class extends Component
 
     public function with(ConnectionSearch $search, AccountService $accounts, CollectionsWorklist $worklist): array
     {
-        $connections = $search->find($this->search, status: 'ACTIVE');
+        $connections = $search->find($this->search, status: 'ACTIVE', limit: 25, requireTerm: true);
         $balances = $accounts->accountBalances($connections->pluck('customer_id'));
         $connections->each(fn ($connection) => $connection->account_balance = $balances->get($connection->customer_id));
 
@@ -222,7 +224,7 @@ new class extends Component
     </section>
 
     <div class="max-w-md">
-        <flux:input wire:model.live.debounce.300ms="search" label="Search active connections" icon="magnifying-glass" placeholder="Search customer or connection..." />
+        <flux:input wire:model.live.debounce.300ms="search" label="Find another active connection" icon="magnifying-glass" placeholder="Customer name, number, phone, connection or zone" />
     </div>
 
     <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
@@ -240,7 +242,9 @@ new class extends Component
                     </div>
                 </li>
             @empty
-                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">No active connections found.</li>
+                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">
+                    {{ mb_strlen(trim($search)) < \App\Queries\ConnectionSearch::MIN_LENGTH ? 'Customers due for disconnection are listed above. To disconnect anyone else, type at least '.\App\Queries\ConnectionSearch::MIN_LENGTH.' characters.' : 'No active connection matches.' }}
+                </li>
             @endforelse
         </ul>
 
@@ -248,7 +252,7 @@ new class extends Component
              REVIEW / DISCONNECT
         ========================================================== --}}
 
-        <div>
+        <div id="disconnection-review" class="scroll-mt-4" x-data x-on:connection-selected.window="$nextTick(() => $el.scrollIntoView({ behavior: 'smooth', block: 'start' }))">
 
             @if (! $selectedConnection)
 

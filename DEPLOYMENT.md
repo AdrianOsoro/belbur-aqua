@@ -91,7 +91,10 @@ CACHE_STORE=database
 # Printed on bills and in text messages
 BILLING_BUSINESS_NAME="Belbur Aqua Limited"
 BILLING_BUSINESS_PHONE="0700 000 000"
-BILLING_MPESA_PAYBILL=123456
+BILLING_MPESA_PAYBILL=522533
+BILLING_MPESA_ACCOUNT=8104670
+BILLING_KRA_PIN=P0XXXXXXXXK
+BILLING_SLOGAN="Connecting Communities to Clean Water"
 
 # Text messages (Africa's Talking). Leave the key empty to only log messages.
 AFRICASTALKING_USERNAME=your-username
@@ -240,28 +243,29 @@ php artisan up
 
 ## 12. M-Pesa payments
 
-**Now (no setup):** Payments → M-Pesa payments takes the Paybill statement exported as CSV from the M-Pesa organisation portal, matches each payment to a customer by the account number they typed (customer number, or a connection number), and records the matched ones oldest charge first after you confirm. Unmatched payments wait under *Needs attention* for an administrator to assign (optionally to the charge the customer named) or mark as not a customer payment. A receipt is never recorded twice.
+Belbur collects through **KCB's Paybill 522533** into bank account **8104670**, so every customer types the same account number. Bills and texts say "Paybill 522533, Account 8104670" (`BILLING_MPESA_PAYBILL`, `BILLING_MPESA_ACCOUNT`) and show the customer's own number for reference.
 
-**Later (automatic, Daraja C2B):** whoever holds the Paybill links it to an app on the Safaricom Daraja portal and gets it approved for production. Then:
+**Statement import (now):** Payments → M-Pesa payments takes the collection account statement saved as CSV (KCB's statement, or an M-Pesa portal export). It finds the M-Pesa code, payer phone and name in each line and matches the customer by, in order: an account reference such as `8104670#CUS-0042` (if KCB passes it through), the payer's full phone number (exactly one customer), otherwise it waits under *Needs attention* with customers suggested by name. One M-Pesa payment can be **split** between several customers (someone paying for more than one meter). Nothing is recorded until an administrator confirms, and a receipt is never recorded twice for the same customer.
+
+**Automatic notifications (later):** with a bank Paybill, Safaricom's Daraja C2B notifications go to KCB, not to Belbur. Ask KCB about payment notifications (IPN/API) for collection account 8104670; they can feed the same matching and queue. With a Paybill of Belbur's own, the Daraja set-up below applies and customers can pay with their customer number as the account:
 
 ```dotenv
 MPESA_ENVIRONMENT=production
-MPESA_SHORTCODE=123456
+MPESA_SHORTCODE=<Belbur's own Paybill>
 MPESA_CONSUMER_KEY=...from the Daraja app...
 MPESA_CONSUMER_SECRET=...
 MPESA_CALLBACK_TOKEN=a-random-secret-of-at-least-32-characters
 MPESA_C2B_ENABLED=true
-# optional: only accept Safaricom's published addresses
-MPESA_ALLOWED_IPS=
 ```
 
 ```sh
 php artisan config:cache
 php artisan mpesa:register-urls      # tells Safaricom where to send each payment
 php artisan mpesa:system-user        # the account automatic payments are recorded as
-# then, to record matched payments without an administrator confirming each one:
-# MPESA_C2B_AUTO_RECORD=true && php artisan config:cache
 ```
 
-Until automatic recording is on, Safaricom's notifications appear on the M-Pesa page for an administrator to confirm. Try everything against the Daraja sandbox first (`MPESA_ENVIRONMENT=sandbox`, sandbox keys and test shortcode 600000 series). The callback URL must be public HTTPS.
+Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer number.
 
+## 13. Text messages
+
+Belbur already has an Africa's Talking account: put its username and API key in `.env` (`AFRICASTALKING_USERNAME`, `AFRICASTALKING_API_KEY`, `AFRICASTALKING_SANDBOX=false`). Ask Africa's Talking for a registered sender ID for transactional messages; customers who blocked promotional texts ("UserInBlacklist") are otherwise not reached. Bill texts wait on the billing run for review (`SMS_BILL_REVIEW=true`); wording is in `config/sms.php` → `templates`, kept to plain characters so each SMS part holds 160 characters.
