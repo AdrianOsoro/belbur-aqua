@@ -15,7 +15,7 @@ use Livewire\Livewire;
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-10-20 10:00:00'));
-    config(['billing.business.mpesa_paybill' => '123456']);
+    config(['billing.business.mpesa_paybill' => '123456', 'billing.business.mpesa_account' => '']);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true, 'name' => 'Cashier One']);
     $tariff = TariffSchedule::create(['name' => 'Docs', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
     $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 50]);

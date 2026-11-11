@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 
 beforeEach(function () {
-    config(['billing.business.mpesa_paybill' => '123456']);
+    config(['billing.business.mpesa_paybill' => '123456', 'billing.business.mpesa_account' => '']);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->actingAs($this->admin);
     $this->customer = function (string $number, array $attributes = [], ?string $zone = 'North'): Customer {
