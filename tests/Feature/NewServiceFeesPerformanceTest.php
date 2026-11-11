@@ -58,6 +58,8 @@ it('filters exact balances before paginating and preserves customer eligibility 
         }
     }
     $ui = Livewire::test('admin.service-management.new-service-fees')
+        ->assertViewHas('serviceFeeAttention', fn ($page) => $page->total() === 2)
+        ->call('showAttention', 'all')
         ->assertViewHas('serviceFeeAttention', fn ($page) => $page->total() === 27
             && $page->pluck('id')->all() === array_slice($ids, 0, 25)
             && $page->first()->fee_balance === '0.01'

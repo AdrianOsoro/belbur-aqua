@@ -67,6 +67,9 @@ return [
 
     'timezone' => 'UTC',
 
+    // Proxies allowed to report the client's address ('*' = any; see App\Http\Middleware\TrustProxies).
+    'trusted_proxies' => env('TRUSTED_PROXIES', '*'),
+
     /*
     | Calendar day used by "cannot be in the future" business rules (readings, service
     | dates, meter replacement, imports): the utility's local operating day.

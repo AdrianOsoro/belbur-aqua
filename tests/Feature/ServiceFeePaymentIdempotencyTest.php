@@ -78,7 +78,7 @@ it('replays installments after intervening payments settle the exact fractional 
     $this->arguments['amount'] = '0.10';
     $first = $this->service->recordPayment(...$this->arguments);
     expect($this->service->balance($this->fee))->toBe('0.20');
-    $secondArguments = array_replace($this->arguments, ['amount' => '0.20', 'operationKey' => (string) Str::uuid()]);
+    $secondArguments = array_replace($this->arguments, ['amount' => '0.20', 'operationKey' => (string) Str::uuid(), 'transactionReference' => 'REF-2']);
     $second = $this->service->recordPayment(...$secondArguments);
     $this->arguments['amount'] = '0.1000';
     $secondArguments['amount'] = '0.2000';
@@ -95,6 +95,7 @@ it('preserves unkeyed callers and allows intentional identical installments with
     for ($i = 0; $i < 3; $i++) {
         $payments[] = $this->service->recordPayment(
             $this->fee, '0.10', $this->arguments['paymentDate'], 'CASH', $this->admin, 'REF', 'Notes',
+            allowRepeatedReference: true, // three receipts deliberately share one receipt number
         );
     }
     expect(collect($payments)->pluck('id')->unique())->toHaveCount(3)
@@ -123,14 +124,24 @@ it('fingerprints every input and rejects conflicting replays before balance vali
         ->and(DB::connection()->transactionLevel())->toBe($level);
 })->with(['serviceFee', 'amount', 'paymentDate', 'method', 'recordedBy', 'transactionReference', 'notes']);
 
-it('distinguishes null optional metadata from empty strings', function (string $field) {
-    $this->arguments[$field] = null;
+it('distinguishes null notes from empty notes', function () {
+    $this->arguments['notes'] = null;
     $this->service->recordPayment(...$this->arguments);
-    $this->arguments[$field] = '';
+    $this->arguments['notes'] = '';
     expect(fn () => $this->service->recordPayment(...$this->arguments))
         ->toThrow(ValidationException::class, 'already used for a different request');
     expect(Payment::count())->toBe(1);
-})->with(['transactionReference', 'notes']);
+});
+
+it('treats a blank reference as no reference, so a retry with either replays the same receipt', function () {
+    $this->arguments['transactionReference'] = null;
+    $first = $this->service->recordPayment(...$this->arguments);
+    $this->arguments['transactionReference'] = '  ';
+
+    expect($this->service->recordPayment(...$this->arguments)->id)->toBe($first->id)
+        ->and($first->transaction_reference)->toBeNull()
+        ->and(Payment::count())->toBe(1);
+});
 
 it('uses the full supported decimal precision without float conversion', function () {
     $this->fee->update(['standard_fee' => '9999999999.99']);

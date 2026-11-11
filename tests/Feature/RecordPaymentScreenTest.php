@@ -21,14 +21,14 @@ it('enters payment times on the Nairobi clock and stores them as the correct ins
     // 21:30 UTC on 1 Nov is 00:30 on 2 Nov in Nairobi.
     $this->travelTo(Carbon::parse('2026-11-01 21:30:00', 'UTC'));
 
-    $ui = Livewire::test('admin.payments.record-payment')->assertSet('paidAt', '2026-11-02T00:30');
+    $ui = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->assertSet('paidAt', '2026-11-02T00:30');
     $ui->call('selectCustomer', $this->customer->id)->set('amount', '100')->call('recordPayment')->assertHasNoErrors();
 
     expect(Payment::sole()->paid_at->utc()->toDateTimeString())->toBe('2026-11-01 21:30:00');
 });
 
 it('shows the balance, amounts due and the balance after the payment before anything is saved', function () {
-    Livewire::test('admin.payments.record-payment')
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')
         ->set('search', 'Wanjiru')
         ->assertSee('KES 1,500.00')->assertSee('owed')
         ->call('selectCustomer', $this->customer->id)
@@ -40,7 +40,7 @@ it('shows the balance, amounts due and the balance after the payment before anyt
 });
 
 it('validates, then asks for confirmation before recording', function () {
-    $ui = Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id);
+    $ui = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id);
 
     $ui->call('review')->assertHasErrors('amount')->assertNotDispatched('modal-show');
     $ui->set('amount', '250.00')->call('review')->assertHasNoErrors()->assertDispatched('modal-show', name: 'confirm-payment');
@@ -53,7 +53,7 @@ it('validates, then asks for confirmation before recording', function () {
 it('asks why when a specific charge is paid first', function () {
     $adjustment = AccountAdjustment::sole();
 
-    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id)
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id)
         ->call('selectCharge', 'account_adjustment_id', $adjustment->id)
         ->assertSet('amount', '1500.00')
         ->call('review')->assertHasErrors(['allocationReason' => 'Say why this charge should be paid first.']);

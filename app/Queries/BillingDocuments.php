@@ -8,6 +8,7 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Services\AccountService;
 use App\Support\Decimal;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 /** Everything a printed bill, receipt or statement shows, read in one place. */
@@ -42,6 +43,37 @@ final class BillingDocuments
             'outstanding' => Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00',
             'accountBalance' => $this->accounts->accountBalance($bill->connection->customer),
         ];
+    }
+
+    /**
+     * Every bill of a month (optionally one zone), ready to print, ordered for delivery by zone then
+     * connection. Payments and balances are read in batches, not per bill.
+     *
+     * @return array<int, array{bill: Bill, paid: string, outstanding: string, accountBalance: string}>
+     */
+    public function billsForMonth(CarbonInterface $month, ?string $zone = null): array
+    {
+        $bills = Bill::query()
+            ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->whereDate('bills.billing_period', $month->copy()->startOfMonth()->toDateString())
+            ->when($zone !== null, fn ($query) => $query->where('connections.zone', $zone))
+            ->orderBy('connections.zone')->orderBy('connections.connection_number')
+            ->select('bills.*')
+            ->with(['connection.customer', 'meterReading.meterInstallation.meter'])
+            ->withSum('paymentAllocations', 'amount')
+            ->get();
+        $balances = $this->accounts->accountBalances($bills->map(fn (Bill $bill) => $bill->connection->customer_id));
+
+        return $bills->map(function (Bill $bill) use ($balances): array {
+            $paid = Decimal::normalize((string) ($bill->payment_allocations_sum_amount ?? '0'));
+            $outstanding = Decimal::subtract((string) $bill->total_charges, $paid);
+
+            return [
+                'bill' => $bill, 'paid' => $paid,
+                'outstanding' => Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00',
+                'accountBalance' => $balances->get($bill->connection->customer_id, '0.00'),
+            ];
+        })->values()->all();
     }
 
     /**

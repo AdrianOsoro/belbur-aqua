@@ -15,11 +15,20 @@ use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
+
+/** Counts of the integrity checks only; issue checks legitimately flag these date-fixed fixtures. */
+function integrityCounts(DataHealthService $health): array
+{
+    $integrity = array_filter($health->checks(), fn ($check) => $check['audience'] === 'integrity');
+
+    return array_map(fn (string $key) => $health->count($key), array_combine(array_keys($integrity), array_keys($integrity)));
+}
 
 beforeEach(function () {
     $this->health = app(DataHealthService::class);
@@ -61,22 +70,23 @@ beforeEach(function () {
     };
 });
 
-it('provides metadata and zero counts for a clean dataset', function () {
+it('provides metadata and zero integrity counts for a clean dataset', function () {
     ($this->bill)();
     $checks = $this->health->checks();
-    expect(array_keys($checks))->toBe([
+    expect(array_keys(array_filter($checks, fn ($check) => $check['audience'] === 'integrity')))->toBe([
         'billing_without_bill', 'monitoring_with_bill', 'bill_reading_mismatch', 'billing_baseline_mismatch',
         'bill_overallocated', 'payment_overallocated', 'reconnection_overallocated', 'adjustment_overallocated',
-        'allocation_customer_mismatch', 'bill_status_mismatch',
-        'active_installation_conflict', 'active_connection_without_meter',
-    ])->and($this->health->summary())->toBe(array_fill_keys(array_keys($checks), 0));
+        'service_fee_overallocated', 'allocation_customer_mismatch', 'bill_status_mismatch', 'credit_not_applied',
+    ])->and(integrityCounts($this->health))->toBe(array_fill_keys(array_keys(integrityCounts($this->health)), 0));
     foreach ($checks as $key => $metadata) {
-        expect(array_keys($metadata))->toBe(['label', 'description', 'severity'])
+        expect(array_keys($metadata))->toBe(['key', 'label', 'description', 'guidance', 'audience', 'severity'])
+            ->and($metadata['key'])->toBe($key)
             ->and($metadata['label'])->toBeString()->not->toBeEmpty()
             ->and($metadata['description'])->toBeString()->not->toBeEmpty()
-            ->and($metadata['severity'])->toBe($key === 'active_connection_without_meter' ? 'warning' : 'error')
-            ->and($this->health->findings($key))->toBeInstanceOf(LengthAwarePaginator::class)
-            ->and($this->health->findings($key)->total())->toBe(0);
+            ->and($metadata['guidance'])->toBeString()->not->toBeEmpty()
+            ->and($metadata['audience'])->toBeIn(['issue', 'integrity'])
+            ->and($metadata['severity'])->toBeIn(['urgent', 'review'])
+            ->and($this->health->findings($key))->toBeInstanceOf(LengthAwarePaginator::class);
     }
 });
 
@@ -141,7 +151,7 @@ it('uses initial reading then the previous billing period, excluding monitoring 
     ]);
     $reading = ($this->reading)('2026-06-01', '50.1000', 'BILLING', $replacement);
     app(BillingService::class)->createBill($reading, '50.0000');
-    expect($this->health->summary())->toBe(array_fill_keys(array_keys($this->health->checks()), 0));
+    expect(integrityCounts($this->health))->toBe(array_fill_keys(array_keys(integrityCounts($this->health)), 0));
     $second->update(['previous_reading' => '0.4500']);
     expect($this->health->summary()['billing_baseline_mismatch'])->toBe(1)
         ->and($this->health->findings('billing_baseline_mismatch')->items()[0]->expected)->toBe('0.4000');
@@ -198,26 +208,13 @@ it('derives bill status exactly including zero totals, zero allocations and over
     'overallocated' => ['0.21', '0.22', 'PAID'],
 ]);
 
-it('consolidates connection and meter conflicts per active installation, ignoring removed history', function () {
-    // RefreshDatabase rolls back this DDL and all fixtures in the test database.
-    DB::statement('DROP INDEX meter_installations_one_active_per_connection');
-    DB::statement('DROP INDEX meter_installations_one_active_per_meter');
-    $otherConnection = $this->customer->connections()->create(['connection_number' => 'CONFLICT', 'status' => 'ACTIVE']);
+it('leaves conflicting active installations to the database, which refuses them', function () {
     $otherMeter = Meter::create(['meter_number' => 'CONFLICT-METER']);
-    $create = fn ($connection, $meter, $removed = null) => MeterInstallation::create([
-        'connection_id' => $connection->id, 'meter_id' => $meter->id, 'installed_at' => '2026-02-01',
-        'initial_reading' => '0.0000', 'created_by' => $this->admin->id, 'removed_at' => $removed,
-    ]);
-    $connectionConflict = $create($this->connection, $otherMeter);
-    $meterConflict = $create($otherConnection, $this->meter);
-    $create($this->connection, $this->meter, '2026-03-01');
-    $page = $this->health->findings('active_installation_conflict', 2);
-    expect($page->total())->toBe(3)->and($page->lastPage())->toBe(2)
-        ->and($this->health->summary()['active_installation_conflict'])->toBe(3)
-        ->and(array_column($page->items(), 'record_id'))->toBe([$this->installation->id, $connectionConflict->id]);
-    $all = $this->health->findings('active_installation_conflict')->items();
-    expect(array_column($all, 'record_id'))->toContain($meterConflict->id)
-        ->and($all[0]->actual)->toBe('connection=2; meter=2')->and($all[0]->reading_id)->toBeNull();
+
+    expect(fn () => MeterInstallation::create([
+        'connection_id' => $this->connection->id, 'meter_id' => $otherMeter->id, 'installed_at' => '2026-02-01',
+        'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+    ]))->toThrow(UniqueConstraintViolationException::class);
 });
 
 it('warns only for active connections without an active installation', function () {
@@ -251,7 +248,7 @@ it('has no false positives for valid billing, monitoring, tariff history, roundi
     $zero = $record('2026-06-01', '1.5500');
     $zeroAllocationPayment = ($this->payment)('0.01');
     PaymentAllocation::create(['bill_id' => $third->id, 'payment_id' => $zeroAllocationPayment->id, 'amount' => '0.00']);
-    expect($zero->status)->toBe('PAID')->and($this->health->summary())->toBe(array_fill_keys(array_keys($this->health->checks()), 0));
+    expect($zero->status)->toBe('PAID')->and(integrityCounts($this->health))->toBe(array_fill_keys(array_keys(integrityCounts($this->health)), 0));
 });
 
 it('paginates in SQL with stable order, bounded page sizes and consistent counts', function () {

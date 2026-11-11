@@ -58,9 +58,17 @@
         </a>
 
         <nav class="ba-nav" aria-label="Main navigation">
+            @php
+                $navBadges = \App\Support\AdminNavigation::badges();
+            @endphp
             @foreach (\App\Support\AdminNavigation::groups() as $group)
-                <div class="ba-navgroup">
-                    <p class="ba-navgroup-label">{{ $group['label'] }}</p>
+                @php
+                    $groupActive = collect($group['items'])->contains(fn ($item) => request()->routeIs(...$item['active']));
+                @endphp
+                {{-- Rarely used groups fold away so daily work fits on a laptop screen; they open when one of their pages is current. --}}
+                <details class="ba-navgroup" @if (! ($group['collapsible'] ?? false) || $groupActive) open @endif
+                    @if ($group['collapsible'] ?? false) data-collapsible @endif>
+                    <summary class="ba-navgroup-label">{{ $group['label'] }}</summary>
                     @foreach ($group['items'] as $item)
                         @php
                             $isActive = request()->routeIs(...$item['active']);
@@ -70,9 +78,12 @@
                             @if ($isActive) aria-current="page" @endif>
                             <flux:icon :name="$item['icon']" class="size-5" />
                             <span>{{ $item['label'] }}</span>
+                            @if ($navBadges[$item['route']] ?? 0)
+                                <em class="ba-navbadge" title="{{ $navBadges[$item['route']] }} waiting">{{ $navBadges[$item['route']] > 99 ? '99+' : $navBadges[$item['route']] }}<span class="sr-only"> waiting</span></em>
+                            @endif
                         </a>
                     @endforeach
-                </div>
+                </details>
             @endforeach
         </nav>
 
@@ -265,9 +276,10 @@
         <div class="ba-shortcuts__panel">
             <h3>Keyboard shortcuts</h3>
             <ul>
-                <li><kbd>⌘K</kbd> Command palette</li>
+                <li><kbd>⌘K</kbd> or <kbd>/</kbd> Find a customer or page</li>
                 <li><kbd>N</kbd> Customers</li>
                 <li><kbd>R</kbd> Record reading</li>
+                <li><kbd>←</kbd> <kbd>→</kbd> Previous / next customer (on a customer's page)</li>
                 <li><kbd>?</kbd> This legend</li>
                 <li><kbd>Esc</kbd> Close</li>
             </ul>
@@ -281,7 +293,8 @@
             <input
                 type="text"
                 id="ba-command-input"
-                placeholder="Search pages and actions…"
+                placeholder="Find a customer, or go to a page…"
+                aria-label="Find a customer or page"
                 autocomplete="off"
             >
             <ul id="ba-command-list"></ul>
@@ -298,58 +311,123 @@
     @endphp
     <script>
         (function () {
-            const palette = document.getElementById('ba-command-palette');
-            const input = document.getElementById('ba-command-input');
-            const list = document.getElementById('ba-command-list');
+            // Listeners live on document, which survives wire:navigate; attach them once.
+            if (window.__baPalette) return;
+            window.__baPalette = true;
 
             const commands = @json($paletteCommands);
+            const lookupUrl = @json(route('admin.customers.lookup', absolute: false));
+            const el = id => document.getElementById(id);
+            let request = 0;
+            let timer = null;
 
-            function render(filter) {
-                const q = (filter || '').toLowerCase();
+            function go(url) {
+                closePalette();
+                if (window.Livewire?.navigate) window.Livewire.navigate(url); else window.location.href = url;
+            }
+
+            function heading(text) {
+                const li = document.createElement('li');
+                li.className = 'ba-command-palette__heading';
+                li.textContent = text;
+                return li;
+            }
+
+            function item(label, detail, url) {
+                const li = document.createElement('li');
+                const button = document.createElement('button');
+                button.type = 'button';
+                const strong = document.createElement('span');
+                strong.textContent = label;
+                button.appendChild(strong);
+                if (detail) {
+                    const small = document.createElement('small');
+                    small.textContent = detail;
+                    button.appendChild(small);
+                }
+                button.addEventListener('click', () => go(url));
+                li.appendChild(button);
+                return li;
+            }
+
+            function render(filter, customers, recent) {
+                const list = el('ba-command-list');
+                const q = (filter || '').toLowerCase().trim();
                 list.innerHTML = '';
-                commands
-                    .filter(c => c.label.toLowerCase().includes(q))
-                    .forEach(c => {
-                        const li = document.createElement('li');
-                        li.innerHTML = '<button type="button" data-url="' + c.url + '">' +
-                            c.label + (c.keys ? ' <kbd>' + c.keys + '</kbd>' : '') + '</button>';
-                        li.querySelector('button').addEventListener('click', () => {
-                            window.location.href = c.url;
-                        });
-                        list.appendChild(li);
-                    });
+                if (customers.length) {
+                    list.appendChild(heading(recent ? 'Recent customers' : 'Customers'));
+                    customers.forEach(c => list.appendChild(item(c.name, c.detail, c.url)));
+                }
+                const pages = commands.filter(c => c.label.toLowerCase().includes(q));
+                if (pages.length) {
+                    list.appendChild(heading('Pages'));
+                    pages.forEach(c => list.appendChild(item(c.label, '', c.url)));
+                }
+                if (!list.children.length) list.appendChild(heading('Nothing matches'));
+            }
+
+            async function search(term) {
+                const mine = ++request;
+                render(term, [], false);
+                try {
+                    const response = await fetch(lookupUrl + '?q=' + encodeURIComponent(term), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+                    if (!response.ok || mine !== request) return;
+                    const data = await response.json();
+                    if (mine === request) render(term, data.customers || [], data.recent);
+                } catch (_) { /* offline: pages still listed */ }
             }
 
             function openPalette() {
-                palette.hidden = false;
-                input.value = '';
-                render('');
-                setTimeout(() => input.focus(), 10);
+                el('ba-command-palette').hidden = false;
+                el('ba-command-input').value = '';
+                search('');
+                setTimeout(() => el('ba-command-input').focus(), 10);
             }
 
             function closePalette() {
-                palette.hidden = true;
+                const palette = el('ba-command-palette');
+                if (palette) palette.hidden = true;
             }
 
             document.addEventListener('keydown', (e) => {
+                const palette = el('ba-command-palette');
+                if (!palette) return;
                 if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
                     e.preventDefault();
                     if (palette.hidden) openPalette(); else closePalette();
                 } else if (e.key === 'Escape') {
                     closePalette();
                 } else if (!palette.hidden) {
+                    if (e.key === 'Enter' && e.target.id === 'ba-command-input') {
+                        e.preventDefault();
+                        el('ba-command-list').querySelector('button')?.click();
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        const buttons = [...el('ba-command-list').querySelectorAll('button')];
+                        const at = buttons.indexOf(document.activeElement);
+                        const next = e.key === 'ArrowDown' ? Math.min(at + 1, buttons.length - 1) : at - 1;
+                        (next < 0 ? el('ba-command-input') : buttons[next])?.focus();
+                    }
+                } else if (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) {
                     return;
-                } else if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
-                    return;
+                } else if (e.key === '/') {
+                    e.preventDefault();
+                    openPalette();
                 } else if (e.key.toLowerCase() === 'n') {
-                    window.location.href = '/admin/customers';
+                    go('/admin/customers');
                 } else if (e.key.toLowerCase() === 'r') {
-                    window.location.href = '/readings';
+                    go('/readings');
                 }
             });
 
-            input.addEventListener('input', (e) => render(e.target.value));
-            palette.querySelector('.ba-command-palette__backdrop').addEventListener('click', closePalette);
+            document.addEventListener('input', (e) => {
+                if (e.target.id !== 'ba-command-input') return;
+                clearTimeout(timer);
+                timer = setTimeout(() => search(e.target.value), 200);
+            });
+            document.addEventListener('click', (e) => {
+                if (e.target.classList?.contains('ba-command-palette__backdrop')) closePalette();
+            });
         })();
     </script>
 
@@ -380,13 +458,17 @@
 
     <script>
         (function () {
-            const el = document.getElementById('ba-shortcuts');
+            if (window.__baShortcuts) return;
+            window.__baShortcuts = true;
+            const legend = () => document.getElementById('ba-shortcuts');
             document.addEventListener('keydown', (e) => {
-                if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-                if (e.key === '?') { e.preventDefault(); el.hidden = false; }
-                else if (e.key === 'Escape') { el.hidden = true; }
+                if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+                if (e.key === '?' && legend()) { e.preventDefault(); legend().hidden = false; }
+                else if (e.key === 'Escape' && legend()) { legend().hidden = true; }
             });
-            el.querySelector('.ba-shortcuts__backdrop').addEventListener('click', () => el.hidden = true);
+            document.addEventListener('click', (e) => {
+                if (e.target.classList?.contains('ba-shortcuts__backdrop') && legend()) legend().hidden = true;
+            });
         })();
     </script>
 

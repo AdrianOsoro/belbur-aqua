@@ -15,6 +15,15 @@ new class extends Component
 
     public string $search = '';
 
+    /** Which fees the attention list shows: 'owed' (set and not fully paid) or 'unset' (no fee recorded). */
+    public string $attentionView = 'owed';
+
+    public function showAttention(string $view): void
+    {
+        $this->attentionView = in_array($view, ['owed', 'unset', 'all'], true) ? $view : 'owed';
+        $this->resetPage('attentionPage');
+    }
+
     public ?int $selectedConnectionId = null;
 
     /*
@@ -184,7 +193,8 @@ new class extends Component
         return [
             'connections' => $search->find($this->search, limit: 20, with: ['customer', 'serviceFee'], requireTerm: true),
             // With no connection selected the page is a worklist of fees still owed (fully paid fees excluded).
-            'serviceFeeAttention' => $this->selectedConnectionId === null ? $workspace->attention() : collect(),
+            'serviceFeeAttention' => $this->selectedConnectionId === null ? $workspace->attention(view: in_array($this->attentionView, ['owed', 'unset', 'all'], true) ? $this->attentionView : 'owed') : collect(),
+            'attentionCounts' => $this->selectedConnectionId === null ? $workspace->attentionCounts() : ['owed' => 0, 'unset' => 0],
             ...$selected,
         ];
     }
@@ -322,14 +332,22 @@ new class extends Component
                         </flux:heading>
 
                         <flux:text class="mt-1">
-                            Unallocated, unpaid and partially paid service fees.
+                            Fees still owed, and connections that have no fee recorded yet.
                         </flux:text>
+                        <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Show">
+                            @foreach (['owed' => 'Fee still owed', 'unset' => 'No fee set yet', 'all' => 'Both'] as $view => $label)
+                                <button type="button" wire:click="showAttention('{{ $view }}')" aria-pressed="{{ $attentionView === $view ? 'true' : 'false' }}"
+                                    @class(['rounded-full border px-3 py-1 text-xs font-medium transition', 'border-teal-700 bg-teal-700 text-white' => $attentionView === $view, 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400' => $attentionView !== $view])>
+                                    {{ $label }} <span class="tabular-nums opacity-80">{{ number_format($view === 'all' ? $attentionCounts['owed'] + $attentionCounts['unset'] : $attentionCounts[$view]) }}</span>
+                                </button>
+                            @endforeach
+                        </div>
                     </div>
 
                     @if ($serviceFeeAttention->isEmpty())
 
                         <div class="px-5 py-10 text-center text-sm text-zinc-500">
-                            No service fees currently require attention.
+                            {{ ['owed' => 'No service fee is owed.', 'unset' => 'Every connection has a fee recorded.'][$attentionView] ?? 'No service fees currently require attention.' }}
                         </div>
 
                     @else
@@ -692,7 +710,7 @@ new class extends Component
                                                     </td>
 
                                                     <td class="px-5 py-3">
-                                                        {{ ['MPESA' => 'M-Pesa', 'CASH' => 'Cash', 'BANK' => 'Bank', 'OTHER' => 'Other'][$payment->method] ?? $payment->method }}
+                                                        {{ \App\Models\Payment::methodLabel($payment->method) }}
                                                     </td>
 
                                                     <td class="px-5 py-3 text-zinc-500">

@@ -222,7 +222,7 @@ it('targets opening or debit adjustments and rejects credit adjustment targets a
 
 it('partially pays a bill', function () {
     $service = app(PaymentService::class);
-    $payment = $service->recordAndAllocate($this->customer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin);
+    $payment = $service->recordAndAllocate($this->customer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin, 'QK00000101');
 
     expect($this->bill->fresh()->status)->toBe('PARTIALLY_PAID')
         ->and($service->outstanding($this->bill->fresh()))->toBe('940.00');
@@ -233,8 +233,8 @@ it('partially pays a bill', function () {
 
 it('fully settles a bill using multiple payments', function () {
     $service = app(PaymentService::class);
-    $service->recordAndAllocate($this->customer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin);
-    $service->recordAndAllocate($this->customer, $this->bill, '940.00', 'MPESA', Carbon::today(), $this->admin);
+    $service->recordAndAllocate($this->customer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin, 'QK00000102');
+    $service->recordAndAllocate($this->customer, $this->bill, '940.00', 'MPESA', Carbon::today(), $this->admin, 'QK00000103');
 
     expect($this->bill->fresh()->status)->toBe('PAID')
         ->and($service->outstanding($this->bill->fresh()))->toBe('0.00');
@@ -242,7 +242,7 @@ it('fully settles a bill using multiple payments', function () {
 
 it('leaves overpayment money unallocated', function () {
     $service = app(PaymentService::class);
-    $payment = $service->recordAndAllocate($this->customer, $this->bill, '2000.00', 'MPESA', Carbon::today(), $this->admin);
+    $payment = $service->recordAndAllocate($this->customer, $this->bill, '2000.00', 'MPESA', Carbon::today(), $this->admin, 'QK00000104');
 
     expect($this->bill->fresh()->status)->toBe('PAID')
         ->and($service->outstanding($this->bill->fresh()))->toBe('0.00')
@@ -252,7 +252,7 @@ it('leaves overpayment money unallocated', function () {
 it('rejects paying another customers bill', function () {
     $otherCustomer = Customer::create(['customer_number' => 'CUST-PAY-002', 'name' => 'Different Customer', 'status' => 'ACTIVE']);
 
-    expect(fn () => app(PaymentService::class)->recordAndAllocate($otherCustomer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin))
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($otherCustomer, $this->bill, '500.00', 'MPESA', Carbon::today(), $this->admin, 'QK00000105'))
         ->toThrow(ValidationException::class, 'The selected bill does not belong to this customer.');
     expect(Payment::count())->toBe(0);
 });
@@ -260,17 +260,19 @@ it('rejects paying another customers bill', function () {
 it('retries a normalized payment without allocating again and rejects changed payloads', function () {
     $service = app(PaymentService::class);
     $date = now()->startOfSecond();
-    $record = fn (string $amount, ?Bill $bill = null, string $key = 'payment-retry') => $service->recordAndAllocate(
+    $record = fn (string $amount, ?Bill $bill = null, string $key = 'payment-retry', bool $repeat = false) => $service->recordAndAllocate(
         $this->customer, $bill ?? $this->bill, $amount, 'CASH', $date, $this->admin,
-        transactionReference: 'LEGACY-REF', notes: 'Receipt', operationKey: $key,
+        transactionReference: 'LEGACY-REF', notes: 'Receipt', operationKey: $key, allowRepeatedReference: $repeat,
     );
     $first = $record('0.300');
     expect($record('0.30')->id)->toBe($first->id)
         ->and($first->allocations()->count())->toBe(1);
     expect(fn () => $record('0.31'))->toThrow(ValidationException::class, 'already used for a different request');
     expect(Payment::count())->toBe(1);
-    // References are not idempotency keys.
-    $record('0.30', key: 'another-payment');
+    // References are not idempotency keys: a new key is a new payment, but repeating the reference
+    // needs the administrator's confirmation that it really is a different payment.
+    expect(fn () => $record('0.30', key: 'another-payment'))->toThrow(ValidationException::class, 'already used');
+    $record('0.30', key: 'another-payment', repeat: true);
     expect(Payment::count())->toBe(2);
 });
 
@@ -307,7 +309,7 @@ it('validates payment amounts methods and keys before writing', function (string
 
 it('keeps the payment UI key on failure and rotates it only on success', function () {
     $this->actingAs($this->admin);
-    $ui = Livewire\Livewire::test('admin.payments.record-payment');
+    $ui = Livewire\Livewire::test('admin.payments.record-payment')->set('method', 'CASH');
     $key = $ui->get('operationKey');
     expect(Str::isUuid($key))->toBeTrue();
     $ui->call('clearSelection')->assertSet('operationKey', $key)
@@ -357,7 +359,7 @@ it('hides payment database errors and retains the retry key', function () {
             'pgsql', 'secret database query', [], new Exception('private database detail'),
         ));
     });
-    $ui = Livewire\Livewire::test('admin.payments.record-payment');
+    $ui = Livewire\Livewire::test('admin.payments.record-payment')->set('method', 'CASH');
     $key = $ui->get('operationKey');
     $ui->set('selectedCustomerId', $this->customer->id)->set('amount', '0.30')->call('recordPayment')
         ->assertHasErrors('amount')->assertSee('Unable to record payment. Please try again.')
@@ -366,5 +368,5 @@ it('hides payment database errors and retains the retry key', function () {
 });
 
 it('locks the payment UI operation key against browser changes', function () {
-    Livewire\Livewire::test('admin.payments.record-payment')->set('operationKey', 'tampered');
+    Livewire\Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->set('operationKey', 'tampered');
 })->throws(CannotUpdateLockedPropertyException::class);

@@ -54,7 +54,7 @@ it('copies existing fee payments into payments allocated to their fee, and rolls
 it('records a new-service fee receipt from the main payment screen', function () {
     $this->actingAs($this->admin);
 
-    Livewire::test('admin.payments.record-payment')
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')
         ->call('selectCustomer', $this->customer->id)
         ->assertSee('New service fee')
         ->call('selectCharge', 'service_fee_id', $this->fee->id)

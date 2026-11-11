@@ -1,11 +1,21 @@
 <?php
 
+use App\Http\Controllers\CustomerLookupController;
+use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\PrintableDocumentController;
+use App\Http\Controllers\ReadingPhotoController;
 use App\Queries\AdminOverview;
 use App\Support\Staff;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/dashboard')->name('home');
+
+// Safaricom M-Pesa (Daraja C2B) payment notifications: no session or CSRF; guarded by a secret token.
+Route::withoutMiddleware([ValidateCsrfToken::class])->middleware('throttle:120,1')->group(function () {
+    Route::post('/mpesa/c2b/{token}/validation', [MpesaCallbackController::class, 'validation'])->name('mpesa.c2b.validation');
+    Route::post('/mpesa/c2b/{token}/confirmation', [MpesaCallbackController::class, 'confirmation'])->name('mpesa.c2b.confirmation');
+});
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Meter agents only record readings, so they go straight to that screen.
@@ -34,6 +44,9 @@ Route::middleware([
         'meter-readings.record-reading'
     )->name('readings.record');
 
+    // The meter photo kept with a reading (private storage; staff only).
+    Route::get('/readings/{reading}/photo', ReadingPhotoController::class)->name('readings.photo');
+
     // The scheme's own borehole, domestic and bulk supply meters, read monthly.
     Route::livewire(
         '/readings/source',
@@ -61,6 +74,8 @@ Route::middleware([
         'admin.reports.data-health'
     )->name('reports.data-health');
 
+    Route::livewire('/reports/finance', 'admin.reports.finance')->name('reports.finance');
+
     Route::livewire(
         '/reports/water',
         'admin.reports.water-statistics'
@@ -70,6 +85,8 @@ Route::middleware([
         '/payments',
         'admin.payments.record-payment'
     )->name('payments.record');
+
+    Route::livewire('/payments/mpesa', 'admin.payments.mpesa')->name('payments.mpesa');
 
     Route::livewire(
         '/customers/cutover',
@@ -89,10 +106,14 @@ Route::middleware([
     // The old account list duplicated Customers; keep the address working for bookmarks.
     Route::redirect('/billing/accounts', '/admin/customers')->name('billing.accounts');
 
+    // A customer's page. The route name is kept from when it lived under Billing; old links redirect.
     Route::livewire(
-        '/billing/accounts/{customer}',
+        '/customers/{customer}',
         'admin.billing.customer-account-detail'
-    )->name('billing.accounts.show');
+    )->whereNumber('customer')->name('billing.accounts.show');
+
+    Route::get('/billing/accounts/{customer}', fn (string $customer) => redirect()->route('admin.billing.accounts.show', $customer, 301))
+        ->whereNumber('customer');
 
     Route::livewire(
         '/readings/corrections',
@@ -115,7 +136,9 @@ Route::middleware([
     )->name('reconnections.index');
 
     Route::get('/billing/bills/{bill}/print', [PrintableDocumentController::class, 'bill'])->name('billing.bills.print');
+    Route::get('/billing/run/{month}/bills/print', [PrintableDocumentController::class, 'bills'])->name('billing.run.bills.print');
     Route::get('/payments/{payment}/receipt', [PrintableDocumentController::class, 'receipt'])->name('payments.receipt');
+    Route::get('/customers/lookup', CustomerLookupController::class)->name('customers.lookup');
     Route::get('/customers/{customer}/statement/print', [PrintableDocumentController::class, 'statement'])->name('customers.statement.print');
 
     Route::livewire(
@@ -127,6 +150,11 @@ Route::middleware([
         '/billing/tariffs',
         'admin.billing.tariffs'
     )->name('billing.tariffs');
+
+    Route::livewire('/staff', 'admin.staff.manage-staff')->name('staff.index');
+    Route::livewire('/activity', 'admin.activity.activity-log')->name('activity.index');
+    Route::livewire('/messages', 'admin.messages.sms-messages')->name('messages.index');
+    Route::livewire('/messages/new', 'admin.messages.compose')->name('messages.compose');
 
 });
 

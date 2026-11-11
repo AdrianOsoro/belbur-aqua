@@ -1,36 +1,45 @@
 # Data health report
 
-Active administrators can open **Core System → Data health**, or `/admin/reports/data-health`.
+Administrators open **Reports → Data health** (`/admin/reports/data-health`). The dashboard shows a notice linking to it whenever something needs attention.
 
-## Behavior
+## What it checks
 
-The report checks business data without creating, changing, deleting, or repairing it. Application sessions and failure logs may still be written by the framework. No database migration is required for this report.
+The page has two parts.
 
-Counts run on first load and when **Refresh checks** is clicked. Choosing a category or paging does not rerun every count. Detail findings query current data with 25 rows per page (50/100 optional). Counts can differ from details if another user changes data after the scan; refresh checks to update counts. One record can be reported in several categories, so the total is finding occurrences, not distinct affected records.
+**Data issues** are records someone should fix or confirm. Each says why it matters, what to do, and links to the screen where it is fixed.
 
-Customer links open the relevant account. Reading links open the corrections workspace with the exact reading ID prefilled in its search. Selecting a link does not perform a correction.
+| Check | Urgency | Flags |
+| --- | --- | --- |
+| Same payment reference recorded twice | Urgent | Payments sharing a transaction reference (case and spaces ignored). Placeholders such as `M-PESA`, `cash` or `N/A` are ignored. |
+| Active connections not billed | Urgent | Active, metered connections of active customers with no bill in the last `unbilled_months` completed months. |
+| Months without a tariff | Urgent | This month or the next `tariff_months_ahead` months with no tariff schedule. |
+| Unusually high water use | Review | Bills in the last `recent_months` using at least `spike_factor` times the meter's average over its previous `spike_history` bills, and at least `spike_min_increase` m³ more. |
+| Meters showing no use | Review | Active meters whose last `zero_consumption_bills` bills all used no water. |
+| Finished months not closed | Review | Past months with bills that were never closed; the month just finished is allowed `close_grace_days`. |
+| Go-live steps not done | Review | Imported customers whose opening reading or balance is unconfirmed. |
+| Active connections without meters | Review | Active connections with no installed meter (valid while one is on order). |
+| Customers sharing a phone number | Review | Active customers whose numbers match on the last nine digits. |
+| Customers without a phone number | Review | Active customers with no phone. |
+| Meters last billed on an estimate | Review | Active meters whose latest bill used an estimated reading (see FINANCIAL-SAFETY.md, Estimated bills). |
 
-## Checks
+Thresholds live in `config/data-health.php`.
 
-Errors:
-- Billing readings without bills.
-- Monitoring readings with bills.
-- Bill ownership, period, reading, consumption, rate, or charge mismatches. Charges use the bill's original tariff schedule and its stored standing fee.
-- Billing baselines differing from the preceding billing reading on the same installation, or from the installation initial reading. Monitoring readings are excluded.
-- Bill or payment overallocations.
-- Allocations linking different payment and bill customers.
-- Bill statuses inconsistent with charges and allocations, including zero-total bills.
-- Multiple unremoved installations sharing a connection or meter.
+**System integrity** checks rules the software keeps itself: bills matching their readings and tariff, billing baselines, no over-allocation of bills, payments, reconnection fees, adjustments or new-service fees, payments and charges belonging to the same customer, and bill statuses, and unused payment credit sitting next to unpaid charges (*Credit not applied*; older accounts are settled with `php artisan payments:apply-credit`). A finding here is a software fault: do not edit the records by hand; export the findings and send them to support. While they all pass, this part is folded into one line.
 
-Warnings:
-- Active connections without active meter installations. A connection awaiting installation can legitimately appear here.
+Conflicting active meter installations are no longer checked: database unique indexes make them impossible.
 
-Queries use PostgreSQL numeric arithmetic and grouped allocation totals. Results and counts are computed in the database rather than loading the full dataset into PHP.
+## How it runs
 
-## Review, not automatic repair
+- **Nightly at 02:00** (Nairobi) via `php artisan data-health:scan` in the scheduler. **The server needs the Laravel scheduler**: a cron entry `* * * * * php artisan schedule:run`.
+- **Re-run checks** on the page queues a scan for the queue worker (see `CUSTOMER-IMPORT.md`). Only one scan runs at a time; one left waiting or running for over an hour is treated as abandoned.
+- Each scan stores, per check, the full count and up to `stored_findings_per_check` findings, so the page opens instantly instead of re-running every query. The last `keep_scans` scans are kept.
+- A finding remembers when it was **first seen** across consecutive scans; findings first seen in the latest scan are marked **New**.
+- A check that errors is shown as **Could not run**; it is never presented as clean.
 
-A finding is evidence to investigate, not authorization to rewrite financial history. Check its expected and actual values against source documents and existing correction/payment history. Back up the database before any approved repair.
+## Mark as OK
 
-A report with zero findings is not a complete audit: it does not prove that customer details, tariff definitions, initial baselines, opening balances, or recorded payments match external records. It also does not replace concurrency tests or spreadsheet-import reconciliation. Edited historical tariff definitions may produce mismatches even when bills originally matched the then-current definitions.
+A data issue that is acceptable (a meter on order, a family sharing a phone) can be **marked as OK** with a reason. It stays hidden in later scans, with who decided and why, until someone chooses **Undo "OK"**. Integrity findings cannot be marked as OK.
 
-If a scan or findings query fails, the page displays a safe error and does not present that failure as a successful clean report.
+## Review, not repair
+
+The checks only read business data; scans write only their own tables. A finding is evidence to investigate, not authorization to rewrite financial history. A clear report is not a complete audit: it does not prove customer details, tariffs, opening balances or recorded payments match outside records.

@@ -24,6 +24,7 @@ class MeterReadingCorrectionService
     public function __construct(
         private BillingService $billingService,
         private BillingPeriodService $periods,
+        private PaymentService $payments,
     ) {}
 
     public function correct(
@@ -31,6 +32,27 @@ class MeterReadingCorrectionService
         string $correctedValue,
         User $correctedBy,
         string $reason,
+    ): MeterReadingCorrection {
+        return $this->apply($reading, $correctedValue, $correctedBy, $reason, trueUp: false);
+    }
+
+    /**
+     * Lower an estimated billing reading to the actual reading that has just been taken, so the
+     * estimated bill charges no more than the water really used. Part of recording a reading, so a
+     * meter agent may trigger it; it never applies to an actual reading and can only lower the value.
+     */
+    public function trueUpEstimate(MeterReading $estimated, string $actualValue, User $recordedBy): MeterReadingCorrection
+    {
+        return $this->apply($estimated, $actualValue, $recordedBy,
+            'Estimate trued up: the actual reading ('.$actualValue.') is lower than this estimated reading.', trueUp: true);
+    }
+
+    private function apply(
+        MeterReading $reading,
+        string $correctedValue,
+        User $correctedBy,
+        string $reason,
+        bool $trueUp,
     ): MeterReadingCorrection {
         try {
             $newValue = Decimal::nonNegative($correctedValue, 4);
@@ -41,13 +63,13 @@ class MeterReadingCorrectionService
             throw ValidationException::withMessages(['reason' => 'A correction reason is required.']);
         }
 
-        return DB::transaction(function () use ($reading, $newValue, $correctedBy, $reason) {
+        return DB::transaction(function () use ($reading, $newValue, $correctedBy, $reason, $trueUp) {
             // Use the same customer-first protocol as recording and payment allocation.
             $storedReading = MeterReading::query()->findOrFail($reading->id);
             $storedInstallation = MeterInstallation::query()->findOrFail($storedReading->meter_installation_id);
             $storedConnection = Connection::query()->findOrFail($storedInstallation->connection_id);
             $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
-            $correctedBy = Staff::admin($correctedBy);
+            $correctedBy = $trueUp ? Staff::readingRecorder($correctedBy) : Staff::admin($correctedBy);
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             $installation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
             $reading = MeterReading::query()->whereKey($storedReading->id)->lockForUpdate()->firstOrFail();
@@ -66,6 +88,9 @@ class MeterReadingCorrectionService
             }
 
             $oldValue = (string) $reading->reading_value;
+            if ($trueUp && (! $reading->is_estimated || Decimal::compare($newValue, $oldValue, 4) >= 0)) {
+                throw ValidationException::withMessages(['correctedValue' => 'Only an estimated reading can be trued up, and only downwards.']);
+            }
             if (Decimal::compare($newValue, $oldValue, 4) === 0) {
                 throw ValidationException::withMessages(['correctedValue' => 'Corrected reading must be different from the current reading.']);
             }
@@ -128,6 +153,10 @@ class MeterReadingCorrectionService
             if ($nextBill) {
                 $this->reviseBill($nextBill, $newValue, (string) $nextReading->reading_value, $correction, $correctedBy, $reason);
             }
+            // A lowered bill frees part of a payment, and a raised bill may now be covered by credit the
+            // customer already has: settle the account the same way a new payment or bill does.
+            // The customer lock taken above keeps this inside the customer-first locking protocol.
+            $this->payments->applyCustomerCredit($customer);
 
             return $correction;
         });

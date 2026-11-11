@@ -65,7 +65,7 @@ new class extends Component
                         <td data-label="Bill" class="text-right"><x-ui.money :amount="(string) $bill->total_charges" /></td>
                         <td data-label="Paid" class="text-right"><x-ui.money :amount="$allocated" /></td>
                         <td data-label="Still due" @class(['text-right', 'font-semibold text-amber-700' => $overdue, 'font-semibold text-zinc-900' => ! $overdue && Decimal::compare($outstanding, '0') > 0])><x-ui.money :amount="$outstanding" /></td>
-                        <td data-label="Status" class="whitespace-nowrap"><x-ui.status-badge :status="$bill->status" />@if ($overdue) <flux:badge size="sm" color="amber">Overdue</flux:badge>@endif</td>
+                        <td data-label="Status" class="whitespace-nowrap"><x-ui.status-badge :status="$bill->status" />@if ($overdue) <flux:badge size="sm" color="amber">Overdue</flux:badge>@endif @if ($bill->meterReading?->is_estimated)<flux:badge size="sm" color="amber" title="{{ $bill->meterReading->estimate_basis }}">Estimated</flux:badge>@endif</td>
                         <td class="ba-table-actions text-right">
                             <a href="{{ route('admin.billing.bills.print', $bill) }}" target="_blank" rel="noopener" class="text-sm font-medium text-teal-700 underline-offset-2 hover:underline ba-touch-link">Print bill</a>
                         </td>

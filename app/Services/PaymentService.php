@@ -11,6 +11,7 @@ use App\Models\PaymentAllocation;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Models\User;
+use App\Sms\CustomerNotifications;
 use App\Support\Decimal;
 use App\Support\Idempotency;
 use App\Support\Staff;
@@ -283,6 +284,78 @@ class PaymentService
         return $freshBill;
     }
 
+    /** M-Pesa confirmation codes are 10 letters and digits, e.g. QK12AB34CD. */
+    public const MPESA_REFERENCE = '/\A[A-Z0-9]{10}\z/';
+
+    /**
+     * References identify the money received: required for M-Pesa (a valid code) and bank payments,
+     * optional for cash and other receipts. M-Pesa codes are stored upper case without spaces.
+     */
+    private function normalizeReference(string $method, ?string $reference): ?string
+    {
+        $reference = $reference === null ? null : trim($reference);
+        if ($method === 'MPESA' && $reference !== null) {
+            $reference = strtoupper((string) preg_replace('/\s+/', '', $reference));
+        }
+        if ($reference === '' || $reference === null) {
+            if (in_array($method, ['MPESA', 'BANK'], true)) {
+                throw ValidationException::withMessages(['transactionReference' => $method === 'MPESA'
+                    ? 'Enter the M-Pesa confirmation code from the customer\'s message, e.g. QK12AB34CD.'
+                    : 'Enter the bank reference or deposit slip number.']);
+            }
+
+            return null;
+        }
+        if (mb_strlen($reference) > 100) {
+            throw ValidationException::withMessages(['transactionReference' => 'Transaction reference must not exceed 100 characters.']);
+        }
+        if ($method === 'MPESA' && preg_match(self::MPESA_REFERENCE, $reference) !== 1) {
+            throw ValidationException::withMessages(['transactionReference' => 'An M-Pesa code is 10 letters and digits, e.g. QK12AB34CD.']);
+        }
+
+        return $reference;
+    }
+
+    /**
+     * A reference already on another payment usually means the same money entered twice:
+     * - for the same customer it is always refused (record one payment for the total instead);
+     * - for another customer it is allowed only when the administrator confirms the money is being
+     *   split (one M-Pesa payment for several meters) or, for other methods, that it is a different payment.
+     * Call after lockReference(), whose transaction-scoped lock serializes concurrent entries of a code.
+     *
+     * @return bool whether the reference is a confirmed share of an earlier payment's
+     */
+    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer): bool
+    {
+        if ($reference === null) {
+            return false;
+        }
+        $existing = Payment::query()->with('customer:id,customer_number,name')
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->orderBy('id')->get();
+        if ($existing->isEmpty()) {
+            return false;
+        }
+        $first = $existing->first();
+        $where = $first->payment_number.' for '.$first->customer->customer_number.' on '.$first->paid_at->format('j M Y');
+        if ($method === 'MPESA' && $existing->contains('customer_id', $customer->id)) {
+            throw ValidationException::withMessages(['transactionReference' => "This M-Pesa code is already recorded for this customer ({$where}). Record one payment for the full amount instead."]);
+        }
+        if (! $allowRepeated) {
+            throw ValidationException::withMessages(['transactionReference' => $method === 'MPESA'
+                ? "This M-Pesa code is already recorded ({$where}). If one payment is being split between customers, confirm the split and save again."
+                : "This reference is already used ({$where}). If this really is a different payment, confirm it and save again."]);
+        }
+
+        return true;
+    }
+
+    private function lockReference(?string $reference): void
+    {
+        if ($reference !== null) {
+            DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['payment-reference:'.strtoupper(trim($reference))]);
+        }
+    }
+
     public function recordAndAllocate(
         Customer $customer,
         ?Bill $bill,
@@ -297,6 +370,7 @@ class PaymentService
         ?string $allocationReason = null,
         ?AccountAdjustment $accountAdjustment = null,
         ?ServiceFee $serviceFee = null,
+        bool $allowRepeatedReference = false,
     ): Payment {
         Idempotency::assertValidKey($operationKey);
         try {
@@ -310,9 +384,7 @@ class PaymentService
         if (! in_array($method, Payment::METHODS, true)) {
             throw ValidationException::withMessages(['method' => 'Invalid payment method.']);
         }
-        if ($transactionReference !== null && mb_strlen($transactionReference) > 100) {
-            throw ValidationException::withMessages(['transactionReference' => 'Transaction reference must not exceed 100 characters.']);
-        }
+        $transactionReference = $this->normalizeReference($method, $transactionReference);
         $paidAt = $paidAt->copy()->utc()->startOfSecond();
         $targets = array_values(array_filter([$bill, $reconnectionRequest, $accountAdjustment, $serviceFee]));
         if (count($targets) > 1) {
@@ -332,7 +404,7 @@ class PaymentService
         $hash = Idempotency::hash($payload);
 
         try {
-            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason) {
+            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
                 $recordedBy = Staff::admin($recordedBy);
                 [$target, $column] = $targets === [] ? [null, null] : $this->lockTarget($customer, $targets[0]);
@@ -340,9 +412,13 @@ class PaymentService
                     ? $target->connection_id
                     : $customer->connections()->where('status', 'ACTIVE')->orderBy('id')->lockForUpdate()->first()?->id;
                 // An exact receipt replay only returns the original receipt; it never reapplies credit.
+                // Lock the reference before the replay check, so a concurrent retry of this same payment waits
+                // here and then replays it, rather than being refused as a repeated reference.
+                $this->lockReference($transactionReference);
                 if ($existing = Idempotency::replay(Payment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
+                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer);
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,
@@ -350,11 +426,14 @@ class PaymentService
                     'transaction_reference' => $transactionReference, 'recorded_by' => $recordedBy->id,
                     'notes' => $notes, 'operation_key' => $operationKey,
                     'operation_payload_hash' => $operationKey === null ? null : $hash,
+                    'reference_shared' => $shared,
                 ]);
                 if ($target !== null && $column !== null) {
                     $this->allocateToTarget($payment, $target, $column, $recordedBy, $allocationReason);
                 }
                 $this->applyCustomerCredit($customer);
+                // Sent after commit, and never blocks the payment.
+                app(CustomerNotifications::class)->paymentReceived($payment);
 
                 return $payment;
             });

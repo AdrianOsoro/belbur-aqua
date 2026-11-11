@@ -16,17 +16,8 @@ export const test = base.extend({
             }
         });
         await page.addInitScript(() => {
-            window.__browserTest = { documentId: crypto.randomUUID(), navigations: 0, detailsScrolls: 0 };
+            window.__browserTest = { documentId: crypto.randomUUID(), navigations: 0 };
             document.addEventListener('livewire:navigated', () => window.__browserTest.navigations++);
-            const original = Element.prototype.scrollIntoView;
-            Element.prototype.scrollIntoView = function (...arguments_) {
-                if (this.id === 'customer-details') {
-                    window.__browserTest.detailsScrolls++;
-                }
-
-                // Observe the real native operation; do not replace scrolling with a stub.
-                return original.apply(this, arguments_);
-            };
         });
         try {
             await use(page);
@@ -102,31 +93,29 @@ export async function wireNavigate(page, link, pathname, heading) {
 
 export async function navigateSidebar(page, label, pathname, heading) {
     const sidebar = page.locator('aside.ba-sidebar');
-    await wireNavigate(page, sidebar.getByRole('link', { name: label, exact: true }), pathname, heading);
+    const link = sidebar.getByRole('link', { name: label, exact: true });
+    // Rarely used groups are folded; open the group the way an administrator would.
+    const folded = sidebar.locator('details.ba-navgroup:not([open])', { has: page.getByRole('link', { name: label, exact: true, includeHidden: true }) });
+    if (await folded.count()) {
+        await folded.locator('summary').click();
+    }
+    await wireNavigate(page, link, pathname, heading);
 }
 
 export function customerRows(page) {
     return page.locator('main table.ba-table > tbody > tr');
 }
 
-export async function assertManageScroll(page, customer) {
-    const manage = customerRows(page).filter({ hasText: customer.number }).getByRole('button', { name: 'Edit details', exact: true });
-    await expect(manage).toHaveCount(1);
-    await manage.scrollIntoViewIfNeeded();
-    const before = await page.evaluate(() => ({
-        calls: window.__browserTest.detailsScrolls,
-        scroll: Math.max(window.scrollY, document.querySelector('.ba-main')?.scrollTop ?? 0, document.querySelector('.ba-workspace')?.scrollTop ?? 0),
-        detailsTop: document.querySelector('#customer-details')?.getBoundingClientRect().top ?? null,
-    }));
-    expect(before.scroll, 'Manage must start from a genuinely scrolled directory').toBeGreaterThan(100);
-    if (before.detailsTop !== null) {
-        expect(before.detailsTop, 'Existing details must start outside the viewport').toBeLessThan(0);
-    }
+export async function openCustomerFromList(page, customer) {
+    // A row opens the customer's own page with wire:navigate, carrying the list's filters for Previous / Next.
+    const link = customerRows(page).filter({ hasText: customer.number }).getByRole('link', { name: customer.name, exact: true });
+    await expect(link).toHaveCount(1);
+    expect(await link.getAttribute('wire:navigate')).not.toBeNull();
+    const before = await page.evaluate(() => ({ ...window.__browserTest }));
 
-    await livewireUpdate(page, () => manage.click(), { method: 'selectCustomer' });
-    const details = page.locator('#customer-details');
-    await expectContentHeading(details, customer.name);
-    await expect(details).toBeInViewport({ ratio: 0.1 });
-    await expect.poll(() => details.evaluate(element => Math.abs(element.getBoundingClientRect().top))).toBeLessThan(80);
-    expect(await page.evaluate(() => window.__browserTest.detailsScrolls), 'Each Manage action must scroll once, without lost or duplicated listeners').toBe(before.calls + 1);
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`/admin/customers/${customer.id}(\\?|$)`));
+    await expectContentHeading(page.locator('main'), customer.name);
+    await expect.poll(() => page.evaluate(() => window.__browserTest.navigations)).toBeGreaterThan(before.navigations);
+    expect(await page.evaluate(() => window.__browserTest.documentId), 'wire:navigate must not perform a full document reload').toBe(before.documentId);
 }

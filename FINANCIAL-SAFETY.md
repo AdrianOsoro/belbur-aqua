@@ -42,7 +42,7 @@ Fresh staff authorization uses `FOR SHARE` on the user row. This prevents role/a
 
 A monthly correction recalculates its bill and the immediate following billing reading's bill on the same installation. Monitoring readings are not billing baselines. Each affected bill uses its original tariff schedule and existing standing fee; bill identity, billing period, and due date remain unchanged. A missing dependent bill blocks the correction rather than silently leaving an inconsistent chain.
 
-Payments are never reduced. Excess allocations are released newest first, retaining allocation rows (even at zero) and writing allocation adjustment history. Released amounts become unallocated customer credit and can cover a subsequently generated monthly bill. Corrections do not automatically redistribute credit to existing bills. Growing bills may become partially paid or unpaid.
+Payments are never reduced. Excess allocations are released newest first, retaining allocation rows (even at zero) and writing allocation adjustment history. Released amounts become customer credit, and the correction then applies available credit in the same customer-locked transaction, exactly like a new payment: oldest eligible charge first. So money freed by a lowered bill settles the customer's other unpaid charges, and a raised bill is covered by any credit the customer already holds; only what remains after that stays as credit. (Before November 2026 corrections left released credit unapplied until the next payment or bill.)
 
 Before/after bill snapshots are linked to the reading correction in `bill_revisions`. Old corrections predate these snapshots.
 
@@ -54,7 +54,7 @@ Before/after bill snapshots are linked to the reading correction in `bill_revisi
 
 ## Automatic payment credit
 
-Unassigned receipts settle the customer's oldest outstanding eligible charges across water bills, reconnection fees and opening/debit adjustments. Charge ordering is charge date, target type, then ID; receipts are spent by paid_at then ID. Recording receipts, generating bills, assessing reconnection fees and creating positive adjustments apply available credit within their customer-locked transaction. Full charges are retained; allocations reduce outstanding, not consumption or bill totals. Excess after eligible charges are settled remains unallocated customer credit.
+Unassigned receipts settle the customer's oldest outstanding eligible charges across water bills, reconnection fees and opening/debit adjustments. Charge ordering is charge date, target type, then ID; receipts are spent by paid_at then ID. Recording receipts, generating bills, assessing reconnection fees, creating positive adjustments and correcting readings apply available credit within their customer-locked transaction. The *Credit not applied to unpaid charges* integrity check on Data health flags any account where unused credit sits next to an unpaid eligible charge. Full charges are retained; allocations reduce outstanding, not consumption or bill totals. Excess after eligible charges are settled remains unallocated customer credit.
 
 Credit is customer-wide, including payments associated with another connection owned by that customer. Payments are used oldest first by paid_at, then ID. Availability subtracts all existing allocations, and customer/bill/payment locks prevent concurrent spending. Automatic transfers use the existing allocation-operation ledger with UUID operation keys. Repeating applyAvailableCredit() without new available funds makes no financial writes.
 
@@ -142,4 +142,35 @@ Customer spreadsheet import (see `CUSTOMER-IMPORT.md`) creates customers, connec
 
 ## Existing-data review
 
-These changes protect new operations. They do not automatically repair bills previously affected by historical corrections or concurrent over-allocation. Review such data with a read-only reconciliation report before deciding on a repair; do not run an automatic backfill on paid accounts without approval and a backup.
+These changes protect new operations. They do not automatically repair bills previously affected by historical corrections or concurrent over-allocation. Review such data with a read-only reconciliation report before deciding on a repair; do not run an automatic backfill on paid accounts without approval and a backup. For unapplied credit specifically, `php artisan payments:apply-credit` lists the affected accounts (dry run) and, with `--apply`, settles them through the normal FIFO path and audit trail.
+
+## Estimated bills
+
+A meter that cannot be read can be billed on an estimate from **Billing run → Estimate** (one connection) or **Estimate all missing** (administrators only; never automatic). The estimate is the meter's average use over its last `billing.estimation.history_bills` (3) bills from **actual** readings, so estimates never feed later estimates, and a meter may be estimated at most `billing.estimation.max_consecutive` (2) months in a row. Meters with no actual bill yet cannot be estimated and stay listed for reading.
+
+An estimated reading is an ordinary BILLING reading with `is_estimated` and an `estimate_basis`; its bill is marked **ESTIMATED** on the billing run, the customer's bills, the printed bill (with an explanation for the customer), the reading screen, the dashboard and the *Meters last billed on an estimate* data health check.
+
+The next actual reading trues it up inside the same customer-locked transaction:
+- Actual **at or above** the estimate: the new bill charges the difference, so the total billed equals the water used.
+- Actual **below** the estimate(s): each estimate above it (earliest first) is corrected down to the actual reading through `MeterReadingCorrectionService::trueUpEstimate()`, with bill revisions, allocation release and credit re-application as for any correction. This may be triggered by a meter agent because the value comes from the reading, not from a choice: it applies only to estimated readings and only lowers them. If an estimated month is closed, the reading is refused with a message to reopen that month.
+
+## Payment references
+
+`PaymentService::recordAndAllocate()` requires a reference for M-Pesa (a 10-character confirmation code, stored upper case without spaces) and bank payments. A reference already on another payment (compared case- and space-insensitively) is refused: always for M-Pesa, and for other methods unless the administrator confirms it is a different payment (`allowRepeatedReference`). A transaction-scoped advisory lock on the reference, taken before the idempotency replay check, serializes concurrent entries of the same code, so a retried request still replays its original payment. Blank references are treated as none. The Record payment screen warns as soon as a used reference is entered.
+
+## Customer messages
+
+Bills, payments, overdue reminders and disconnection warnings queue a text message (`sms_messages`) after the money record is written; a message that cannot be recorded never blocks the bill or payment. Automatic messages are unique per subject (`bill:12`, `payment:7`, `customer:3:2026-11`), so retries and reruns never text twice. See `config/sms.php` and DEPLOYMENT.md. There are no late-payment penalties (business decision, November 2026).
+
+## M-Pesa statement import and notifications
+
+`App\Mpesa\MpesaPayments` records M-Pesa payments from a Paybill statement (CSV) or, once enabled, Safaricom C2B notifications. Each receipt is stored once in `mpesa_transactions` (unique `trans_id`), matched to a customer by the account number typed (case, spaces and dashes ignored; customer number before connection number; ambiguous numbers never match), and recorded through `PaymentService::recordAndAllocate()` with the receipt as both reference and operation key (`mpesa:<receipt>`), so it cannot be recorded twice by any path. Matched statement payments are recorded oldest charge first after an administrator confirms; any can be held back. Unmatched or held payments are assigned by an administrator, optionally to a specific charge with a reason (the same rule as targeting on Record payment), or marked as not a customer payment with a reason. Automatic C2B recording uses a dedicated system account (`mpesa:system-user`) and is off by default.
+
+## Administrator messages
+
+Administrators can text one customer from their account (Messages tab) or a group (all active customers, a zone, customers owing at least an amount, or those due for disconnection) from Messages → New message. Group announcements skip customers who stopped announcements (`customers.sms_opt_out`); bills, receipts, reminders, warnings and one-to-one messages still reach them. Each announcement is recorded in `sms_campaigns` and sends at most one message per customer even if rerun.
+
+## Split payments and KCB collections
+
+Customers pay through KCB's Paybill into one bank account, so a payment's account reference rarely identifies the customer. Statement rows are matched by an account reference after `#`, then by the payer's full phone number when exactly one active customer has it; name matches are only suggestions an administrator confirms. One M-Pesa receipt may pay for several customers: an M-Pesa code can be recorded again only for a **different** customer and only when the administrator confirms the split (`allowRepeatedReference`), which marks the later payments `reference_shared`. The same code twice for one customer is always refused. The M-Pesa queue's *Split* records all parts in one transaction and requires them to add up to the receipt. Data health's duplicate-reference check ignores confirmed splits.
+

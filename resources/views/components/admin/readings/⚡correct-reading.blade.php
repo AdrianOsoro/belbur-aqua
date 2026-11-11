@@ -273,6 +273,12 @@ new class extends Component
                         · Read on {{ $selectedReading->reading_date->format('d M Y') }}
                         · Reading #{{ $selectedReading->id }}
                     </flux:text>
+                    @if ($selectedReading->photo_path)
+                        <a href="{{ route('readings.photo', $selectedReading) }}" target="_blank" rel="noopener" class="mt-3 inline-block">
+                            <img src="{{ route('readings.photo', $selectedReading) }}" alt="Meter photo taken with reading #{{ $selectedReading->id }}" class="h-40 rounded-lg border object-cover" />
+                            <span class="mt-1 block text-xs underline">Photo taken with this reading — open full size</span>
+                        </a>
+                    @endif
                 </div>
 
                 <flux:button

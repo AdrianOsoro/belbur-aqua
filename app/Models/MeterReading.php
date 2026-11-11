@@ -25,6 +25,9 @@ class MeterReading extends Model
         'operational_context',
         'recorded_by',
         'notes',
+        'photo_path',
+        'is_estimated',
+        'estimate_basis',
     ];
 
     protected function casts(): array
@@ -33,6 +36,7 @@ class MeterReading extends Model
             'billing_period' => 'date',
             'reading_date' => 'date',
             'reading_value' => 'decimal:4',
+            'is_estimated' => 'boolean',
         ];
     }
 

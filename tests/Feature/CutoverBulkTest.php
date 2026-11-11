@@ -1,0 +1,152 @@
+<?php
+
+use App\Models\AccountAdjustment;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\CustomerImportBatch;
+use App\Models\CustomerImportRow;
+use App\Models\CutoverEvent;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\User;
+use App\Queries\CutoverChecklist;
+use App\Services\AccountAdjustmentService;
+use App\Services\AccountService;
+use App\Services\CutoverService;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->batch = CustomerImportBatch::query()->create([
+        'id' => (string) Str::uuid(), 'created_by' => $this->admin->id, 'source_name' => 'live.xlsx', 'source_type' => 'xlsx',
+        'storage_path' => 'cutover/bulk.xlsx', 'source_checksum' => str_repeat('a', 64), 'policy_version' => 'customer-preview-v1',
+        'status' => 'PREVIEWED', 'manifest_hash' => str_repeat('b', 64), 'summary' => ['total' => 4],
+    ]);
+
+    // An imported customer with one meter and, optionally, spreadsheet arrears.
+    $this->imported = function (string $suffix, ?string $arrears, string $reading = '10.5000'): array {
+        $customer = Customer::create(['customer_number' => "BULK-{$suffix}", 'name' => "Bulk {$suffix}", 'status' => 'ACTIVE', 'legacy_customer_id' => "91000000001{$suffix}"]);
+        $connection = Connection::create(['connection_number' => "CON-BULK-{$suffix}", 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2024-08-09']);
+        $installation = MeterInstallation::create([
+            'connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => "M-BULK-{$suffix}", 'status' => 'INSTALLED'])->id,
+            'installed_at' => '2024-08-09', 'initial_reading' => $reading, 'created_by' => $this->admin->id,
+        ]);
+        $values = ['CustomerID' => $customer->legacy_customer_id, 'OpeningArrears' => $arrears];
+        CustomerImportRow::query()->create([
+            'batch_id' => $this->batch->id, 'source_row' => (int) $suffix + 3, 'category' => 'READY', 'legacy_customer_id' => $customer->legacy_customer_id,
+            'fingerprint' => hash('sha256', $suffix), 'source_values' => $values, 'source_types' => [], 'normalized_values' => $values, 'issues' => [],
+        ]);
+
+        return [$customer, $installation];
+    };
+
+    [$this->owes, $this->owesMeter] = ($this->imported)('01', '1500.25');
+    [$this->credit, $this->creditMeter] = ($this->imported)('02', '-200.00');
+    [$this->small, $this->smallMeter] = ($this->imported)('03', '40.00');
+    [$this->missing, $this->missingMeter] = ($this->imported)('04', null);
+    $this->actingAs($this->admin);
+});
+
+it('batches the steps that match the import and holds back everything that needs a decision', function () {
+    $review = app(CutoverChecklist::class)->review(
+        readingEdits: [$this->creditMeter->id => '12'],
+        balanceEdits: [$this->small->id => '45.00', $this->owes->id => '1500.25'],
+    );
+
+    expect($review['balances'])->toBe([$this->owes->id => '1500.25'])
+        ->and(array_keys($review['readings']))->toBe([$this->owesMeter->id])
+        ->and($review['owed'])->toBe('1500.25')
+        ->and($review['credit'])->toBe('0.00')
+        // The control total is the whole import, whatever has been confirmed or edited.
+        ->and($review['importedTotal'])->toBe('1340.25')
+        ->and($review['missingArrears'])->toBe(1)
+        // Missing amount first, then the largest balances.
+        ->and(array_keys($review['attention']))->toBe([$this->missing->id, $this->credit->id, $this->small->id])
+        ->and($review['attention'][$this->credit->id])->toBe(['Opening reading changed: give a reason and verify it on its own.'])
+        ->and($review['attention'][$this->small->id])->toBe(['Opening balance changed from the spreadsheet.']);
+});
+
+it('confirms every matching step only once the spreadsheet total agrees', function () {
+    $page = Livewire::test('admin.customers.cutover')
+        ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')
+        ->assertSee('Confirm 6 matching steps');
+    $fingerprint = app(CutoverChecklist::class)->review()['fingerprint'];
+
+    $page->set('expectedTotal', '1,340.00')->assertSee('The totals do not agree')
+        ->call('confirmMatching', $fingerprint)->assertHasErrors('expectedTotal');
+    expect(CutoverEvent::count())->toBe(0);
+
+    $page->set('expectedTotal', 'KES 1,340.25')->assertSee('The totals agree')
+        ->call('confirmMatching', $fingerprint)->assertHasNoErrors()->assertDispatched('toast');
+
+    // Three customers' balances and meters; the one with no spreadsheet amount is left whole for a decision.
+    expect(CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)->pluck('customer_id')->sort()->values()->all())
+        ->toBe([$this->owes->id, $this->credit->id, $this->small->id])
+        ->and(CutoverEvent::query()->where('type', CutoverEvent::OPENING_READING)->count())->toBe(3)
+        ->and(CutoverEvent::query()->where('recorded_by', $this->admin->id)->count())->toBe(6)
+        ->and(app(AccountService::class)->accountBalance($this->owes))->toBe('1500.25')
+        ->and(app(AccountService::class)->accountBalance($this->credit))->toBe('-200.00')
+        ->and(AccountAdjustment::query()->where('customer_id', $this->missing->id)->exists())->toBeFalse();
+
+    $page->assertSee('Nothing left to confirm in bulk.')
+        ->set('show', 'attention')->assertSee('Bulk 04')->assertDontSee('Bulk 01')
+        ->assertSee('No opening arrears in the spreadsheet');
+});
+
+it('refuses a batch that changed after it was reviewed', function () {
+    $page = Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook')->set('expectedTotal', '1340.25');
+    $fingerprint = app(CutoverChecklist::class)->review()['fingerprint'];
+
+    // Someone confirms one balance by hand in the meantime.
+    app(CutoverService::class)->confirmOpeningBalance($this->small, '40.00', now(), $this->admin, 'By hand');
+
+    $page->call('confirmMatching', $fingerprint)->assertHasErrors('bulk');
+    expect(CutoverEvent::count())->toBe(1);
+});
+
+it('lists steps that fail during the batch under Needs attention and confirms the rest', function () {
+    $failing = $this->credit->id;
+    app()->instance(CutoverService::class, new class(app(AccountAdjustmentService::class), $failing) extends CutoverService
+    {
+        public function __construct(AccountAdjustmentService $adjustments, private int $failing)
+        {
+            parent::__construct($adjustments);
+        }
+
+        public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason): CutoverEvent
+        {
+            if ($customer->id === $this->failing) {
+                throw ValidationException::withMessages(['openingBalance' => 'Simulated refusal.']);
+            }
+
+            return parent::confirmOpeningBalance($customer, $amount, $asOf, $actor, $reason);
+        }
+    });
+
+    $page = Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook')->set('expectedTotal', '1340.25');
+    $page->call('confirmMatching', app(CutoverChecklist::class)->review()['fingerprint'])
+        ->assertHasNoErrors()
+        ->assertSet('show', 'attention')
+        ->assertSee('Opening balance: Simulated refusal.');
+
+    expect(CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)->count())->toBe(2)
+        ->and(CutoverEvent::query()->where('customer_id', $failing)->where('type', CutoverEvent::OPENING_READING)->exists())->toBeTrue();
+    // The failed customer stays out of later batches until it is confirmed by hand.
+    expect(app(CutoverChecklist::class)->review(failures: $page->get('batchFailures'))['balances'])->toBe([]);
+});
+
+it('confirms readings alone without a total when every balance is done', function () {
+    foreach ([$this->owes, $this->credit, $this->small, $this->missing] as $customer) {
+        app(CutoverService::class)->confirmOpeningBalance($customer, '0', now(), $this->admin, 'By hand');
+    }
+
+    Livewire::test('admin.customers.cutover')
+        ->assertDontSee('Spreadsheet arrears total')
+        ->call('confirmMatching', app(CutoverChecklist::class)->review()['fingerprint'])
+        ->assertHasNoErrors();
+
+    expect(CutoverEvent::query()->where('type', CutoverEvent::OPENING_READING)->count())->toBe(4);
+});

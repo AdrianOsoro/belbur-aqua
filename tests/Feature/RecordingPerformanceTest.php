@@ -87,7 +87,7 @@ it('bounds oldest-first bills and aggregates allocations without per-bill querie
     $secondPayment->save();
     $secondPayment->allocations()->create(['bill_id' => $bills[0]->id, 'amount' => '0.10']);
     $payment->allocations()->create(['bill_id' => $bills[1]->id, 'amount' => '101.00']);
-    $component = Livewire::test('admin.payments.record-payment')->set('search', 'PERF');
+    $component = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->set('search', 'PERF');
     DB::enableQueryLog();
     DB::flushQueryLog();
     $component->call('selectCustomer', $this->customer->id)

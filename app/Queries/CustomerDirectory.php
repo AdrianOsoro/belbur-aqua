@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Health\Checks\Issues\EstimatedReading;
 use App\Services\AccountService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -32,6 +33,9 @@ final class CustomerDirectory
 
     public function __construct(private AccountService $accounts) {}
 
+    /** Shortcut filters for customers needing attention (see flagged()). */
+    public const FLAGS = ['due_disconnection', 'no_phone', 'estimated'];
+
     /** @return LengthAwarePaginator<int, object> */
     public function paginate(
         string $search = '',
@@ -41,20 +45,88 @@ final class CustomerDirectory
         string $sort = 'NAME',
         int $perPage = 50,
         string $pageName = 'customersPage',
+        string $zone = '',
+        string $flag = '',
     ): LengthAwarePaginator {
+        [$directory, $needsBalances] = $this->filtered($search, $customerStatus, $connectionStatus, $balance, $sort, $zone, $flag);
+        $page = $directory->paginate(perPage: $perPage, pageName: $pageName);
+        if (! $needsBalances) {
+            $this->attachBalances($page->getCollection());
+        }
+
+        return $page;
+    }
+
+    /**
+     * Every customer id of a filtered, sorted list, in order (for Previous / Next on a customer's page
+     * and exports). Ids only, so it stays light for a few thousand customers.
+     *
+     * @param  array<string, string>  $filters  search, status, connection, balance, sort, zone, flag
+     * @return list<int>
+     */
+    public function ids(array $filters): array
+    {
+        [$directory] = $this->filtered(
+            (string) ($filters['search'] ?? ''), (string) ($filters['status'] ?? 'ACTIVE'), (string) ($filters['connection'] ?? 'ALL'),
+            (string) ($filters['balance'] ?? 'ALL'), (string) ($filters['sort'] ?? 'NAME'), (string) ($filters['zone'] ?? ''), (string) ($filters['flag'] ?? ''),
+        );
+
+        return array_values(array_map('intval', $directory->pluck('id')->all()));
+    }
+
+    /**
+     * Every row of a filtered list with its balance, in chunks, for a CSV export.
+     *
+     * @param  array<string, string>  $filters  as for ids()
+     * @param  list<int>|null  $onlyIds  limit to these customers
+     * @return \Generator<int, \stdClass>
+     */
+    public function export(array $filters, ?array $onlyIds = null): \Generator
+    {
+        [$directory, $hasBalances] = $this->filtered(
+            (string) ($filters['search'] ?? ''), (string) ($filters['status'] ?? 'ACTIVE'), (string) ($filters['connection'] ?? 'ALL'),
+            (string) ($filters['balance'] ?? 'ALL'), (string) ($filters['sort'] ?? 'NAME'), (string) ($filters['zone'] ?? ''), (string) ($filters['flag'] ?? ''),
+        );
+        if ($onlyIds !== null) {
+            $directory->whereIntegerInRaw('id', $onlyIds);
+        }
+        foreach ($directory->get()->chunk(500) as $chunk) {
+            $rows = $hasBalances ? $chunk : $this->attachBalances($chunk->values());
+            $payments = $this->lastPayments($rows->pluck('id')->map(fn ($id) => (int) $id)->all());
+            foreach ($rows as $row) {
+                $row->last_payment = $payments->get($row->id);
+                yield $row;
+            }
+        }
+    }
+
+    /**
+     * @return array{0: Builder, 1: bool} the ordered directory query, and whether it already carries balances
+     */
+    private function filtered(string $search, string $customerStatus, string $connectionStatus, string $balance, string $sort, string $zone, string $flag): array
+    {
+        $balance = in_array($balance, self::BALANCE_FILTERS, true) ? $balance : 'ALL';
+        $sort = in_array($sort, self::SORTS, true) ? $sort : 'NAME';
         $needsBalances = $balance !== 'ALL' || in_array($sort, ['BALANCE_HIGH', 'BALANCE_LOW'], true);
         $customers = $this->rows(withBalances: $needsBalances);
 
-        if ($customerStatus !== 'ALL') {
+        if ($customerStatus !== 'ALL' && in_array($customerStatus, self::CUSTOMER_STATUSES, true)) {
             $customers->where('customers.status', $customerStatus);
         }
         if (($search = trim($search)) !== '') {
             $this->search($customers, $search);
         }
-        if ($connectionStatus !== 'ALL') {
+        if ($connectionStatus !== 'ALL' && in_array($connectionStatus, self::CONNECTION_FILTERS, true)) {
             $customers->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('connections')
                 ->whereColumn('connections.customer_id', 'customers.id')
                 ->where('connections.status', $connectionStatus));
+        }
+        if (($zone = trim($zone)) !== '') {
+            $customers->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('connections')
+                ->whereColumn('connections.customer_id', 'customers.id')->where('connections.zone', $zone));
+        }
+        if (in_array($flag, self::FLAGS, true)) {
+            $customers->whereIn('customers.id', $this->flagged($flag));
         }
 
         $directory = DB::query()->fromSub($customers, 'customer_directory');
@@ -66,24 +138,67 @@ final class CustomerDirectory
             default => null,
         };
         match ($sort) {
-            'BALANCE_HIGH' => $directory->orderByDesc('account_balance')->orderBy('name'),
-            'BALANCE_LOW' => $directory->orderBy('account_balance')->orderBy('name'),
-            'NEWEST' => $directory->orderByDesc('created_at')->orderBy('name'),
-            default => $directory->orderByRaw('LOWER(name) ASC'),
+            'BALANCE_HIGH' => $directory->orderByDesc('account_balance')->orderBy('name')->orderBy('id'),
+            'BALANCE_LOW' => $directory->orderBy('account_balance')->orderBy('name')->orderBy('id'),
+            'NEWEST' => $directory->orderByDesc('created_at')->orderBy('name')->orderBy('id'),
+            default => $directory->orderByRaw('LOWER(name) ASC')->orderBy('id'),
         };
 
-        $page = $directory->paginate(perPage: $perPage, pageName: $pageName);
-        if (! $needsBalances) {
-            $this->attachBalances($page->getCollection());
+        return [$directory, $needsBalances];
+    }
+
+    /** @return list<string> every zone a connection is in, for the zone filter */
+    public function zones(): array
+    {
+        return array_values(DB::table('connections')->whereNotNull('zone')->whereRaw("TRIM(zone) <> ''")
+            ->distinct()->orderBy('zone')->pluck('zone')->map(fn ($zone) => trim((string) $zone))->unique()->values()->all());
+    }
+
+    /**
+     * How many active customers each needs-attention shortcut would show.
+     *
+     * @return array<string, int>
+     */
+    public function attention(): array
+    {
+        return collect(self::FLAGS)->mapWithKeys(fn (string $flag) => [$flag => DB::table('customers')
+            ->where('status', 'ACTIVE')->whereIn('id', $this->flagged($flag))->count()])->all();
+    }
+
+    /** Customer ids for a needs-attention shortcut. */
+    public function flagged(string $flag): Builder
+    {
+        return match ($flag) {
+            'due_disconnection' => DB::query()->fromSub(app(CollectionsWorklist::class)->dueForDisconnection(), 'due')->select('due.id'),
+            'no_phone' => DB::table('customers')->select('id')
+                ->whereRaw("LENGTH(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g')) < 9"),
+            'estimated' => DB::query()->fromSub(app(EstimatedReading::class)->query(), 'estimated')->select('estimated.customer_id'),
+            default => DB::table('customers')->select('id')->whereRaw('1 = 0'),
+        };
+    }
+
+    /**
+     * The latest payment of each customer on a page, keyed by customer id.
+     *
+     * @param  array<int, int>  $customerIds
+     * @return Collection<int, \stdClass>
+     */
+    public function lastPayments(array $customerIds): Collection
+    {
+        if ($customerIds === []) {
+            return collect();
         }
 
-        return $page;
+        return DB::table('payments')->whereIntegerInRaw('customer_id', $customerIds)
+            ->selectRaw('DISTINCT ON (customer_id) customer_id, amount, paid_at')
+            ->orderBy('customer_id')->orderByDesc('paid_at')->orderByDesc('id')
+            ->get()->keyBy('customer_id');
     }
 
     /**
      * Directory-wide figures for active customers (not just the current page).
      *
-     * @return array{total: int, inactive: int, connected: int, disconnected: int, owing: int, credit: int, total_outstanding: string}
+     * @return array{total: int, inactive: int, connected: int, disconnected: int, owing: int, credit: int, total_outstanding: string, total_credit: string}
      */
     public function stats(): array
     {
@@ -95,7 +210,8 @@ final class CustomerDirectory
             COUNT(*) FILTER (WHERE status = 'ACTIVE' AND disconnected_connections_count > 0) AS disconnected,
             COUNT(*) FILTER (WHERE status = 'ACTIVE' AND account_balance > {$zero}) AS owing,
             COUNT(*) FILTER (WHERE status = 'ACTIVE' AND account_balance < -{$zero}) AS credit,
-            COALESCE(SUM(account_balance) FILTER (WHERE status = 'ACTIVE' AND account_balance > 0), 0) AS total_outstanding
+            COALESCE(SUM(account_balance) FILTER (WHERE status = 'ACTIVE' AND account_balance > 0), 0) AS total_outstanding,
+            COALESCE(-SUM(account_balance) FILTER (WHERE status = 'ACTIVE' AND account_balance < 0), 0) AS total_credit
         ")->first();
 
         return [
@@ -106,6 +222,7 @@ final class CustomerDirectory
             'owing' => (int) $stats->owing,
             'credit' => (int) $stats->credit,
             'total_outstanding' => Decimal::normalize((string) $stats->total_outstanding),
+            'total_credit' => Decimal::normalize((string) $stats->total_credit),
         ];
     }
 
@@ -148,6 +265,7 @@ final class CustomerDirectory
             ->selectRaw("COUNT(*) FILTER (WHERE status = 'ACTIVE') AS active_connections_count")
             ->selectRaw("COUNT(*) FILTER (WHERE status = 'DISCONNECTED') AS disconnected_connections_count")
             ->selectRaw("COUNT(*) FILTER (WHERE status = 'PENDING') AS pending_connections_count")
+            ->selectRaw("STRING_AGG(DISTINCT NULLIF(TRIM(zone), ''), ', ') AS zones")
             ->groupBy('customer_id');
 
         $rows = DB::table('customers')
@@ -162,7 +280,8 @@ final class CustomerDirectory
             ->selectRaw('COALESCE(connection_stats.connections_count, 0) AS connections_count')
             ->selectRaw('COALESCE(connection_stats.active_connections_count, 0) AS active_connections_count')
             ->selectRaw('COALESCE(connection_stats.disconnected_connections_count, 0) AS disconnected_connections_count')
-            ->selectRaw('COALESCE(connection_stats.pending_connections_count, 0) AS pending_connections_count');
+            ->selectRaw('COALESCE(connection_stats.pending_connections_count, 0) AS pending_connections_count')
+            ->addSelect('connection_stats.zones');
     }
 
     /** Matches customer name, number or phone, or any of the customer's connection number, zone or address. */

@@ -1,0 +1,30 @@
+<?php
+
+// Thresholds for the data-issue checks on the Data health report (App\Health\Checks\Issues).
+return [
+    // Flag a billed reading using at least this many times the meter's average over its previous
+    // `spike_history` bills, and at least `spike_min_increase` m³ more than that average.
+    'spike_factor' => 3,
+    'spike_min_increase' => 10,
+    'spike_history' => 3,
+    // Only bills from this many recent months are checked for unusual use.
+    'recent_months' => 3,
+
+    // Flag a meter whose last this-many bills all used no water.
+    'zero_consumption_bills' => 3,
+
+    // Flag an active, metered connection with no bill for this many completed months.
+    'unbilled_months' => 2,
+
+    // A finished month should be closed this many days into the next month.
+    'close_grace_days' => 10,
+
+    // Months ahead (including this one) that must have a tariff.
+    'tariff_months_ahead' => 1,
+
+    // Findings stored per check per scan; the count is always complete.
+    'stored_findings_per_check' => 1000,
+
+    // Finished scans kept for history.
+    'keep_scans' => 60,
+];

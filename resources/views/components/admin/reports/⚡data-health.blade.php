@@ -1,174 +1,295 @@
 <?php
 
-use Illuminate\Support\Facades\Gate;
-use App\Services\DataHealthService;
+use App\Health\Check;
+use App\Health\DataHealth;
+use App\Health\DataHealthScanner;
+use App\Jobs\RunDataHealthScan;
+use App\Models\DataHealthAcknowledgement;
+use App\Models\DataHealthFinding;
+use App\Models\DataHealthRun;
+use App\Queries\DataHealthReport;
+use App\Support\Staff;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 new class extends Component
 {
     use WithPagination;
 
-    public string $check = 'billing_without_bill';
-    public int $perPage = 25;
+    /** The check whose findings are shown; empty picks the most pressing one. */
+    #[Url]
+    public string $check = '';
+
+    public bool $showAcknowledged = false;
+
+    /** The finding being marked as OK, and why. */
+    public ?string $acknowledging = null;
+
+    public string $reason = '';
+
+    /** A scan this page started or found running; polled until it finishes. */
     #[Locked]
-    public array $counts = [];
-    #[Locked]
-    public ?string $lastScanAt = null;
-    public ?string $errorMessage = null;
+    public ?int $scanId = null;
 
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
     }
 
-    public function mount(DataHealthService $service): void
+    public function mount(): void
     {
-        $this->refreshReport($service);
-        foreach ($this->counts as $key => $count) {
-            if ($count > 0) {
-                $this->check = $key;
-                break;
-            }
-        }
+        $this->scanId = DataHealthRun::query()->whereIn('status', [DataHealthRun::QUEUED, DataHealthRun::RUNNING])->value('id');
     }
 
-    public function refreshReport(DataHealthService $service): void
+    public function rescan(DataHealthScanner $scanner): void
+    {
+        $run = $scanner->request(Staff::admin(Auth::user()));
+        if ($run->wasRecentlyCreated) {
+            RunDataHealthScan::dispatch($run->id);
+        }
+        $this->scanId = $run->id;
+        $this->checkScan();
+    }
+
+    /** Polled while a scan runs. */
+    public function checkScan(): void
+    {
+        $run = $this->scanId !== null ? DataHealthRun::query()->find($this->scanId) : null;
+        if ($run === null || $run->isActive()) {
+            return;
+        }
+        $this->scanId = null;
+        $this->resetPage('findingsPage');
+        $this->dispatch('toast', type: $run->status === DataHealthRun::FINISHED ? 'success' : 'error',
+            message: $run->status === DataHealthRun::FINISHED ? 'Data health checks finished.' : ($run->error ?? 'The scan failed.'));
+    }
+
+    public function selectCheck(string $key, DataHealth $health): void
+    {
+        $this->check = $health->get($key)->key();
+        $this->reset('acknowledging', 'reason', 'showAcknowledged');
+        $this->resetPage('findingsPage');
+    }
+
+    public function updatedShowAcknowledged(): void
+    {
+        $this->resetPage('findingsPage');
+    }
+
+    public function startAcknowledging(string $recordId): void
     {
         $this->resetValidation();
-        $this->resetPage();
-        $this->errorMessage = null;
-        try {
-            $this->counts = $service->summary();
-            $this->lastScanAt = now()->format('d M Y H:i:s');
-        } catch (\Throwable $exception) {
-            report($exception);
-            $this->counts = [];
-            $this->lastScanAt = null;
-            $this->errorMessage = 'Unable to check data health. Please try again or contact support.';
-        }
+        $this->acknowledging = $recordId;
+        $this->reason = '';
     }
 
-    public function updatedCheck(DataHealthService $service): void
+    public function cancelAcknowledging(): void
     {
-        $this->resetPage();
-        $this->resetValidation();
-        if (! array_key_exists($this->check, $service->checks())) {
-            $this->check = 'billing_without_bill';
-            $this->addError('check', 'Choose a supported health check.');
-        }
+        $this->reset('acknowledging', 'reason');
     }
 
-    public function updatedPerPage(): void
+    /** Mark a data issue as OK; it stays hidden in later scans until the decision is undone. */
+    public function acknowledge(DataHealth $health, DataHealthReport $report): void
     {
-        $this->resetPage();
-        if (! in_array($this->perPage, [25, 50, 100], true)) {
-            $this->perPage = 25;
-        }
+        $actor = Staff::admin(Auth::user());
+        $check = $health->get($this->selectedKey($report) ?? '');
+        abort_unless($check->audience() === Check::ISSUE && $this->acknowledging !== null, 403);
+        $this->validate(['reason' => ['required', 'string', 'max:500']], ['reason.required' => 'Say why this is OK, for example "meter on order, due 20 Nov".']);
+
+        DataHealthAcknowledgement::query()->updateOrCreate(
+            ['check_key' => $check->key(), 'record_id' => $this->acknowledging],
+            ['reason' => trim($this->reason), 'acknowledged_by' => $actor->id],
+        );
+        $this->reset('acknowledging', 'reason');
+        $this->dispatch('toast', type: 'success', message: 'Marked as OK. It will not be listed again unless you undo this.');
     }
 
-    public function with(DataHealthService $service): array
+    public function unacknowledge(string $recordId, DataHealth $health, DataHealthReport $report): void
     {
-        $checks = $service->checks();
-        $check = array_key_exists($this->check, $checks) ? $this->check : 'billing_without_bill';
-        $findings = null;
-        $queryError = null;
-        if ($this->counts !== [] && ! $this->errorMessage) {
-            try {
-                $findings = $service->findings($check, in_array($this->perPage, [25, 50, 100], true) ? $this->perPage : 25);
-            } catch (\Throwable $exception) {
-                report($exception);
-                $queryError = 'Unable to load findings. Please try again or contact support.';
+        Staff::admin(Auth::user());
+        DataHealthAcknowledgement::query()->where('check_key', $health->get($this->selectedKey($report) ?? '')->key())->where('record_id', $recordId)->delete();
+        $this->dispatch('toast', type: 'success', message: 'Listed again as needing attention.');
+    }
+
+    /** Every stored finding of the selected check, as CSV (for support, or for working through offline). */
+    public function export(DataHealth $health, DataHealthReport $report): ?StreamedResponse
+    {
+        Staff::admin(Auth::user());
+        $check = $health->get($this->selectedKey($report) ?? '');
+        $run = DataHealthRun::latestFinished();
+        if ($run === null) {
+            return null;
+        }
+
+        return response()->streamDownload(function () use ($run, $check): void {
+            $output = fopen('php://output', 'wb');
+            fputcsv($output, ['check', 'record', 'reference', 'customer', 'details', 'expected', 'actual', 'first_seen', 'marked_ok_reason'], ',', '"', '');
+            DataHealthFinding::query()->from('data_health_findings as f')
+                ->leftJoin('data_health_acknowledgements as a', fn ($join) => $join->on('a.check_key', '=', 'f.check_key')->on('a.record_id', '=', 'f.record_id'))
+                ->where('f.run_id', $run->id)->where('f.check_key', $check->key())->orderBy('f.id')
+                ->select('f.*', 'a.reason as acknowledged_reason')->toBase()
+                ->each(function ($row) use ($output, $check): void {
+                    fputcsv($output, [$check->key(), $row->record_id, $row->reference, $row->customer_name, $row->details, $row->expected, $row->actual, $row->first_seen_at, $row->acknowledged_reason], ',', '"', '');
+                });
+            fclose($output);
+        }, 'data-health-'.$check->key().'-'.$run->finished_at?->format('Ymd-Hi').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function with(DataHealthReport $report): array
+    {
+        $summary = $report->summary();
+        $checks = $summary['checks'];
+        $selected = $this->selectedKey($report, $summary);
+
+        return [
+            'summary' => $summary,
+            'issues' => array_filter($checks, fn (array $c): bool => $c['check']->audience() === Check::ISSUE),
+            'integrity' => array_filter($checks, fn (array $c): bool => $c['check']->audience() === Check::INTEGRITY),
+            'selected' => $selected !== null ? $checks[$selected] : null,
+            'findings' => $selected !== null && $summary['run'] !== null
+                ? $report->findings($summary['run'], $selected, $this->showAcknowledged) : null,
+            'scan' => $this->scanId !== null ? DataHealthRun::query()->find($this->scanId) : null,
+        ];
+    }
+
+    /** The chosen check, or the most pressing one when none is chosen. */
+    private function selectedKey(DataHealthReport $report, ?array $summary = null): ?string
+    {
+        $checks = ($summary ?? $report->summary())['checks'];
+
+        return array_key_exists($this->check, $checks) ? $this->check : $this->mostPressing($checks);
+    }
+
+    /** A failing integrity check first, then urgent issues, then any other open issue. */
+    private function mostPressing(array $checks): ?string
+    {
+        foreach ([[Check::INTEGRITY, null], [Check::ISSUE, Check::URGENT], [Check::ISSUE, null]] as [$audience, $severity]) {
+            foreach ($checks as $key => $c) {
+                if ($c['open'] > 0 && $c['check']->audience() === $audience && ($severity === null || $c['check']->severity() === $severity)) {
+                    return $key;
+                }
             }
         }
 
-        return ['checks' => $checks, 'selectedCheck' => $checks[$check], 'findings' => $findings, 'queryError' => $queryError];
+        return null;
     }
 };
 ?>
 
+@php
+    $run = $summary['run'];
+    $integrityCount = count($integrity);
+    $openIssueChecks = array_filter($issues, fn ($c) => $c['open'] > 0 || $c['error'] !== null);
+    $clearIssueChecks = array_filter($issues, fn ($c) => $c['open'] === 0 && $c['error'] === null);
+    $failingIntegrity = array_filter($integrity, fn ($c) => $c['open'] > 0 || $c['error'] !== null);
+    $selectedCheck = $selected['check'] ?? null;
+@endphp
+
 <div class="space-y-6">
     <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="Data health" description="Review billing, allocation and meter consistency. This report never repairs or changes records." />
-        <flux:button type="button" wire:click="refreshReport" wire:loading.attr="disabled" icon="arrow-path">Refresh checks</flux:button>
+        <x-ui.page-header title="Data health" description="Problems in the records that someone should fix or confirm, checked every night. This page never changes billing or payment records." />
+        <flux:button type="button" wire:click="rescan" icon="arrow-path" :disabled="$scan !== null">Re-run checks</flux:button>
     </div>
 
-    @if ($errorMessage || $queryError)
-        <div role="alert" class="rounded-lg border border-red-300 p-4 text-red-700">{{ $errorMessage ?? $queryError }}</div>
-    @endif
-
-    @if ($counts !== [])
-        <div class="rounded-xl border p-4 space-y-2">
-            <p class="font-medium">{{ $queryError ? 'Report incomplete: findings could not be loaded.' : (array_sum($counts) === 0 ? 'No issues found in the checks below.' : number_format(array_sum($counts)).' finding occurrences need review.') }}</p>
-            <flux:text>Counts last checked: {{ $lastScanAt }}. A record can appear in more than one category. Findings are loaded from current data; refresh counts after other users make changes.</flux:text>
-            <flux:text>Warnings may describe valid pending work. A clear report is not a complete audit of the system.</flux:text>
-        </div>
-
-        <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            @foreach ($checks as $key => $metadata)
-                <button type="button" wire:key="health-check-{{ $key }}" wire:click="$set('check', '{{ $key }}')" aria-pressed="{{ $check === $key ? 'true' : 'false' }}"
-                    class="rounded-xl border p-4 text-left transition {{ $check === $key ? 'border-blue-600 bg-blue-50 dark:bg-blue-950' : 'border-zinc-200 dark:border-zinc-700 hover:border-blue-300' }}">
-                    <div class="flex items-start justify-between gap-3">
-                        <span class="font-medium">{{ $metadata['label'] }}</span>
-                        <span class="font-semibold">{{ number_format($counts[$key] ?? 0) }}</span>
-                    </div>
-                    <div class="mt-2 text-xs text-zinc-500">{{ $metadata['severity'] === 'warning' ? 'Warning · review context' : 'Error · consistency check' }}</div>
-                </button>
-            @endforeach
-        </div>
-
-        <div class="overflow-hidden rounded-xl border">
-            <div class="border-b p-5 space-y-3">
-                <flux:heading size="lg">{{ $selectedCheck['label'] }}</flux:heading>
-                <flux:text>{{ $selectedCheck['description'] }}</flux:text>
-                <div class="flex flex-wrap items-center justify-between gap-4">
-                    @if ($findings)
-                        <flux:text role="status" aria-live="polite">Showing {{ $findings->firstItem() ?? 0 }}–{{ $findings->lastItem() ?? 0 }} of {{ number_format($findings->total()) }} findings</flux:text>
-                    @endif
-                    <flux:select wire:model.live="perPage" label="Findings per page" class="max-w-48">
-                        <flux:select.option value="25">25</flux:select.option>
-                        <flux:select.option value="50">50</flux:select.option>
-                        <flux:select.option value="100">100</flux:select.option>
-                    </flux:select>
-                </div>
-                @error('check')<p role="alert" class="text-red-600">{{ $message }}</p>@enderror
-            </div>
-            @if ($findings)
-                <div class="overflow-x-auto">
-                    <table class="min-w-full text-sm text-left">
-                        <thead class="bg-zinc-50 dark:bg-zinc-800">
-                            <tr><th class="p-4">Record</th><th class="p-4">Customer</th><th class="p-4">Finding</th><th class="p-4">Expected</th><th class="p-4">Actual</th><th class="p-4">Review</th></tr>
-                        </thead>
-                        <tbody class="divide-y">
-                            @forelse ($findings as $finding)
-                                <tr wire:key="finding-{{ $check }}-{{ $finding->record_id }}">
-                                    <td class="p-4">{{ $finding->reference }}<div class="text-xs text-zinc-500">Record #{{ $finding->record_id }}</div></td>
-                                    <td class="p-4">{{ $finding->customer_name }}</td>
-                                    <td class="p-4">{{ $finding->details }}</td>
-                                    <td class="p-4 max-w-xs break-words">{{ $finding->expected ?? 'None' }}</td>
-                                    <td class="p-4 max-w-xs break-words">{{ $finding->actual ?? 'None' }}</td>
-                                    <td class="p-4 space-y-2">
-                                        <a class="block underline" href="{{ route('admin.billing.accounts.show', ['customer' => $finding->customer_id]) }}" wire:navigate>Customer account</a>
-                                        @if ($finding->reading_id)
-                                            <a class="block underline" href="{{ route('admin.readings.corrections', ['search' => '#'.$finding->reading_id]) }}" wire:navigate>Review reading #{{ $finding->reading_id }}</a>
-                                        @endif
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr><td colspan="6" class="p-0">
-                                    <div class="ba-empty">
-                                        <strong>No findings for this check.</strong>
-                                        <span>This check is clear. Select another category or refresh to re-scan.</span>
-                                    </div>
-                                </td></tr>
-                            @endforelse
-                        </tbody>
-                    </table>
-                </div>
-                <div class="border-t p-5">{{ $findings->links() }}</div>
+    @if ($scan)
+        <div wire:poll.3s="checkScan" role="status" class="rounded-lg border border-sky-300 bg-sky-50 p-4 text-sm text-sky-900">
+            {{ $scan->status === 'QUEUED' ? 'Checks queued, waiting to start…' : 'Running checks… this page updates when they finish.' }}
+            @if ($scan->status === 'QUEUED' && $scan->created_at?->lt(now()->subMinutes(2)))
+                <strong>Not started after two minutes:</strong> the background queue worker may not be running.
             @endif
         </div>
+    @endif
+
+    @if (! $run)
+        <div class="ba-empty rounded-xl border">
+            <strong>No checks have run yet.</strong>
+            <span>They run every night at 02:00. Run them now to see today's results.</span>
+        </div>
+    @else
+        <flux:text>
+            Last checked {{ $run->finished_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}
+            · took {{ max(1, (int) round($run->finished_at?->diffInSeconds($run->started_at, true) ?? 0)) }} s
+            · runs again tonight at 02:00
+        </flux:text>
+
+        @if ($summary['integrityFailures'] > 0)
+            <div role="alert" class="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+                <strong>{{ number_format($summary['integrityFailures']) }} system integrity {{ Str::plural('problem', $summary['integrityFailures']) }} found.</strong>
+                The software broke one of its own rules. Do not edit these records by hand: export the findings under <em>System integrity</em> and send them to support.
+            </div>
+        @endif
+
+        <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div class="rounded-xl border p-4">
+                <dt class="text-sm text-zinc-500">Issues to look at</dt>
+                <dd class="mt-1 text-2xl font-semibold {{ $summary['openIssues'] > 0 ? 'text-amber-700' : '' }}">{{ number_format($summary['openIssues']) }}</dd>
+                @if ($summary['newIssues'] > 0)<dd class="text-xs text-zinc-500">{{ number_format($summary['newIssues']) }} new since the previous check</dd>@endif
+            </div>
+            <div class="rounded-xl border p-4">
+                <dt class="text-sm text-zinc-500">Urgent</dt>
+                <dd class="mt-1 text-2xl font-semibold {{ $summary['urgentIssues'] > 0 ? 'text-red-700' : '' }}">{{ number_format($summary['urgentIssues']) }}</dd>
+                <dd class="text-xs text-zinc-500">Affect money or the next billing run</dd>
+            </div>
+            <div class="rounded-xl border p-4">
+                <dt class="text-sm text-zinc-500">Marked as OK</dt>
+                <dd class="mt-1 text-2xl font-semibold">{{ number_format($summary['acknowledged']) }}</dd>
+                <dd class="text-xs text-zinc-500">Confirmed fine by an administrator</dd>
+            </div>
+            <div class="rounded-xl border p-4">
+                <dt class="text-sm text-zinc-500">System integrity</dt>
+                <dd class="mt-1 text-2xl font-semibold {{ $failingIntegrity ? 'text-red-700' : 'text-green-700' }}">
+                    {{ $failingIntegrity ? count($failingIntegrity).' failing' : 'All passed' }}
+                </dd>
+                <dd class="text-xs text-zinc-500">{{ $integrityCount }} automatic consistency checks</dd>
+            </div>
+        </dl>
+
+        {{-- Data issues --}}
+        <section class="space-y-3" aria-labelledby="issues-heading">
+            <flux:heading id="issues-heading" size="lg">Data issues</flux:heading>
+            @if ($openIssueChecks)
+                <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    @foreach ($openIssueChecks as $key => $c)
+                        @include('admin.data-health.check-card', ['key' => $key, 'c' => $c, 'selectedKey' => $selectedCheck?->key()])
+                    @endforeach
+                </div>
+            @else
+                <flux:text>No data issues need attention.</flux:text>
+            @endif
+            @if ($clearIssueChecks)
+                <flux:text class="text-xs">No problems found: {{ collect($clearIssueChecks)->map(fn ($c) => $c['check']->label())->join(', ', ' and ') }}.</flux:text>
+            @endif
+        </section>
+
+        {{-- Findings of the selected check --}}
+        @if ($selectedCheck && $findings)
+            @include('admin.data-health.findings', ['c' => $selected, 'check' => $selectedCheck, 'findings' => $findings])
+        @endif
+
+        {{-- System integrity --}}
+        <section class="space-y-3" aria-labelledby="integrity-heading">
+            <flux:heading id="integrity-heading" size="lg">System integrity</flux:heading>
+            @if ($failingIntegrity)
+                <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    @foreach ($failingIntegrity as $key => $c)
+                        @include('admin.data-health.check-card', ['key' => $key, 'c' => $c, 'selectedKey' => $selectedCheck?->key()])
+                    @endforeach
+                </div>
+            @else
+                <details class="rounded-xl border p-4">
+                    <summary class="cursor-pointer text-sm"><span class="font-medium text-green-700">All {{ $integrityCount }} integrity checks passed.</span> These confirm the software keeps bills, payments and readings consistent.</summary>
+                    <ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-zinc-600">
+                        @foreach ($integrity as $c)
+                            <li><strong>{{ $c['check']->label() }}</strong>: {{ $c['check']->description() }}</li>
+                        @endforeach
+                    </ul>
+                </details>
+            @endif
+        </section>
     @endif
 </div>

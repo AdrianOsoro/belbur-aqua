@@ -119,6 +119,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
                 throw new RuntimeException('The conflicting operation leaked a failed SQL transaction.');
             }
             $arguments['operationKey'] = $request['recovery_key'];
+            // A deliberately different payment that reuses the first one's receipt number.
+            $arguments['allowRepeatedReference'] = true;
             $recovery = $service->recordPayment(...$arguments);
             $result = ['outcome' => 'conflict', 'payment_id' => null, 'recovery_id' => $recovery->id,
                 'conflict_level' => $level, 'conflict_probe' => $probe];

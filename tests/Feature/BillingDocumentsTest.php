@@ -15,7 +15,7 @@ use Livewire\Livewire;
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-10-20 10:00:00'));
-    config(['billing.business.mpesa_paybill' => '123456']);
+    config(['billing.business.mpesa_paybill' => '123456', 'billing.business.mpesa_account' => '']);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true, 'name' => 'Cashier One']);
     $tariff = TariffSchedule::create(['name' => 'Docs', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
     $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 50]);
@@ -29,7 +29,7 @@ beforeEach(function () {
 });
 
 it('prints a bill with readings, charges, amount due, account balance and payment instructions', function () {
-    app(PaymentService::class)->recordAndAllocate($this->customer, null, '200.00', 'MPESA', now(), $this->admin, 'QX1');
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '200.00', 'MPESA', now(), $this->admin, 'QX1B3C4D5E');
 
     $this->actingAs($this->admin)->get(route('admin.billing.bills.print', $this->bill))
         ->assertOk()
@@ -37,11 +37,12 @@ it('prints a bill with readings, charges, amount due, account balance and paymen
         ->assertSeeInOrder(['Previous reading', '100.0000', 'Current reading', '110.0000', 'Water used', '10.0000'])
         ->assertSeeInOrder(['Bill total', 'KES 600.00', 'Paid towards this bill', 'KES 200.00', 'Amount due on this bill', 'KES 400.00'])
         ->assertSee('KES 400.00 owed')
-        ->assertSee('Paybill <strong>123456</strong>, account number <strong>CUS-DOCS0001</strong>', false);
+        // Without a shared collection account, the customer number is the account.
+        ->assertSee('Paybill <strong>123456</strong>, Account <strong>CUS-DOCS0001</strong>', false);
 });
 
 it('prints a receipt showing what the payment settled and any credit left', function () {
-    $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '700.00', 'MPESA', now(), $this->admin, 'QX2');
+    $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '700.00', 'MPESA', now(), $this->admin, 'QX2B3C4D5E');
 
     $this->actingAs($this->admin)->get(route('admin.payments.receipt', $payment))
         ->assertOk()
@@ -66,7 +67,7 @@ it('keeps printed documents for administrators only', function () {
 it('offers the receipt right after recording a payment', function () {
     $this->actingAs($this->admin);
 
-    $component = Livewire::test('admin.payments.record-payment')
+    $component = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')
         ->call('selectCustomer', $this->customer->id)
         ->set('amount', '50.00')
         ->call('recordPayment')

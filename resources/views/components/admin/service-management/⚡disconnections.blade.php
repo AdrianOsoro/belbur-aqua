@@ -10,9 +10,13 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Livewire\WithPagination;
+use App\Queries\CollectionsWorklist;
 
 new class extends Component
 {
+    use WithPagination;
+
     public string $search = '';
 
     #[Locked]
@@ -63,6 +67,8 @@ new class extends Component
         $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
 
         $this->reason = 'Non-payment of bills';
+
+        $this->dispatch('connection-selected');
 
         $this->notes = '';
 
@@ -159,9 +165,9 @@ new class extends Component
     }
 
 
-    public function with(ConnectionSearch $search, AccountService $accounts): array
+    public function with(ConnectionSearch $search, AccountService $accounts, CollectionsWorklist $worklist): array
     {
-        $connections = $search->find($this->search, status: 'ACTIVE');
+        $connections = $search->find($this->search, status: 'ACTIVE', limit: 25, requireTerm: true);
         $balances = $accounts->accountBalances($connections->pluck('customer_id'));
         $connections->each(fn ($connection) => $connection->account_balance = $balances->get($connection->customer_id));
 
@@ -172,6 +178,7 @@ new class extends Component
         return [
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
+            'due' => $worklist->paginate(10),
             'selectedBalance' => $selectedConnection === null ? '0.00'
                 : ($balances->get($selectedConnection->customer_id) ?? $accounts->accountBalance($selectedConnection->customer)),
         ];
@@ -188,8 +195,36 @@ new class extends Component
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
+    <section class="space-y-3 rounded-xl border border-amber-200 bg-white p-5" aria-labelledby="due-heading">
+        <div>
+            <flux:heading id="due-heading" size="lg">Due for disconnection · {{ number_format($due->total()) }}</flux:heading>
+            <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to KES {{ number_format((float) config('billing.collections.disconnect_min_arrears')) }} or more. Each is sent a warning text first; record the disconnection here only once water is actually turned off.</flux:text>
+        </div>
+        @if ($due->total() === 0)
+            <flux:text>Nobody meets the disconnection rule today.</flux:text>
+        @else
+            <div class="overflow-x-auto rounded-lg border">
+                <table class="min-w-full text-left text-sm">
+                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Overdue</th><th class="p-2">Since</th><th class="p-2">Warned</th><th class="p-2"></th></tr></thead>
+                    <tbody>
+                        @foreach ($due as $row)
+                            <tr class="border-t" wire:key="due-{{ $row->id }}">
+                                <td class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
+                                <td class="p-2"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                <td class="p-2 whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
+                                <td class="p-2 whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
+                                <td class="p-2 text-right">@if ($row->connection_id)<flux:button size="sm" wire:click="selectConnection({{ $row->connection_id }})">Review</flux:button>@endif</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+            {{ $due->links() }}
+        @endif
+    </section>
+
     <div class="max-w-md">
-        <flux:input wire:model.live.debounce.300ms="search" label="Search active connections" icon="magnifying-glass" placeholder="Search customer or connection..." />
+        <flux:input wire:model.live.debounce.300ms="search" label="Find another active connection" icon="magnifying-glass" placeholder="Customer name, number, phone, connection or zone" />
     </div>
 
     <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
@@ -207,7 +242,9 @@ new class extends Component
                     </div>
                 </li>
             @empty
-                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">No active connections found.</li>
+                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">
+                    {{ mb_strlen(trim($search)) < \App\Queries\ConnectionSearch::MIN_LENGTH ? 'Customers due for disconnection are listed above. To disconnect anyone else, type at least '.\App\Queries\ConnectionSearch::MIN_LENGTH.' characters.' : 'No active connection matches.' }}
+                </li>
             @endforelse
         </ul>
 
@@ -215,7 +252,7 @@ new class extends Component
              REVIEW / DISCONNECT
         ========================================================== --}}
 
-        <div>
+        <div id="disconnection-review" class="scroll-mt-4" x-data x-on:connection-selected.window="$nextTick(() => $el.scrollIntoView({ behavior: 'smooth', block: 'start' }))">
 
             @if (! $selectedConnection)
 

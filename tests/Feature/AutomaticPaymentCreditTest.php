@@ -88,7 +88,7 @@ afterEach(function () {
     $this->travelBack();
     $health = app(DataHealthService::class);
     foreach ($health->summary() as $check => $count) {
-        if ($health->checks()[$check]['severity'] === 'error') {
+        if ($health->checks()[$check]['audience'] === 'integrity') {
             expect($count, $check)->toBe(0);
         }
     }
@@ -329,8 +329,9 @@ it('tops up a retained zero allocation with a UUID operation for only newly appl
     ($this->assertAutomaticOperations)($bill, 1);
     $corrections = app(MeterReadingCorrectionService::class);
     $corrections->correct($bill->meterReading, '100.0010', $this->admin, 'Release excess received credit');
+    // Restoring the bill re-applies the released credit itself, topping up the same allocation.
     $corrections->correct($bill->meterReading, '108.0000', $this->admin, 'Restore measured consumption');
-    expect(app(PaymentService::class)->applyAvailableCredit($bill))->toBe('0.20')
+    expect(app(PaymentService::class)->applyAvailableCredit($bill))->toBe('0.00')
         ->and($allocation->fresh()->amount)->toBe('0.30')
         ->and($payment->fresh()->amount)->toBe('0.30');
     $operations = DB::table('payment_allocation_operations')->where('payment_allocation_id', $allocation->id)->orderBy('id')->get();

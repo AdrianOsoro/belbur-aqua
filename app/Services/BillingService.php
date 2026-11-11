@@ -9,6 +9,7 @@ use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
+use App\Sms\CustomerNotifications;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -192,8 +193,11 @@ class BillingService
             ]);
 
             $this->paymentService->applyAvailableCredit($bill);
+            $bill->refresh();
+            // Sent after commit, and never blocks the bill.
+            app(CustomerNotifications::class)->billIssued($bill);
 
-            return $bill->refresh();
+            return $bill;
         });
     }
 }

@@ -1,305 +1,155 @@
-{{-- Part of the admin.customers.manage-customers Livewire component; shares its state. --}}
-{{-- =====================================================
-     Customer directory
-     ===================================================== --}}
-
+{{-- Part of the admin.customers.manage-customers Livewire component; shares its state.
+     The customer list. A row opens the customer's own page. --}}
 @php
-    // Each figure is also a quick filter; it shows as selected when its filters are the ones in use.
-    $tiles = [
-        ['label' => 'Active customers', 'value' => $stats['total'], 'tone' => 'text-zinc-900', 'set' => ['customerStatusFilter' => 'ACTIVE', 'connectionFilter' => 'ALL', 'balanceFilter' => 'ALL']],
-        ['label' => 'Connected', 'value' => $stats['connected'], 'tone' => 'text-teal-700', 'set' => ['customerStatusFilter' => 'ACTIVE', 'connectionFilter' => 'ACTIVE']],
-        ['label' => 'Disconnected', 'value' => $stats['disconnected'], 'tone' => 'text-zinc-900', 'set' => ['customerStatusFilter' => 'ACTIVE', 'connectionFilter' => 'DISCONNECTED']],
-        ['label' => 'Customers owing', 'value' => $stats['owing'], 'tone' => 'text-amber-700', 'set' => ['customerStatusFilter' => 'ACTIVE', 'balanceFilter' => 'OWING']],
-        ['label' => 'In credit', 'value' => $stats['credit'], 'tone' => 'text-green-700', 'set' => ['customerStatusFilter' => 'ACTIVE', 'balanceFilter' => 'CREDIT']],
-        ['label' => 'Inactive', 'value' => $stats['inactive'], 'tone' => 'text-zinc-900', 'set' => ['customerStatusFilter' => 'INACTIVE', 'connectionFilter' => 'ALL', 'balanceFilter' => 'ALL']],
-    ];
-    $filters = ['customerStatusFilter' => $customerStatusFilter, 'connectionFilter' => $connectionFilter, 'balanceFilter' => $balanceFilter];
+    $pageIds = collect($customers->items())->pluck('id')->map(fn ($id) => (int) $id)->all();
+    $selectedIds = array_map('intval', $selected);
+    $allOnPage = $pageIds !== [] && array_diff($pageIds, $selectedIds) === [];
+    $tz = \App\Support\BusinessDate::timezone();
+    $flagLabels = ['due_disconnection' => 'Due for disconnection', 'no_phone' => 'No phone number', 'estimated' => 'Last bill estimated'];
 @endphp
 
 <section class="ba-card" aria-labelledby="customer-list-heading">
+    <h2 id="customer-list-heading" class="sr-only">Customer list</h2>
 
-    <div class="flex flex-wrap items-center justify-between gap-3 px-6 pb-4 pt-5">
-        <h2 id="customer-list-heading" class="sr-only">Customer list</h2>
-        <p class="text-sm text-zinc-500">
-            Active customers owe <strong class="font-semibold text-zinc-900"><x-ui.money :amount="(string) $stats['total_outstanding']" /></strong> in total.
-        </p>
-        <span class="ba-pill">
-            @if ($customers->total() > 0)
-                {{ number_format($customers->firstItem()) }}–{{ number_format($customers->lastItem()) }} of {{ number_format($customers->total()) }}
-            @else
-                0 customers
-            @endif
-        </span>
-    </div>
-
-    <div class="-mx-px flex snap-x gap-2 overflow-x-auto px-6 pb-5 sm:grid sm:grid-cols-3 sm:gap-3 xl:grid-cols-6" role="group" aria-label="Quick filters">
-        @foreach ($tiles as $tile)
-            @php
-                $selected = collect($tile['set'])->every(fn ($value, $key) => $filters[$key] === $value)
-                    && collect($filters)->except(array_keys($tile['set']))->every(fn ($value) => $value === 'ALL');
-                $click = collect($tile['set'])->map(fn ($value, $key) => "\$set('{$key}', '{$value}')")->join('; ');
-            @endphp
-            <button type="button" wire:click="{{ $click }}" aria-pressed="{{ $selected ? 'true' : 'false' }}"
-                @class([
-                    'min-w-[8.5rem] shrink-0 snap-start overflow-hidden rounded-xl border px-3 py-2 text-left transition sm:min-w-0 sm:p-4',
-                    'hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700',
-                    'border-teal-700 bg-teal-50 ring-1 ring-teal-700' => $selected,
-                    'border-zinc-200 bg-white' => ! $selected,
-                ])>
-                <span class="block text-lg font-semibold tabular-nums sm:text-2xl {{ $tile['tone'] }}">{{ number_format($tile['value']) }}</span>
-                <span class="block text-sm text-zinc-500">{{ $tile['label'] }}</span>
-            </button>
-        @endforeach
-    </div>
-
-    {{-- Search --}}
-
-    <div class="px-6 pb-4">
-
-        <flux:input
-            wire:model.live.debounce.300ms="search"
-            label="Search customers"
-            placeholder="Name, customer no., phone, connection, zone or address"
-        />
-
-    </div>
-
-
-    {{-- Filters --}}
-
-    <details class="group px-6 pb-6" open>
-        <summary class="ba-touch-link mb-3 flex min-h-8 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-zinc-600 hover:text-zinc-900 [&::-webkit-details-marker]:hidden">
-            <flux:icon name="chevron-right" variant="micro" class="size-4 transition-transform group-open:rotate-90" />
-            Filters
-        </summary>
-
-        <div
-            class="grid gap-4
-                   md:grid-cols-2
-                   lg:grid-cols-4"
-        >
-
-        <flux:select
-            wire:model.live="
-                customerStatusFilter
-            "
-            label="Customer status"
-        >
-
-            <flux:select.option
-                value="ACTIVE"
-            >
-                Active customers
-            </flux:select.option>
-
-            <flux:select.option
-                value="INACTIVE"
-            >
-                Inactive customers
-            </flux:select.option>
-
-            <flux:select.option
-                value="ALL"
-            >
-                All customers
-            </flux:select.option>
-
-        </flux:select>
-
-
-        <flux:select
-            wire:model.live="
-                connectionFilter
-            "
-            label="Connection status"
-        >
-
-            <flux:select.option
-                value="ALL"
-            >
-                All connections
-            </flux:select.option>
-
-            <flux:select.option
-                value="ACTIVE"
-            >
-                Connected
-            </flux:select.option>
-
-            <flux:select.option
-                value="DISCONNECTED"
-            >
-                Disconnected
-            </flux:select.option>
-
-            <flux:select.option
-                value="PENDING"
-            >
-                Pending
-            </flux:select.option>
-
-        </flux:select>
-
-
-        <flux:select
-            wire:model.live="
-                balanceFilter
-            "
-            label="Account position"
-        >
-
-            <flux:select.option
-                value="ALL"
-            >
-                All balances
-            </flux:select.option>
-
-            <flux:select.option
-                value="OWING"
-            >
-                Owes money
-            </flux:select.option>
-
-            <flux:select.option
-                value="HIGH_BALANCE"
-            >
-                High balance
-                (KES 10,000+)
-            </flux:select.option>
-
-            <flux:select.option
-                value="CREDIT"
-            >
-                In credit
-            </flux:select.option>
-
-            <flux:select.option
-                value="CLEAR"
-            >
-                Clear balance
-            </flux:select.option>
-
-        </flux:select>
-
-
-        <flux:select
-            wire:model.live="sort"
-            label="Sort by"
-        >
-
-            <flux:select.option
-                value="NAME"
-            >
-                Name A–Z
-            </flux:select.option>
-
-            <flux:select.option
-                value="BALANCE_HIGH"
-            >
-                Highest outstanding
-            </flux:select.option>
-
-            <flux:select.option
-                value="BALANCE_LOW"
-            >
-                Highest credit
-            </flux:select.option>
-
-            <flux:select.option
-                value="NEWEST"
-            >
-                Newest customer
-            </flux:select.option>
-
-        </flux:select>
-
-    </div>
-
-    </details>
-
-
-    {{-- Customer table --}}
-
-    <div class="ba-tablewrap" wire:loading.class="opacity-50">
-        <div wire:loading class="ba-skeleton-row">
-            <span class="ba-skeleton"></span>
-            <span class="ba-skeleton"></span>
-            <span class="ba-skeleton"></span>
+    <div class="flex flex-col gap-3 border-b border-zinc-100 p-4 lg:flex-row lg:items-end">
+        <div class="min-w-0 flex-1">
+            <flux:input wire:model.live.debounce.300ms="search" label="Search customers" icon="magnifying-glass"
+                placeholder="Name, number, phone, meter, connection or zone" clearable />
         </div>
-        <table class="ba-table ba-table-stack">
-            <caption class="sr-only">Customers, their water service and account balance</caption>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:flex lg:flex-none">
+            <flux:select wire:model.live="customerStatusFilter" label="Customers" size="sm">
+                <flux:select.option value="ACTIVE">Active</flux:select.option>
+                <flux:select.option value="INACTIVE">Inactive</flux:select.option>
+                <flux:select.option value="ALL">All</flux:select.option>
+            </flux:select>
+            <flux:select wire:model.live="balanceFilter" label="Balance" size="sm">
+                <flux:select.option value="ALL">Any balance</flux:select.option>
+                <flux:select.option value="OWING">Owing</flux:select.option>
+                <flux:select.option value="HIGH_BALANCE">Owing 10,000+</flux:select.option>
+                <flux:select.option value="CREDIT">In credit</flux:select.option>
+                <flux:select.option value="CLEAR">Settled</flux:select.option>
+            </flux:select>
+            <flux:select wire:model.live="connectionFilter" label="Water" size="sm">
+                <flux:select.option value="ALL">Any connection</flux:select.option>
+                <flux:select.option value="ACTIVE">Connected</flux:select.option>
+                <flux:select.option value="DISCONNECTED">Disconnected</flux:select.option>
+                <flux:select.option value="PENDING">Pending</flux:select.option>
+            </flux:select>
+            @if ($zoneOptions !== [])
+                <flux:select wire:model.live="zone" label="Zone" size="sm">
+                    <flux:select.option value="">All zones</flux:select.option>
+                    @foreach ($zoneOptions as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
+                </flux:select>
+            @endif
+            <flux:select wire:model.live="sort" label="Sort" size="sm">
+                <flux:select.option value="NAME">Name A–Z</flux:select.option>
+                <flux:select.option value="BALANCE_HIGH">Owes most</flux:select.option>
+                <flux:select.option value="BALANCE_LOW">Most credit</flux:select.option>
+                <flux:select.option value="NEWEST">Newest</flux:select.option>
+            </flux:select>
+        </div>
+    </div>
+
+    {{-- What is showing, or what to do with the ticked customers --}}
+    <div class="flex min-h-12 flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-4 py-2 text-sm">
+        @if ($selectedIds !== [])
+            <span class="font-medium text-zinc-900">{{ number_format(count($selectedIds)) }} selected</span>
+            <div class="flex flex-wrap gap-2">
+                <flux:button size="sm" icon="chat-bubble-left-right" wire:click="messageSelected">Message selected</flux:button>
+                <flux:button size="sm" icon="arrow-down-tray" wire:click="export">Export selected</flux:button>
+                <flux:button size="sm" variant="ghost" wire:click="$set('selected', [])">Clear selection</flux:button>
+            </div>
+        @else
+            <span class="text-zinc-500">
+                @if ($customers->total() > 0)
+                    Showing {{ number_format($customers->firstItem()) }}–{{ number_format($customers->lastItem()) }} of {{ number_format($customers->total()) }}
+                @else
+                    No customers
+                @endif
+                @if ($flag !== '') · <span class="font-medium text-zinc-800">{{ $flagLabels[$flag] ?? '' }}</span>@endif
+                @if ($filtered) · <button type="button" class="font-medium text-teal-700 hover:underline" wire:click="clearFilters">Clear filters</button>@endif
+            </span>
+            <flux:button size="sm" variant="ghost" icon="arrow-down-tray" wire:click="export">Export CSV</flux:button>
+        @endif
+    </div>
+
+    <div class="ba-tablewrap" wire:loading.class="opacity-50" wire:target="search,customerStatusFilter,connectionFilter,balanceFilter,sort,zone,flag,show,clearFilters,gotoPage,nextPage,previousPage">
+        <table class="ba-table">
+            <caption class="sr-only">Customers; open one to see everything about them</caption>
             <thead>
                 <tr>
+                    <th scope="col" class="w-10">
+                        <input type="checkbox" class="size-4 rounded border-zinc-300" aria-label="Select every customer on this page"
+                            @checked($allOnPage) @disabled($pageIds === []) wire:click="togglePage(@js($pageIds), {{ $allOnPage ? 'false' : 'true' }})">
+                    </th>
                     <th scope="col">Customer</th>
-                    <th scope="col">Phone</th>
-                    <th scope="col">Water service</th>
-                    <th scope="col" class="text-right">Account balance</th>
-                    <th scope="col"><span class="sr-only">Actions</span></th>
+                    <th scope="col" class="hidden md:table-cell">Phone</th>
+                    <th scope="col" class="hidden lg:table-cell">Zone</th>
+                    <th scope="col" class="hidden sm:table-cell">Water</th>
+                    <th scope="col" class="hidden lg:table-cell">Last payment</th>
+                    <th scope="col" class="text-right">Balance</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse ($customers as $customer)
                     @php
-                        // One status column: ordinary "connected" customers stay quiet so exceptions stand out.
-                        $exception = match (true) {
+                        $water = match (true) {
                             $customer->status !== 'ACTIVE' => $customer->status,
-                            $customer->active_connections_count > 0 => null,
+                            $customer->active_connections_count > 0 => 'ACTIVE',
                             $customer->disconnected_connections_count > 0 => 'DISCONNECTED',
                             $customer->pending_connections_count > 0 => 'PENDING',
-                            default => 'NONE',
+                            default => null,
                         };
-                        $connections = (int) $customer->connections_count;
+                        $payment = $lastPayments->get($customer->id);
+                        $initials = collect(preg_split('/\s+/', trim($customer->name)))->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->join('');
+                        $url = route('admin.billing.accounts.show', ['customer' => $customer->id] + ($listContext === [] ? [] : ['list' => $listContext]));
                     @endphp
-                    <tr wire:key="customer-row-{{ $customer->id }}">
-                        <td data-label="Customer">
-                            <a href="{{ route('admin.billing.accounts.show', $customer->id) }}" wire:navigate class="font-semibold text-[color:var(--ba-ink)] hover:text-[color:var(--ba-accent)] hover:underline">{{ $customer->name }}</a>
-                            <small>{{ $customer->customer_number }}</small>
+                    <tr wire:key="customer-row-{{ $customer->id }}" class="cursor-pointer hover:bg-zinc-50"
+                        x-on:click="if (! $event.target.closest('a, button, input, label')) $el.querySelector('a[data-open]').click()">
+                        <td>
+                            <input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $customer->id }}" aria-label="Select {{ $customer->name }}">
                         </td>
-                        <td data-label="Phone">{{ $customer->phone ?: '—' }}</td>
-                        <td data-label="Water service">
-                            @if ($exception === null)
-                                <span class="text-zinc-700">Connected</span>
-                            @elseif ($exception === 'NONE')
-                                <span class="text-zinc-500">No connection</span>
+                        <td>
+                            <div class="flex items-center gap-3">
+                                <span class="hidden size-9 shrink-0 items-center justify-center rounded-full bg-teal-50 text-xs font-semibold text-teal-800 sm:flex" aria-hidden="true">{{ $initials }}</span>
+                                <div class="min-w-0">
+                                    <a href="{{ $url }}" wire:navigate data-open class="font-semibold text-[color:var(--ba-ink)] hover:text-[color:var(--ba-accent)] hover:underline">{{ $customer->name }}</a>
+                                    <small class="block text-zinc-500">{{ $customer->customer_number }}<span class="md:hidden">@if ($customer->phone) · {{ $customer->phone }}@endif</span></small>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="hidden whitespace-nowrap text-zinc-600 md:table-cell">{{ $customer->phone ?: '—' }}</td>
+                        <td class="hidden text-zinc-600 lg:table-cell">{{ $customer->zones ?: '—' }}</td>
+                        <td class="hidden sm:table-cell">
+                            @if ($water)<x-ui.status-badge :status="$water === 'ACTIVE' ? 'ACTIVE' : $water" />@else<small class="text-zinc-500">No connection</small>@endif
+                        </td>
+                        <td class="hidden whitespace-nowrap text-zinc-600 lg:table-cell">
+                            @if ($payment)
+                                <x-ui.money :amount="(string) $payment->amount" />
+                                <small class="block text-zinc-500">{{ \Carbon\CarbonImmutable::parse($payment->paid_at, 'UTC')->setTimezone($tz)->format('j M Y') }}</small>
                             @else
-                                <x-ui.status-badge :status="$exception" />
-                            @endif
-                            @if ($connections > 1)
-                                <small>{{ $connections }} connections</small>
+                                <small class="text-zinc-500">None</small>
                             @endif
                         </td>
-                        <td data-label="Balance" class="text-right">
-                            <x-ui.money :amount="(string) $customer->account_balance" balance @class(['rounded-md bg-amber-50 px-2 py-1' => \App\Support\Decimal::compare((string) $customer->account_balance, '10000') >= 0]) />
-                        </td>
-                        <td class="ba-table-actions">
-                            <button type="button" class="ba-link" wire:click="selectCustomer({{ $customer->id }})">Edit details</button>
+                        <td class="whitespace-nowrap text-right">
+                            <x-ui.money :amount="(string) $customer->account_balance" balance />
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="5" class="p-0">
+                        <td colspan="7" class="p-0">
                             <div class="ba-empty">
                                 <strong>No customers match</strong>
-                                <span>Try a different search, or clear the filters.</span>
+                                <span>Try a different search, or <button type="button" class="font-medium text-teal-700 underline" wire:click="clearFilters">clear the filters</button>.</span>
                             </div>
                         </td>
                     </tr>
                 @endforelse
             </tbody>
         </table>
-
     </div>
 
-    {{-- Pagination --}}
-
     @if ($customers->hasPages())
-
-        <div
-            class="border-t px-6 py-5"
-        >
-            {{ $customers->links() }}
-        </div>
-
+        <div class="border-t px-4 py-4">{{ $customers->links() }}</div>
     @endif
-
-    </section>
+</section>

@@ -23,7 +23,7 @@ final class AdminOverview
     /** How many rows each worklist shows; each links to the full screen. */
     public const WORKLIST_SIZE = 6;
 
-    public function __construct(private BillingRun $billingRun) {}
+    public function __construct(private BillingRun $billingRun, private DataHealthReport $health) {}
 
     /**
      * @return array{
@@ -32,6 +32,7 @@ final class AdminOverview
      *     readingsDone: int,
      *     readingsExpected: int,
      *     billed: string,
+     *     estimatedBills: int,
      *     collected: string,
      *     activeCustomers: int,
      *     disconnected: int,
@@ -40,7 +41,8 @@ final class AdminOverview
      *     overdueCount: int,
      *     overdueTotal: string,
      *     reconnections: Collection<int, ReconnectionRequest>,
-     *     pendingReconnections: int
+     *     pendingReconnections: int,
+     *     health: array{openIssues: int, urgentIssues: int, newIssues: int, integrityFailures: int}
      * }
      */
     public function data(): array
@@ -75,6 +77,7 @@ final class AdminOverview
             'readingsDone' => $run['billed_connections'],
             'readingsExpected' => $run['billed_connections'] + $run['missing_readings'],
             'billed' => $run['total_charges'],
+            'estimatedBills' => $run['estimated'],
             'collected' => Decimal::normalize((string) $collected),
             'activeCustomers' => Customer::query()->where('status', 'ACTIVE')->count(),
             'disconnected' => Connection::query()->where('status', 'DISCONNECTED')->count(),
@@ -85,6 +88,7 @@ final class AdminOverview
             'reconnections' => ReconnectionRequest::query()->where('status', 'APPROVED')
                 ->with('connection.customer')->oldest('updated_at')->limit(self::WORKLIST_SIZE)->get(),
             'pendingReconnections' => ReconnectionRequest::query()->where('status', 'PENDING')->count(),
+            'health' => array_intersect_key($this->health->summary(), array_flip(['openIssues', 'urgentIssues', 'newIssues', 'integrityFailures'])),
         ];
     }
 

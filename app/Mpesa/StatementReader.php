@@ -1,0 +1,180 @@
+<?php
+
+namespace App\Mpesa;
+
+use App\Support\BusinessDate;
+use Carbon\CarbonImmutable;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+/**
+ * Reads a statement of Paybill payments as CSV: the M-Pesa organisation portal's export, or a KCB
+ * account statement (Belbur collects through KCB's Paybill 522533). Statements have a few lines about
+ * the account before the table and column names vary, so the header row is found by its columns and
+ * each column is recognised by several names. When there is no receipt column (bank statements), the
+ * M-Pesa code is taken from the transaction description.
+ *
+ * Only completed money received is kept; withdrawals, charges and failed transactions are skipped.
+ */
+final class StatementReader
+{
+    /** Recognised column names, compared without case, spaces or punctuation. */
+    public const COLUMNS = [
+        'receipt' => ['receiptno', 'receipt', 'receiptnumber', 'transactionid', 'transid', 'mpesareceiptnumber', 'transactioncode', 'mpesacode', 'mpesaref', 'mpesareference'],
+        'time' => ['completiontime', 'transactiontime', 'transtime', 'completiondate', 'transactiondate', 'postingdate', 'valuedate', 'datetime', 'date', 'initiationtime', 'time'],
+        'amount' => ['paidin', 'moneyin', 'amount', 'credit', 'credits', 'creditamount', 'deposit', 'deposits', 'transamount', 'amountpaid', 'amountkes'],
+        'account' => ['acno', 'accountno', 'accountnumber', 'account', 'billrefnumber', 'accountreference', 'reference', 'acnumber'],
+        'payer' => ['otherpartyinfo', 'otherparty', 'payer', 'customername', 'name', 'sender', 'msisdn', 'phonenumber'],
+        'status' => ['transactionstatus', 'status'],
+        'details' => ['details', 'transactiondetails', 'description', 'narrative', 'narration', 'particulars', 'remarks', 'reasontype', 'transactiontype'],
+    ];
+
+    /**
+     * @return array{columns: array<string, string>, rows: list<array{row: int, receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null, raw: array<string, string>}>, skipped: array<string, int>}
+     */
+    public function read(string $path, int $maxRows): array
+    {
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) {
+            throw ValidationException::withMessages(['statement' => 'The file could not be opened. Upload it again.']);
+        }
+        try {
+            $first = (string) fgets($handle);
+            rewind($handle);
+            $delimiter = collect([',', ';', "\t"])->sortByDesc(fn ($d) => substr_count($first, $d))->first();
+            $header = null;
+            $columns = [];
+            $rows = [];
+            $skipped = ['not money received' => 0, 'not completed' => 0, 'no valid receipt number' => 0, 'no readable date' => 0];
+            $line = 0;
+            while (($cells = fgetcsv($handle, 0, $delimiter, '"', '')) !== false) {
+                $line++;
+                $cells = array_map(fn ($cell) => trim((string) preg_replace('/^\xEF\xBB\xBF/', '', (string) $cell)), $cells);
+                if ($header === null) {
+                    $found = $this->header($cells);
+                    if ($found !== null) {
+                        [$header, $columns] = $found;
+                    } elseif ($line > 30) {
+                        break;
+                    }
+
+                    continue;
+                }
+                if (count(array_filter($cells, fn ($cell) => $cell !== '')) === 0) {
+                    continue;
+                }
+                if (count($rows) >= $maxRows) {
+                    throw ValidationException::withMessages(['statement' => "The statement has more than {$maxRows} rows. Export a shorter period."]);
+                }
+                $value = fn (string $field): string => isset($header[$field]) ? (string) ($cells[$header[$field]] ?? '') : '';
+                $status = strtolower($value('status'));
+                if ($status !== '' && $status !== 'completed') {
+                    $skipped['not completed']++;
+
+                    continue;
+                }
+                $amount = (string) preg_replace('/[^0-9.\-]/', '', $value('amount'));
+                if ($amount === '' || ! is_numeric($amount) || (float) $amount <= 0) {
+                    $skipped['not money received']++;
+
+                    continue;
+                }
+                $receipt = strtoupper((string) preg_replace('/\s+/', '', $value('receipt')));
+                if (preg_match('/\A[A-Z0-9]{10}\z/', $receipt) !== 1) {
+                    $receipt = $this->codeFromDetails($value('details'));
+                }
+                if (preg_match('/\A[A-Z0-9]{10}\z/', $receipt) !== 1) {
+                    $skipped['no valid receipt number']++;
+
+                    continue;
+                }
+                $paidAt = $this->time($value('time'));
+                if ($paidAt === null) {
+                    $skipped['no readable date']++;
+
+                    continue;
+                }
+                $account = $value('account') !== '' ? $value('account') : $this->accountFromDetails($value('details'));
+                $raw = [];
+                foreach ($cells as $index => $cell) {
+                    $raw[$columns[$index] ?? 'column '.($index + 1)] = mb_substr($cell, 0, 300);
+                }
+                $rows[] = [
+                    'row' => $line, 'receipt' => $receipt, 'paid_at' => $paidAt,
+                    'amount' => number_format((float) $amount, 2, '.', ''),
+                    'account' => $account !== '' ? mb_substr($account, 0, 100) : null,
+                    // Bank statements have no payer column: the description names the payer.
+                    'payer' => ($value('payer') !== '' ? $value('payer') : $value('details')) !== '' ? mb_substr($value('payer') !== '' ? $value('payer') : $value('details'), 0, 150) : null,
+                    'raw' => $raw,
+                ];
+            }
+        } finally {
+            fclose($handle);
+        }
+        if ($header === null) {
+            throw ValidationException::withMessages(['statement' => 'No table with a receipt number and an amount column was found. Export the Paybill statement as CSV from the M-Pesa portal.']);
+        }
+        $used = [];
+        foreach ($header as $field => $index) {
+            $used[$field] = $columns[$index];
+        }
+
+        return ['columns' => $used, 'rows' => $rows, 'skipped' => array_filter($skipped)];
+    }
+
+    /**
+     * @param  array<int, string>  $cells
+     * @return array{0: array<string, int>, 1: array<int, string>}|null field => column index, and the row's labels
+     */
+    private function header(array $cells): ?array
+    {
+        $map = [];
+        foreach ($cells as $index => $cell) {
+            $key = (string) preg_replace('/[^a-z0-9]/', '', strtolower($cell));
+            foreach (self::COLUMNS as $field => $names) {
+                if (! isset($map[$field]) && in_array($key, $names, true)) {
+                    $map[$field] = $index;
+                    break;
+                }
+            }
+        }
+
+        return (isset($map['receipt']) || isset($map['details'])) && isset($map['amount'], $map['time']) ? [$map, $cells] : null;
+    }
+
+    private function time(string $value): ?CarbonImmutable
+    {
+        if ($value === '') {
+            return null;
+        }
+        $zone = BusinessDate::timezone();
+        foreach (['d/m/Y H:i:s', 'd-m-Y H:i:s', 'Y-m-d H:i:s', 'd/m/Y H:i', 'd-m-Y H:i', 'Y-m-d H:i', 'YmdHis', 'd.m.Y H:i:s', 'd/m/Y', 'Y-m-d'] as $format) {
+            try {
+                $parsed = CarbonImmutable::createFromFormat('!'.$format, $value, $zone);
+            } catch (Throwable) {
+                continue;
+            }
+            if ($parsed !== null && $parsed->format($format) === $value) {
+                return $parsed;
+            }
+        }
+        try {
+            return CarbonImmutable::parse($value, $zone);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** The M-Pesa code inside a description such as "MPS 254712345678 UGB82AX6B1 JANE DOE"; '' if none. */
+    private function codeFromDetails(string $details): string
+    {
+        // Ten letters and digits, starting with a letter and containing at least one digit and two letters.
+        return preg_match('/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z][A-Z0-9]*[A-Z])[A-Z][A-Z0-9]{9}\b/', strtoupper($details), $match) === 1 ? $match[0] : '';
+    }
+
+    /** "Pay Bill Online from 2547…  - JANE DOE Acc. CUS-0042" → "CUS-0042". */
+    private function accountFromDetails(string $details): string
+    {
+        return preg_match('/\bAcc(?:ount)?\.?\s*(?:No\.?)?\s*[:#]?\s*([A-Za-z0-9-]+)/i', $details, $match) === 1 ? $match[1] : '';
+    }
+}

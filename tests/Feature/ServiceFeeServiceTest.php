@@ -145,7 +145,7 @@ test('it records an installment payment', function () {
         Carbon::parse('2026-10-05'),
         'MPESA',
         $user,
-        'TEST-MPESA-001',
+        'QK00000001',
     );
 
     expect($payment->amount)
@@ -161,7 +161,7 @@ test('it records an installment payment', function () {
         'id' => $payment->id,
         'amount' => '10000.00',
         'method' => 'MPESA',
-        'transaction_reference' => 'TEST-MPESA-001',
+        'transaction_reference' => 'QK00000001',
     ]);
     $this->assertDatabaseHas('payment_allocations', [
         'payment_id' => $payment->id, 'service_fee_id' => $fee->id, 'amount' => '10000.00',
@@ -187,6 +187,7 @@ test('it supports multiple installment payments', function () {
         Carbon::parse('2026-10-05'),
         'MPESA',
         $user,
+        'QK00000011',
     );
 
     $service->recordPayment(
@@ -226,6 +227,7 @@ test('paying the exact remaining balance marks the fee paid', function () {
         Carbon::parse('2026-10-05'),
         'MPESA',
         $user,
+        'QK00000012',
     );
 
     $service->recordPayment(
@@ -234,6 +236,7 @@ test('paying the exact remaining balance marks the fee paid', function () {
         Carbon::parse('2026-10-06'),
         'BANK',
         $user,
+        'BANK-SLIP-0001',
     );
 
     expect($service->paid($fee))
@@ -311,6 +314,7 @@ test('it rejects an overpayment', function () {
         Carbon::parse('2026-10-05'),
         'MPESA',
         $user,
+        'QK00000013',
     ))->toThrow(ValidationException::class);
 
     expect($service->paid($fee))
@@ -338,7 +342,7 @@ test('new service fee payments remain separate from water payments', function ()
         Carbon::parse('2026-10-05'),
         'MPESA',
         $user,
-        'TEST-MPESA-002',
+        'QK00000002',
     );
 
     // The receipt is a normal payment, settling only the fee: never water bills or credit.

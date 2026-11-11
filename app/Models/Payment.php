@@ -19,6 +19,14 @@ class Payment extends Model
     /** Accepted receipt methods for water and service-fee payments. */
     public const METHODS = ['MPESA', 'CASH', 'BANK', 'OTHER'];
 
+    /** How each method is written on screen. */
+    public const METHOD_LABELS = ['MPESA' => 'M-Pesa', 'CASH' => 'Cash', 'BANK' => 'Bank', 'OTHER' => 'Other'];
+
+    public static function methodLabel(?string $method): string
+    {
+        return self::METHOD_LABELS[(string) $method] ?? ucfirst(strtolower((string) $method));
+    }
+
     protected $fillable = [
         'payment_number',
         'customer_id',
@@ -31,11 +39,13 @@ class Payment extends Model
         'notes',
         'operation_key',
         'operation_payload_hash',
+        'reference_shared',
     ];
 
     protected function casts(): array
     {
         return [
+            'reference_shared' => 'boolean',
             'amount' => 'decimal:2',
             'paid_at' => 'datetime',
         ];

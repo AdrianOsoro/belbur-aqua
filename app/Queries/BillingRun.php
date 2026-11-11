@@ -14,13 +14,15 @@ use Illuminate\Support\Facades\DB;
 final class BillingRun
 {
     /**
-     * @return array{period: string, status: string, bills: int, total_charges: string, billed_connections: int, missing_readings: int, billing_period: BillingPeriod|null}
+     * @return array{period: string, status: string, bills: int, total_charges: string, billed_connections: int, missing_readings: int, estimated: int, billing_period: BillingPeriod|null}
      */
     public function summary(CarbonInterface $month): array
     {
         $period = $this->period($month);
-        $bills = DB::table('bills')->whereDate('billing_period', $period->toDateString())
-            ->selectRaw('COUNT(*) AS bills, COALESCE(SUM(total_charges), 0) AS total, COUNT(DISTINCT connection_id) AS connections')
+        $bills = DB::table('bills')->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
+            ->whereDate('bills.billing_period', $period->toDateString())
+            ->selectRaw('COUNT(*) AS bills, COALESCE(SUM(bills.total_charges), 0) AS total, COUNT(DISTINCT bills.connection_id) AS connections')
+            ->selectRaw('COUNT(*) FILTER (WHERE r.is_estimated) AS estimated')
             ->first();
         $billingPeriod = BillingPeriod::query()->whereDate('period', $period->toDateString())->first();
 
@@ -31,8 +33,25 @@ final class BillingRun
             'total_charges' => Decimal::normalize((string) $bills->total),
             'billed_connections' => (int) $bills->connections,
             'missing_readings' => $this->missingReadingsQuery($period)->count(),
+            'estimated' => (int) $bills->estimated,
             'billing_period' => $billingPeriod,
         ];
+    }
+
+    /**
+     * The month's bills issued on estimated readings.
+     *
+     * @return LengthAwarePaginator<int, object>
+     */
+    public function estimatedBills(CarbonInterface $month, int $perPage = 25, string $pageName = 'estimatedPage'): LengthAwarePaginator
+    {
+        return DB::table('bills')->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
+            ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->join('customers', 'customers.id', '=', 'connections.customer_id')
+            ->where('r.is_estimated', true)->whereDate('bills.billing_period', $this->period($month)->toDateString())
+            ->select('bills.id', 'bills.bill_number', 'bills.consumption', 'bills.total_charges', 'r.estimate_basis', 'connections.connection_number', 'customers.id as customer_id', 'customers.name as customer_name')
+            ->orderBy('connections.connection_number')
+            ->paginate($perPage, pageName: $pageName);
     }
 
     /** @return LengthAwarePaginator<int, object> */
@@ -43,6 +62,12 @@ final class BillingRun
             ->select('connections.id', 'connections.connection_number', 'connections.zone', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
             ->orderBy('connections.zone')->orderBy('connections.connection_number')
             ->paginate($perPage, pageName: $pageName);
+    }
+
+    /** @return array<int, int> every connection still missing its billing reading for the month */
+    public function missingConnectionIds(CarbonInterface $month): array
+    {
+        return $this->missingReadingsQuery($this->period($month))->orderBy('connections.id')->pluck('connections.id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**

@@ -28,7 +28,7 @@ new class extends Component
 
 ?>
 
-@php($methodLabels = ['MPESA' => 'M-Pesa', 'CASH' => 'Cash', 'BANK' => 'Bank', 'OTHER' => 'Other'])
+@php($methodLabels = \App\Models\Payment::METHOD_LABELS)
 <div>
     <flux:heading size="lg">Payments</flux:heading>
 

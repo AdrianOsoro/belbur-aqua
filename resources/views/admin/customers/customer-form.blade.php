@@ -1,115 +1,28 @@
-{{-- Part of the admin.customers.manage-customers Livewire component; shares its state. --}}
-{{-- =====================================================
-     Create / edit customer form
-     ===================================================== --}}
-
-@if ($showForm)
-
-    <form
-        wire:submit="saveCustomer"
-        class="space-y-4 rounded-lg border p-5"
-    >
-
-        <flux:heading size="lg">
-
-            {{
-                $editingCustomerId
-                    ? 'Edit Customer'
-                    : 'Add Customer'
-            }}
-
-            </flux:heading>
-
-            @if (! $editingCustomerId)
-                <flux:text class="text-sm text-zinc-500">
-                    Customer number will be generated automatically.
-                </flux:text>
-            @endif
-
-            <flux:input
-                wire:model="name"
-                label="Customer name"
-            />
-
-        @error('name')
-
-            <div class="text-sm text-red-600">
-                {{ $message }}
-            </div>
-
-        @enderror
-
-
-        <flux:input
-            wire:model="phone"
-            label="Phone"
-            placeholder="e.g. 0720550358"
-        />
-
-        @error('phone')
-
-            <div class="text-sm text-red-600">
-                {{ $message }}
-            </div>
-
-        @enderror
-
-
-        <flux:select
-            wire:model="status"
-            label="Status"
-        >
-
-            <flux:select.option
-                value="ACTIVE"
-            >
-                Active
-            </flux:select.option>
-
-            <flux:select.option
-                value="INACTIVE"
-            >
-                Inactive
-            </flux:select.option>
-
-        </flux:select>
-
-
-        @error('status')
-
-            <div class="text-sm text-red-600">
-                {{ $message }}
-            </div>
-
-        @enderror
-
-
-        <div class="flex gap-3">
-
-            <flux:button
-                type="submit"
-                variant="primary"
-            >
-
-                {{
-                    $editingCustomerId
-                        ? 'Save Changes'
-                        : 'Create Customer'
-                }}
-
-            </flux:button>
-
-
-            <flux:button
-                type="button"
-                variant="ghost"
-                wire:click="cancelForm"
-            >
-                Cancel
-            </flux:button>
-
+{{-- Add or edit a customer in a side panel. Used by any component with the EditsCustomers trait. --}}
+<flux:modal wire:model.self="showForm" variant="flyout" class="w-full max-w-md" wire:close="cancelForm">
+    <form wire:submit="saveCustomer" class="space-y-5">
+        <div>
+            <flux:heading size="lg">{{ $editingCustomerId ? 'Edit customer details' : 'Add customer' }}</flux:heading>
+            <flux:text class="mt-1">
+                {{ $editingCustomerId ? 'Connections, zones and addresses are changed under Connections and meters.' : 'A customer number is given automatically. Add their water connection and meter afterwards on their page.' }}
+            </flux:text>
         </div>
 
-    </form>
+        <flux:input wire:model="name" label="Customer name" autocomplete="off" />
+        <flux:input wire:model="phone" label="Phone" placeholder="e.g. 0720 550 358" inputmode="tel"
+            description="Bills, receipts and reminders are texted to this number." />
 
-@endif
+        <flux:radio.group wire:model="status" label="Status" variant="segmented">
+            <flux:radio value="ACTIVE" label="Active" />
+            <flux:radio value="INACTIVE" label="Inactive" />
+        </flux:radio.group>
+
+        <flux:checkbox wire:model="smsOptOut" label="Does not want announcements"
+            description="Group messages skip this customer. Bills and receipts are still texted." />
+
+        <div class="flex justify-end gap-2 pt-2">
+            <flux:button type="button" variant="ghost" wire:click="cancelForm">Cancel</flux:button>
+            <flux:button type="submit" variant="primary">{{ $editingCustomerId ? 'Save changes' : 'Create customer' }}</flux:button>
+        </div>
+    </form>
+</flux:modal>

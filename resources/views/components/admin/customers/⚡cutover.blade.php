@@ -5,8 +5,13 @@ use App\Models\MeterInstallation;
 use App\Queries\CutoverChecklist;
 use App\Services\CutoverService;
 use App\Support\BusinessDate;
+use App\Support\Decimal;
 use Carbon\Carbon;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -14,7 +19,9 @@ new class extends Component
 {
     use WithPagination;
 
-    public bool $pendingOnly = true;
+    /** pending: customers with steps left; attention: those that need a decision; all. */
+    #[Url]
+    public string $show = 'pending';
 
     public string $search = '';
 
@@ -32,6 +39,13 @@ new class extends Component
     /** @var array<int|string, string> keyed by customer id; negative = credit */
     public array $openingBalances = [];
 
+    /** The spreadsheet's arrears total as the administrator has it, checked against the imported total. */
+    public string $expectedTotal = '';
+
+    /** @var array<int|string, list<string>> why steps failed in the last bulk confirmation, by customer id */
+    #[Locked]
+    public array $batchFailures = [];
+
     public function mount(): void
     {
         $this->balanceAsOf = BusinessDate::today()->toDateString();
@@ -42,8 +56,11 @@ new class extends Component
         $this->resetPage('cutoverPage');
     }
 
-    public function updatedPendingOnly(): void
+    public function updatedShow(): void
     {
+        if (! in_array($this->show, CutoverChecklist::SHOW, true)) {
+            $this->show = 'pending';
+        }
         $this->resetPage('cutoverPage');
     }
 
@@ -53,6 +70,7 @@ new class extends Component
         $installation = MeterInstallation::query()->whereNull('removed_at')
             ->whereHas('connection.customer', fn ($query) => $query->whereNotNull('legacy_customer_id'))->findOrFail($installationId);
         $cutover->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null);
+        unset($this->batchFailures[$installation->connection->customer_id]);
         $this->dispatch('toast', message: 'Opening reading verified.', type: 'success');
     }
 
@@ -65,12 +83,83 @@ new class extends Component
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(), $this->balanceSource);
+        unset($this->batchFailures[$customer->id]);
         $this->dispatch('toast', message: 'Opening balance confirmed for '.$customer->name.'.', type: 'success');
+    }
+
+    /**
+     * Confirm every step whose value is the one imported from the spreadsheet, each through the same
+     * service call (and audit event) as the individual buttons. $fingerprint is the batch the administrator
+     * reviewed; a step that fails is reported and left for individual attention.
+     */
+    public function confirmMatching(string $fingerprint, CutoverService $cutover, CutoverChecklist $checklist): void
+    {
+        $this->resetValidation();
+        $review = $checklist->review($this->openingReadings, $this->openingBalances, $this->batchFailures);
+        if (! hash_equals($review['fingerprint'], $fingerprint)) {
+            throw ValidationException::withMessages(['bulk' => 'The checklist changed since you reviewed it. Check the summary again, then confirm.']);
+        }
+        if ($review['balances'] !== []) {
+            $this->validate([
+                'balanceSource' => ['required', 'string', 'max:500'],
+                'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
+            ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
+            if (! $this->totalAgrees($review['importedTotal'])) {
+                throw ValidationException::withMessages(['expectedTotal' => 'Enter the spreadsheet\'s arrears total; it must equal the imported total before balances can be confirmed in bulk.']);
+            }
+        }
+
+        @set_time_limit(300);
+        $actor = Auth::user();
+        $failures = [];
+        $installations = MeterInstallation::query()->whereKey(array_keys($review['readings']))->get()->keyBy('id');
+        foreach ($review['readings'] as $installationId => $reading) {
+            try {
+                $cutover->verifyOpeningReading($installations[$installationId], $reading['value'], $actor);
+            } catch (ValidationException $exception) {
+                $failures[$reading['customer_id']][] = 'Opening reading: '.collect($exception->errors())->flatten()->first();
+            }
+        }
+        $customers = Customer::query()->whereKey(array_keys($review['balances']))->get()->keyBy('id');
+        $asOf = Carbon::parse($this->balanceAsOf);
+        foreach ($review['balances'] as $customerId => $amount) {
+            try {
+                $cutover->confirmOpeningBalance($customers[$customerId], $amount, $asOf, $actor, $this->balanceSource);
+            } catch (ValidationException $exception) {
+                $failures[$customerId][] = 'Opening balance: '.collect($exception->errors())->flatten()->first();
+            }
+        }
+
+        $this->batchFailures = $failures + $this->batchFailures;
+        $failedSteps = array_sum(array_map('count', $failures));
+        $done = count($review['readings']) + count($review['balances']) - $failedSteps;
+        Flux::modal('confirm-bulk')->close();
+        $this->dispatch('toast', type: $failures === [] ? 'success' : 'warning', message: $failures === []
+            ? "Confirmed {$done} go-live steps."
+            : "Confirmed {$done} go-live steps; {$failedSteps} could not be confirmed and are listed under Needs attention.");
+        if ($failures !== []) {
+            $this->show = 'attention';
+            $this->resetPage('cutoverPage');
+        }
+    }
+
+    /** Whether the total the administrator typed equals the imported spreadsheet total. */
+    private function totalAgrees(string $importedTotal): bool
+    {
+        $typed = preg_replace('/(KES|KSH|,|\s)/i', '', $this->expectedTotal) ?? '';
+        try {
+            return $typed !== '' && Decimal::compare(Decimal::normalize($typed, 2), $importedTotal) === 0;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
     }
 
     public function with(CutoverChecklist $checklist): array
     {
-        $customers = $checklist->page($this->pendingOnly, $this->search);
+        // Review before prefilling: prefilled values equal the imported ones, so they never change it.
+        $review = $checklist->review($this->openingReadings, $this->openingBalances, $this->batchFailures);
+        $show = in_array($this->show, CutoverChecklist::SHOW, true) ? $this->show : 'pending';
+        $customers = $checklist->page($show, $this->search, attentionIds: array_keys($review['attention']));
         // Prefill each visible row once: the meter's current opening reading and the spreadsheet arrears.
         foreach ($customers as $customer) {
             $this->openingBalances[$customer->id] ??= (string) ($customer->source_arrears ?? '');
@@ -81,7 +170,12 @@ new class extends Component
             }
         }
 
-        return ['customers' => $customers, 'progress' => $checklist->progress()];
+        return [
+            'customers' => $customers,
+            'progress' => $checklist->progress(),
+            'review' => $review,
+            'totalAgrees' => $this->totalAgrees($review['importedTotal']),
+        ];
     }
 };
 ?>
@@ -110,9 +204,96 @@ new class extends Component
         <flux:text class="md:col-span-2">Enter balances as the customer owes (positive) or is owed (negative, a credit). Zero confirms nothing is owed. Once confirmed, later changes need an account adjustment.</flux:text>
     </section>
 
+    @php
+        $bulkReadings = count($review['readings']);
+        $bulkBalances = count($review['balances']);
+        $attentionCount = count($review['attention']);
+        $bulkReady = ($bulkReadings + $bulkBalances) > 0 && ($bulkBalances === 0 || $totalAgrees);
+    @endphp
+    <section class="space-y-4 rounded-xl border p-5" aria-labelledby="bulk-heading">
+        <div>
+            <flux:heading id="bulk-heading" size="lg">Confirm what matches the spreadsheet</flux:heading>
+            <flux:text class="mt-1">Steps whose value is exactly what was imported can be confirmed together. Each is still recorded on its own, as if confirmed individually. Anything changed on this page, or missing from the spreadsheet, is left under <strong>Needs attention</strong>.</flux:text>
+        </div>
+
+        <dl class="grid gap-3 sm:grid-cols-3">
+            <div class="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
+                <dt class="text-sm text-zinc-500">Opening readings to verify</dt>
+                <dd class="mt-1 text-lg font-semibold">{{ number_format($bulkReadings) }}</dd>
+            </div>
+            <div class="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
+                <dt class="text-sm text-zinc-500">Opening balances to confirm</dt>
+                <dd class="mt-1 text-lg font-semibold">{{ number_format($bulkBalances) }}</dd>
+                @if ($bulkBalances > 0)
+                    <dd class="text-xs text-zinc-500">Owed <x-ui.money :amount="$review['owed']" /> · credit <x-ui.money :amount="$review['credit']" /></dd>
+                @endif
+            </div>
+            <div class="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
+                <dt class="text-sm text-zinc-500">Need attention</dt>
+                <dd class="mt-1 text-lg font-semibold {{ $attentionCount > 0 ? 'text-amber-700' : '' }}">{{ number_format($attentionCount) }} {{ Str::plural('customer', $attentionCount) }}</dd>
+                @if ($attentionCount > 0)
+                    <dd><button type="button" class="text-xs underline" wire:click="$set('show', 'attention')">Show them</button></dd>
+                @endif
+            </div>
+        </dl>
+
+        @if ($bulkBalances > 0)
+            <div class="grid gap-3 md:grid-cols-[1fr_1fr] md:items-end">
+                <div>
+                    <flux:text>Imported arrears for all {{ number_format($review['importedCustomers'] - $review['missingArrears']) }} customers with an amount in the spreadsheet
+                        @if ($review['missingArrears'] > 0)
+                            ({{ number_format($review['missingArrears']) }} had none)
+                        @endif
+                        total <strong><x-ui.money :amount="$review['importedTotal']" /></strong>.</flux:text>
+                    <flux:text class="mt-1 text-xs">Type the arrears total from your reconciled spreadsheet. If they agree, the import read every amount correctly.</flux:text>
+                </div>
+                <flux:input wire:model.live.debounce.400ms="expectedTotal" label="Spreadsheet arrears total (KES)" placeholder="e.g. 1,469,950.00" />
+            </div>
+            @if (trim($expectedTotal) !== '')
+                @if ($totalAgrees)
+                    <flux:text class="text-green-700">The totals agree.</flux:text>
+                @else
+                    <flux:text class="text-red-600">The totals do not agree. Check the spreadsheet total, or look for rows the import read differently, before confirming balances.</flux:text>
+                @endif
+            @endif
+        @endif
+
+        <div class="flex flex-wrap items-center gap-3">
+            <flux:modal.trigger name="confirm-bulk">
+                <flux:button variant="primary" :disabled="! $bulkReady">Confirm {{ number_format($bulkReadings + $bulkBalances) }} matching {{ Str::plural('step', $bulkReadings + $bulkBalances) }}</flux:button>
+            </flux:modal.trigger>
+            @if ($bulkReadings + $bulkBalances === 0)
+                <flux:text>Nothing left to confirm in bulk.</flux:text>
+            @elseif (! $bulkReady)
+                <flux:text>Enter a spreadsheet total that agrees to enable this.</flux:text>
+            @endif
+        </div>
+        @error('bulk')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+        @error('expectedTotal')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+
+        <x-ui.confirm name="confirm-bulk" title="Confirm these go-live steps?" action="confirmMatching('{{ $review['fingerprint'] }}')" confirmLabel="Confirm all">
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                <dt class="text-zinc-500">Opening readings verified as imported</dt><dd class="font-medium">{{ number_format($bulkReadings) }}</dd>
+                <dt class="text-zinc-500">Opening balances confirmed</dt><dd class="font-medium">{{ number_format($bulkBalances) }}</dd>
+                @if ($bulkBalances > 0)
+                    <dt class="text-zinc-500">Owed by customers</dt><dd><x-ui.money :amount="$review['owed']" /></dd>
+                    <dt class="text-zinc-500">Credit to customers</dt><dd><x-ui.money :amount="$review['credit']" /></dd>
+                    <dt class="text-zinc-500">Reconciled from</dt><dd class="break-words">{{ $balanceSource !== '' ? $balanceSource : 'not given yet' }}</dd>
+                    <dt class="text-zinc-500">As of</dt><dd>{{ $balanceAsOf }}</dd>
+                @endif
+            </dl>
+            <p>Each is recorded once, with you as the person who confirmed it. Later balance changes need an account adjustment.</p>
+            <p wire:loading wire:target="confirmMatching" role="status" class="text-zinc-500">Confirming… about a second for every 40 customers.</p>
+        </x-ui.confirm>
+    </section>
+
     <div class="flex flex-wrap items-end gap-4">
         <flux:input wire:model.live.debounce.300ms="search" label="Search" placeholder="Name, customer number or CustomerID" class="w-72" />
-        <flux:checkbox wire:model.live="pendingOnly" label="Only customers with steps left" />
+        <flux:select wire:model.live="show" label="Show" class="w-64">
+            <flux:select.option value="pending">Customers with steps left</flux:select.option>
+            <flux:select.option value="attention">Needs attention ({{ number_format($attentionCount) }})</flux:select.option>
+            <flux:select.option value="all">All imported customers</flux:select.option>
+        </flux:select>
     </div>
 
     <div class="overflow-x-auto rounded-xl border">
@@ -126,6 +307,9 @@ new class extends Component
                         <td class="p-3">
                             <div class="font-medium">{{ $customer->name }}</div>
                             <div class="text-zinc-500">{{ $customer->customer_number }} · ID {{ $customer->legacy_customer_id }}</div>
+                            @foreach ($review['attention'][$customer->id] ?? [] as $reason)
+                                <div class="mt-1 text-xs text-amber-700">{{ $reason }}</div>
+                            @endforeach
                         </td>
                         <td class="p-3 space-y-2">
                             @php($installations = $customer->connections->flatMap->meterInstallations)
@@ -161,7 +345,7 @@ new class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="3" class="p-4 text-zinc-500">{{ $pendingOnly ? 'Every imported customer is ready for go-live.' : 'No imported customers.' }}</td></tr>
+                    <tr><td colspan="3" class="p-4 text-zinc-500">{{ match ($show) { 'pending' => 'Every imported customer is ready for go-live.', 'attention' => 'Nothing needs attention.', default => 'No imported customers.' } }}</td></tr>
                 @endforelse
             </tbody>
         </table>

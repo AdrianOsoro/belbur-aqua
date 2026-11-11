@@ -13,8 +13,10 @@ use App\Models\PaymentAllocation;
 use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Services\AccountService;
 use App\Services\BillingService;
 use App\Services\MeterReadingCorrectionService;
+use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
@@ -401,7 +403,12 @@ it('releases excess from a paid following bill with allocation and bill audits',
         ->and($allocation->fresh()->amount)->toBe($total)
         ->and($allocation->fresh()->bill_id)->toBe($nextBill->id)
         ->and($payment->fresh()->getAttributes())->toBe($paymentBefore);
-    $this->assertDatabaseCount('payment_allocations', 1);
+    // The released amount pays the customer's older, unpaid bill instead of sitting as credit.
+    $applied = PaymentAllocation::query()->whereKeyNot($allocation->id)->sole();
+    expect($applied->payment_id)->toBe($payment->id)
+        ->and($applied->bill_id)->toBe($this->bill->id)
+        ->and($applied->amount)->toBe(bcsub((string) $payment->amount, $total, 2));
+    $this->assertDatabaseCount('payment_allocations', 2);
     $this->assertDatabaseCount('payment_allocation_adjustments', 1);
     $this->assertDatabaseHas('payment_allocation_adjustments', [
         'payment_allocation_id' => $allocation->id, 'previous_amount' => $payment->amount,
@@ -1669,4 +1676,50 @@ it('releases multiple allocations newest first when a corrected bill becomes sma
             'new_amount' => '1440.00',
         ]
     );
+});
+
+it('applies credit freed by a lowered bill to the customer\'s other unpaid bills', function () {
+    // A second connection with an unpaid 726.31 October bill.
+    $connection = Connection::create(['connection_number' => 'CORR-CON-002', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE']);
+    $installation = MeterInstallation::create([
+        'connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'CORR-METER-002', 'status' => 'INSTALLED'])->id,
+        'installed_at' => Carbon::parse('2026-09-01'), 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+    ]);
+    $other = app(ReadingService::class)->record($installation, Carbon::parse('2026-10-01'), Carbon::parse('2026-10-28'), '4.2105', $this->admin);
+    expect($other->total_charges)->toBe('726.31')->and($other->status)->toBe('UNPAID');
+
+    // The September bill (4,100.00) was paid in full.
+    $payment = Payment::create([
+        'payment_number' => 'CORR-PAY-FREED', 'customer_id' => $this->customer->id, 'connection_id' => $this->connection->id,
+        'amount' => '4100.00', 'method' => 'MPESA', 'transaction_reference' => 'TEST-MPESA-FREED', 'paid_at' => now(), 'recorded_by' => $this->admin->id,
+    ]);
+    PaymentAllocation::create(['payment_id' => $payment->id, 'bill_id' => $this->bill->id, 'amount' => '4100.00']);
+    $this->bill->update(['status' => 'PAID']);
+
+    // 120 -> 108 lowers September to 1,440.00, freeing 2,660.00 of the payment.
+    $this->service->correct(reading: $this->reading, correctedValue: '108.0000', correctedBy: $this->admin, reason: 'Misread.');
+
+    expect($other->fresh()->status)->toBe('PAID')
+        ->and(PaymentAllocation::query()->where('payment_id', $payment->id)->where('bill_id', $other->id)->value('amount'))->toBe('726.31')
+        ->and(app(AccountService::class)->summary($this->customer)['unallocated_credit'])->toBe('1933.69')
+        ->and(app(AccountService::class)->summary($this->customer)['total_outstanding'])->toBe('0.00');
+    $this->assertDatabaseHas('payment_allocation_operations', ['allocation_mode' => 'FIFO', 'amount' => '726.31']);
+});
+
+it('uses existing credit to pay the increase when a correction raises a bill', function () {
+    // September (4,100.00) is paid, and the customer also holds 500.00 of unused credit.
+    $payment = Payment::create([
+        'payment_number' => 'CORR-PAY-RAISE', 'customer_id' => $this->customer->id, 'connection_id' => $this->connection->id,
+        'amount' => '4600.00', 'method' => 'MPESA', 'transaction_reference' => 'TEST-MPESA-RAISE', 'paid_at' => now(), 'recorded_by' => $this->admin->id,
+    ]);
+    PaymentAllocation::create(['payment_id' => $payment->id, 'bill_id' => $this->bill->id, 'amount' => '4100.00']);
+    $this->bill->update(['status' => 'PAID']);
+
+    // 120 -> 121 raises September by 225.00 (21 m³ at 225 instead of 20 at 195).
+    $this->service->correct(reading: $this->reading, correctedValue: '121.0000', correctedBy: $this->admin, reason: 'Misread.');
+
+    $bill = $this->bill->fresh();
+    expect($bill->total_charges)->toBe('4925.00')
+        ->and(PaymentAllocation::query()->where('bill_id', $bill->id)->sum('amount'))->toEqual('4600.00')
+        ->and($bill->status)->toBe('PARTIALLY_PAID');
 });

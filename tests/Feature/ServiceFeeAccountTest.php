@@ -20,7 +20,7 @@ beforeEach(function () {
 
 it('includes new-service fees and their receipts in the one account balance, summary and statement', function () {
     $fee = $this->fees->create($this->connection, '1500.00', '500.00', Carbon::parse('2026-10-01'), $this->admin);
-    $this->fees->recordPayment($fee, '600.00', Carbon::parse('2026-10-05'), 'MPESA', $this->admin);
+    $this->fees->recordPayment($fee, '600.00', Carbon::parse('2026-10-05'), 'MPESA', $this->admin, 'QK60000000');
 
     $summary = $this->accounts->summary($this->customer);
     $statement = collect($this->accounts->paginatedLedger($this->customer)->items());

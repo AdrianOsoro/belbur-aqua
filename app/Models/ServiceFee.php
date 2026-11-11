@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -15,6 +16,8 @@ use Illuminate\Support\Carbon;
  */
 class ServiceFee extends Model
 {
+    use LogsActivity;
+
     protected $fillable = [
         'connection_id',
         'standard_fee',

@@ -53,6 +53,9 @@ new class extends Component
 
     public string $transactionReference = '';
 
+    /** The administrator confirmed a repeated (non-M-Pesa) reference is a different payment. */
+    public bool $differentPayment = false;
+
     /** Date and time as staff read it on the business clock (Africa/Nairobi by default). */
     public string $paidAt = '';
 
@@ -183,8 +186,10 @@ new class extends Component
                 allocationReason: $targeted ? $this->allocationReason : null,
                 accountAdjustment: $adjustment,
                 serviceFee: $serviceFee,
+                allowRepeatedReference: $this->differentPayment,
             );
             $this->operationKey = (string) Str::uuid();
+            $this->differentPayment = false;
             $this->receiptPaymentId = $payment->id;
             $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.';
             $this->automaticAllocation();
@@ -218,11 +223,33 @@ new class extends Component
             'allocationReason' => [$targeted ? 'required' : 'nullable', 'string', 'max:2000'],
             'amount' => ['required', 'numeric', 'gt:0'],
             'method' => ['required', Rule::in(Payment::METHODS)],
-            'transactionReference' => ['nullable', 'string', 'max:100'],
+            'transactionReference' => [Rule::requiredIf(in_array($this->method, ['MPESA', 'BANK'], true)), 'nullable', 'string', 'max:100'],
             'paidAt' => ['required', 'date'],
         ], [
             'allocationReason.required' => 'Say why this charge should be paid first.',
+            'transactionReference.required' => $this->method === 'MPESA'
+                ? 'Enter the M-Pesa confirmation code from the customer\'s message, e.g. QK12AB34CD.'
+                : 'Enter the bank reference or deposit slip number.',
         ]);
+        $reference = strtoupper((string) preg_replace('/\s+/', '', $this->transactionReference));
+        if ($this->method === 'MPESA' && preg_match(PaymentService::MPESA_REFERENCE, $reference) !== 1) {
+            $this->addError('transactionReference', 'An M-Pesa code is 10 letters and digits, e.g. QK12AB34CD.');
+
+            return false;
+        }
+        $existing = $this->paymentWithReference();
+        if ($existing !== null && $this->method === 'MPESA' && $existing['same_customer']) {
+            $this->addError('transactionReference', 'This M-Pesa code is already recorded for this customer ('.$existing['label'].'). Record one payment for the full amount instead.');
+
+            return false;
+        }
+        if ($existing !== null && ! $this->differentPayment) {
+            $this->addError('transactionReference', $this->method === 'MPESA'
+                ? 'This M-Pesa code is already recorded ('.$existing['label'].'). If one payment is being split between customers, tick the box below.'
+                : 'This reference is already used ('.$existing['label'].'). If this really is a different payment, tick the box below.');
+
+            return false;
+        }
         if ($targeted && trim($this->allocationReason) === '') {
             $this->addError('allocationReason', 'Say why this charge should be paid first.');
 
@@ -237,6 +264,36 @@ new class extends Component
         return true;
     }
 
+    /**
+     * The payment already carrying the typed reference, described for the warning; null when unused.
+     *
+     * @return array{label: string, same_customer: bool}|null
+     */
+    private function paymentWithReference(): ?array
+    {
+        $key = strtoupper(trim((string) preg_replace('/\s+/', $this->method === 'MPESA' ? '' : ' ', $this->transactionReference)));
+        if (mb_strlen($key) < 4) {
+            return null;
+        }
+        $existing = Payment::query()->with('customer:id,customer_number')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
+        if ($existing->isEmpty()) {
+            return null;
+        }
+        $first = $existing->first();
+
+        return [
+            'label' => $first->payment_number.' for '.($first->customer?->customer_number ?? 'another customer').' on '.$first->paid_at?->timezone(BusinessDate::timezone())->format('j M Y')
+                .($existing->count() > 1 ? ' and '.($existing->count() - 1).' more' : ''),
+            'same_customer' => $this->selectedCustomerId !== null && $existing->contains('customer_id', $this->selectedCustomerId),
+        ];
+    }
+
+    public function updatedTransactionReference(): void
+    {
+        $this->differentPayment = false;
+        $this->resetValidation('transactionReference');
+    }
+
     private function outstandingAmount(Bill $bill): string
     {
         $remaining = Decimal::subtract((string) $bill->total_charges, (string) ($bill->payment_allocations_sum_amount ?? '0'), 2);
@@ -244,8 +301,26 @@ new class extends Component
         return Decimal::compare($remaining, '0', 2) > 0 ? $remaining : '0.00';
     }
 
+    /**
+     * Payments recorded since midnight (Nairobi), for the desk to check against the till.
+     *
+     * @return array{today: \Illuminate\Support\Collection<int, \App\Models\Payment>, todayTotals: object, todayByMethod: \Illuminate\Support\Collection<string, string>}
+     */
+    private function today(): array
+    {
+        $start = \App\Support\BusinessDate::today()->startOfDay()->utc();
+        $payments = fn () => \App\Models\Payment::query()->where('paid_at', '>=', $start);
+
+        return [
+            'today' => $payments()->with('customer:id,name,customer_number')->latest('paid_at')->latest('id')->limit(15)->get(),
+            'todayTotals' => $payments()->selectRaw('COUNT(*) AS receipts, COALESCE(SUM(amount), 0) AS total')->toBase()->first(),
+            'todayByMethod' => $payments()->groupBy('method')->selectRaw('method, SUM(amount) AS total')->toBase()->pluck('total', 'method'),
+        ];
+    }
+
     public function with(CustomerDirectory $directory, AccountService $accounts, PaymentService $payments): array
     {
+
         $customer = $this->selectedCustomerId ? Customer::query()->find($this->selectedCustomerId) : null;
         $bills = collect();
         $otherCharges = collect();
@@ -282,6 +357,7 @@ new class extends Component
             'balanceAfter' => $amountValid ? Decimal::subtract($balance, trim($this->amount)) : null,
             'targetLabel' => $this->targetLabel($bills, $otherCharges),
             'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
+            'referenceInUse' => $this->paymentWithReference(),
             'allocationHistory' => $customer && $this->showAllocationHistory
                 ? DB::table('payment_allocation_operations as operations')
                     ->join('payment_allocations as allocations', 'allocations.id', '=', 'operations.payment_allocation_id')
@@ -294,7 +370,7 @@ new class extends Component
                     ->get(['operations.amount', 'operations.created_at', 'operations.allocation_mode', 'operations.reason',
                         'users.name as actor', 'bills.bill_number', 'requests.request_number', 'adjustments.reference as adjustment_reference', 'allocations.account_adjustment_id', 'allocations.service_fee_id'])
                 : collect(),
-        ];
+        ] + ($customer === null ? $this->today() : ['today' => collect(), 'todayTotals' => null, 'todayByMethod' => collect()]);
     }
 
     private function targetLabel($bills, $otherCharges): string
@@ -317,7 +393,7 @@ new class extends Component
 
 @php
     $chargeLabels = ['reconnection_request_id' => 'Reconnection fee', 'service_fee_id' => 'New service fee', 'account_adjustment_id' => 'Opening balance / debit'];
-    $methodLabels = ['MPESA' => 'M-Pesa', 'CASH' => 'Cash', 'BANK' => 'Bank', 'OTHER' => 'Other'];
+    $methodLabels = \App\Models\Payment::METHOD_LABELS;
     $targeted = $selectedBillId || $selectedReconnectionRequestId || $selectedAdjustmentId || $selectedServiceFeeId;
 @endphp
 
@@ -359,6 +435,37 @@ new class extends Component
                 </ul>
             @else
                 <flux:text>Type at least two characters.</flux:text>
+            @endif
+        </section>
+
+        {{-- The day so far, so the desk can check the till against what was recorded. --}}
+        <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="payments-today">
+            <div class="flex flex-wrap items-baseline justify-between gap-3 border-b border-zinc-100 px-5 py-4">
+                <div>
+                    <flux:heading id="payments-today" size="lg">Recorded today</flux:heading>
+                    <flux:text class="mt-1">
+                        {{ number_format((int) $todayTotals->receipts) }} {{ Str::plural('payment', (int) $todayTotals->receipts) }} · <x-ui.money :amount="(string) $todayTotals->total" class="font-semibold text-zinc-900" />
+                        @foreach ($todayByMethod as $todayMethod => $todayAmount) · {{ \App\Models\Payment::methodLabel($todayMethod) }} <x-ui.money :amount="(string) $todayAmount" />@endforeach
+                    </flux:text>
+                </div>
+            </div>
+            @if ($today->isEmpty())
+                <p class="px-5 py-6 text-center text-sm text-zinc-500">No payments recorded yet today.</p>
+            @else
+                <ul class="divide-y divide-zinc-100">
+                    @foreach ($today as $todayPayment)
+                        <li class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm" wire:key="today-{{ $todayPayment->id }}">
+                            <span class="min-w-0">
+                                <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $todayPayment->customer_id) }}" wire:navigate>{{ $todayPayment->customer?->name }}</a>
+                                <span class="block text-xs text-zinc-500">{{ $todayPayment->paid_at->setTimezone(\App\Support\BusinessDate::timezone())->format('H:i') }} · {{ \App\Models\Payment::methodLabel($todayPayment->method) }}@if ($todayPayment->transaction_reference) · {{ $todayPayment->transaction_reference }}@endif</span>
+                            </span>
+                            <span class="flex items-center gap-3">
+                                <x-ui.money :amount="(string) $todayPayment->amount" class="font-semibold" />
+                                <flux:button size="xs" variant="ghost" icon="printer" :href="route('admin.payments.receipt', $todayPayment)" target="_blank">Receipt</flux:button>
+                            </span>
+                        </li>
+                    @endforeach
+                </ul>
             @endif
         </section>
     @else
@@ -486,7 +593,19 @@ new class extends Component
                         <flux:select.option :value="$value">{{ $label }}</flux:select.option>
                     @endforeach
                 </flux:select>
-                <flux:input wire:model="transactionReference" label="Reference" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : 'Receipt or bank reference (optional)'" />
+                <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
+                @if ($referenceInUse)
+                    <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                        This reference is already recorded: {{ $referenceInUse['label'] }}.
+                        @if ($method === 'MPESA' && $referenceInUse['same_customer'])
+                            It is already on this customer's account: record one payment for the full amount instead.
+                        @elseif ($method === 'MPESA')
+                            <flux:checkbox wire:model="differentPayment" label="This M-Pesa payment is being split between customers (e.g. one payment for several meters)" class="mt-2" />
+                        @else
+                            <flux:checkbox wire:model="differentPayment" label="This is a different payment with the same reference" class="mt-2" />
+                        @endif
+                    </div>
+                @endif
                 <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
 
                 @if ($balanceAfter !== null)
