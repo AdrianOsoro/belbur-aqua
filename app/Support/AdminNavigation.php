@@ -19,6 +19,7 @@ final class AdminNavigation
                 self::item('dashboard', 'Overview', 'layout-grid'),
                 self::item('admin.customers.index', 'Customers', 'users', ['admin.customers.index', 'admin.billing.accounts*']),
                 self::item('readings.record', 'Record reading', 'clipboard-document-check'),
+                self::item('readings.source', 'Source meters', 'arrow-up-circle'),
                 self::item('admin.payments.record', 'Record payment', 'banknotes'),
             ]],
             ['label' => 'Billing', 'items' => [
@@ -31,10 +32,13 @@ final class AdminNavigation
                 self::item('admin.disconnections.index', 'Disconnections', 'no-symbol'),
                 self::item('admin.reconnections.index', 'Reconnections', 'arrow-path'),
             ]],
+            ['label' => 'Reports', 'items' => [
+                self::item('admin.reports.water', 'Water statistics', 'chart-bar'),
+                self::item('admin.reports.data-health', 'Data health', 'shield-check'),
+            ]],
             ['label' => 'Administration', 'items' => [
                 self::item('admin.customers.import', 'Import customers', 'arrow-up-tray'),
                 self::item('admin.customers.cutover', 'Go-live checklist', 'clipboard-document-list'),
-                self::item('admin.reports.data-health', 'Data health', 'shield-check'),
             ]],
         ];
     }

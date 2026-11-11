@@ -27,7 +27,15 @@
                     :current="request()->routeIs('readings.record')"
                     wire:navigate
                 >
-                    {{ __('Record reading') }}
+                    <span class="max-sm:sr-only">{{ __('Record reading') }}</span>
+                </flux:navbar.item>
+                <flux:navbar.item
+                    icon="arrow-up-circle"
+                    :href="route('readings.source')"
+                    :current="request()->routeIs('readings.source')"
+                    wire:navigate
+                >
+                    <span class="max-sm:sr-only">{{ __('Source meters') }}</span>
                 </flux:navbar.item>
             </flux:navbar>
 

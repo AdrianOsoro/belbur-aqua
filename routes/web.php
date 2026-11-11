@@ -33,6 +33,12 @@ Route::middleware([
         '/readings',
         'meter-readings.record-reading'
     )->name('readings.record');
+
+    // The scheme's own borehole, domestic and bulk supply meters, read monthly.
+    Route::livewire(
+        '/readings/source',
+        'meter-readings.source-readings'
+    )->name('readings.source');
 });
 
 /*
@@ -54,6 +60,11 @@ Route::middleware([
         '/reports/data-health',
         'admin.reports.data-health'
     )->name('reports.data-health');
+
+    Route::livewire(
+        '/reports/water',
+        'admin.reports.water-statistics'
+    )->name('reports.water');
 
     Route::livewire(
         '/payments',

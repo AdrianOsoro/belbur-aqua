@@ -1,0 +1,152 @@
+<?php
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\SourceMeter;
+use App\Models\SourceReading;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use App\Queries\WaterBalance;
+use App\Services\PaymentService;
+use App\Services\ReadingService;
+use App\Services\SourceReadingService;
+use App\Support\ChartScale;
+use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-11-11 09:00:00', 'Africa/Nairobi'));
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $this->sources = app(SourceReadingService::class);
+    $tariff = TariffSchedule::create(['name' => 'Stats', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
+
+    // One household meter billed for the given volume in a month.
+    $this->bill = function (string $suffix, string $zone, string $period, string $m3): void {
+        $customer = Customer::create(['customer_number' => "CUS-WS{$suffix}", 'name' => "Household {$suffix}", 'status' => 'ACTIVE']);
+        $connection = Connection::create(['connection_number' => "CON-WS{$suffix}", 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'zone' => $zone]);
+        $installation = MeterInstallation::create([
+            'connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => "M-WS{$suffix}", 'status' => 'INSTALLED'])->id,
+            'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+        ]);
+        app(ReadingService::class)->record($installation, Carbon::parse($period), Carbon::parse($period)->endOfMonth(), $m3, $this->admin);
+    };
+});
+
+it('matches the workbook water balance: September without a bulk meter, October with one', function () {
+    SourceMeter::where('code', 'EXTRACTION')->first()->update(['opening_reading' => '14544.0000']);
+    // Workbook Source_Readings: borehole 14,544 → 16,514 → 18,061 → 20,106 (Jul–Sep), then +2,001 in October.
+    foreach (['2026-07-01' => '16514', '2026-08-01' => '18061', '2026-09-01' => '20106'] as $period => $value) {
+        $this->sources->recordMonth(['EXTRACTION' => $value], Carbon::parse($period), Carbon::parse($period)->endOfMonth(), $this->agent);
+    }
+    ($this->bill)('1', 'North', '2026-09-01', '886.6245');
+    $september = app(WaterBalance::class)->month(Carbon::parse('2026-09-01'));
+
+    expect($september['extracted'])->toBe('2045.0000')
+        ->and($september['billed'])->toBe('886.6245')
+        ->and($september['totalLoss'])->toBe('1158.3755')
+        ->and($september['nrw'])->toBe(56.6)
+        ->and($september['distributionLoss'])->toBeNull();
+
+    // October, as in the spreadsheet dashboard: extraction 2,001, domestic 0.1, bulk supply 1,243, billed 951.2777.
+    SourceMeter::where('code', 'BULK_SUPPLY')->first()->update(['opening_reading' => '500.0000', 'installed_on' => '2026-10-01']);
+    $this->sources->recordMonth(['EXTRACTION' => '22107', 'DOMESTIC' => '0.1', 'BULK_SUPPLY' => '1743'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
+    ($this->bill)('2', 'North', '2026-10-01', '951.2777');
+    $october = app(WaterBalance::class)->month(Carbon::parse('2026-10-01'));
+
+    expect($october['extracted'])->toBe('2001.0000')
+        ->and($october['bulk'])->toBe('1243.0000')
+        ->and($october['transmissionLoss'])->toBe('757.9000')
+        ->and($october['distributionLoss'])->toBe('291.7223')
+        ->and($october['totalLoss'])->toBe('1049.6223')
+        ->and($october['nrw'])->toBe(52.5)
+        ->and($october['warnings'])->toBe([]);
+});
+
+it('keeps source readings in order, once per month, and only after the meter was installed', function () {
+    $this->sources->recordMonth(['EXTRACTION' => '100'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $this->agent);
+
+    expect(fn () => $this->sources->recordMonth(['EXTRACTION' => '90'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent))
+        ->toThrow(ValidationException::class, 'lower than the September 2026 reading')
+        ->and(fn () => $this->sources->recordMonth(['EXTRACTION' => '150'], Carbon::parse('2026-08-01'), Carbon::parse('2026-08-31'), $this->agent))
+        ->toThrow(ValidationException::class, 'higher than the September 2026 reading')
+        ->and(fn () => $this->sources->recordMonth(['EXTRACTION' => '120'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $this->agent))
+        ->toThrow(ValidationException::class, 'already has a reading for September 2026')
+        ->and(fn () => $this->sources->recordMonth(['EXTRACTION' => '120'], Carbon::parse('2026-12-01'), Carbon::parse('2026-11-11'), $this->agent))
+        ->toThrow(ValidationException::class, 'cannot be in the future');
+
+    SourceMeter::where('code', 'BULK_SUPPLY')->first()->update(['installed_on' => '2026-10-15']);
+    expect(fn () => $this->sources->recordMonth(['EXTRACTION' => '120', 'BULK_SUPPLY' => '10'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $this->agent))
+        ->toThrow(ValidationException::class);
+
+    // A failed multi-meter save writes nothing.
+    expect(fn () => $this->sources->recordMonth(['EXTRACTION' => '130', 'DOMESTIC' => '-1'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent))
+        ->toThrow(ValidationException::class);
+    expect(SourceReading::count())->toBe(1);
+});
+
+it('lets only administrators correct a reading, keeping the original value and the reason', function () {
+    $reading = $this->sources->recordMonth(['EXTRACTION' => '100'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent)->first();
+
+    expect(fn () => $this->sources->correct($reading, '110', 'Misread digit', $this->agent))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->sources->correct($reading, '110', '  ', $this->admin))->toThrow(ValidationException::class);
+
+    $this->sources->correct($reading, '110', 'Misread digit', $this->admin);
+    $this->sources->correct($reading->fresh(), '105', 'Second look', $this->admin);
+
+    expect($reading->fresh())
+        ->reading_value->toBe('105.0000')
+        ->original_value->toBe('100.0000')
+        ->corrected_by->toBe($this->admin->id)
+        ->correction_reason->toBe('Second look');
+});
+
+it('records source readings from the screen after a confirmation, for meter agents too', function () {
+    $this->actingAs($this->agent)->get(route('readings.source'))->assertOk()->assertSee('Source meters')->assertSee('Borehole');
+    $this->actingAs($this->agent)->get(route('admin.reports.water'))->assertForbidden();
+
+    Livewire::actingAs($this->agent)->test('meter-readings.source-readings')
+        ->set('month', '2026-10')->set('readOn', '2026-10-31')
+        ->set('values.EXTRACTION', '2001')
+        ->call('review')->assertHasNoErrors()->assertDispatched('modal-show', name: 'confirm-source-readings')
+        ->call('save')->assertHasNoErrors()->assertSee('1 source reading saved for October 2026.')
+        ->assertDontSee('opening reading');  // administrator-only settings
+
+    expect(SourceReading::sole())->reading_value->toBe('2001.0000')->recorded_by->toBe($this->agent->id);
+});
+
+it('shows the water statistics with charts, data tables and the month\'s money', function () {
+    $this->sources->recordMonth(['EXTRACTION' => '2001', 'DOMESTIC' => '0.1'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
+    ($this->bill)('1', 'North', '2026-10-01', '12');
+    ($this->bill)('2', 'South', '2026-10-01', '3');
+    app(PaymentService::class)->recordAndAllocate(Customer::where('customer_number', 'CUS-WS1')->sole(), null, '1200.00', 'CASH', now(), $this->admin);
+
+    $this->actingAs($this->admin)->get(route('admin.reports.water', ['month' => '2026-10']))->assertOk()
+        ->assertSee('Water statistics')
+        ->assertSeeInOrder(['Water extracted', '2,001.0 m³', 'Billed to households', '15.0 m³', 'Non-revenue water', '99.2%', 'High'])
+        ->assertSeeInOrder(['Bills paid', '80.0%', '1 of 2 paid in full'])
+        ->assertSee('Where the water went in October 2026')
+        ->assertSee('Extracted and billed, last 1 month')
+        ->assertSeeInOrder(['Water billed by zone', 'North', '12.0 m³', 'South', '3.0 m³'])
+        ->assertSeeInOrder(['How much households used', 'Under 5', '10–15'])
+        ->assertSee('Show as a table');
+
+    // With no source readings at all, the page explains what to do instead of showing empty loss figures.
+    SourceReading::query()->delete();
+    $this->actingAs($this->admin)->get(route('admin.reports.water', ['month' => '2026-10']))->assertOk()
+        ->assertSee('No source meter readings yet');
+});
+
+it('picks clean axis ticks and readable numbers', function () {
+    expect(ChartScale::axis(2045))->toBe(['max' => 2500.0, 'ticks' => [0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0]])
+        ->and(ChartScale::axis(0)['max'])->toBe(1.0)
+        ->and(ChartScale::format(184615, 'kes', true))->toBe('KES 184.6K')
+        ->and(ChartScale::format(52.4555, 'pct'))->toBe('52.5%')
+        ->and(ChartScale::format(null, 'm3'))->toBe('—')
+        ->and(ChartScale::tick(25000, 'kes'))->toBe('25K');
+});
