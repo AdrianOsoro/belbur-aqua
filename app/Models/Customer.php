@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
-/** @property bool $migration_hold
+/**
  * @property string|null $customer_number
  */
 class Customer extends Model
@@ -23,11 +23,6 @@ class Customer extends Model
         'status',
         'legacy_customer_id',
     ];
-
-    protected function casts(): array
-    {
-        return ['migration_hold' => 'boolean'];
-    }
 
     protected static function booted(): void
     {

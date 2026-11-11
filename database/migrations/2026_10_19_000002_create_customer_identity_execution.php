@@ -197,6 +197,11 @@ return new class extends Migration
 
     public function down(): void
     {
+        // Everything this migration created was dropped by 2026_11_14_000002_drop_retired_customer_import_tables.
+        if (! Schema::hasTable('customer_identity_bindings')) {
+            return;
+        }
+
         // Laravel's PostgreSQL migration transaction holds these locks through rollback DDL.
         DB::statement('LOCK TABLE customer_identity_bindings, customer_identity_outcomes, customer_identity_approvals IN ACCESS EXCLUSIVE MODE');
         foreach (['customer_identity_approvals', 'customer_identity_outcomes', 'customer_identity_bindings'] as $table) {

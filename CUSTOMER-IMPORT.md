@@ -69,7 +69,7 @@ Uploads use the private `customer-imports` disk (`storage/app/private/customer-i
 
 ## History
 
-An earlier staged workflow (identity plans, approvals, pilots, local authorizations, migration holds, a staged service import and a historical financial ledger) was removed in November 2026; its code is preserved in Git history at commit `983d2e2`. Its database tables and evidence were left in place. `2026_11_11_000000_release_customer_migration_holds` cleared the holds it created, and `2026_11_11_000002_drop_legacy_service_import_guards` removed its triggers from live tables. The `customers.migration_hold` column remains but is no longer used.
+An earlier staged workflow (identity plans, approvals, pilots, local authorizations, migration holds, a staged service import and a historical financial ledger) was removed in November 2026; its code is preserved in Git history at commit `983d2e2`. `2026_11_11_000000_release_customer_migration_holds` cleared the holds it created and `2026_11_11_000002_drop_legacy_service_import_guards` removed its triggers from live tables. `2026_11_14_000002_drop_retired_customer_import_tables` then dropped its tables, their records, functions and triggers, and the `customers.migration_hold` column. That drop cannot be undone from the application: restore from a backup taken before it if those records are ever needed.
 
 ## Tests
 
