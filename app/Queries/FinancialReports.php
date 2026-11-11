@@ -1,0 +1,137 @@
+<?php
+
+namespace App\Queries;
+
+use App\Services\AccountService;
+use App\Support\BusinessDate;
+use App\Support\Decimal;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Finance reports: aged debt per customer, and billing against collections per month.
+ * Amounts are computed in PostgreSQL numeric arithmetic, never PHP floats.
+ */
+final class FinancialReports
+{
+    /** Age bands in days past due, as [label, from, to]; from/to inclusive, null = open-ended. */
+    public const BANDS = [
+        'current' => ['Not yet due', null, 0],
+        'days_1_30' => ['1–30 days', 1, 30],
+        'days_31_60' => ['31–60 days', 31, 60],
+        'days_61_90' => ['61–90 days', 61, 90],
+        'days_90_plus' => ['Over 90 days', 91, null],
+    ];
+
+    public function __construct(private AccountService $accounts) {}
+
+    /**
+     * Every unpaid charge still owed, with its customer, due date and amount outstanding: water bills
+     * (due date), reconnection and new-service fees and debit/opening adjustments (charge date).
+     */
+    public function outstandingCharges(): Builder
+    {
+        $bills = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')->where('b.status', '<>', 'VOID')
+            ->selectRaw('c.customer_id, b.due_date AS due_date, b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0) AS outstanding');
+        $fees = DB::table('reconnection_requests as r')
+            ->selectRaw('r.customer_id, r.assessed_at AS due_date, r.fee_amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.reconnection_request_id = r.id), 0) AS outstanding');
+        $serviceFees = DB::table('service_fees as f')->join('connections as c', 'c.id', '=', 'f.connection_id')
+            ->selectRaw('c.customer_id, f.assessed_at AS due_date, f.standard_fee + f.piping_fee - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.service_fee_id = f.id), 0) AS outstanding');
+        $adjustments = DB::table('account_adjustments as d')->whereIn('d.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+            ->selectRaw('d.customer_id, d.adjustment_date AS due_date, d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0) AS outstanding');
+
+        return DB::query()->fromSub($bills->unionAll($fees)->unionAll($serviceFees)->unionAll($adjustments), 'charges')
+            ->where('outstanding', '>', 0);
+    }
+
+    /** Customers owing money, with what they owe by age band (see BANDS), total, and account balance. */
+    public function agedDebt(string $search = '', string $sort = 'total'): Builder
+    {
+        $today = BusinessDate::today()->toDateString();
+        $query = DB::query()->fromSub($this->outstandingCharges(), 'o')
+            ->join('customers', 'customers.id', '=', 'o.customer_id')
+            ->leftJoinSub($this->accounts->balanceQuery(), 'balances', 'balances.customer_id', '=', 'customers.id')
+            ->groupBy('customers.id', 'customers.name', 'customers.customer_number', 'customers.status', 'balances.balance')
+            ->select('customers.id', 'customers.name', 'customers.customer_number', 'customers.status')
+            ->selectRaw('COALESCE(balances.balance, 0) AS balance')
+            ->selectRaw('SUM(o.outstanding) AS total')
+            ->selectRaw('MIN(o.due_date) AS oldest_due')
+            ->selectRaw('COALESCE(SUM(o.outstanding) FILTER (WHERE CAST(? AS DATE) - o.due_date <= 0), 0) AS current', [$today])
+            ->selectRaw('COALESCE(SUM(o.outstanding) FILTER (WHERE CAST(? AS DATE) - o.due_date BETWEEN 1 AND 30), 0) AS days_1_30', [$today])
+            ->selectRaw('COALESCE(SUM(o.outstanding) FILTER (WHERE CAST(? AS DATE) - o.due_date BETWEEN 31 AND 60), 0) AS days_31_60', [$today])
+            ->selectRaw('COALESCE(SUM(o.outstanding) FILTER (WHERE CAST(? AS DATE) - o.due_date BETWEEN 61 AND 90), 0) AS days_61_90', [$today])
+            ->selectRaw('COALESCE(SUM(o.outstanding) FILTER (WHERE CAST(? AS DATE) - o.due_date > 90), 0) AS days_90_plus', [$today]);
+        if (($search = trim($search)) !== '') {
+            $like = '%'.addcslashes($search, '%_\\').'%';
+            $query->where(fn ($q) => $q->where('customers.name', 'ilike', $like)->orWhere('customers.customer_number', 'ilike', $like));
+        }
+
+        return $sort === 'oldest' ? $query->orderBy('oldest_due')->orderBy('customers.id') : $query->orderByDesc('total')->orderBy('customers.id');
+    }
+
+    /** @return array<string, string> band key => total across every customer, plus 'total' and 'customers' */
+    public function agedDebtTotals(): array
+    {
+        $row = DB::query()->fromSub($this->agedDebt(), 'aged')
+            ->selectRaw('COALESCE(SUM(current), 0) AS current, COALESCE(SUM(days_1_30), 0) AS days_1_30, COALESCE(SUM(days_31_60), 0) AS days_31_60')
+            ->selectRaw('COALESCE(SUM(days_61_90), 0) AS days_61_90, COALESCE(SUM(days_90_plus), 0) AS days_90_plus, COALESCE(SUM(total), 0) AS total')
+            ->selectRaw('COUNT(*) AS customers')->first();
+        $totals = [];
+        foreach ([...array_keys(self::BANDS), 'total'] as $key) {
+            $totals[$key] = Decimal::normalize((string) $row->{$key});
+        }
+
+        return $totals + ['customers' => (string) (int) $row->customers];
+    }
+
+    /**
+     * Per month: what was billed (water bills, fees, debit adjustments; opening balances excluded as they
+     * are not new billing), what was collected (payments by Nairobi date), and collection efficiency.
+     *
+     * @return array<int, array{month: CarbonImmutable, water: string, fees: string, adjustments: string, billed: string, collected: string, efficiency: string|null}>
+     */
+    public function billingAndCollections(int $months = 12): array
+    {
+        $end = BusinessDate::today()->startOfMonth();
+        $start = $end->subMonths(max(1, $months) - 1);
+        $from = $start->toDateString();
+        $series = DB::query()->selectRaw("generate_series(CAST(? AS DATE), CAST(? AS DATE), INTERVAL '1 month')::date AS month", [$from, $end->toDateString()]);
+        $water = DB::table('bills')->where('status', '<>', 'VOID')->where('billing_period', '>=', $from)
+            ->selectRaw("date_trunc('month', billing_period)::date AS month, SUM(total_charges) AS amount")->groupByRaw('1');
+        $reconnections = DB::table('reconnection_requests')->where('assessed_at', '>=', $from)
+            ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(fee_amount) AS amount")->groupByRaw('1');
+        $serviceFees = DB::table('service_fees')->where('assessed_at', '>=', $from)
+            ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(standard_fee + piping_fee) AS amount")->groupByRaw('1');
+        $adjustments = DB::table('account_adjustments')->where('type', 'DEBIT_ADJUSTMENT')->where('adjustment_date', '>=', $from)
+            ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(amount) AS amount")->groupByRaw('1');
+        // Payments are UTC instants; months are Nairobi calendar months.
+        $paid = DB::table('payments')->where('paid_at', '>=', $start->utc())
+            ->selectRaw("date_trunc('month', paid_at AT TIME ZONE ?)::date AS month, SUM(amount) AS amount", [BusinessDate::timezone()])->groupByRaw('1');
+
+        $rows = DB::query()->fromSub($series, 's')
+            ->leftJoinSub($water, 'water', 'water.month', '=', 's.month')
+            ->leftJoinSub($reconnections, 'reconnection', 'reconnection.month', '=', 's.month')
+            ->leftJoinSub($serviceFees, 'service', 'service.month', '=', 's.month')
+            ->leftJoinSub($adjustments, 'adjustment', 'adjustment.month', '=', 's.month')
+            ->leftJoinSub($paid, 'paid', 'paid.month', '=', 's.month')
+            ->orderBy('s.month')
+            ->selectRaw('s.month, COALESCE(water.amount, 0) AS water, COALESCE(reconnection.amount, 0) + COALESCE(service.amount, 0) AS fees, COALESCE(adjustment.amount, 0) AS adjustments, COALESCE(paid.amount, 0) AS collected')
+            ->get();
+
+        return $rows->map(function ($row): array {
+            $collected = Decimal::normalize((string) $row->collected);
+            $billed = Decimal::add(Decimal::add((string) $row->water, (string) $row->fees), (string) $row->adjustments);
+
+            return [
+                'month' => CarbonImmutable::parse($row->month),
+                'water' => Decimal::normalize((string) $row->water),
+                'fees' => Decimal::normalize((string) $row->fees),
+                'adjustments' => Decimal::normalize((string) $row->adjustments),
+                'billed' => $billed,
+                'collected' => $collected,
+                'efficiency' => Decimal::compare($billed, '0') > 0 ? Decimal::normalize(bcdiv(bcmul($collected, '100', 4), $billed, 4), 1) : null,
+            ];
+        })->values()->all();
+    }
+}

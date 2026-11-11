@@ -51,7 +51,7 @@ beforeEach(function () {
 });
 
 it('allocates untargeted receipts oldest first and retains only excess as credit', function () {
-    $ui = Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id);
+    $ui = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id);
     $key = $ui->get('operationKey');
     $ui->set('amount', '1700.00')->call('recordPayment')->assertHasNoErrors();
     $payment = Payment::where('operation_key', $key)->firstOrFail();
@@ -63,7 +63,7 @@ it('allocates untargeted receipts oldest first and retains only excess as credit
 });
 
 it('targets a fee ahead of older water debt and shows actor reason and fee balances', function () {
-    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id)
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id)
         ->call('selectCharge', 'reconnection_request_id', $this->request->id)
         ->call('recordPayment')->assertHasErrors('allocationReason')
         ->set('allocationReason', 'Fee receipt specifically requested')->call('recordPayment')->assertHasNoErrors()
@@ -77,7 +77,7 @@ it('targets a fee ahead of older water debt and shows actor reason and fee balan
 });
 
 it('settles other charges with targeted excess before leaving customer credit', function () {
-    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id)
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id)
         ->call('selectCharge', 'reconnection_request_id', $this->request->id)
         ->set('allocationReason', 'Target fee first')->set('amount', '1700.00')->call('recordPayment')->assertHasNoErrors();
     expect($this->request->paymentAllocations()->sum('amount'))->toEqual('1000.00')
@@ -109,7 +109,7 @@ it('does not let one exception silently permit the other outstanding balance', f
 })->with(['allowWaterArrears', 'allowUnpaidFee']);
 
 it('approves fully settled requests without exceptions but still waits for actual confirmation', function () {
-    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id)
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id)
         ->set('amount', '1500.00')->call('recordPayment')->assertHasNoErrors();
     $ui = Livewire::test('admin.service-management.reconnections')->call('selectConnection', $this->connection->id)
         ->call('approve')->assertHasNoErrors()->assertSee('Standard approval');
@@ -133,7 +133,7 @@ it('recovers a committed receipt with the same UUID after a lost response withou
             return $payment;
         });
     });
-    $ui = Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id);
+    $ui = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id);
     $key = $ui->get('operationKey');
     $ui->set('amount', '1700.00')->call('recordPayment')->assertHasErrors('amount')->assertSet('operationKey', $key);
     $ui->call('recordPayment')->assertHasNoErrors();
@@ -145,7 +145,7 @@ it('recovers a committed receipt with the same UUID after a lost response withou
 
 it('rejects foreign targets and mutually exclusive tampered selections', function () {
     $foreign = Customer::create(['customer_number' => 'FOREIGN', 'name' => 'Foreign', 'status' => 'ACTIVE']);
-    $ui = Livewire::test('admin.payments.record-payment')->call('selectCustomer', $foreign->id);
+    $ui = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $foreign->id);
     $key = $ui->get('operationKey');
     $ui->call('selectBill', $this->bill->id)->assertHasErrors('selectedBillId')
         ->call('selectCharge', 'reconnection_request_id', $this->request->id)->assertHasErrors('target');
@@ -161,7 +161,7 @@ it('resets targets and reason when changing customers and supports opening balan
         'customer_id' => $this->customer->id, 'type' => 'OPENING_BALANCE', 'amount' => '100.00',
         'adjustment_date' => '2026-01-01', 'reason' => 'Opening debit', 'created_by' => $this->admin->id,
     ]);
-    $ui = Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id)
+    $ui = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id)
         ->call('selectCharge', 'account_adjustment_id', $adjustment->id)->assertSet('selectedBillId', null)
         ->set('allocationReason', 'Opening balance receipt')->call('recordPayment')->assertHasNoErrors();
     expect(DB::table('payment_allocations')->where('account_adjustment_id', $adjustment->id)->sum('amount'))->toEqual('100.00');
@@ -176,7 +176,7 @@ it('hides database failures and preserves the locked payment retry key', functio
             new QueryException('pgsql', 'private SQL', [], new Exception('private detail'))
         );
     });
-    $ui = Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id);
+    $ui = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id);
     $key = $ui->get('operationKey');
     $ui->set('amount', '50.00')->call('recordPayment')->assertHasErrors('amount')
         ->assertSet('operationKey', $key)->assertSet('amount', '50.00')->assertDontSee('private SQL')->assertDontSee('private detail');
@@ -192,7 +192,7 @@ it('rejects inactive administrators at action boundaries', function (string $com
 
 it('rejects non administrators from targeted receipts and reconnection approval', function () {
     $this->admin->update(['role' => 'METER_AGENT']);
-    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $this->customer->id)
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->call('selectCustomer', $this->customer->id)
         ->call('selectCharge', 'reconnection_request_id', $this->request->id)
         ->set('allocationReason', 'Unauthorised override')->call('recordPayment')->assertForbidden();
     Livewire::test('admin.service-management.reconnections')->call('selectConnection', $this->connection->id)
@@ -214,7 +214,7 @@ it('hides reconnection database errors without losing the selected request', fun
 });
 
 it('locks the payment operation UUID', function () {
-    Livewire::test('admin.payments.record-payment')->set('operationKey', 'tampered');
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')->set('operationKey', 'tampered');
 })->throws(CannotUpdateLockedPropertyException::class);
 
 it('locks the selected reconnection request context', function () {

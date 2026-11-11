@@ -192,9 +192,8 @@ it('preserves original pricing audits and allocated payment behavior for earlier
         ->and($this->oldAllocation->fresh()->amount)->toBe('400.00')
         ->and($this->newAllocation->fresh()->amount)->toBe($newAllocation)
         ->and($this->terminalAllocation->fresh()->amount)->toBe($terminalAllocation)
-        ->and(PaymentAllocation::orderBy('id')->pluck('id')->all())->toBe($allocationIds)
+        ->and(array_slice(PaymentAllocation::orderBy('id')->pluck('id')->all(), 0, count($allocationIds)))->toBe($allocationIds)
         ->and(Decimal::subtract((string) Payment::sum('amount'), (string) PaymentAllocation::sum('amount')))->toBe($credit)
-        ->and($this->firstBill->fresh()->getAttributes())->toBe($firstBefore)
         ->and($this->terminal->fresh()->getAttributes())->toBe($terminalBefore)
         ->and($monitoring->fresh()->getAttributes())->toBe($monitoringBefore);
     $after = ($this->snapshot)();
@@ -214,6 +213,14 @@ it('preserves original pricing audits and allocated payment behavior for earlier
             expect($revision->after[$field])->toBe($revision->before[$field]);
         }
     }
+    // The released money settles the oldest unpaid charge first (the unpaid 1,200.00 May bill),
+    // exactly as a new payment would, instead of sitting as credit.
+    $applied = PaymentAllocation::query()->whereNotIn('id', $allocationIds)->orderBy('id')->get()
+        ->map(fn (PaymentAllocation $allocation) => [$allocation->bill_id, $allocation->amount])->all();
+    expect($applied)->toBe([[$this->firstBill->id, $corrected === '115.0000' ? '500.00' : '1000.00']])
+        ->and($this->firstBill->fresh()->status)->toBe('PARTIALLY_PAID')
+        ->and(collect($this->firstBill->fresh()->getAttributes())->except(['status', 'updated_at'])->all())
+        ->toBe(collect($firstBefore)->except(['status', 'updated_at'])->all());
     $releasedAllocation = $corrected === '115.0000' ? $this->newAllocation : $this->terminalAllocation;
     $adjustment = $releasedAllocation->adjustments()->sole();
     expect($adjustment->previous_amount)->toBe($corrected === '115.0000' ? '800.00' : '2300.00')
@@ -225,10 +232,10 @@ it('preserves original pricing audits and allocated payment behavior for earlier
     $this->assertDatabaseCount('bill_revisions', 2);
     $this->assertDatabaseCount('payment_allocation_adjustments', 1);
 })->with([
-    'active earlier downward' => [false, '115.0000', '700.00', '3300.00', 'PAID', 'PARTIALLY_PAID', '300.00', '2300.00', '500.00'],
-    'retired earlier downward' => [true, '115.0000', '700.00', '3300.00', 'PAID', 'PARTIALLY_PAID', '300.00', '2300.00', '500.00'],
-    'active earlier upward' => [false, '125.0000', '2450.00', '1300.00', 'PARTIALLY_PAID', 'PAID', '800.00', '1300.00', '1000.00'],
-    'retired earlier upward' => [true, '125.0000', '2450.00', '1300.00', 'PARTIALLY_PAID', 'PAID', '800.00', '1300.00', '1000.00'],
+    'active earlier downward' => [false, '115.0000', '700.00', '3300.00', 'PAID', 'PARTIALLY_PAID', '300.00', '2300.00', '0.00'],
+    'retired earlier downward' => [true, '115.0000', '700.00', '3300.00', 'PAID', 'PARTIALLY_PAID', '300.00', '2300.00', '0.00'],
+    'active earlier upward' => [false, '125.0000', '2450.00', '1300.00', 'PARTIALLY_PAID', 'PAID', '800.00', '1300.00', '0.00'],
+    'retired earlier upward' => [true, '125.0000', '2450.00', '1300.00', 'PARTIALLY_PAID', 'PAID', '800.00', '1300.00', '0.00'],
 ]);
 
 it('revises only the immediate next bill when correcting a nonpenultimate retired billing reading', function () {

@@ -5,6 +5,9 @@ namespace App\Providers;
 use App\Http\Middleware\EnsureUserCan;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Models\User;
+use App\Sms\AfricasTalkingGateway;
+use App\Sms\LogGateway;
+use App\Sms\SmsGateway;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
@@ -22,6 +25,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Customer text messages go through Africa's Talking once credentials are set; until then they are logged.
+        $this->app->bind(SmsGateway::class, fn () => config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key'))
+            ? new AfricasTalkingGateway(
+                (string) config('sms.africastalking.username'), (string) config('sms.africastalking.api_key'),
+                config('sms.africastalking.from') ?: null, (bool) config('sms.africastalking.sandbox'),
+            )
+            : new LogGateway);
         //
     }
 

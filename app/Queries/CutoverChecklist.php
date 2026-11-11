@@ -5,14 +5,29 @@ namespace App\Queries;
 use App\Models\Customer;
 use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
+use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
-/** Go-live progress for customers migrated from the spreadsheet (those with a legacy CustomerID). */
+/**
+ * Go-live progress for customers migrated from the spreadsheet (those with a legacy CustomerID).
+ *
+ * @phpstan-type Review array{
+ *     readings: array<int, array{value: string, customer_id: int}>,
+ *     balances: array<int, string>,
+ *     owed: string, credit: string, net: string,
+ *     importedTotal: string, importedCustomers: int, missingArrears: int,
+ *     attention: array<int, list<string>>,
+ *     fingerprint: string
+ * }
+ */
 final class CutoverChecklist
 {
+    public const SHOW = ['pending', 'attention', 'all'];
+
     /** @return array{customers: int, readings: int, readings_verified: int, balances_confirmed: int} */
     public function progress(): array
     {
@@ -33,19 +48,27 @@ final class CutoverChecklist
     /**
      * Imported customers with their active meter, verification events and spreadsheet arrears.
      *
+     * @param  list<int>  $attentionIds  for 'attention': review()'s attention keys, in order
      * @return LengthAwarePaginator<int, Customer>
      */
-    public function page(bool $pendingOnly = true, string $search = '', int $perPage = 25): LengthAwarePaginator
+    public function page(string $show = 'pending', string $search = '', int $perPage = 25, array $attentionIds = []): LengthAwarePaginator
     {
         $customers = Customer::query()->whereNotNull('legacy_customer_id')
-            ->with(['connections.meterInstallations' => fn ($query) => $query->whereNull('removed_at')->with('meter')])
-            ->orderBy('name');
+            ->with(['connections.meterInstallations' => fn ($query) => $query->whereNull('removed_at')->with('meter')]);
+        if ($show === 'attention') {
+            // Keep review()'s order: missing balances first, then the largest amounts.
+            $ids = array_map('intval', $attentionIds);
+            $customers->whereIn('id', $ids === [] ? [0] : $ids)
+                ->orderByRaw('array_position(?::bigint[], id)', ['{'.implode(',', $ids).'}']);
+        } else {
+            $customers->orderBy('name');
+        }
         if (($search = trim($search)) !== '') {
             $like = '%'.addcslashes($search, '%_\\').'%';
             $customers->where(fn (Builder $query) => $query->where('name', 'ilike', $like)
                 ->orWhere('customer_number', 'ilike', $like)->orWhere('legacy_customer_id', 'ilike', $like));
         }
-        if ($pendingOnly) {
+        if ($show === 'pending') {
             $customers->where(fn (Builder $query) => $query
                 ->whereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_BALANCE))
                 ->orWhereHas('connections.meterInstallations', fn ($query) => $query->whereNull('removed_at')
@@ -65,6 +88,115 @@ final class CutoverChecklist
         });
 
         return $page;
+    }
+
+    /**
+     * What a bulk confirmation would do now. A step is in the batch when its value is the one imported
+     * from the spreadsheet: an unverified opening reading still at its imported value, or an unconfirmed
+     * balance with spreadsheet arrears. A value edited on screen, a missing spreadsheet amount or a
+     * failure from an earlier batch leaves the customer for individual attention instead.
+     *
+     * @param  array<int|string, string>  $readingEdits  on-screen opening readings, by installation id
+     * @param  array<int|string, string>  $balanceEdits  on-screen opening balances, by customer id
+     * @param  array<int|string, list<string>>  $failures  messages from an earlier batch, by customer id
+     * @return Review
+     */
+    public function review(array $readingEdits = [], array $balanceEdits = [], array $failures = []): array
+    {
+        $customers = Customer::query()->whereNotNull('legacy_customer_id')->get(['id', 'legacy_customer_id']);
+        $arrears = $this->sourceArrears($customers->pluck('legacy_customer_id')->map(fn ($id): string => (string) $id)->all());
+        $confirmed = CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)
+            ->whereIn('customer_id', $customers->modelKeys())->pluck('customer_id')->flip();
+
+        $attention = [];
+        $pending = [];
+        $balances = [];
+        $sortKey = [];
+        $importedTotal = '0.00';
+        $missing = 0;
+        foreach ($customers as $customer) {
+            $amount = $this->decimal($arrears[(string) $customer->legacy_customer_id] ?? null, 2);
+            $amount === null ? $missing++ : $importedTotal = Decimal::add($importedTotal, $amount);
+            if ($confirmed->has($customer->id)) {
+                continue;
+            }
+            $pending[$customer->id] = true;
+            $edit = $balanceEdits[$customer->id] ?? null;
+            if ($amount === null) {
+                $attention[$customer->id][] = 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
+            } elseif ($edit !== null && $this->decimal($edit, 2) !== $amount) {
+                $attention[$customer->id][] = 'Opening balance changed from the spreadsheet.';
+            } else {
+                $balances[$customer->id] = $amount;
+            }
+            $sortKey[$customer->id] = $amount === null ? null : ltrim($amount, '-');
+        }
+
+        $readings = [];
+        foreach ($this->activeInstallations()->whereNotExists(fn ($query) => $query->selectRaw('1')->from('cutover_events')
+            ->whereColumn('cutover_events.meter_installation_id', 'meter_installations.id')
+            ->where('cutover_events.type', CutoverEvent::OPENING_READING))
+            ->orderBy('meter_installations.id')
+            ->get(['meter_installations.id', 'meter_installations.initial_reading', 'connections.customer_id']) as $installation) {
+            $pending[(int) $installation->customer_id] = true;
+            $imported = Decimal::normalize((string) $installation->initial_reading, 4);
+            $edit = $readingEdits[$installation->id] ?? null;
+            if ($edit !== null && $this->decimal($edit, 4) !== $imported) {
+                $attention[$installation->customer_id][] = 'Opening reading changed: give a reason and verify it on its own.';
+                $sortKey[$installation->customer_id] ??= null;
+            } else {
+                $readings[(int) $installation->id] = ['value' => $imported, 'customer_id' => (int) $installation->customer_id];
+            }
+        }
+
+        foreach ($failures as $customerId => $messages) {
+            $customerId = (int) $customerId;
+            if (isset($pending[$customerId])) { // Otherwise resolved since the batch.
+                $attention[$customerId] = [...($attention[$customerId] ?? []), ...$messages];
+                $sortKey[$customerId] ??= null;
+            }
+        }
+        // A customer needing attention is confirmed by hand, so none of its steps go in the batch.
+        $balances = array_diff_key($balances, $attention);
+        $readings = array_filter($readings, fn (array $reading): bool => ! isset($attention[$reading['customer_id']]));
+
+        // Missing amounts first (they need a decision), then the largest balances.
+        uksort($attention, fn (int $a, int $b): int => [($sortKey[$a] ?? null) !== null, Decimal::compare('0', $sortKey[$a] ?? '0'), $a]
+            <=> [($sortKey[$b] ?? null) !== null, Decimal::compare('0', $sortKey[$b] ?? '0'), $b]);
+
+        $owed = '0.00';
+        $credit = '0.00';
+        foreach ($balances as $amount) {
+            Decimal::compare($amount, '0') >= 0 ? $owed = Decimal::add($owed, $amount) : $credit = Decimal::subtract($credit, $amount);
+        }
+        ksort($balances);
+
+        return [
+            'readings' => $readings,
+            'balances' => $balances,
+            'owed' => $owed,
+            'credit' => $credit,
+            'net' => Decimal::subtract($owed, $credit),
+            'importedTotal' => $importedTotal,
+            'importedCustomers' => $customers->count(),
+            'missingArrears' => $missing,
+            'attention' => $attention,
+            // Identifies exactly this batch, so a confirmation cannot apply a list that changed after review.
+            'fingerprint' => hash('sha256', json_encode([$readings, $balances], JSON_THROW_ON_ERROR)),
+        ];
+    }
+
+    /** A plain decimal at $scale, or null when the value is blank or not a valid amount. */
+    private function decimal(?string $value, int $scale): ?string
+    {
+        if ($value === null || trim($value) === '') {
+            return null;
+        }
+        try {
+            return Decimal::normalize(trim($value), $scale);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
     }
 
     private function activeInstallations(): QueryBuilder

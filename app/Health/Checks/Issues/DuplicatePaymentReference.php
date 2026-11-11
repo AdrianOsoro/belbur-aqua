@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Health\Checks\Issues;
+
+use App\Health\Check;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+final class DuplicatePaymentReference extends Check
+{
+    public function key(): string
+    {
+        return 'duplicate_payment_reference';
+    }
+
+    public function label(): string
+    {
+        return 'Same payment reference recorded twice';
+    }
+
+    public function description(): string
+    {
+        return 'Payments that share a transaction reference (such as an M-Pesa code) with another payment. Usually the same receipt entered twice.';
+    }
+
+    public function guidance(): string
+    {
+        return 'Open the customer\'s statement and compare the payments. If one is a duplicate, record a debit adjustment to reverse it; if both are genuine, mark this as OK.';
+    }
+
+    public function severity(): string
+    {
+        return self::URGENT;
+    }
+
+    public function query(): Builder
+    {
+        $key = 'UPPER(TRIM(transaction_reference))';
+        // Placeholders such as "M-PESA" or "cash" are not receipt numbers, so sharing them means nothing.
+        $placeholder = '^(M-?PESA|MPESA|CASH|BANK|CHEQUE|N/?A|NONE|NIL|-+|0+)$';
+        $shared = DB::table('payments')->selectRaw("{$key} as reference_key, COUNT(*) as uses, STRING_AGG(payment_number, ', ' ORDER BY id) as payments")
+            ->whereNotNull('transaction_reference')->whereRaw("LENGTH({$key}) >= 4")->whereRaw("{$key} !~ ?", [$placeholder])
+            ->groupByRaw($key)->havingRaw('COUNT(*) > 1');
+        $query = DB::table('payments as p')
+            ->join('customers as customer', 'customer.id', '=', 'p.customer_id')
+            ->joinSub($shared, 'shared', fn ($join) => $join->whereRaw('shared.reference_key = UPPER(TRIM(p.transaction_reference))'));
+
+        return $this->columns($query, 'p.id', "CONCAT(p.payment_number, ' / ', p.transaction_reference)", 'NULL',
+            'Another payment has the same transaction reference.', "'One payment per reference'",
+            "CONCAT('Used ', shared.uses, ' times: ', shared.payments)");
+    }
+}

@@ -5,6 +5,7 @@ use App\Http\Middleware\EnsureUserIsActive;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -14,9 +15,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(
-            at: '*',
-        );
+        // Which proxies may report the client's address: config('app.trusted_proxies'), TRUSTED_PROXIES.
+        // '*' trusts any caller's X-Forwarded-For; one server behind nginx should use 127.0.0.1.
+        $middleware->replace(TrustProxies::class, App\Http\Middleware\TrustProxies::class);
 
         $middleware->web(append: [
             EnsureUserIsActive::class,

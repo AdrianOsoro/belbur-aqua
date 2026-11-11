@@ -1,0 +1,141 @@
+<?php
+
+use App\Jobs\SendSms;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\SmsMessage;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use App\Services\PaymentService;
+use App\Services\ReadingService;
+use App\Sms\AfricasTalkingGateway;
+use App\Sms\PhoneNumber;
+use App\Sms\SmsGateway;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
+    config(['billing.business.name' => 'Belbur Aqua', 'billing.business.mpesa_paybill' => '123456']);
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $tariff = TariffSchedule::create(['name' => 'SMS', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 50]);
+    $this->meter = function (string $suffix, ?string $phone = '0712 345 678'): MeterInstallation {
+        $customer = Customer::create(['customer_number' => "SMS-{$suffix}", 'name' => "Texted {$suffix}", 'status' => 'ACTIVE', 'phone' => $phone]);
+        $connection = Connection::create(['connection_number' => "SMS-CON-{$suffix}", 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+
+        return MeterInstallation::create([
+            'connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => "SMS-M-{$suffix}", 'status' => 'INSTALLED'])->id,
+            'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+        ]);
+    };
+    $this->bill = fn (MeterInstallation $installation, string $month, string $value) => app(ReadingService::class)
+        ->record($installation, Carbon::parse($month), Carbon::parse($month)->addDays(20)->min(now()), $value, $this->admin);
+});
+
+it('normalizes Kenyan mobile numbers and rejects anything else', function (?string $input, ?string $expected) {
+    expect(PhoneNumber::kenyan($input))->toBe($expected);
+})->with([
+    ['0712 345 678', '+254712345678'], ['+254 112 345 678', '+254112345678'], ['254712345678', '+254712345678'],
+    ['712345678', '+254712345678'], ['0612345678', null], ['12345', null], [null, null],
+]);
+
+it('texts the customer when a bill is issued, logging it while no provider is set up', function () {
+    $bill = ($this->bill)(($this->meter)('1'), '2026-10-01', '10');
+
+    $message = SmsMessage::query()->sole();
+    expect($message->kind)->toBe('bill_issued')->and($message->subject)->toBe('bill:'.$bill->id)
+        ->and($message->phone)->toBe('+254712345678')->and($message->status)->toBe('LOGGED')
+        ->and($message->body)->toBe('Belbur Aqua: Oct 2026 water bill KES 600.00 for 10.00 m3, due 16 Oct 2026. Account balance KES 600.00. Pay via M-Pesa Paybill 123456, account SMS-1.');
+});
+
+it('records customers without a usable number as skipped, and never blocks the bill', function () {
+    $bill = ($this->bill)(($this->meter)('2', null), '2026-10-01', '10');
+
+    expect($bill)->not->toBeNull()
+        ->and(SmsMessage::query()->sole())->status->toBe('SKIPPED')->error->toContain('No valid mobile number');
+});
+
+it('thanks the customer for a payment once, even when the payment is retried', function () {
+    $installation = ($this->meter)('3');
+    ($this->bill)($installation, '2026-10-01', '10');
+    $customer = $installation->connection->customer;
+    $pay = fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '600.00', 'MPESA', now(), $this->admin, 'QK12AB34CD', operationKey: 'sms-retry');
+
+    $pay();
+    $pay();
+
+    expect(SmsMessage::query()->where('kind', 'payment_received')->sole()->body)
+        ->toBe('Belbur Aqua: payment of KES 600.00 (ref QK12AB34CD) received on 20 Nov 2026. Thank you. Account fully paid.');
+});
+
+it('can switch a kind of message off', function () {
+    config(['sms.send.bill_issued' => false]);
+    ($this->bill)(($this->meter)('4'), '2026-10-01', '10');
+
+    expect(SmsMessage::count())->toBe(0);
+});
+
+it('sends through Africa\'s Talking and records the outcome', function () {
+    Http::fake([
+        'api.sandbox.africastalking.com/*' => Http::sequence()
+            ->push(['SMSMessageData' => ['Message' => 'Sent to 1/1', 'Recipients' => [['status' => 'Success', 'messageId' => 'ATXid_1', 'number' => '+254712345678']]]], 201)
+            ->push(['SMSMessageData' => ['Message' => 'Sent to 0/1', 'Recipients' => [['status' => 'InsufficientBalance', 'number' => '+254712345678']]]], 201),
+    ]);
+    app()->instance(SmsGateway::class, new AfricasTalkingGateway('sandbox', 'test-key', null, true));
+
+    ($this->bill)(($this->meter)('5'), '2026-10-01', '10');
+    expect(SmsMessage::query()->sole())->status->toBe('SENT')->provider_message_id->toBe('ATXid_1');
+    Http::assertSent(fn ($request) => $request->hasHeader('apiKey', 'test-key') && $request['to'] === '+254712345678' && $request['username'] === 'sandbox');
+
+    ($this->bill)(($this->meter)('6'), '2026-10-01', '10');
+    $failed = SmsMessage::query()->latest('id')->first();
+    expect($failed->status)->toBe('FAILED')->and($failed->error)->toBe('InsufficientBalance');
+});
+
+it('reminds once about recently overdue bills and warns customers due for disconnection once a month', function () {
+    $recent = ($this->meter)('7');
+    $october = ($this->bill)($recent, '2026-10-01', '10'); // 600.00 due 16 Oct
+    $late = ($this->meter)('8');
+    ($this->bill)($late, '2026-08-01', '72'); // 3,700.00 due 16 Aug
+    ($this->bill)($late, '2026-09-01', '82'); // 600.00 due 16 Sep
+    SmsMessage::query()->delete();
+    $this->travelTo(Carbon::parse('2026-10-25 09:00:00', 'Africa/Nairobi'));
+
+    $this->artisan('sms:collections')->assertSuccessful();
+    $this->artisan('sms:collections')->assertSuccessful();
+
+    // October's bill is 9 days overdue: one reminder. August and September are too old for a reminder,
+    // but together they are over 30 days overdue and above KES 1,000: one warning this month.
+    expect(SmsMessage::query()->where('kind', 'overdue_reminder')->pluck('subject')->all())->toBe(['bill:'.$october->id])
+        ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)
+        ->toBe('Belbur Aqua: account SMS-8 has KES 4,300.00 overdue since 16 Aug 2026. Your water supply may be disconnected unless this is paid. Pay via M-Pesa Paybill 123456, account SMS-8.');
+});
+
+it('lists customers due for disconnection and every message for administrators', function () {
+    $late = ($this->meter)('9');
+    ($this->bill)($late, '2026-08-01', '30'); // 1,600.00 due 15 Aug
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.service-management.disconnections')
+        ->assertSee('Due for disconnection · 1')->assertSee('Texted 9')->assertSee('Not yet');
+    Livewire::test('admin.messages.sms-messages')
+        ->assertSee('Messages are not being sent yet')->assertSee('Texted 9')->assertSee('Bill issued');
+
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $this->actingAs($agent)->get(route('admin.messages.index'))->assertForbidden();
+});
+
+it('retries a failed message', function () {
+    Queue::fake();
+    $message = SmsMessage::query()->create(['kind' => 'manual', 'phone' => '+254712345678', 'body' => 'Hi', 'status' => 'FAILED']);
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.messages.sms-messages')->call('retry', $message->id);
+
+    Queue::assertPushed(SendSms::class, fn ($job) => $job->messageId === $message->id);
+});

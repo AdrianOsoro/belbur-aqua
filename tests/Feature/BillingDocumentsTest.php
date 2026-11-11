@@ -29,7 +29,7 @@ beforeEach(function () {
 });
 
 it('prints a bill with readings, charges, amount due, account balance and payment instructions', function () {
-    app(PaymentService::class)->recordAndAllocate($this->customer, null, '200.00', 'MPESA', now(), $this->admin, 'QX1');
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '200.00', 'MPESA', now(), $this->admin, 'QX1B3C4D5E');
 
     $this->actingAs($this->admin)->get(route('admin.billing.bills.print', $this->bill))
         ->assertOk()
@@ -41,7 +41,7 @@ it('prints a bill with readings, charges, amount due, account balance and paymen
 });
 
 it('prints a receipt showing what the payment settled and any credit left', function () {
-    $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '700.00', 'MPESA', now(), $this->admin, 'QX2');
+    $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '700.00', 'MPESA', now(), $this->admin, 'QX2B3C4D5E');
 
     $this->actingAs($this->admin)->get(route('admin.payments.receipt', $payment))
         ->assertOk()
@@ -66,7 +66,7 @@ it('keeps printed documents for administrators only', function () {
 it('offers the receipt right after recording a payment', function () {
     $this->actingAs($this->admin);
 
-    $component = Livewire::test('admin.payments.record-payment')
+    $component = Livewire::test('admin.payments.record-payment')->set('method', 'CASH')
         ->call('selectCustomer', $this->customer->id)
         ->set('amount', '50.00')
         ->call('recordPayment')

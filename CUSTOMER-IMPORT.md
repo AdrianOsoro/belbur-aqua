@@ -30,6 +30,12 @@ After importing, **Customer Management → Go-live checklist** (`/admin/customer
 
 Both steps are recorded once each in `cutover_events` (enforced by unique indexes), and the page shows overall progress.
 
+**Confirming in bulk.** Steps whose value is exactly what was imported (an opening reading still at its imported value, a balance with spreadsheet arrears) can be confirmed together with **Confirm matching steps**. Each still goes through `CutoverService` and gets its own event, as if confirmed individually; about 6 seconds for 250 customers.
+
+- **Control total:** before balances can be confirmed in bulk, the administrator types the arrears total from the reconciled spreadsheet. It must equal the total of all imported `OpeningArrears` (blank amounts excluded), showing the import read every amount correctly.
+- **Needs attention:** a customer with no spreadsheet arrears, with a value changed on the page, or with a step that failed in a bulk run is kept out of the batch entirely and listed under *Needs attention*. Missing amounts come first, then the largest balances. These are confirmed one by one, as before.
+- The confirmation carries a fingerprint of the batch the administrator reviewed; if the checklist changed in the meantime (for example, another administrator confirmed a customer), nothing is confirmed and the page asks for a fresh review.
+
 ## Accepted sources and limits
 
 - Header names are case-sensitive; order may vary. `CustomerID` and `Name` are required; the other columns are optional. Unknown or duplicate headers are rejected. The `FormLabel` helper column is ignored. Blank rows are skipped.
@@ -65,7 +71,7 @@ Pressing **Import** records a `customer_import_tasks` row and queues `App\Jobs\R
 
 ## Private storage
 
-Uploads use the private `customer-imports` disk (`storage/app/private/customer-imports`, never publicly served). Livewire temporary uploads are pinned to `customer-imports/livewire-tmp` and deleted after staging. Row values are encrypted with `APP_KEY`; the stored source files are not, so protect the filesystem and backups. There is no automatic purge. Keep real workbooks out of Git (`/import-reference/` is ignored).
+Uploads use the private `customer-imports` disk (`storage/app/private/customer-imports`, never publicly served). Livewire temporary uploads go to the private `livewire-tmp` disk (`storage/app/private/livewire-tmp`), shared with meter photos, and the import's copy is deleted after staging. Row values are encrypted with `APP_KEY`; the stored source files are not, so protect the filesystem and backups. There is no automatic purge. Keep real workbooks out of Git (`/import-reference/` is ignored).
 
 ## History
 

@@ -18,7 +18,10 @@ use InvalidArgumentException;
 
 class ReadingService
 {
-    public function __construct(private BillingService $billingService) {}
+    public function __construct(
+        private BillingService $billingService,
+        private MeterReadingCorrectionService $corrections,
+    ) {}
 
     public function record(
         MeterInstallation $installation,
@@ -31,6 +34,8 @@ class ReadingService
         ?int $confirmedSameDayReadingId = null,
         ?string $operationalContext = null,
         ?int $expectedConnectionId = null,
+        ?string $photoPath = null,
+        ?string $estimateBasis = null,
     ): ?Bill {
         if (BusinessDate::isFuture($readingDate)) {
             throw ValidationException::withMessages(['readingDate' => 'The actual reading date cannot be in the future.']);
@@ -40,7 +45,7 @@ class ReadingService
         }
         $billingPeriod = ($readingPurpose === 'MONITORING' ? $readingDate : $billingPeriod)->copy()->startOfMonth();
 
-        return DB::transaction(function () use ($installation, $billingPeriod, $readingDate, $readingValue, $recordedBy, $notes, $readingPurpose, $confirmedSameDayReadingId, $operationalContext, $expectedConnectionId) {
+        return DB::transaction(function () use ($installation, $billingPeriod, $readingDate, $readingValue, $recordedBy, $notes, $readingPurpose, $confirmedSameDayReadingId, $operationalContext, $expectedConnectionId, $photoPath, $estimateBasis) {
             // All financial writers acquire the customer lock before subordinate locks.
             $storedInstallation = MeterInstallation::query()->whereKey($installation->id)->firstOrFail();
             $storedConnection = Connection::query()->whereKey($storedInstallation->connection_id)->firstOrFail();
@@ -53,7 +58,10 @@ class ReadingService
                 throw ValidationException::withMessages(['currentReading' => 'Meter ownership changed while recording the reading. Please retry.']);
             }
 
-            $recordedBy = Staff::readingRecorder($recordedBy);
+            $recordedBy = $estimateBasis !== null ? Staff::admin($recordedBy) : Staff::readingRecorder($recordedBy);
+            if ($estimateBasis !== null && $readingPurpose !== 'BILLING') {
+                throw ValidationException::withMessages(['readingPurpose' => 'Only a billing reading can be estimated.']);
+            }
             if (! in_array($readingPurpose, ['BILLING', 'MONITORING'], true)) {
                 throw ValidationException::withMessages(['readingPurpose' => 'Choose a valid reading purpose.']);
             }
@@ -85,6 +93,10 @@ class ReadingService
                 || $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())->exists()
             )) {
                 throw ValidationException::withMessages(['billingPeriod' => 'This month already has a billing reading or bill. Save this as Monitoring only, or use Reading Corrections to amend the existing billing reading.']);
+            }
+
+            if ($readingPurpose === 'BILLING' && $estimateBasis === null) {
+                $this->trueUpEstimates($installation, $billingPeriod, $readingValue, $recordedBy);
             }
 
             $previousReading = $installation->readings()
@@ -122,10 +134,45 @@ class ReadingService
                 'reading_purpose' => $readingPurpose,
                 'recorded_by' => $recordedBy->id,
                 'notes' => $notes,
+                'photo_path' => $photoPath,
+                'is_estimated' => $estimateBasis !== null,
+                'estimate_basis' => $estimateBasis,
             ]);
             $reading->forceFill(['operational_context' => $operationalContext])->save();
 
             return $readingPurpose === 'MONITORING' ? null : $this->billingService->createBill($reading, $previousReading);
         });
+    }
+
+    /**
+     * The months just before this one may have been billed on estimates. If the actual reading is lower
+     * than an estimate, lower that estimate (earliest first) to the actual reading, so no month is
+     * charged for more water than was really used. A higher actual reading needs nothing: this month's
+     * bill charges the difference.
+     */
+    private function trueUpEstimates(MeterInstallation $installation, CarbonInterface $billingPeriod, string $actual, User $recordedBy): void
+    {
+        $estimates = [];
+        $earlier = $installation->readings()->where('reading_purpose', 'BILLING')
+            ->where('billing_period', '<', $billingPeriod->toDateString())
+            ->orderByDesc('billing_period')->orderByDesc('id')->limit(24)->get();
+        foreach ($earlier as $reading) {
+            if (! $reading->is_estimated) {
+                break;
+            }
+            $estimates[] = $reading;
+        }
+        foreach (array_reverse($estimates) as $estimate) {
+            if (Decimal::compare($actual, (string) $estimate->reading_value, 4) >= 0) {
+                continue;
+            }
+            try {
+                $this->corrections->trueUpEstimate($estimate, $actual, $recordedBy);
+            } catch (ValidationException $exception) {
+                $why = collect($exception->errors())->flatten()->first();
+                throw ValidationException::withMessages(['currentReading' => 'This reading is lower than the estimate billed for '
+                    .$estimate->billing_period->format('F Y').', which could not be lowered to match: '.$why]);
+            }
+        }
     }
 }

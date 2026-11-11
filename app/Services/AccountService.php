@@ -207,7 +207,7 @@ class AccountService
                     $customer->id
                 )
             )
-            ->with('connection:id,connection_number')
+            ->with(['connection:id,connection_number', 'meterReading:id,is_estimated,estimate_basis'])
             ->withSum('paymentAllocations as allocated_amount', 'amount')
             ->orderByDesc('billing_period')
             ->orderByDesc('id')

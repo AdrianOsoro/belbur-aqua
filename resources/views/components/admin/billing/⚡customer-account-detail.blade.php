@@ -116,7 +116,7 @@ new class extends Component
         class="space-y-6"
     >
         <div class="flex flex-wrap gap-x-1 border-b border-zinc-200" role="tablist" aria-label="Customer account">
-            @foreach (['summary' => 'Summary', 'connections' => 'Connections', 'statement' => 'Statement', 'bills' => 'Bills', 'payments' => 'Payments', 'adjustments' => 'Adjustments'] as $key => $label)
+            @foreach (['summary' => 'Summary', 'connections' => 'Connections', 'statement' => 'Statement', 'bills' => 'Bills', 'payments' => 'Payments', 'adjustments' => 'Adjustments', 'messages' => 'Messages'] as $key => $label)
                 <button type="button" role="tab" id="tab-{{ $key }}" aria-controls="panel-{{ $key }}"
                     x-on:click="select('{{ $key }}')"
                     x-bind:aria-selected="tab === '{{ $key }}'"
@@ -147,6 +147,10 @@ new class extends Component
 
         <div x-show="tab === 'adjustments'" x-cloak role="tabpanel" id="panel-adjustments" aria-labelledby="tab-adjustments">
             <livewire:admin.billing.record-account-adjustment :customer-id="$customer->id" :key="'account-adjustment-'.$customer->id" />
+        </div>
+
+        <div x-show="tab === 'messages'" x-cloak role="tabpanel" id="panel-messages" aria-labelledby="tab-messages">
+            <livewire:admin.billing.customer-messages :customer-id="$customer->id" :key="'account-messages-'.$customer->id" />
         </div>
 
     </div>

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Database\Factories\CustomerFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,12 @@ use Illuminate\Support\Str;
 class Customer extends Model
 {
     /** @use HasFactory<CustomerFactory> */
-    use HasFactory;
+    use HasFactory, LogsActivity;
+
+    protected function casts(): array
+    {
+        return ['sms_opt_out' => 'boolean'];
+    }
 
     protected $fillable = [
         'customer_number',
@@ -22,6 +28,7 @@ class Customer extends Model
         'phone',
         'status',
         'legacy_customer_id',
+        'sms_opt_out',
     ];
 
     protected static function booted(): void

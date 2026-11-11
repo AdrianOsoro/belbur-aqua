@@ -22,6 +22,24 @@
         </div>
     </div>
 
+    @if ($health['integrityFailures'] > 0 || $health['openIssues'] > 0)
+        <a href="{{ route('admin.reports.data-health') }}" wire:navigate @class([
+            'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-5 py-3 text-sm transition',
+            'border-red-300 bg-red-50 text-red-900 hover:border-red-400' => $health['integrityFailures'] > 0,
+            'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-300' => $health['integrityFailures'] === 0,
+        ])>
+            <span>
+                @if ($health['integrityFailures'] > 0)
+                    <strong>{{ number_format($health['integrityFailures']) }} system integrity {{ Str::plural('problem', $health['integrityFailures']) }}</strong> need support.
+                @endif
+                @if ($health['openIssues'] > 0)
+                    <strong>{{ number_format($health['openIssues']) }} data {{ Str::plural('issue', $health['openIssues']) }}</strong> to look at{{ $health['urgentIssues'] > 0 ? ', '.number_format($health['urgentIssues']).' urgent' : '' }}{{ $health['newIssues'] > 0 ? ' · '.number_format($health['newIssues']).' new' : '' }}.
+                @endif
+            </span>
+            <span class="font-medium underline">Open data health</span>
+        </a>
+    @endif
+
     {{-- This month at a glance --}}
     <section aria-label="This month" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <a href="{{ route('admin.billing.run') }}" wire:navigate class="block rounded-xl border border-zinc-200 bg-white p-5 transition hover:border-zinc-300">
@@ -37,6 +55,9 @@
             <div class="text-sm font-medium text-zinc-500">Billed this month</div>
             <div class="mt-2 text-2xl font-semibold text-zinc-900"><x-ui.money :amount="$billed" /></div>
             <div class="mt-2 text-xs text-zinc-500">Water bills for {{ $month->format('F') }}</div>
+            @if ($estimatedBills > 0)
+                <div class="mt-1 text-xs font-medium text-amber-700">{{ number_format($estimatedBills) }} on ESTIMATED readings</div>
+            @endif
         </a>
 
         <div class="rounded-xl border border-zinc-200 bg-white p-5">

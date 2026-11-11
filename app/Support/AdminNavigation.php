@@ -21,6 +21,7 @@ final class AdminNavigation
                 self::item('readings.record', 'Record reading', 'clipboard-document-check'),
                 self::item('readings.source', 'Source meters', 'arrow-up-circle'),
                 self::item('admin.payments.record', 'Record payment', 'banknotes'),
+                self::item('admin.payments.mpesa', 'M-Pesa payments', 'device-phone-mobile'),
             ]],
             ['label' => 'Billing', 'items' => [
                 self::item('admin.billing.run', 'Billing run', 'calendar-days'),
@@ -31,14 +32,18 @@ final class AdminNavigation
                 self::item('admin.service-fees.index', 'New service fees', 'wrench-screwdriver'),
                 self::item('admin.disconnections.index', 'Disconnections', 'no-symbol'),
                 self::item('admin.reconnections.index', 'Reconnections', 'arrow-path'),
+                self::item('admin.messages.index', 'Messages', 'chat-bubble-left-right'),
             ]],
             ['label' => 'Reports', 'items' => [
+                self::item('admin.reports.finance', 'Financial reports', 'banknotes'),
                 self::item('admin.reports.water', 'Water statistics', 'chart-bar'),
                 self::item('admin.reports.data-health', 'Data health', 'shield-check'),
             ]],
             ['label' => 'Administration', 'items' => [
                 self::item('admin.customers.import', 'Import customers', 'arrow-up-tray'),
                 self::item('admin.customers.cutover', 'Go-live checklist', 'clipboard-document-list'),
+                self::item('admin.staff.index', 'Staff', 'user-group'),
+                self::item('admin.activity.index', 'Activity log', 'clock'),
             ]],
         ];
     }

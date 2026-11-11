@@ -1,0 +1,107 @@
+<?php
+
+use App\Models\Customer;
+use App\Models\SmsMessage;
+use App\Services\AccountService;
+use App\Sms\MessageTemplate;
+use App\Sms\Messenger;
+use App\Sms\PhoneNumber;
+use App\Support\Staff;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
+use Livewire\Component;
+
+new class extends Component
+{
+    #[Locked]
+    public int $customerId;
+
+    public string $body = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function send(Messenger $messenger, AccountService $accounts): void
+    {
+        $actor = Staff::admin(Auth::user());
+        $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]], ['body.required' => 'Write the message first.']);
+        $customer = Customer::query()->findOrFail($this->customerId);
+        $message = $messenger->sendFromStaff($customer, MessageTemplate::render(trim($this->body), $customer, $accounts->accountBalance($customer)), $actor);
+        $this->reset('body');
+        $this->dispatch('toast', type: $message->status === 'SKIPPED' ? 'warning' : 'success',
+            message: $message->status === 'SKIPPED' ? 'Not sent: this customer has no usable mobile number.' : 'Message queued for '.$customer->name.'.');
+    }
+
+    public function setOptOut(bool $optOut): void
+    {
+        Staff::admin(Auth::user());
+        Customer::query()->findOrFail($this->customerId)->update(['sms_opt_out' => $optOut]);
+        $this->dispatch('toast', type: 'success', message: $optOut ? 'No more announcements to this customer. Bills and receipts still go.' : 'Announcements will reach this customer again.');
+    }
+
+    public function with(AccountService $accounts): array
+    {
+        $customer = Customer::query()->findOrFail($this->customerId);
+        $preview = trim($this->body) === '' ? '' : MessageTemplate::render(trim($this->body), $customer, $accounts->accountBalance($customer));
+
+        return [
+            'customer' => $customer,
+            'phone' => PhoneNumber::kenyan($customer->phone),
+            'preview' => $preview,
+            'parts' => MessageTemplate::parts($preview),
+            'messages' => SmsMessage::query()->where('customer_id', $customer->id)->with('sender:id,name')->latest('id')->limit(50)->get(),
+        ];
+    }
+};
+?>
+
+<div class="space-y-6">
+    <section class="space-y-3 rounded-xl border p-5" aria-labelledby="send-heading">
+        <flux:heading id="send-heading" size="lg">Send a text message</flux:heading>
+        @if ($phone === null)
+            <x-ui.notice variant="warning">This customer has no usable mobile number, so messages cannot reach them. Add one on the Customers page.</x-ui.notice>
+        @else
+            <flux:text>To {{ $phone }}. You can use {{ implode(', ', \App\Sms\MessageTemplate::PLACEHOLDERS) }}; they are filled in for this customer.</flux:text>
+        @endif
+        <form wire:submit="send" class="space-y-3">
+            <flux:textarea wire:model.live.debounce.300ms="body" rows="3" label="Message" placeholder="Hello {first_name}, ..." />
+            @if ($preview !== '')
+                <div class="rounded-lg bg-zinc-50 p-3 text-sm"><span class="text-xs text-zinc-500">They will receive ({{ mb_strlen($preview) }} characters, {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }}):</span><div class="mt-1">{{ $preview }}</div></div>
+            @endif
+            <flux:button type="submit" variant="primary" icon="paper-airplane" :disabled="$phone === null">Send message</flux:button>
+        </form>
+    </section>
+
+    <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
+        <flux:text>
+            @if ($customer->sms_opt_out)
+                <strong>Announcements are off</strong> for this customer. Bills, receipts, reminders and warnings are still sent.
+            @else
+                This customer receives announcements as well as bills and receipts.
+            @endif
+        </flux:text>
+        <flux:button size="sm" wire:click="setOptOut({{ $customer->sms_opt_out ? 'false' : 'true' }})">{{ $customer->sms_opt_out ? 'Turn announcements back on' : 'Stop announcements' }}</flux:button>
+    </section>
+
+    <section class="space-y-3" aria-labelledby="history-heading">
+        <flux:heading id="history-heading" size="lg">Messages to this customer</flux:heading>
+        <ul class="divide-y rounded-xl border">
+            @forelse ($messages as $message)
+                <li wire:key="customer-sms-{{ $message->id }}" class="space-y-1 p-4 text-sm">
+                    <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+                        <span>{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</span>
+                        <span>· {{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}@if ($message->sender) by {{ $message->sender->name }}@endif</span>
+                        <flux:badge size="sm" :color="match ($message->status) { 'SENT' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', default => 'amber' }">{{ ucfirst(strtolower($message->status)) }}</flux:badge>
+                    </div>
+                    <div>{{ $message->body }}</div>
+                    @if ($message->error)<div class="text-xs text-zinc-600">{{ $message->error }}</div>@endif
+                </li>
+            @empty
+                <li class="p-4 text-sm text-zinc-500">No messages yet.</li>
+            @endforelse
+        </ul>
+    </section>
+</div>

@@ -29,7 +29,7 @@ it('sends fee payments to the one Record payment screen with the fee already cho
         ->assertSeeHtml(e($link));
 
     Livewire::withQueryParams(['customer' => (string) $this->customer->id, 'charge' => 'service_fee_id:'.$this->fee->id])
-        ->test('admin.payments.record-payment')
+        ->test('admin.payments.record-payment')->set('method', 'CASH')
         ->assertSet('selectedServiceFeeId', $this->fee->id)
         ->assertSet('amount', '100.00')
         ->assertSet('allocationReason', 'New service fee payment')
@@ -48,7 +48,7 @@ it('ignores a charge that does not belong to the customer', function () {
     $other = Customer::create(['customer_number' => 'SFP-0002', 'name' => 'Someone Else', 'status' => 'ACTIVE']);
 
     Livewire::withQueryParams(['customer' => (string) $other->id, 'charge' => 'service_fee_id:'.$this->fee->id])
-        ->test('admin.payments.record-payment')
+        ->test('admin.payments.record-payment')->set('method', 'CASH')
         ->assertSet('selectedCustomerId', $other->id)
         ->assertSet('selectedServiceFeeId', null)
         ->assertSet('allocationReason', '');
@@ -58,7 +58,7 @@ it('ignores a charge that does not belong to the customer', function () {
 
 it('hides the payment action once the fee is paid in full', function () {
     Livewire::withQueryParams(['customer' => (string) $this->customer->id, 'charge' => 'service_fee_id:'.$this->fee->id])
-        ->test('admin.payments.record-payment')->call('review')->call('recordPayment')->assertHasNoErrors();
+        ->test('admin.payments.record-payment')->set('method', 'CASH')->call('review')->call('recordPayment')->assertHasNoErrors();
 
     Livewire::test('admin.service-management.new-service-fees')
         ->call('selectConnection', $this->connection->id)

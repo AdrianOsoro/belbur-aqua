@@ -7,6 +7,7 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\User;
+use App\Services\DataHealthService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentService;
 use App\Support\Decimal;
@@ -451,23 +452,29 @@ class AutomaticCreditPostgresTest extends TestCase
                 $actor = User::query()->findOrFail($fixture['actor']);
                 self::assertSame('0.30', $service->applyAvailableCredit($bill));
                 $allocation = $bill->paymentAllocations()->sole();
-
-                $corrections->correct($bill->meterReading, '0.3333', $actor, 'Partial credit release regression');
-                self::assertSame('0.10', $allocation->fresh()->amount);
-                $corrections->correct($bill->meterReading, '1.0000', $actor, 'Restore charges after partial release');
-                self::assertSame('0.20', $service->applyAvailableCredit($bill));
-                $corrections->correct($bill->meterReading, '0.0000', $actor, 'Full credit release regression');
-                self::assertSame('0.00', $allocation->fresh()->amount);
-                $corrections->correct($bill->meterReading, '1.0000', $actor, 'Restore charges after full release');
-                self::assertSame('0.30', $service->applyAvailableCredit($bill));
-                self::assertSame('0.30', $allocation->fresh()->amount);
-                self::assertSame('PAID', $bill->fresh()->status);
-                self::assertSame(1, $bill->paymentAllocations()->count());
-                self::assertSame(['0.30', '0.20', '0.30'], DB::table('payment_allocation_operations')
-                    ->where('payment_allocation_id', $allocation->id)->orderBy('id')->pluck('amount')->all());
+                $health = app(DataHealthService::class);
+                // After every correction, released credit must already settle the customer's other unpaid
+                // bill (oldest first) instead of waiting for the next payment.
+                $state = fn (): array => [
+                    Bill::query()->whereKey($fixture['bills'])->orderBy('id')->get()->map(fn (Bill $b) => [$b->total_charges, (string) $b->paymentAllocations()->sum('amount'), $b->status])->all(),
+                    $health->count('credit_not_applied'),
+                ];
+                $steps = [];
+                foreach (['0.3333', '1.0000', '0.0000', '1.0000'] as $value) {
+                    $corrections->correct($bill->fresh()->meterReading, $value, $actor, 'Correction credit regression '.$value);
+                    $steps[] = $state();
+                }
+                // [bill total, allocated, status] for both bills, and the integrity finding count, after each step.
+                // The single 0.30 payment is always fully used, oldest bill first.
+                self::assertSame([
+                    [[['0.10', '0.10', 'PAID'], ['0.50', '0.20', 'PARTIALLY_PAID']], 0],
+                    [[['0.30', '0.10', 'PARTIALLY_PAID'], ['0.30', '0.20', 'PARTIALLY_PAID']], 0],
+                    [[['0.00', '0.00', 'PAID'], ['0.60', '0.30', 'PARTIALLY_PAID']], 0],
+                    [[['0.30', '0.00', 'UNPAID'], ['0.30', '0.30', 'PAID']], 0],
+                ], $steps);
+                self::assertSame('0.00', $service->applyAvailableCredit($bill));
                 self::assertSame(['0.10', '0.00'], DB::table('payment_allocation_adjustments')
                     ->where('payment_allocation_id', $allocation->id)->orderBy('id')->pluck('new_amount')->all());
-                $this->assertAutomaticOperations($bill, 3);
                 $this->assertWriteFreeRetry($service, $bill);
             } finally {
                 // Keep correction/revision/adjustment fixtures out of the committed cleanup path.

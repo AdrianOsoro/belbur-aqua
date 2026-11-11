@@ -1,0 +1,234 @@
+<?php
+
+namespace App\Mpesa;
+
+use App\Models\AccountAdjustment;
+use App\Models\Bill;
+use App\Models\Customer;
+use App\Models\MpesaImport;
+use App\Models\MpesaTransaction;
+use App\Models\Payment;
+use App\Models\ReconnectionRequest;
+use App\Models\ServiceFee;
+use App\Models\User;
+use App\Services\PaymentService;
+use App\Support\BusinessDate;
+use App\Support\Staff;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Turns M-Pesa payments (statement rows now, Safaricom notifications later) into recorded payments.
+ * Each is matched to a customer by the account number they typed; matched payments are recorded
+ * oldest charge first, and the rest wait for an administrator, who can also send a payment to a
+ * specific charge when the customer asked for that. A receipt is never recorded twice.
+ */
+final class MpesaPayments
+{
+    /** Charge types an administrator can send a payment to. */
+    public const TARGETS = [
+        'bill_id' => Bill::class,
+        'reconnection_request_id' => ReconnectionRequest::class,
+        'account_adjustment_id' => AccountAdjustment::class,
+        'service_fee_id' => ServiceFee::class,
+    ];
+
+    public function __construct(
+        private StatementReader $reader,
+        private AccountMatcher $matcher,
+        private PaymentService $payments,
+    ) {}
+
+    /** Read a statement and file each money-in row as matched, needing review, or already recorded. Nothing is paid yet. */
+    public function stageStatement(UploadedFile $file, User $actor): MpesaImport
+    {
+        $actor = Staff::admin($actor);
+        $extension = strtolower($file->getClientOriginalExtension());
+        if (! in_array($extension, ['csv', 'txt'], true) || $file->getSize() > (int) config('mpesa.statement.max_file_kb', 5120) * 1024) {
+            throw ValidationException::withMessages(['statement' => 'Upload the statement as a CSV file of at most 5 MB (in Excel: File → Save As → CSV).']);
+        }
+        $statement = $this->reader->read((string) $file->getRealPath(), (int) config('mpesa.statement.max_rows', 10000));
+
+        return DB::transaction(function () use ($file, $actor, $statement) {
+            $import = MpesaImport::query()->create(['file_name' => mb_substr($file->getClientOriginalName(), 0, 200), 'uploaded_by' => $actor->id]);
+            $summary = ['rows' => count($statement['rows']), 'seen_before' => 0, MpesaTransaction::MATCHED => 0, MpesaTransaction::NEEDS_REVIEW => 0, MpesaTransaction::ALREADY_RECORDED => 0];
+            foreach ($statement['rows'] as $row) {
+                if (MpesaTransaction::query()->where('trans_id', $row['receipt'])->exists()) {
+                    $summary['seen_before']++; // in an earlier statement or notification
+
+                    continue;
+                }
+                $transaction = $this->file('STATEMENT', $row['receipt'], $row['amount'], $row['paid_at'], $row['account'], $row['payer'], $row['raw'], $import->id, $row['row']);
+                $summary[$transaction->status]++;
+            }
+            $import->update(['summary' => $summary + ['skipped' => $statement['skipped'], 'columns' => $statement['columns']]]);
+
+            return $import;
+        });
+    }
+
+    /**
+     * Record the import's matched payments oldest charge first, except those the administrator held
+     * back for review.
+     *
+     * @param  list<int>  $holdIds
+     * @return array{recorded: int, review: int}
+     */
+    public function recordImport(MpesaImport $import, User $actor, array $holdIds = []): array
+    {
+        $actor = Staff::admin($actor);
+        $result = ['recorded' => 0, 'review' => 0];
+        foreach ($import->transactions()->where('status', MpesaTransaction::MATCHED)->orderBy('source_row')->get() as $transaction) {
+            if (in_array($transaction->id, $holdIds, true)) {
+                $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => 'Held for review when the statement was recorded.']);
+                $result['review']++;
+
+                continue;
+            }
+            $this->record($transaction, Customer::query()->findOrFail($transaction->customer_id), $actor)->status === MpesaTransaction::RECORDED
+                ? $result['recorded']++ : $result['review']++;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Record a payment for a customer chosen by an administrator, optionally sent to one charge first
+     * (the customer said what it was for); a targeted payment needs a reason, as on Record payment.
+     */
+    public function assign(MpesaTransaction $transaction, Customer $customer, User $actor, ?string $targetType = null, ?int $targetId = null, ?string $reason = null): MpesaTransaction
+    {
+        $actor = Staff::admin($actor);
+        if (! in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
+            throw ValidationException::withMessages(['assign' => 'This payment has already been dealt with.']);
+        }
+        $target = null;
+        if ($targetType !== null) {
+            $class = self::TARGETS[$targetType] ?? throw ValidationException::withMessages(['target' => 'Choose a valid charge.']);
+            $target = $class::query()->findOrFail($targetId);
+            if (blank($reason)) {
+                throw ValidationException::withMessages(['reason' => 'Say why this payment goes to that charge, e.g. "customer asked for the reconnection fee".']);
+            }
+        }
+        $transaction = $this->record($transaction, $customer, $actor, $target, $reason, strict: true);
+
+        return $transaction;
+    }
+
+    public function ignore(MpesaTransaction $transaction, User $actor, string $reason): void
+    {
+        $actor = Staff::admin($actor);
+        if (trim($reason) === '') {
+            throw ValidationException::withMessages(['reason' => 'Say why this is not a customer payment.']);
+        }
+        if (! in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
+            throw ValidationException::withMessages(['assign' => 'This payment has already been dealt with.']);
+        }
+        $transaction->update(['status' => MpesaTransaction::IGNORED, 'note' => trim($reason), 'resolved_by' => $actor->id, 'resolved_at' => now()]);
+    }
+
+    /**
+     * A payment notification from Safaricom (Daraja C2B confirmation). Stored once per receipt; recorded
+     * straight away when automatic recording is on, otherwise it waits on the M-Pesa page.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function receiveNotification(array $payload): MpesaTransaction
+    {
+        $receipt = strtoupper(trim((string) ($payload['TransID'] ?? '')));
+        $amount = (string) ($payload['TransAmount'] ?? '');
+        try {
+            $time = CarbonImmutable::createFromFormat('!YmdHis', (string) ($payload['TransTime'] ?? ''), BusinessDate::timezone());
+        } catch (\Throwable) {
+            $time = false;
+        }
+        if (preg_match('/\A[A-Z0-9]{10}\z/', $receipt) !== 1 || ! is_numeric($amount) || (float) $amount <= 0 || $time === false) {
+            throw ValidationException::withMessages(['payload' => 'Not a valid M-Pesa payment notification.']);
+        }
+        $existing = MpesaTransaction::query()->where('trans_id', $receipt)->first();
+        if ($existing !== null) {
+            return $existing;
+        }
+        $payer = trim(implode(' ', array_filter([$payload['FirstName'] ?? null, $payload['MiddleName'] ?? null, $payload['LastName'] ?? null]))).(filled($payload['MSISDN'] ?? null) ? ' ('.$payload['MSISDN'].')' : '');
+        try {
+            $transaction = DB::transaction(fn () => $this->file('C2B', $receipt, number_format((float) $amount, 2, '.', ''), $time,
+                isset($payload['BillRefNumber']) ? mb_substr((string) $payload['BillRefNumber'], 0, 100) : null, mb_substr($payer, 0, 150), $payload));
+        } catch (UniqueConstraintViolationException) {
+            return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // Safaricom retried at the same moment
+        }
+        $system = $this->systemUser();
+        if ($transaction->status === MpesaTransaction::MATCHED && config('mpesa.c2b.auto_record') && $system !== null) {
+            $transaction = $this->record($transaction, Customer::query()->findOrFail($transaction->customer_id), $system);
+        }
+
+        return $transaction;
+    }
+
+    /** The account automatic payments are recorded as (php artisan mpesa:system-user), when set up. */
+    public function systemUser(): ?User
+    {
+        return User::query()->where('email', config('mpesa.c2b.system_user_email'))->where('active', true)->first();
+    }
+
+    /** @param  array<string, mixed>|null  $raw */
+    private function file(string $source, string $receipt, string $amount, CarbonImmutable $paidAt, ?string $account, ?string $payer, ?array $raw, ?int $importId = null, ?int $row = null): MpesaTransaction
+    {
+        $recorded = Payment::query()->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->value('id');
+        $customerId = $recorded === null ? $this->matcher->customerId($account) : null;
+
+        return MpesaTransaction::query()->create([
+            'source' => $source, 'import_id' => $importId, 'source_row' => $row, 'trans_id' => $receipt,
+            'amount' => $amount, 'paid_at' => $paidAt->utc(), 'account_reference' => $account, 'payer' => $payer, 'raw' => $raw,
+            'status' => match (true) {
+                $recorded !== null => MpesaTransaction::ALREADY_RECORDED,
+                $customerId !== null => MpesaTransaction::MATCHED,
+                default => MpesaTransaction::NEEDS_REVIEW,
+            },
+            'customer_id' => $customerId,
+            'payment_id' => null,
+            'note' => $recorded !== null ? 'This receipt was already recorded as a payment.' : ($customerId === null ? 'No customer has the account number "'.($account ?? '').'".' : null),
+        ]);
+    }
+
+    /**
+     * Record one transaction through PaymentService (same rules, audit and receipt text as Record payment).
+     * The M-Pesa receipt is both the payment reference and its retry key, so it can never be paid twice.
+     */
+    private function record(MpesaTransaction $transaction, Customer $customer, User $actor, ?object $target = null, ?string $reason = null, bool $strict = false): MpesaTransaction
+    {
+        try {
+            $payment = $this->payments->recordAndAllocate(
+                $customer,
+                $target instanceof Bill ? $target : null,
+                (string) $transaction->amount,
+                'MPESA',
+                $transaction->paid_at,
+                $actor,
+                $transaction->trans_id,
+                notes: trim('M-Pesa '.($transaction->source === 'C2B' ? 'payment notification' : 'statement').($transaction->payer ? ' · '.$transaction->payer : '').($transaction->account_reference ? ' · account '.$transaction->account_reference : '')),
+                operationKey: 'mpesa:'.$transaction->trans_id,
+                reconnectionRequest: $target instanceof ReconnectionRequest ? $target : null,
+                allocationReason: $target !== null ? trim((string) $reason) : null,
+                accountAdjustment: $target instanceof AccountAdjustment ? $target : null,
+                serviceFee: $target instanceof ServiceFee ? $target : null,
+            );
+        } catch (ValidationException $exception) {
+            if ($strict) {
+                throw $exception;
+            }
+            $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => 'Could not be recorded automatically: '.collect($exception->errors())->flatten()->first()]);
+
+            return $transaction;
+        }
+        $transaction->update([
+            'status' => MpesaTransaction::RECORDED, 'payment_id' => $payment->id, 'customer_id' => $customer->id,
+            'note' => $target !== null ? 'Sent to a chosen charge: '.trim((string) $reason) : null,
+            'resolved_by' => $actor->id, 'resolved_at' => now(),
+        ]);
+
+        return $transaction;
+    }
+}

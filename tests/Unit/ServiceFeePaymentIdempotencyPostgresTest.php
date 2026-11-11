@@ -98,7 +98,8 @@ class ServiceFeePaymentIdempotencyPostgresTest extends TestCase
                 self::assertStringContainsString('"customers"', $blocked->query);
                 self::assertStringContainsString('for update', strtolower($blocked->query));
             } else {
-                self::assertStringContainsString('insert into "payments"', strtolower($blocked->query));
+                // The retry waits on the first backend's payment-reference lock (taken before the replay check).
+                self::assertStringContainsString('pg_advisory_xact_lock', strtolower($blocked->query));
             }
             self::assertSame(8, fwrite($first->pipes[0], "release\n"));
             fflush($first->pipes[0]);

@@ -30,6 +30,26 @@ return [
 
     'disks' => [
 
+        // Livewire's temporary uploads (see config/livewire.php); private, never served directly.
+        'livewire-tmp' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/livewire-tmp'),
+            'serve' => false,
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => false,
+        ],
+
+        // Meter photos taken with readings. Private: served only to signed-in staff through the app.
+        'reading-photos' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/reading-photos'),
+            'serve' => false,
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => false,
+        ],
+
         'customer-imports' => [
             'driver' => 'local',
             'root' => storage_path('app/private/customer-imports'),

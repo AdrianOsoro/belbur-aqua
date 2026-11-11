@@ -53,6 +53,9 @@ new class extends Component
 
     public string $transactionReference = '';
 
+    /** The administrator confirmed a repeated (non-M-Pesa) reference is a different payment. */
+    public bool $differentPayment = false;
+
     /** Date and time as staff read it on the business clock (Africa/Nairobi by default). */
     public string $paidAt = '';
 
@@ -183,8 +186,10 @@ new class extends Component
                 allocationReason: $targeted ? $this->allocationReason : null,
                 accountAdjustment: $adjustment,
                 serviceFee: $serviceFee,
+                allowRepeatedReference: $this->differentPayment,
             );
             $this->operationKey = (string) Str::uuid();
+            $this->differentPayment = false;
             $this->receiptPaymentId = $payment->id;
             $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.';
             $this->automaticAllocation();
@@ -218,11 +223,27 @@ new class extends Component
             'allocationReason' => [$targeted ? 'required' : 'nullable', 'string', 'max:2000'],
             'amount' => ['required', 'numeric', 'gt:0'],
             'method' => ['required', Rule::in(Payment::METHODS)],
-            'transactionReference' => ['nullable', 'string', 'max:100'],
+            'transactionReference' => [Rule::requiredIf(in_array($this->method, ['MPESA', 'BANK'], true)), 'nullable', 'string', 'max:100'],
             'paidAt' => ['required', 'date'],
         ], [
             'allocationReason.required' => 'Say why this charge should be paid first.',
+            'transactionReference.required' => $this->method === 'MPESA'
+                ? 'Enter the M-Pesa confirmation code from the customer\'s message, e.g. QK12AB34CD.'
+                : 'Enter the bank reference or deposit slip number.',
         ]);
+        $reference = strtoupper((string) preg_replace('/\s+/', '', $this->transactionReference));
+        if ($this->method === 'MPESA' && preg_match(PaymentService::MPESA_REFERENCE, $reference) !== 1) {
+            $this->addError('transactionReference', 'An M-Pesa code is 10 letters and digits, e.g. QK12AB34CD.');
+
+            return false;
+        }
+        if (($existing = $this->paymentWithReference()) !== null && ($this->method === 'MPESA' || ! $this->differentPayment)) {
+            $this->addError('transactionReference', $this->method === 'MPESA'
+                ? 'This M-Pesa code is already recorded ('.$existing.'). The same payment cannot be entered twice.'
+                : 'This reference is already used ('.$existing.'). If this really is a different payment, tick the box below.');
+
+            return false;
+        }
         if ($targeted && trim($this->allocationReason) === '') {
             $this->addError('allocationReason', 'Say why this charge should be paid first.');
 
@@ -235,6 +256,25 @@ new class extends Component
         }
 
         return true;
+    }
+
+    /** The payment already carrying the typed reference, described for the warning; null when unused. */
+    private function paymentWithReference(): ?string
+    {
+        $key = strtoupper(trim((string) preg_replace('/\s+/', $this->method === 'MPESA' ? '' : ' ', $this->transactionReference)));
+        if (mb_strlen($key) < 4) {
+            return null;
+        }
+        $existing = Payment::query()->with('customer:id,customer_number')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->first();
+
+        return $existing === null ? null
+            : $existing->payment_number.' for '.($existing->customer?->customer_number ?? 'another customer').' on '.$existing->paid_at?->timezone(BusinessDate::timezone())->format('j M Y');
+    }
+
+    public function updatedTransactionReference(): void
+    {
+        $this->differentPayment = false;
+        $this->resetValidation('transactionReference');
     }
 
     private function outstandingAmount(Bill $bill): string
@@ -282,6 +322,7 @@ new class extends Component
             'balanceAfter' => $amountValid ? Decimal::subtract($balance, trim($this->amount)) : null,
             'targetLabel' => $this->targetLabel($bills, $otherCharges),
             'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
+            'referenceInUse' => $this->paymentWithReference(),
             'allocationHistory' => $customer && $this->showAllocationHistory
                 ? DB::table('payment_allocation_operations as operations')
                     ->join('payment_allocations as allocations', 'allocations.id', '=', 'operations.payment_allocation_id')
@@ -486,7 +527,17 @@ new class extends Component
                         <flux:select.option :value="$value">{{ $label }}</flux:select.option>
                     @endforeach
                 </flux:select>
-                <flux:input wire:model="transactionReference" label="Reference" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : 'Receipt or bank reference (optional)'" />
+                <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
+                @if ($referenceInUse)
+                    <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                        This reference is already recorded: {{ $referenceInUse }}.
+                        @if ($method === 'MPESA')
+                            An M-Pesa code belongs to one payment only; check you are not entering it twice.
+                        @else
+                            <flux:checkbox wire:model="differentPayment" label="This is a different payment with the same reference" class="mt-2" />
+                        @endif
+                    </div>
+                @endif
                 <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
 
                 @if ($balanceAfter !== null)

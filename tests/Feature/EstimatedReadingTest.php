@@ -1,0 +1,138 @@
+<?php
+
+use App\Models\Bill;
+use App\Models\BillingPeriod;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\MeterReading;
+use App\Models\MeterReadingCorrection;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use App\Services\DataHealthService;
+use App\Services\EstimationService;
+use App\Services\PaymentService;
+use App\Services\ReadingService;
+use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $tariff = TariffSchedule::create(['name' => 'Estimate', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 50]);
+    $this->customer = Customer::create(['customer_number' => 'EST-1', 'name' => 'Estimate Customer', 'status' => 'ACTIVE']);
+    $this->connection = Connection::create(['connection_number' => 'EST-CON-1', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+    $this->installation = MeterInstallation::create([
+        'connection_id' => $this->connection->id, 'meter_id' => Meter::create(['meter_number' => 'EST-M-1', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+    ]);
+    $this->read = fn (string $month, string $value, ?User $by = null) => app(ReadingService::class)
+        ->record($this->installation, Carbon::parse($month), Carbon::parse($month)->addDays(25)->min(now()), $value, $by ?? $this->admin);
+    // Actual readings for June, July and August: 10, 12 and 14 m³ (average 12).
+    ($this->read)('2026-06-01', '10');
+    ($this->read)('2026-07-01', '22');
+    ($this->read)('2026-08-01', '36');
+    $this->estimates = app(EstimationService::class);
+});
+
+it('bills an unread meter on its recent average and marks it estimated', function () {
+    $bill = $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin);
+
+    expect($bill->consumption)->toBe('12.0000')
+        ->and($bill->total_charges)->toBe('700.00')
+        ->and($bill->meterReading->is_estimated)->toBeTrue()
+        ->and($bill->meterReading->reading_value)->toBe('48.0000')
+        ->and($bill->meterReading->estimate_basis)->toBe('Average of the last 3 bills: 12.00 m³');
+});
+
+it('lets only administrators estimate', function () {
+    expect(fn () => $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->agent))
+        ->toThrow(AuthorizationException::class);
+});
+
+it('stops after two estimates in a row and never bases an estimate on an estimate', function () {
+    $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin);
+    $october = $this->estimates->estimate($this->connection, Carbon::parse('2026-10-01'), $this->admin);
+
+    expect($october->consumption)->toBe('12.0000') // still the actual June–August average
+        ->and(fn () => $this->estimates->estimate($this->connection, Carbon::parse('2026-11-01'), $this->admin))
+        ->toThrow(ValidationException::class, 'must be read');
+});
+
+it('charges the difference when the actual reading is higher than the estimate', function () {
+    $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin); // 48
+    $october = ($this->read)('2026-10-01', '65', $this->agent);
+
+    expect($october->consumption)->toBe('17.0000')
+        ->and(MeterReadingCorrection::count())->toBe(0);
+});
+
+it('lowers a too-high estimate to the actual reading, even when a meter agent records it', function () {
+    $september = $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin); // 48, 700.00
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '3300.00', 'CASH', now(), $this->admin); // pays everything
+
+    $october = ($this->read)('2026-10-01', '40', $this->agent);
+
+    // September is lowered to 4 m³ (40 - 36): 300.00; October used nothing since: standing fee only.
+    expect($september->fresh()->total_charges)->toBe('300.00')
+        ->and($september->meterReading->fresh()->reading_value)->toBe('40.0000')
+        ->and($october->consumption)->toBe('0.0000')
+        ->and($october->fresh()->status)->toBe('PAID'); // the freed 400.00 settled October at once
+    $correction = MeterReadingCorrection::query()->sole();
+    expect($correction->corrected_by)->toBe($this->agent->id)
+        ->and($correction->reason)->toContain('Estimate trued up');
+});
+
+it('lowers a run of estimates in order when the actual reading is below them', function () {
+    $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin); // 48
+    $this->estimates->estimate($this->connection, Carbon::parse('2026-10-01'), $this->admin); // 60
+
+    ($this->read)('2026-11-01', '40');
+
+    expect(MeterReading::query()->whereDate('billing_period', '2026-09-01')->value('reading_value'))->toBe('40.0000')
+        ->and(MeterReading::query()->whereDate('billing_period', '2026-10-01')->value('reading_value'))->toBe('40.0000')
+        ->and(Bill::query()->sum('consumption'))->toEqual('40.0000'); // exactly the water used, in total
+});
+
+it('refuses an actual reading below an estimate in a closed month, saying what to do', function () {
+    $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin);
+    BillingPeriod::query()->whereDate('period', '2026-09-01')->update(['status' => 'CLOSED']);
+
+    expect(fn () => ($this->read)('2026-10-01', '40'))->toThrow(ValidationException::class, 'lower than the estimate billed for September 2026');
+});
+
+it('explains why a meter cannot be estimated and estimates the rest in bulk', function () {
+    $new = Connection::create(['connection_number' => 'EST-CON-2', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+    MeterInstallation::create([
+        'connection_id' => $new->id, 'meter_id' => Meter::create(['meter_number' => 'EST-M-2', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+    ]);
+
+    $result = $this->estimates->estimateMissing(Carbon::parse('2026-09-01'), $this->admin);
+
+    expect($result['estimated'])->toBe(['EST-CON-1'])
+        ->and($result['skipped'])->toBe(['EST-CON-2' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.']);
+});
+
+it('shows estimates clearly to administrators everywhere they look', function () {
+    $this->travelTo(Carbon::parse('2026-09-28 09:00:00', 'Africa/Nairobi'));
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.billing.billing-run')->set('month', '2026-09')
+        ->assertSee('Estimate all 1 missing')
+        ->call('estimateAll')->assertSee('1 bill issued on ESTIMATED readings')
+        ->assertSee('Bills on estimated readings · September 2026')->assertSee('Average of the last 3 bills');
+
+    $this->get(route('dashboard'))->assertSee('1 on ESTIMATED readings');
+    $bill = Bill::query()->whereDate('billing_period', '2026-09-01')->sole();
+    $this->get(route('admin.billing.bills.print', $bill))->assertSee('ESTIMATED BILL')->assertSee('This bill is estimated');
+    expect(app(DataHealthService::class)->count('estimated_reading'))->toBe(1);
+
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $this->connection->id)
+        ->assertSee('was ESTIMATED');
+});

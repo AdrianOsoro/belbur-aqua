@@ -1,0 +1,128 @@
+<?php
+
+use App\Models\SmsMessage;
+use App\Sms\Messenger;
+use App\Support\Staff;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Title('Messages')] class extends Component
+{
+    use WithPagination;
+
+    #[Url]
+    public string $kind = '';
+
+    #[Url]
+    public string $status = '';
+
+    #[Url]
+    public string $search = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function updated(): void
+    {
+        $this->resetPage();
+    }
+
+    public function retry(int $messageId, Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        $messenger->retry(SmsMessage::query()->findOrFail($messageId));
+        $this->dispatch('toast', type: 'success', message: 'Message queued to send again.');
+    }
+
+    public function with(): array
+    {
+        $messages = SmsMessage::query()->with('customer:id,name,customer_number')->latest('id');
+        if (array_key_exists($this->kind, SmsMessage::KINDS)) {
+            $messages->where('kind', $this->kind);
+        }
+        if (in_array($this->status, [SmsMessage::QUEUED, SmsMessage::SENT, SmsMessage::LOGGED, SmsMessage::FAILED, SmsMessage::SKIPPED], true)) {
+            $messages->where('status', $this->status);
+        }
+        if (($search = trim($this->search)) !== '') {
+            $like = '%'.addcslashes($search, '%_\\').'%';
+            $messages->whereHas('customer', fn ($q) => $q->where('name', 'ilike', $like)->orWhere('customer_number', 'ilike', $like));
+        }
+
+        return [
+            'messages' => $messages->paginate(50),
+            'sending' => config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key')),
+            'counts' => SmsMessage::query()->where('created_at', '>=', now()->subDays(30))->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status'),
+        ];
+    }
+};
+?>
+
+<div class="space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+        <x-ui.page-header title="Messages" description="Text messages to customers: bills, payment receipts, reminders, warnings and announcements." />
+        <flux:button variant="primary" icon="paper-airplane" :href="route('admin.messages.compose')" wire:navigate>New message</flux:button>
+    </div>
+
+    @if (! $sending)
+        <x-ui.notice variant="warning">
+            <strong>Messages are not being sent yet.</strong> No SMS provider is set up, so messages are recorded here as "Logged" instead. Whoever runs the server can add Africa's Talking credentials (see DEPLOYMENT.md) to start sending.
+        </x-ui.notice>
+    @endif
+
+    <flux:text>Last 30 days:
+        @foreach (['SENT' => 'sent', 'LOGGED' => 'logged (not sent)', 'QUEUED' => 'waiting', 'FAILED' => 'failed', 'SKIPPED' => 'skipped (no mobile number)'] as $key => $label)
+            {{ number_format((int) ($counts[$key] ?? 0)) }} {{ $label }}@if (! $loop->last) · @endif
+        @endforeach
+    </flux:text>
+
+    <div class="flex flex-wrap items-end gap-4">
+        <flux:input wire:model.live.debounce.300ms="search" label="Customer" placeholder="Name or number" class="w-56" />
+        <flux:select wire:model.live="kind" label="Type" class="w-56">
+            <flux:select.option value="">All</flux:select.option>
+            @foreach (\App\Models\SmsMessage::KINDS as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+        </flux:select>
+        <flux:select wire:model.live="status" label="Status" class="w-48">
+            <flux:select.option value="">All</flux:select.option>
+            @foreach (['SENT' => 'Sent', 'LOGGED' => 'Logged', 'QUEUED' => 'Waiting', 'FAILED' => 'Failed', 'SKIPPED' => 'Skipped'] as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+        </flux:select>
+    </div>
+
+    <div class="overflow-x-auto rounded-xl border">
+        <table class="min-w-full text-left text-sm">
+            <thead class="bg-zinc-50"><tr><th class="p-3">When</th><th class="p-3">Customer</th><th class="p-3">Message</th><th class="p-3">Status</th></tr></thead>
+            <tbody class="divide-y">
+                @forelse ($messages as $message)
+                    <tr wire:key="sms-{{ $message->id }}" class="align-top">
+                        <td class="p-3 whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
+                        <td class="p-3">
+                            @if ($message->customer)
+                                <a class="underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
+                                <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}</div>
+                            @endif
+                        </td>
+                        <td class="p-3 max-w-xl">
+                            <div class="text-xs font-medium text-zinc-500">{{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}</div>
+                            <div>{{ $message->body }}</div>
+                        </td>
+                        <td class="p-3">
+                            <flux:badge size="sm" :color="match ($message->status) { 'SENT' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', default => 'amber' }">{{ ucfirst(strtolower($message->status)) }}</flux:badge>
+                            @if ($message->error)<div class="mt-1 text-xs text-zinc-600">{{ $message->error }}</div>@endif
+                            @if ($message->status === 'FAILED' && $message->phone)
+                                <button type="button" class="mt-1 block text-xs underline" wire:click="retry({{ $message->id }})">Try again</button>
+                            @endif
+                        </td>
+                    </tr>
+                @empty
+                    <tr><td colspan="4" class="p-0"><div class="ba-empty"><strong>No messages.</strong><span>Messages appear here as bills and payments are recorded.</span></div></td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+    {{ $messages->links() }}
+</div>

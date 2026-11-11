@@ -9,7 +9,9 @@ use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Support\Decimal;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 use Livewire\WithPagination;
+use Illuminate\Support\Facades\Storage;
 use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -18,7 +20,10 @@ use Livewire\Attributes\Locked;
 
 new class extends Component
 {
-    use WithPagination;
+    use WithFileUploads, WithPagination;
+
+    /** Optional photo of the meter dial, kept with the reading as evidence. */
+    public $photo = null;
 
     public string $search = '';
     public ?int $selectedConnectionId = null;
@@ -154,7 +159,8 @@ new class extends Component
             'readingDate' => ['required', 'date'],
             'operationalContext' => ['nullable', 'in:FINAL,VERIFICATION,INVESTIGATION'],
             'notes' => ['nullable', 'string', 'max:5000'],
-        ]);
+            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
+        ], ['photo.max' => 'The photo must be smaller than 8 MB.', 'photo.image' => 'The photo must be a picture (JPG, PNG or WebP).']);
 
         $connection = Connection::query()->with('meterInstallations')->findOrFail($this->selectedConnectionId);
         $installation = $connection->meterInstallations->firstWhere('id', $this->selectedInstallationId);
@@ -164,6 +170,8 @@ new class extends Component
             return;
         }
 
+        // Stored before saving so the reading row records it; removed again if the reading is refused.
+        $photoPath = $this->photo ? $this->photo->store(now()->format('Y/m'), 'reading-photos') : null;
         try {
             $bill = $readingService->record(
                 $installation,
@@ -176,7 +184,10 @@ new class extends Component
                 confirmedSameDayReadingId: $confirmedReadingId,
                 operationalContext: $this->operationalContext === '' ? null : $this->operationalContext,
                 expectedConnectionId: $this->selectedConnectionId,
+                photoPath: $photoPath ?: null,
             );
+            $photoPath = null;
+            $this->photo = null;
             if ($bill) {
                 $creditApplied = (string) $bill->paymentAllocations()->sum('amount');
                 $outstanding = app(\App\Services\PaymentService::class)->outstanding($bill);
@@ -216,6 +227,11 @@ new class extends Component
             report($e);
             $this->pendingConfirmation = [];
             $this->addError('currentReading', 'Unable to save the reading. Please try again. If the problem continues, contact support.');
+        } finally {
+            // The reading was not saved: drop the stored copy (the upload stays on the form for a retry).
+            if ($photoPath) {
+                Storage::disk('reading-photos')->delete($photoPath);
+            }
         }
     }
 
@@ -235,12 +251,16 @@ new class extends Component
             ? Connection::query()->with(['customer', 'meterInstallations.meter'])->find($this->selectedConnectionId)
             : null;
         $activeInstallation = $selectedConnection?->meterInstallations->firstWhere('id', $this->selectedInstallationId);
+        $lastBilling = $activeInstallation?->readings()->where('reading_purpose', 'BILLING')
+            ->orderByDesc('billing_period')->orderByDesc('id')->first(['billing_period', 'reading_value', 'is_estimated', 'estimate_basis']);
 
         return [
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
-            'previousReading' => $activeInstallation ? $readings->lastBillingValue($activeInstallation) : null,
+            // One query gives the baseline and whether that last bill was estimated.
+            'previousReading' => $activeInstallation ? (string) ($lastBilling?->reading_value ?? $activeInstallation->initial_reading) : null,
+            'lastEstimate' => $lastBilling,
             'recentReadings' => $activeInstallation ? $readings->recent($activeInstallation) : collect(),
             'typicalUse' => $activeInstallation ? $readings->typicalConsumption($activeInstallation) : null,
             // The walk list: this month's meters still to read, in zone and connection order.
@@ -433,6 +453,12 @@ new class extends Component
 @else
 
 <form wire:submit="recordReading" class="space-y-5 pt-4">
+    @if ($lastEstimate?->is_estimated)
+        <div role="status" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <strong>The last bill ({{ $lastEstimate->billing_period->format('F Y') }}) was ESTIMATED</strong> at {{ $lastEstimate->reading_value }} ({{ $lastEstimate->estimate_basis }}).
+            Read the meter carefully: this reading settles the estimate. If it is lower, the estimated bill is reduced automatically.
+        </div>
+    @endif
 
     @if ($successMessage)
         <x-ui.notice>
@@ -528,6 +554,14 @@ new class extends Component
         :label="$operationalContext !== '' ? 'Reason (required)' : 'Notes (optional)'"
     />
 
+    <div class="space-y-2">
+        <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo of the meter (optional)" description="Shows the dial clearly; kept with the reading in case it is questioned." />
+        <p wire:loading wire:target="photo" class="text-sm text-zinc-500">Uploading photo…</p>
+        @if ($photo && method_exists($photo, 'isPreviewable') && $photo->isPreviewable())
+            <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
+        @endif
+    </div>
+
     @if ($pendingConfirmation)
         <div role="alert" class="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
             <p>This meter already has a reading for {{ $pendingConfirmation['date'] }}.</p>
@@ -560,7 +594,7 @@ new class extends Component
     <flux:heading>Recent readings</flux:heading>
     <div class="overflow-x-auto">
         <table class="w-full text-sm text-left">
-            <thead><tr><th class="p-2">Reading date</th><th class="p-2">Value</th><th class="p-2">Purpose</th><th class="p-2">Bill</th></tr></thead>
+            <thead><tr><th class="p-2">Reading date</th><th class="p-2">Value</th><th class="p-2">Purpose</th><th class="p-2">Bill</th><th class="p-2">Photo</th></tr></thead>
             <tbody>
             @forelse ($recentReadings as $reading)
                 <tr wire:key="reading-{{ $reading->id }}" class="border-t">
@@ -579,9 +613,16 @@ new class extends Component
                             {{ $reading->reading_purpose === 'MONITORING' ? 'Not billed' : 'No bill linked' }}
                         @endif
                     </td>
+                    <td class="p-2">
+                        @if ($reading->photo_path)
+                            <a class="underline" href="{{ route('readings.photo', $reading) }}" target="_blank" rel="noopener">View</a>
+                        @else
+                            <span class="text-zinc-400">—</span>
+                        @endif
+                    </td>
                 </tr>
             @empty
-                <tr><td colspan="4" class="p-2">No readings recorded yet.</td></tr>
+                <tr><td colspan="5" class="p-2">No readings recorded yet.</td></tr>
             @endforelse
             </tbody>
         </table>

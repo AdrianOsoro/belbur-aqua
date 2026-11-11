@@ -135,6 +135,7 @@ class ServiceFeeService
         ?string $transactionReference = null,
         ?string $notes = null,
         ?string $operationKey = null,
+        bool $allowRepeatedReference = false,
     ): Payment {
         if ($notes !== null && mb_strlen($notes) > 2000) {
             throw ValidationException::withMessages(['notes' => 'Payment notes must not exceed 2000 characters.']);
@@ -153,6 +154,7 @@ class ServiceFeeService
             $notes,
             $operationKey,
             serviceFee: $serviceFee,
+            allowRepeatedReference: $allowRepeatedReference,
         );
     }
 }

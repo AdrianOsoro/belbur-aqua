@@ -1,8 +1,106 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
+use App\Health\Checks\Integrity\CreditNotApplied;
+use App\Health\DataHealthScanner;
+use App\Models\Bill;
+use App\Models\Customer;
+use App\Models\User;
+use App\Mpesa\DarajaClient;
+use App\Queries\CollectionsWorklist;
+use App\Services\PaymentService;
+use App\Sms\CustomerNotifications;
+use App\Support\BusinessDate;
+use App\Support\Staff;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schedule;
+use Illuminate\Support\Str;
 
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote');
+Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
+    $run = $scanner->request();
+    if ($run->status !== 'QUEUED') {
+        $this->warn('A data health scan is already running.');
+
+        return 1;
+    }
+    $scanner->run($run);
+    $this->info('Data health scan finished: '.$run->results()->sum('finding_count').' findings.');
+
+    return 0;
+})->purpose('Run every data health check and store the results for the report');
+
+// Settles unused payment credit against unpaid charges for accounts left unsettled by older
+// versions of the app (see the "Credit not applied" integrity check). Lists them unless --apply.
+Artisan::command('payments:apply-credit {--apply : Apply the credit; without it, only list the accounts}', function (CreditNotApplied $check, PaymentService $payments) {
+    $accounts = DB::query()->fromSub($check->query(), 'f')->orderBy('record_id')->get();
+    if ($accounts->isEmpty()) {
+        $this->info('Every account already uses its credit.');
+
+        return 0;
+    }
+    $this->table(['Customer', 'Credit and unpaid'], $accounts->map(fn ($row) => [$row->reference, $row->actual])->all());
+    if (! $this->option('apply')) {
+        $this->comment('Dry run: nothing changed. Re-run with --apply to settle these accounts oldest charge first.');
+
+        return 0;
+    }
+    foreach ($accounts as $row) {
+        // Same FIFO settlement and audit trail as a new payment; one transaction per customer.
+        $payments->applyCustomerCredit(Customer::query()->whereKey($row->customer_id)->firstOrFail());
+    }
+    $this->info('Settled '.$accounts->count().' '.Str::plural('account', $accounts->count()).'.');
+
+    return 0;
+})->purpose('Apply unused payment credit to unpaid charges for accounts that missed it');
+
+// Daily collection messages: one reminder per overdue bill, and a monthly warning to customers who
+// meet the disconnection rule (config/billing.php → collections). Messages are only logged until an
+// SMS provider is configured (config/sms.php).
+Artisan::command('sms:collections', function (CollectionsWorklist $worklist, CustomerNotifications $notify) {
+    $reminders = 0;
+    foreach ($worklist->dueForReminder() as $row) {
+        $notify->overdueReminder(Bill::query()->whereKey(data_get($row, 'id'))->firstOrFail(), (string) data_get($row, 'outstanding'));
+        $reminders++;
+    }
+    $warnings = 0;
+    foreach ($worklist->dueForDisconnection()->get() as $row) {
+        $notify->disconnectionWarning(Customer::query()->whereKey($row->id)->firstOrFail(), (string) $row->overdue, CarbonImmutable::parse($row->since)->format('j M Y'));
+        $warnings++;
+    }
+    $this->info("Queued {$reminders} overdue reminders and checked {$warnings} customers due for disconnection.");
+
+    return 0;
+})->purpose('Queue overdue reminders and disconnection warnings');
+
+// The account automatic M-Pesa payments are recorded as. It cannot be signed in to (unknown password,
+// undeliverable address) and is shown as "M-Pesa (automatic)" on payments and in the activity log.
+Artisan::command('mpesa:system-user', function () {
+    $user = User::query()->firstOrCreate(['email' => config('mpesa.c2b.system_user_email')], [
+        'name' => 'M-Pesa (automatic)', 'role' => Staff::ADMIN, 'active' => true, 'password' => Str::random(64),
+    ]);
+    $user->forceFill(['email_verified_at' => now()])->saveQuietly();
+    $this->info('Automatic payments will be recorded as "'.$user->name.'" ('.$user->email.'). Set MPESA_C2B_AUTO_RECORD=true to turn this on.');
+
+    return 0;
+})->purpose('Create the account automatic M-Pesa payments are recorded as');
+
+// Register this server's payment notification URLs with Safaricom (needs the Daraja app credentials).
+Artisan::command('mpesa:register-urls', function (DarajaClient $daraja) {
+    $token = (string) config('mpesa.c2b.callback_token');
+    if (strlen($token) < 32) {
+        $this->error('Set MPESA_CALLBACK_TOKEN to a random secret of at least 32 characters first.');
+
+        return 1;
+    }
+    $confirmation = route('mpesa.c2b.confirmation', ['token' => $token]);
+    $validation = route('mpesa.c2b.validation', ['token' => $token]);
+    $this->line('Registering '.$confirmation);
+    $this->info(json_encode($daraja->registerC2bUrls($confirmation, $validation), JSON_THROW_ON_ERROR));
+
+    return 0;
+})->purpose('Register the M-Pesa C2B callback URLs with Safaricom');
+
+// Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
+Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();

@@ -26,6 +26,10 @@ test('critical admin workspaces and customer account navigation keep the same Li
         ['Reconnections', '/admin/service-management/reconnections', 'Reconnections'],
         ['Tariffs', '/admin/billing/tariffs', 'Tariffs'],
         ['Data health', '/admin/reports/data-health', 'Data health'],
+        ['Financial reports', '/admin/reports/finance', 'Financial reports'],
+        ['Messages', '/admin/messages', 'Messages'],
+        ['Staff', '/admin/staff', 'Staff'],
+        ['Activity log', '/admin/activity', 'Activity log'],
         ['Overview', '/dashboard', 'Business overview'],
         ['Customers', '/admin/customers', 'Customers'],
     ]) {
