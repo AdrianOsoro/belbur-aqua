@@ -1,51 +1,85 @@
 <?php
 
-use Illuminate\Auth\Access\AuthorizationException;
-use App\Models\Bill;
 use App\Models\AccountAdjustment;
-use App\Models\ReconnectionRequest;
+use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
-use Illuminate\Validation\Rule;
+use App\Queries\CustomerDirectory;
+use App\Services\AccountService;
 use App\Services\PaymentService;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
-use Livewire\WithPagination;
-use Illuminate\Support\Str;
-use Livewire\Attributes\Locked;
+use Carbon\CarbonImmutable;
+use Flux\Flux;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
-use Carbon\Carbon;
+use Livewire\WithPagination;
 
 new class extends Component
 {
     use WithPagination;
+
     #[Locked]
     public string $operationKey;
 
     public string $search = '';
 
     public ?int $selectedCustomerId = null;
+
     public ?int $selectedBillId = null;
+
     public ?int $selectedReconnectionRequestId = null;
+
     public ?int $selectedAdjustmentId = null;
+
     public ?int $selectedServiceFeeId = null;
+
     public string $allocationReason = '';
+
     public bool $showAllocationHistory = false;
 
     public string $amount = '';
+
     public string $method = 'MPESA';
+
     public string $transactionReference = '';
+
+    /** Date and time as staff read it on the business clock (Africa/Nairobi by default). */
     public string $paidAt = '';
 
     public ?string $successMessage = null;
 
+    #[Locked]
+    public ?int $receiptPaymentId = null;
+
     public function mount(): void
     {
         $this->operationKey = (string) Str::uuid();
-        $this->paidAt = now()->format('Y-m-d\TH:i');
+        $this->paidAt = BusinessDate::now()->format('Y-m-d\TH:i');
+
+        // Opened from a customer's page: start with that customer selected.
+        $customerId = request()->query('customer');
+        if (is_string($customerId) && ctype_digit($customerId) && Customer::query()->whereKey((int) $customerId)->exists()) {
+            $this->selectCustomer((int) $customerId);
+
+            // ...and, from a charge's own page (a new service fee), with that charge chosen.
+            $charge = request()->query('charge');
+            if (is_string($charge) && preg_match('/\A(service_fee_id|reconnection_request_id|account_adjustment_id):([1-9][0-9]{0,18})\z/', $charge, $match) === 1) {
+                $this->selectCharge($match[1], (int) $match[2], app(PaymentService::class));
+                if ($match[1] === 'service_fee_id' && ! $this->getErrorBag()->has('target')) {
+                    $this->allocationReason = 'New service fee payment';
+                }
+            }
+        }
     }
 
     public function selectCustomer(int $customerId): void
@@ -53,7 +87,6 @@ new class extends Component
         $this->resetPage(pageName: 'billsPage');
         $this->selectedCustomerId = $customerId;
         $this->automaticAllocation();
-        $this->resetPage(pageName: 'chargesPage');
         $this->showAllocationHistory = false;
         $this->successMessage = null;
     }
@@ -98,7 +131,7 @@ new class extends Component
 
     public function viewAllocationHistory(): void
     {
-        $this->showAllocationHistory = true;
+        $this->showAllocationHistory = ! $this->showAllocationHistory;
     }
 
     public function clearSelection(): void
@@ -111,11 +144,71 @@ new class extends Component
         $this->successMessage = null;
     }
 
+    /** Validate and open the confirmation step; the payment is only written by recordPayment(). */
+    public function review(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+        $this->successMessage = null;
+        if ($this->validatePayment()) {
+            Flux::modal('confirm-payment')->show();
+        }
+    }
+
     public function recordPayment(PaymentService $paymentService): void
     {
-        abort_unless(Auth::user()?->active && Auth::user()?->role === 'ADMIN', 403);
+        abort_unless(Gate::allows('manage'), 403);
         $this->successMessage = null;
-        $targeted = $this->selectedBillId || $this->selectedReconnectionRequestId || $this->selectedAdjustmentId || $this->selectedServiceFeeId;
+        if (! $this->validatePayment()) {
+            return;
+        }
+        $targeted = $this->isTargeted();
+
+        try {
+            $customer = Customer::findOrFail($this->selectedCustomerId);
+            $bill = $this->selectedBillId ? Bill::whereHas('connection', fn ($query) => $query->where('customer_id', $customer->id))->findOrFail($this->selectedBillId) : null;
+            $request = $this->selectedReconnectionRequestId ? ReconnectionRequest::where('customer_id', $customer->id)->findOrFail($this->selectedReconnectionRequestId) : null;
+            $adjustment = $this->selectedAdjustmentId ? AccountAdjustment::where('customer_id', $customer->id)
+                ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])->findOrFail($this->selectedAdjustmentId) : null;
+            $serviceFee = $this->selectedServiceFeeId ? ServiceFee::whereHas('connection', fn ($query) => $query->where('customer_id', $customer->id))->findOrFail($this->selectedServiceFeeId) : null;
+            $payment = $paymentService->recordAndAllocate(
+                $customer,
+                $bill,
+                $this->amount,
+                $this->method,
+                CarbonImmutable::parse($this->paidAt, BusinessDate::timezone()),
+                Auth::user(),
+                $this->transactionReference ?: null,
+                operationKey: $this->operationKey,
+                reconnectionRequest: $request,
+                allocationReason: $targeted ? $this->allocationReason : null,
+                accountAdjustment: $adjustment,
+                serviceFee: $serviceFee,
+            );
+            $this->operationKey = (string) Str::uuid();
+            $this->receiptPaymentId = $payment->id;
+            $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.';
+            $this->automaticAllocation();
+            $this->amount = '';
+            $this->transactionReference = '';
+            Flux::modal('confirm-payment')->close();
+        } catch (ValidationException|AuthorizationException $e) {
+            Flux::modal('confirm-payment')->close();
+            throw $e;
+        } catch (\Throwable $e) {
+            report($e);
+            Flux::modal('confirm-payment')->close();
+            $this->addError('amount', 'Unable to record payment. Please try again.');
+        }
+    }
+
+    private function isTargeted(): bool
+    {
+        return (bool) ($this->selectedBillId || $this->selectedReconnectionRequestId || $this->selectedAdjustmentId || $this->selectedServiceFeeId);
+    }
+
+    private function validatePayment(): bool
+    {
+        $targeted = $this->isTargeted();
         $this->validate([
             'selectedCustomerId' => ['required', 'integer'],
             'selectedBillId' => ['nullable', 'integer'],
@@ -127,56 +220,21 @@ new class extends Component
             'method' => ['required', Rule::in(Payment::METHODS)],
             'transactionReference' => ['nullable', 'string', 'max:100'],
             'paidAt' => ['required', 'date'],
+        ], [
+            'allocationReason.required' => 'Say why this charge should be paid first.',
         ]);
         if ($targeted && trim($this->allocationReason) === '') {
-            $this->addError('allocationReason', 'An allocation override reason is required.');
+            $this->addError('allocationReason', 'Say why this charge should be paid first.');
 
-            return;
+            return false;
         }
         if (count(array_filter([$this->selectedBillId, $this->selectedReconnectionRequestId, $this->selectedAdjustmentId, $this->selectedServiceFeeId])) > 1) {
-            $this->addError('target', 'Choose only one target, or automatic allocation.');
+            $this->addError('target', 'Choose one charge, or let the payment settle the oldest charges first.');
 
-            return;
+            return false;
         }
 
-        try {
-            $customer = Customer::findOrFail($this->selectedCustomerId);
-            $bill = $this->selectedBillId ? Bill::whereHas('connection', fn ($query) => $query->where('customer_id', $customer->id))->findOrFail($this->selectedBillId) : null;
-            $request = $this->selectedReconnectionRequestId ? ReconnectionRequest::where('customer_id', $customer->id)->findOrFail($this->selectedReconnectionRequestId) : null;
-            $adjustment = $this->selectedAdjustmentId ? AccountAdjustment::where('customer_id', $customer->id)
-                ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])->findOrFail($this->selectedAdjustmentId) : null;
-            $serviceFee = $this->selectedServiceFeeId ? ServiceFee::whereHas('connection', fn ($query) => $query->where('customer_id', $customer->id))->findOrFail($this->selectedServiceFeeId) : null;
-            $paymentService->recordAndAllocate(
-                $customer,
-                $bill,
-                $this->amount,
-                $this->method,
-                Carbon::parse($this->paidAt),
-                Auth::user(),
-                $this->transactionReference ?: null,
-                operationKey: $this->operationKey,
-                reconnectionRequest: $request,
-                allocationReason: $targeted ? $this->allocationReason : null,
-                accountAdjustment: $adjustment,
-                serviceFee: $serviceFee,
-            );
-            $this->operationKey = (string) Str::uuid();
-        
-            $this->successMessage =
-                'Payment of KES '.
-                number_format((float) $this->amount, 2).
-                ' recorded successfully.';
-        
-            $this->automaticAllocation();
-            $this->amount = '';
-            $this->transactionReference = '';
-        
-        } catch (ValidationException|AuthorizationException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            report($e);
-            $this->addError('amount', 'Unable to record payment. Please try again.');
-        }
+        return true;
     }
 
     private function outstandingAmount(Bill $bill): string
@@ -186,82 +244,45 @@ new class extends Component
         return Decimal::compare($remaining, '0', 2) > 0 ? $remaining : '0.00';
     }
 
-    public function with(): array
+    public function with(CustomerDirectory $directory, AccountService $accounts, PaymentService $payments): array
     {
-        $customers = collect();
+        $customer = $this->selectedCustomerId ? Customer::query()->find($this->selectedCustomerId) : null;
+        $bills = collect();
+        $otherCharges = collect();
+        $summary = null;
 
-        if (! $this->selectedCustomerId && strlen(trim($this->search)) >= 2) {
-            $search = trim($this->search);
+        if ($customer) {
+            $bills = Bill::query()->with('connection')->withSum('paymentAllocations', 'amount')
+                ->whereHas('connection', fn ($query) => $query->where('customer_id', $customer->id))
+                ->whereIn('status', ['UNPAID', 'PARTIALLY_PAID'])
+                ->orderBy('billing_period')->orderBy('id')
+                ->paginate(20, pageName: 'billsPage')
+                ->through(function (Bill $bill) {
+                    $bill->outstanding_amount = $this->outstandingAmount($bill);
 
-            $customers = Customer::query()
-                ->where(function ($query) use ($search) {
-                    $query
-                        ->where('name', 'ilike', "%{$search}%")
-                        ->orWhere(
-                            'customer_number',
-                            'ilike',
-                            "%{$search}%"
-                        )
-                        ->orWhere(
-                            'phone',
-                            'ilike',
-                            "%{$search}%"
-                        )
-                        ->orWhereHas(
-                            'connections',
-                            function ($query) use ($search) {
-                                $query->where(
-                                    'connection_number',
-                                    'ilike',
-                                    "%{$search}%"
-                                );
-                            }
-                        );
-                })
-                ->limit(10)
-                ->get();
+                    return $bill;
+                });
+            $otherCharges = $payments->eligibleCharges($customer, includeServiceFees: true)
+                ->whereIn('target_type', ['reconnection_request_id', 'account_adjustment_id', 'service_fee_id'])
+                ->limit(50)->get()
+                ->each(fn ($charge) => $charge->outstanding = Decimal::subtract((string) $charge->charge_amount, (string) $charge->allocated_amount));
+            $summary = $accounts->summary($customer);
         }
 
-        $selectedCustomer = null;
-        $outstandingBills = collect();
-
-        if ($this->selectedCustomerId) {
-            $selectedCustomer = Customer::query()
-
-                ->find($this->selectedCustomerId);
-
-            if ($selectedCustomer) {
-                $outstandingBills = Bill::query()
-                    ->with('connection')
-                    ->withSum('paymentAllocations', 'amount')
-                    ->whereHas(
-                        'connection',
-                        fn ($query) =>
-                            $query->where(
-                                'customer_id',
-                                $selectedCustomer->id
-                            )
-                    )
-                    ->whereIn(
-                        'status',
-                        ['UNPAID', 'PARTIALLY_PAID']
-                    )
-                    ->orderBy('billing_period')
-                    ->orderBy('id')
-                    ->paginate(20, pageName: 'billsPage')
-                    ->through(function (Bill $bill) {
-                        $bill->outstanding_amount = $this->outstandingAmount($bill);
-
-                        return $bill;
-                    });
-            }
-        }
+        $balance = $summary['account_balance'] ?? '0.00';
+        $amountValid = preg_match('/\A\d+(\.\d{1,2})?\z/', trim($this->amount)) === 1;
 
         return [
-            'otherCharges' => $selectedCustomer ? app(PaymentService::class)->eligibleCharges($selectedCustomer, includeServiceFees: true)
-                ->whereIn('target_type', ['reconnection_request_id', 'account_adjustment_id', 'service_fee_id'])
-                ->paginate(20, pageName: 'chargesPage') : collect(),
-            'allocationHistory' => $selectedCustomer && $this->showAllocationHistory
+            'customers' => $customer ? collect() : $directory->quickSearch($this->search),
+            'selectedCustomer' => $customer,
+            'outstandingBills' => $bills,
+            'otherCharges' => $otherCharges,
+            'summary' => $summary,
+            'otherChargesTotal' => $otherCharges->reduce(fn (string $sum, $charge) => Decimal::add($sum, $charge->outstanding), '0.00'),
+            'balanceAfter' => $amountValid ? Decimal::subtract($balance, trim($this->amount)) : null,
+            'targetLabel' => $this->targetLabel($bills, $otherCharges),
+            'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
+            'allocationHistory' => $customer && $this->showAllocationHistory
                 ? DB::table('payment_allocation_operations as operations')
                     ->join('payment_allocations as allocations', 'allocations.id', '=', 'operations.payment_allocation_id')
                     ->join('payments', 'payments.id', '=', 'allocations.payment_id')
@@ -269,293 +290,227 @@ new class extends Component
                     ->leftJoin('bills', 'bills.id', '=', 'allocations.bill_id')
                     ->leftJoin('reconnection_requests as requests', 'requests.id', '=', 'allocations.reconnection_request_id')
                     ->leftJoin('account_adjustments as adjustments', 'adjustments.id', '=', 'allocations.account_adjustment_id')
-                    ->where('payments.customer_id', $selectedCustomer->id)->orderByDesc('operations.id')->limit(50)
+                    ->where('payments.customer_id', $customer->id)->orderByDesc('operations.id')->limit(50)
                     ->get(['operations.amount', 'operations.created_at', 'operations.allocation_mode', 'operations.reason',
                         'users.name as actor', 'bills.bill_number', 'requests.request_number', 'adjustments.reference as adjustment_reference', 'allocations.account_adjustment_id', 'allocations.service_fee_id'])
                 : collect(),
-            'customers' => $customers,
-            'selectedCustomer' => $selectedCustomer,
-            'outstandingBills' => $outstandingBills,
         ];
+    }
+
+    private function targetLabel($bills, $otherCharges): string
+    {
+        if ($this->selectedBillId) {
+            $bill = collect($bills instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator ? $bills->items() : $bills)->firstWhere('id', $this->selectedBillId);
+
+            return 'Water bill '.($bill?->bill_number ?? '#'.$this->selectedBillId).', then oldest charges';
+        }
+        foreach (['reconnection_request_id' => [$this->selectedReconnectionRequestId, 'Reconnection fee'], 'service_fee_id' => [$this->selectedServiceFeeId, 'New service fee'], 'account_adjustment_id' => [$this->selectedAdjustmentId, 'Opening balance / debit']] as $type => [$id, $label]) {
+            if ($id) {
+                return $label.' #'.$id.', then oldest charges';
+            }
+        }
+
+        return 'Oldest charges first';
     }
 };
 ?>
 
+@php
+    $chargeLabels = ['reconnection_request_id' => 'Reconnection fee', 'service_fee_id' => 'New service fee', 'account_adjustment_id' => 'Opening balance / debit'];
+    $methodLabels = ['MPESA' => 'M-Pesa', 'CASH' => 'Cash', 'BANK' => 'Bank', 'OTHER' => 'Other'];
+    $targeted = $selectedBillId || $selectedReconnectionRequestId || $selectedAdjustmentId || $selectedServiceFeeId;
+@endphp
+
 <div class="space-y-6">
-
-    <div>
-        <flux:heading size="xl">
-            Record Payment
-        </flux:heading>
-
-        <flux:text class="mt-2">
-            Search for a customer and allocate a payment
-            automatically oldest-first, or choose an audited charge target.
-        </flux:text>
-    </div>
+    <x-ui.page-header title="Record payment" description="Find the customer, check what they owe, then record the money received. A receipt is ready as soon as it is saved." />
 
     @if ($successMessage)
-        <div class="rounded-lg border p-4">
+        <x-ui.notice variant="success">
             {{ $successMessage }}
-        </div>
+            @if ($receiptPaymentId)
+                <x-slot:actions>
+                    <flux:button size="sm" :href="route('admin.payments.receipt', $receiptPaymentId)" target="_blank" icon="printer">Print receipt</flux:button>
+                </x-slot:actions>
+            @endif
+        </x-ui.notice>
     @endif
 
-    {{-- Customer search --}}
-    <div class="space-y-3">
-
-        <flux:input
-            wire:model.live.debounce.300ms="search"
-            label="Search customer"
-            placeholder="Name, customer number, phone or connection"
-        />
-
-        @if (
-            strlen(trim($search)) >= 2 &&
-            ! $selectedCustomerId
-        )
-            <div class="space-y-2">
-
-                @forelse ($customers as $customer)
-
-                    <button
-                        type="button"
-                        wire:click="selectCustomer({{ $customer->id }})"
-                        class="w-full rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                        <div class="font-semibold">
-                            {{ $customer->name }}
-                        </div>
-
-                        <div class="text-sm text-zinc-500">
-                            {{ $customer->customer_number }}
-
-                            @if ($customer->phone)
-                                · {{ $customer->phone }}
-                            @endif
-                        </div>
-                    </button>
-
-                @empty
-
-                    <div class="text-sm text-zinc-500">
-                        No customers found.
-                    </div>
-
-                @endforelse
-
-            </div>
-        @endif
-
-    </div>
-
-    {{-- Selected customer --}}
-    @if ($selectedCustomer)
-
-
-        <div class="rounded-lg border p-4">
-
-            <div class="flex items-start justify-between">
-
+    {{-- 1. Customer --}}
+    @if (! $selectedCustomer)
+        <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="payment-customer">
+            <flux:heading id="payment-customer" size="lg">Customer</flux:heading>
+            <flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, customer number, phone or connection" icon="magnifying-glass" />
+            <div wire:loading.flex wire:target="search" class="items-center gap-2 text-sm text-zinc-500"><flux:icon.loading class="size-4" /> Searching…</div>
+            @if (mb_strlen(trim($search)) >= 2)
+                <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200" wire:loading.class="opacity-60" wire:target="search">
+                    @forelse ($customers as $result)
+                        <li wire:key="customer-{{ $result->id }}">
+                            <button type="button" wire:click="selectCustomer({{ $result->id }})" class="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-teal-50 focus-visible:bg-teal-50">
+                                <span class="min-w-0">
+                                    <span class="block font-medium text-zinc-900">{{ $result->name }}</span>
+                                    <span class="block text-sm text-zinc-500">{{ $result->customer_number }}@if ($result->phone) · {{ $result->phone }}@endif</span>
+                                </span>
+                                <x-ui.money :amount="$result->account_balance" balance class="text-sm" />
+                            </button>
+                        </li>
+                    @empty
+                        <li class="px-4 py-6 text-center text-sm text-zinc-500">No customer matches "{{ $search }}". Try a phone number or customer number.</li>
+                    @endforelse
+                </ul>
+            @else
+                <flux:text>Type at least two characters.</flux:text>
+            @endif
+        </section>
+    @else
+        {{-- Account context --}}
+        <section class="rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="payment-customer">
+            <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <div class="font-semibold">
-                        {{ $selectedCustomer->name }}
-                    </div>
+                    <flux:heading id="payment-customer" size="lg">{{ $selectedCustomer->name }}</flux:heading>
+                    <flux:text>{{ $selectedCustomer->customer_number }}@if ($selectedCustomer->phone) · {{ $selectedCustomer->phone }}@endif</flux:text>
+                </div>
+                <div class="flex gap-2">
+                    <flux:button size="sm" variant="ghost" :href="route('admin.billing.accounts.show', $selectedCustomer)" wire:navigate>Open account</flux:button>
+                    <flux:button size="sm" wire:click="clearSelection">Change customer</flux:button>
+                </div>
+            </div>
+            <dl class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div class="rounded-lg bg-zinc-50 p-3">
+                    <dt class="text-xs font-medium text-zinc-500">Account balance</dt>
+                    <dd class="mt-1 text-lg"><x-ui.money :amount="$summary['account_balance']" balance /></dd>
+                </div>
+                <div class="rounded-lg bg-zinc-50 p-3">
+                    <dt class="text-xs font-medium text-zinc-500">Water bills due</dt>
+                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$summary['total_outstanding']" /></dd>
+                </div>
+                <div class="rounded-lg bg-zinc-50 p-3">
+                    <dt class="text-xs font-medium text-zinc-500">Fees and other charges due</dt>
+                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$otherChargesTotal" /></dd>
+                </div>
+                <div class="rounded-lg bg-zinc-50 p-3">
+                    <dt class="text-xs font-medium text-zinc-500">Credit available</dt>
+                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$summary['unallocated_credit']" /></dd>
+                </div>
+            </dl>
+        </section>
 
-                    <div class="text-sm text-zinc-500">
-                        {{ $selectedCustomer->customer_number }}
-                    </div>
+        <div class="grid gap-6 lg:grid-cols-5">
+            {{-- 2. What the payment settles --}}
+            <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-3" aria-labelledby="payment-target">
+                <div>
+                    <flux:heading id="payment-target" size="lg">What this payment pays</flux:heading>
+                    <flux:text class="mt-1">By default it pays the oldest unpaid charges first. Anything left over is kept as credit and used on the next bill.</flux:text>
                 </div>
 
-                <flux:button
-                    size="sm"
-                    variant="ghost"
-                    wire:click="clearSelection"
-                >
-                    Change
-                </flux:button>
-
-            </div>
-
-        </div>
-
-        {{-- Outstanding bills --}}
-        <div class="space-y-3">
-
-            <flux:heading size="lg">
-                Outstanding Bills
-            </flux:heading>
-
-            @forelse ($outstandingBills as $bill)
-
-                <button
-                    type="button"
-                    wire:click="selectBill({{ $bill->id }})"
-                    class="w-full rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                >
-
-                    <div class="flex justify-between gap-4">
-
-                        <div>
-                            <div class="font-semibold">
-                                {{ $bill->bill_number }}
-                            </div>
-
-                            <div class="text-sm text-zinc-500">
-                                {{ $bill->billing_period->format('F Y') }}
-                                ·
-                                {{ $bill->connection->connection_number }}
-                            </div>
-                        </div>
-
-                        <div class="text-right">
-
-                            <div class="font-semibold">
-                                KES
-                                {{ number_format(
-                                    $bill->outstanding_amount,
-                                    2
-                                ) }}
-                            </div>
-
-                            <div class="text-sm text-zinc-500">
-                                {{ $bill->status }}
-                            </div>
-
-                        </div>
-
-                    </div>
-
+                <button type="button" wire:click="automaticAllocation" aria-pressed="{{ $targeted ? 'false' : 'true' }}"
+                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
+                    <span>
+                        <span class="block font-medium text-zinc-900">Oldest charges first</span>
+                        <span class="block text-sm text-zinc-500">Recommended for ordinary payments</span>
+                    </span>
+                    @unless ($targeted)<flux:icon.check-circle class="size-5 text-teal-600" />@endunless
                 </button>
 
-                @empty
+                @if (count($outstandingBills) || $otherCharges->isNotEmpty())
+                    <p class="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Or pay one charge first</p>
+                    <ul class="space-y-2">
+                        @foreach ($outstandingBills as $bill)
+                            <li wire:key="bill-{{ $bill->id }}">
+                                <button type="button" wire:click="selectBill({{ $bill->id }})" aria-pressed="{{ $selectedBillId === $bill->id ? 'true' : 'false' }}"
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => $selectedBillId === $bill->id, 'border-zinc-200 hover:bg-zinc-50' => $selectedBillId !== $bill->id])>
+                                    <span class="min-w-0">
+                                        <span class="block font-medium text-zinc-900">Water bill · {{ $bill->billing_period->format('F Y') }}</span>
+                                        <span class="block text-sm text-zinc-500">{{ $bill->bill_number }} · {{ $bill->connection->connection_number }}</span>
+                                    </span>
+                                    <span class="text-right">
+                                        <x-ui.money :amount="$bill->outstanding_amount" class="block font-semibold text-zinc-900" />
+                                        <x-ui.status-badge :status="$bill->status" />
+                                    </span>
+                                </button>
+                            </li>
+                        @endforeach
+                        @foreach ($otherCharges as $charge)
+                            @php($chargeSelected = ['reconnection_request_id' => $selectedReconnectionRequestId, 'service_fee_id' => $selectedServiceFeeId, 'account_adjustment_id' => $selectedAdjustmentId][$charge->target_type] === $charge->id)
+                            <li wire:key="charge-{{ $charge->target_type }}-{{ $charge->id }}">
+                                <button type="button" wire:click="selectCharge('{{ $charge->target_type }}', {{ $charge->id }})" aria-pressed="{{ $chargeSelected ? 'true' : 'false' }}"
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => $chargeSelected, 'border-zinc-200 hover:bg-zinc-50' => ! $chargeSelected])>
+                                    <span>
+                                        <span class="block font-medium text-zinc-900">{{ $chargeLabels[$charge->target_type] }}</span>
+                                        <span class="block text-sm text-zinc-500">#{{ $charge->id }} · {{ \Illuminate\Support\Carbon::parse($charge->charge_date)->format('j M Y') }}</span>
+                                    </span>
+                                    <x-ui.money :amount="$charge->outstanding" class="font-semibold text-zinc-900" />
+                                </button>
+                            </li>
+                        @endforeach
+                    </ul>
+                    @if ($outstandingBills instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator && $outstandingBills->hasPages())
+                        {{ $outstandingBills->links() }}
+                    @endif
+                @else
+                    <flux:text>Nothing is owed right now. The payment will be kept as credit for the next bill.</flux:text>
+                @endif
 
-                    <div class="rounded-lg border p-4">
-                        <div class="font-medium">
-                            No outstanding bills
-                        </div>
+                @if ($targeted)
+                    <flux:textarea wire:model="allocationReason" label="Why pay this charge first?" rows="2" description="Saved with the payment so other staff can see why it was applied this way." />
+                @endif
+                @error('target')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                @error('selectedBillId')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
 
-                        <div class="mt-1 text-sm text-zinc-500">
-                            Other eligible charges may still be settled by automatic allocation.
-                        </div>
+                <div class="border-t border-zinc-100 pt-3">
+                    <flux:button size="sm" variant="ghost" wire:click="viewAllocationHistory" icon="clock">{{ $showAllocationHistory ? 'Hide' : 'Show' }} how past payments were applied</flux:button>
+                    @if ($showAllocationHistory)
+                        <ul class="mt-3 divide-y divide-zinc-100 text-sm">
+                            @forelse ($allocationHistory as $operation)
+                                <li class="flex flex-wrap justify-between gap-2 py-2">
+                                    <span>
+                                        <span class="font-medium">{{ $operation->bill_number ?? $operation->request_number ?? $operation->adjustment_reference ?? ($operation->service_fee_id ? 'New service fee SF-'.$operation->service_fee_id : 'Adjustment #'.$operation->account_adjustment_id) }}</span>
+                                        <span class="text-zinc-500">· {{ $operation->allocation_mode === 'ADMIN_TARGET' ? 'Chosen by '.($operation->actor ?? 'admin') : 'Automatic' }} · {{ \Illuminate\Support\Carbon::parse($operation->created_at)->format('j M Y') }}</span>
+                                        @if ($operation->reason)<span class="block text-zinc-500">{{ $operation->reason }}</span>@endif
+                                    </span>
+                                    <x-ui.money :amount="$operation->amount" />
+                                </li>
+                            @empty
+                                <li class="py-2 text-zinc-500">No payments have been applied yet.</li>
+                            @endforelse
+                        </ul>
+                    @endif
+                </div>
+            </section>
+
+            {{-- 3. Payment details --}}
+            <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
+                <flux:heading id="payment-details" size="lg">Payment details</flux:heading>
+                <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
+                <flux:select wire:model="method" label="Method">
+                    @foreach ($methodLabels as $value => $label)
+                        <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                <flux:input wire:model="transactionReference" label="Reference" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : 'Receipt or bank reference (optional)'" />
+                <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
+
+                @if ($balanceAfter !== null)
+                    <div class="flex items-center justify-between rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                        <span class="text-zinc-600">Balance after this payment</span>
+                        <x-ui.money :amount="$balanceAfter" balance />
                     </div>
+                @endif
 
-            @endforelse
-
-            @if ($outstandingBills instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator)
-                {{ $outstandingBills->links() }}
-            @endif
-
+                <flux:button type="submit" variant="primary" class="w-full" wire:loading.attr="disabled" wire:target="review">Review payment</flux:button>
+            </form>
         </div>
 
+        <x-ui.confirm name="confirm-payment" title="Record this payment?" action="recordPayment" confirmLabel="Record payment">
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedCustomer->name }} · {{ $selectedCustomer->customer_number }}</dd>
+                <dt class="text-zinc-500">Amount</dt><dd class="font-semibold text-zinc-900"><x-ui.money :amount="$amount ?: '0'" /></dd>
+                <dt class="text-zinc-500">Method</dt><dd>{{ $methodLabels[$method] ?? $method }}@if ($transactionReference) · {{ $transactionReference }}@endif</dd>
+                <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i') : '—' }}</dd>
+                <dt class="text-zinc-500">Pays</dt><dd>{{ $targetLabel }}</dd>
+                @if ($balanceAfter !== null)
+                    <dt class="text-zinc-500">Balance after</dt><dd><x-ui.money :amount="$balanceAfter" balance /></dd>
+                @endif
+            </dl>
+        </x-ui.confirm>
     @endif
-
-    {{-- Payment form --}}
-    @if ($selectedCustomer)
-
-        <form
-            wire:submit="recordPayment"
-            class="space-y-4 rounded-lg border p-5"
-        >
-
-            <flux:heading size="lg">
-                Payment Details
-            </flux:heading>
-
-            <flux:button type="button" wire:click="automaticAllocation">Automatic oldest-first (default)</flux:button>
-            <p class="text-sm">Automatic receipts settle oldest eligible water bills, reconnection fees and opening/debit adjustments. A selected target is settled first; excess then settles other charges oldest-first. Only the remainder becomes customer credit. Fee payments cannot be reused as water credit.</p>
-            @foreach ($otherCharges as $charge)
-                <flux:button type="button" wire:click="selectCharge('{{ $charge->target_type }}', {{ $charge->id }})">
-                    {{ ['reconnection_request_id' => 'Reconnection fee', 'service_fee_id' => 'New service fee'][$charge->target_type] ?? 'Opening / debit adjustment' }}
-                    #{{ $charge->id }} · {{ $charge->charge_date }} · Outstanding KES {{ \App\Support\Decimal::subtract((string) $charge->charge_amount, (string) $charge->allocated_amount) }}
-                </flux:button>
-            @endforeach
-            @if ($otherCharges instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator)
-                {{ $otherCharges->links() }}
-            @endif
-            @if ($selectedBillId || $selectedReconnectionRequestId || $selectedAdjustmentId)
-                <p>ADMIN target: {{ $selectedBillId ? 'Water bill #'.$selectedBillId : ($selectedReconnectionRequestId ? 'Reconnection fee #'.$selectedReconnectionRequestId : 'Adjustment #'.$selectedAdjustmentId) }}. Actor: {{ auth()->user()->name }}.</p>
-                <flux:textarea wire:model="allocationReason" label="Mandatory allocation override reason" />
-            @else
-                <p>Automatic oldest-first selected.</p>
-            @endif
-            <flux:button type="button" wire:click="viewAllocationHistory">View allocation history</flux:button>
-            @if ($showAllocationHistory)
-                <div class="space-y-2 rounded-lg border p-3">
-                    <p>Latest 50 allocation operations</p>
-                    @forelse ($allocationHistory as $operation)
-                        <p>{{ $operation->created_at }} · {{ $operation->actor ?? 'System' }} · {{ $operation->allocation_mode ?? 'Legacy' }} · KES {{ $operation->amount }} · {{ $operation->bill_number ?? $operation->request_number ?? $operation->adjustment_reference ?? ($operation->service_fee_id ? 'New service fee SF-'.$operation->service_fee_id : 'Adjustment #'.$operation->account_adjustment_id) }} · {{ $operation->reason }}</p>
-                    @empty
-                        <p>No allocation history.</p>
-                    @endforelse
-                </div>
-            @endif
-            @foreach ($errors->all() as $message)
-                <p role="alert" class="text-sm text-red-600">{{ $message }}</p>
-            @endforeach
-
-            <flux:input
-                wire:model="amount"
-                label="Amount (KES)"
-                type="number"
-                step="0.01"
-                min="0.01"
-            />
-
-            <flux:select
-                wire:model="method"
-                label="Payment Method"
-            >
-                <flux:select.option value="MPESA">
-                    M-Pesa
-                </flux:select.option>
-
-                <flux:select.option value="CASH">
-                    Cash
-                </flux:select.option>
-
-                <flux:select.option value="BANK">
-                    Bank
-                </flux:select.option>
-
-                <flux:select.option value="OTHER">
-                    Other
-                </flux:select.option>
-            </flux:select>
-
-            <flux:input
-                wire:model="transactionReference"
-                label="Transaction Reference"
-                placeholder="e.g. M-Pesa reference"
-            />
-
-            <flux:input
-                wire:model="paidAt"
-                label="Payment Date / Time"
-                type="datetime-local"
-            />
-
-            @error('amount')
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-            @enderror
-
-            @error('selectedBillId')
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-            @enderror
-
-            <flux:button
-                type="submit"
-                variant="primary"
-                wire:loading.attr="disabled"
-            >
-                Record Payment
-            </flux:button>
-
-        </form>
-
-    @endif
-
 </div>

@@ -82,13 +82,13 @@ it('mounts only the selected row and opens it on that click, including switching
     $second = ($this->addInstallation)($this->customer, 2);
     $component = ($this->parentUi)()->call('selectReplacement', $this->installation->id)
         ->assertSet('selectedInstallationId', $this->installation->id)
-        ->assertSeeLivewire('admin.customers.replace-meter')->assertSee('Confirm Replacement')
+        ->assertSeeLivewire('admin.customers.replace-meter')->assertSee('Confirm replacement')
         ->assertSee('Current meter:')->assertSee('Record Final Reading')->assertSee('View Customer Account');
     expect(substr_count($component->html(), 'wire:submit="save"'))->toBe(1);
 
     $component->call('selectReplacement', $second->id)
         ->assertSet('selectedInstallationId', $second->id)
-        ->assertSet('selectedConnectionId', $second->connection_id)->assertSee('Confirm Replacement');
+        ->assertSet('selectedConnectionId', $second->connection_id)->assertSee('Confirm replacement');
     expect(substr_count($component->html(), 'wire:submit="save"'))->toBe(1);
 });
 
@@ -97,14 +97,14 @@ it('cancels, removes the selected child, and reopens the same row cleanly', func
     $token = $parent->get('replacementToken');
     ($this->replacementUi)($token)->assertSet('showForm', true)->call('save')->assertHasErrors()
         ->call('cancel')->assertSet('showForm', false)->assertHasNoErrors()
-        ->assertDontSee('Replace Meter')
+        ->assertDontSee('Replace meter')
         ->assertDispatched('meter-replacement-cancelled',
             customerId: $this->customer->id, installationId: $this->installation->id, replacementToken: $token);
     $parent->dispatch('meter-replacement-cancelled',
         customerId: $this->customer->id, installationId: $this->installation->id, replacementToken: $token)
         ->assertSet('selectedInstallationId', null)->assertSet('replacementToken', null)
         ->assertDontSeeLivewire('admin.customers.replace-meter')
-        ->call('selectReplacement', $this->installation->id)->assertSee('Confirm Replacement');
+        ->call('selectReplacement', $this->installation->id)->assertSee('Confirm replacement');
     expect($parent->get('replacementToken'))->not->toBe($token);
 });
 
@@ -199,5 +199,5 @@ it('refreshes history and preserves the success message after replacement', func
         ->assertSee('CONNECTION-NEW')->assertSee('RETIRED')->assertSee('Damaged')
         ->assertViewHas('customer', fn ($customer) => $customer->connections->first()->meterInstallations->count() === 2);
     $new = $this->customer->connections()->first()->meterInstallations()->whereNull('removed_at')->firstOrFail();
-    $parent->call('selectReplacement', $new->id)->assertSee('Confirm Replacement')->assertSet('successMessage', null);
+    $parent->call('selectReplacement', $new->id)->assertSee('Confirm replacement')->assertSet('successMessage', null);
 });

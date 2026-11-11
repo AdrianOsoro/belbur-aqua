@@ -28,7 +28,7 @@
 
             <flux:input
                 wire:model="name"
-                label="Customer Name"
+                label="Customer name"
             />
 
         @error('name')

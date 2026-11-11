@@ -92,9 +92,9 @@ it('uses only a minimal installation query for the closed widget', function (str
     }
 
     if ($status === 'active') {
-        $component->assertSeeHtml('wire:click="openForm"')->assertSee('Replace Meter');
+        $component->assertSeeHtml('wire:click="openForm"')->assertSee('Replace meter');
     } else {
-        $component->assertDontSee('Replace Meter');
+        $component->assertDontSee('Replace meter');
     }
 })->with(['active', 'removed', 'missing', 'another connection']);
 
@@ -180,13 +180,13 @@ it('returns to minimal reads on cancel and rechecks removal status', function (b
 
     expectMeterReplacementReadCounts($queries, ['meter_installations' => 1]);
     $component->assertSet('showForm', false)->assertHasNoErrors()->assertNotDispatched('meter-replaced')
-        ->assertDontSee('Confirm Replacement')->assertDontSee('Before you replace this meter')
+        ->assertDontSee('Confirm replacement')->assertDontSee('Before you replace this meter')
         ->assertViewHas('installation', fn ($installation) => $installation->getRelations() === []
             && ($installation->removed_at !== null) === $removedWhileOpen);
     if ($removedWhileOpen) {
-        $component->assertDontSee('Replace Meter');
+        $component->assertDontSee('Replace meter');
     } else {
-        $component->assertSee('Replace Meter');
+        $component->assertSee('Replace meter');
     }
 })->with([false, true]);
 
@@ -223,7 +223,7 @@ it('keeps a successful replacement closed and cheap without showing the old repl
         ->set('replacementReason', 'Damaged meter')->call('save')
         ->assertHasNoErrors()->assertSet('showForm', false)->assertDispatched('meter-replaced')
         ->assertSee('Meter replaced successfully. Any unpaid bills remain on the customer’s account.')
-        ->assertDontSee('Replace Meter')->assertDontSee('Confirm Replacement');
+        ->assertDontSee('Replace meter')->assertDontSee('Confirm replacement');
 
     expect($this->installation->fresh()->removed_at->toDateString())->toBe('2026-10-11');
     $newInstallation = $this->connection->meterInstallations()->whereNull('removed_at')->firstOrFail();
@@ -234,5 +234,5 @@ it('keeps a successful replacement closed and cheap without showing the old repl
 
     expectMeterReplacementReadCounts($queries, ['meter_installations' => 1]);
     $component->assertSet('showForm', false)->assertSee('Meter replaced successfully.')
-        ->assertDontSee('Replace Meter')->assertDontSee('Before you replace this meter');
+        ->assertDontSee('Replace meter')->assertDontSee('Before you replace this meter');
 });

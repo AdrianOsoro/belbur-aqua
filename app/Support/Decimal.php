@@ -71,6 +71,17 @@ final class Decimal
         return $normalized;
     }
 
+    /** Thousands-separated display string ("1,234.50", "-808.45") without a float round trip. */
+    public static function format(string $value, int $scale = 2): string
+    {
+        $normalized = self::normalize($value === '' ? '0' : $value, $scale);
+        $negative = str_starts_with($normalized, '-');
+        [$integer, $fraction] = array_pad(explode('.', ltrim($normalized, '-')), 2, '');
+        $grouped = ltrim(strrev(implode(',', str_split(strrev($integer), 3))), ',');
+
+        return ($negative ? '-' : '').$grouped.($scale > 0 ? '.'.$fraction : '');
+    }
+
     public static function compare(string $left, string $right, int $scale = 2): int
     {
         return bccomp(self::normalize($left, $scale), self::normalize($right, $scale), $scale);

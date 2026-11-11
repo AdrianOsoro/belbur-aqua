@@ -6,6 +6,7 @@ use App\Services\AccountService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -97,6 +98,22 @@ final class CustomerDirectory
             'credit' => (int) $stats->credit,
             'total_outstanding' => Decimal::normalize((string) $stats->total_outstanding),
         ];
+    }
+
+    /**
+     * A short customer lookup (name, number, phone, connection) with each customer's balance.
+     *
+     * @return Collection<int, \stdClass>
+     */
+    public function quickSearch(string $term, int $limit = 10): Collection
+    {
+        if (mb_strlen(trim($term)) < 2) {
+            return collect();
+        }
+        $customers = $this->rows();
+        $this->search($customers, trim($term));
+
+        return $customers->orderBy('customers.name')->limit($limit)->get();
     }
 
     /** One row per customer: customer columns, account_balance and connection counts. */

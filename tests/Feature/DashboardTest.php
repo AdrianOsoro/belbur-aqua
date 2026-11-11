@@ -17,5 +17,5 @@ test('meter agents go straight to recording readings', function () {
     $this->actingAs(User::factory()->create(['role' => 'METER_AGENT', 'active' => true]));
 
     $this->get(route('dashboard'))->assertRedirect(route('readings.record'));
-    $this->get(route('readings.record'))->assertOk()->assertSee('Record Reading')->assertDontSee('Dashboard');
+    $this->get(route('readings.record'))->assertOk()->assertSee('Record reading')->assertDontSee('Dashboard');
 });

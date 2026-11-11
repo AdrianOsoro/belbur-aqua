@@ -4,7 +4,7 @@
    Professional light water-utility administration interface.
 
    Scoped under .ba-admin so the Admin design does not interfere
-   with the Meter Agent / legacy application UI.
+   with the meter-agent layout.
 ============================================================ */
 
 /* ============================================================
@@ -12,16 +12,19 @@
 ============================================================ */
 
 .ba-admin {
-    --ba-ink: #1e3a5f;
-    --ba-muted: #64748b;
-    --ba-blue: #3b82f6;
-    --ba-blue-hover: #2563eb;
-    --ba-line: #dbeafe;
-    --ba-bg: #f0f9ff;
+    /* Brand: deep navy frame and text from the logo, one teal accent for actions,
+       cool neutral surfaces. Teal sits between the logo's aqua blue and lime green. */
+    --ba-ink: #13294b;
+    --ba-muted: #5b6b7f;
+    --ba-accent: #0f766e;        /* 5.5:1 on white */
+    --ba-accent-hover: #115e59;
+    --ba-line: #e3e8ef;
+    --ba-bg: #f5f7fb;
     --ba-card: #ffffff;
-    --ba-soft-blue: #dbeafe;
+    --ba-accent-soft: #e6f4f1;
     --ba-danger: #b42318;
-    --ba-warning: #a68437;
+    --ba-warning: #a15c07;
+    --ba-success: #15803d;
 
     min-height: 100vh;
 
@@ -30,10 +33,7 @@
     color: var(--ba-ink);
     background: var(--ba-bg);
 
-    font-family:
-        Inter,
-        Arial,
-        sans-serif;
+    font-family: var(--font-sans);  /* Instrument Sans, loaded by @fonts; same face as sign-in and agent pages */
 
     color-scheme: light;
 }
@@ -105,64 +105,12 @@
     white-space: nowrap;
 }
 
-.ba-drop {
-    flex: none;
-
-    padding:
-        9px
-        13px;
-
-    color: #ffffff;
-
-    background:
-        var(--ba-blue);
-
-    border-radius:
-        12px
-        12px
-        12px
-        3px;
-}
 
 .ba-brand:hover {
     color: var(--ba-ink);
 }
 
-.ba-drop {
-    flex: none;
 
-    padding:
-        9px
-        13px;
-
-    color: #ffffff;
-
-    background:
-        var(--ba-blue);
-
-    border-radius:
-        12px
-        12px
-        12px
-        3px;
-
-    font-size: 25px;
-
-    line-height: 1.3;
-}
-
-.ba-brand small {
-    display: block;
-
-    margin-top: 5px;
-
-    color:
-        var(--ba-muted);
-
-    font-size: 10px;
-
-    letter-spacing: 3px;
-}
 
 /* ============================================================
    NAVIGATION
@@ -183,7 +131,7 @@
         12px
         14px;
 
-    color: #717884;
+    color: #5b6b7f;
 
     border-radius: 8px;
 
@@ -198,7 +146,7 @@
 
 .ba-navitem:hover {
     color:
-        var(--ba-blue);
+        var(--ba-accent);
 
     background: #f5f7f4;
 }
@@ -208,7 +156,7 @@
         var(--ba-ink);
 
     background:
-        var(--ba-soft-blue);
+        var(--ba-accent-soft);
 
     font-weight: 650;
 }
@@ -264,7 +212,7 @@
 
 .ba-sidebottom a:hover {
     color:
-        var(--ba-blue);
+        var(--ba-accent);
 }
 
 .ba-avatar {
@@ -279,7 +227,7 @@
     flex: none;
 
     color:
-        var(--ba-blue);
+        var(--ba-accent);
 
     background: #e1e5eb;
 
@@ -305,14 +253,14 @@
 
     font: inherit;
 
-    font-size: 11px;
+    font-size: 13px;
 
     cursor: pointer;
 }
 
 .ba-logout:hover {
     color:
-        var(--ba-blue);
+        var(--ba-accent);
 }
 
 /* ============================================================
@@ -415,7 +363,7 @@
     color:
         var(--ba-muted);
 
-    font-size: 11px;
+    font-size: 12px;
 }
 
 .ba-pill {
@@ -440,20 +388,7 @@
 
     border-radius: 30px;
 
-    font-size: 11px;
-}
-
-.ba-status-dot {
-    width: 6px;
-
-    height: 6px;
-
-    flex: none;
-
-    background:
-        var(--ba-blue);
-
-    border-radius: 50%;
+    font-size: 12px;
 }
 
 /* ============================================================
@@ -495,41 +430,6 @@
    PAGE TITLE
 ============================================================ */
 
-.ba-titlebar {
-    display: flex;
-
-    align-items: center;
-
-    justify-content:
-        space-between;
-
-    gap: 16px;
-
-    width: 100%;
-
-    margin-bottom: 28px;
-}
-
-.ba-titlebar > * {
-    min-width: 0;
-}
-
-.ba-titlebar h1 {
-    margin:
-        0
-        0
-        9px;
-
-    color:
-        var(--ba-ink);
-
-    font-size: 29px;
-
-    font-weight: 600;
-
-    letter-spacing: -0.8px;
-}
-
 .ba-admin p.ba-subtitle {
     margin: 0;
 
@@ -545,70 +445,9 @@
    Used by Belbur-specific non-Flux actions.
 ============================================================ */
 
-.ba-primary {
-    display: inline-flex;
-
-    align-items: center;
-
-    justify-content: center;
-
-    gap: 8px;
-
-    padding:
-        12px
-        18px;
-
-    color: #ffffff;
-
-    background:
-        #111827;
-
-    border:
-        1px solid
-        #111827;
-
-    border-radius: 7px;
-
-    font-size: 12px;
-
-    font-weight: 600;
-
-    line-height: 1;
-
-    text-decoration: none;
-
-    cursor: pointer;
-}
-
-.ba-primary:hover {
-    color: #ffffff;
-
-    background:
-        #000000;
-
-    border-color:
-        #000000;
-}
-
 /* ============================================================
    DASHBOARD STATISTICS
 ============================================================ */
-
-.ba-stats {
-    display: grid;
-
-    grid-template-columns:
-        repeat(
-            4,
-            minmax(0, 1fr)
-        );
-
-    gap: 18px;
-
-    width: 100%;
-
-    margin-bottom: 25px;
-}
 
 .ba-stat,
 .ba-card {
@@ -623,67 +462,9 @@
     border-radius: 10px;
 }
 
-.ba-stat {
-    padding: 22px;
-}
-
-.ba-stat-label {
-    display: flex;
-
-    align-items: center;
-
-    justify-content:
-        space-between;
-
-    gap: 10px;
-
-    color: #717984;
-
-    font-size: 12px;
-}
-
-.ba-stat strong {
-    display: block;
-
-    margin:
-        18px
-        0
-        12px;
-
-    color:
-        var(--ba-ink);
-
-    font-size: 29px;
-
-    font-weight: 600;
-
-    letter-spacing: -1px;
-}
-
-.ba-stat small {
-    color:
-        var(--ba-muted);
-
-    font-size: 10px;
-}
-
 /* ============================================================
    DASHBOARD MIDDLE GRID
 ============================================================ */
-
-.ba-middle {
-    display: grid;
-
-    grid-template-columns:
-        minmax(0, 1.8fr)
-        minmax(280px, 1fr);
-
-    gap: 22px;
-
-    width: 100%;
-
-    margin-bottom: 24px;
-}
 
 .ba-card {
     overflow: hidden;
@@ -723,12 +504,15 @@
 ============================================================ */
 
 .ba-link {
-    color:
-        var(--ba-ink);
-
-    font-size: 12px;
-
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ba-accent);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
     text-decoration: none;
+    cursor: pointer;
 }
 
 .ba-link:hover {
@@ -763,15 +547,15 @@
 
 .ba-table th {
     padding:
-        13px
-        24px;
+        10px
+        20px;
 
     color:
         var(--ba-muted);
 
-    background: #f0f9ff;
+    background: #f8fafc;
 
-    font-size: 10px;
+    font-size: 12px;
 
     font-weight: 600;
 
@@ -782,13 +566,14 @@
 
     border-bottom:
         1px solid
-        #dbeafe;
+        var(--ba-line);
 }
 
+/* Compact rows (about 52px) so a laptop screen shows twice as many customers. */
 .ba-table td {
     padding:
-        17px
-        24px;
+        11px
+        20px;
 
     border-bottom:
         1px solid
@@ -798,7 +583,7 @@
 }
 
 .ba-table tbody tr:hover td {
-    background: #f8fbff;
+    background: #f7faf9;
 }
 
 .ba-table tbody tr:last-child td {
@@ -813,44 +598,12 @@
     color:
         var(--ba-muted);
 
-    font-size: 10px;
+    font-size: 12px;
 }
 
 /* ============================================================
    BADGES
 ============================================================ */
-
-.ba-badge {
-    display: inline-flex;
-
-    align-items: center;
-
-    padding:
-        5px
-        9px;
-
-    color:
-        var(--ba-ink);
-
-    background: #e9edf3;
-
-    border-radius: 5px;
-
-    font-size: 10px;
-}
-
-.ba-badge.pending {
-    color:
-        var(--ba-warning);
-
-    background: #faf1df;
-}
-
-.ba-badge.inactive {
-    color: #757b85;
-
-    background: #edeef0;
-}
 
 /* ============================================================
    FLUX HEADINGS / TEXT
@@ -865,14 +618,11 @@
 }
 
 .ba-admin [data-flux-heading][class*="text-2xl"] {
-    color:
-        var(--ba-ink);
-
-    font-size: 29px;
-
+    color: var(--ba-ink);
+    font-size: 28px;
     font-weight: 600;
-
-    letter-spacing: -0.8px;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
 }
 
 .ba-admin [data-flux-text] {
@@ -924,7 +674,7 @@
 
 .ba-admin input::placeholder,
 .ba-admin textarea::placeholder {
-    color: #979da6;
+    color: #6b7280;
 
     opacity: 1;
 }
@@ -932,10 +682,6 @@
 /* ============================================================
    LINKS INSIDE MAIN CONTENT
 ============================================================ */
-
-.ba-main a:not([data-flux-button]):not(.ba-primary) {
-    text-underline-offset: 2px;
-}
 
 /* ============================================================
    ACCESSIBILITY
@@ -948,7 +694,7 @@
 .ba-admin textarea:focus-visible {
     outline:
         2px solid
-        var(--ba-blue);
+        var(--ba-accent);
 
     outline-offset: 3px;
 }
@@ -967,20 +713,6 @@
         padding:
             0
             25px;
-    }
-
-    .ba-stats {
-        gap: 10px;
-    }
-
-    .ba-stat strong {
-        font-size: 24px;
-    }
-
-    .ba-middle {
-        grid-template-columns:
-            minmax(0, 1.5fr)
-            minmax(250px, 1fr);
     }
 }
 
@@ -1052,35 +784,9 @@
             16px;
     }
 
-    .ba-stats {
-        grid-template-columns:
-            repeat(
-                2,
-                minmax(0, 1fr)
-            );
-    }
-
-    .ba-middle {
-        grid-template-columns:
-            minmax(0, 1fr);
-    }
-
-    .ba-titlebar {
-        align-items:
-            flex-start;
-    }
-
-    .ba-titlebar h1 {
-        font-size: 24px;
-    }
-
     .ba-table td,
     .ba-table th {
         padding: 15px;
-    }
-
-    .ba-primary {
-        white-space: nowrap;
     }
 }
 
@@ -1089,19 +795,6 @@
 ============================================================ */
 
 @media (max-width: 560px) {
-
-    .ba-stats {
-        grid-template-columns:
-            minmax(0, 1fr);
-    }
-
-    .ba-titlebar {
-        flex-direction:
-            column;
-
-        align-items:
-            stretch;
-    }
 
     .ba-header {
         height: 70px;
@@ -1123,164 +816,29 @@
    Matches Belbur Aqua admin navigation
 ========================================================= */
 
-.ba-nav-directory {
-    margin: 4px 8px;
-}
-
 /* Directory row */
-
-.ba-nav-directory-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-
-    min-height: 42px;
-    padding: 0 12px;
-
-    border-radius: 10px;
-
-    color: #4e5969;
-
-    font-size: 13px;
-    font-weight: 650;
-    letter-spacing: 0;
-
-    cursor: pointer;
-    user-select: none;
-
-    list-style: none;
-
-    transition:
-        background 0.15s ease,
-        color 0.15s ease;
-}
-
-.ba-nav-directory-title::-webkit-details-marker {
-    display: none;
-}
-
-.ba-nav-directory-title::marker {
-    display: none;
-    content: "";
-}
 
 /* Hover should feel like normal sidebar navigation */
 
-.ba-nav-directory-title:hover {
-    background: rgba(20, 115, 95, 0.07);
-    color: #173a6b;
-}
-
 /* Chevron */
 
-.ba-directory-chevron {
-    flex-shrink: 0;
-
-    width: 15px;
-    height: 15px;
-
-    color: #8a93a0;
-
-    transition:
-        transform 0.18s ease,
-        color 0.15s ease;
-}
-
-.ba-nav-directory-title:hover
-.ba-directory-chevron {
-    color: #173a6b;
-}
-
-.ba-nav-directory[open]
-> .ba-nav-directory-title
-.ba-directory-chevron {
-    transform: rotate(90deg);
-}
-
 /* Contents */
-
-.ba-nav-directory-content {
-    margin-top: 2px;
-    padding-left: 4px;
-}
 
 /* =========================================================
    TOP-LEVEL MODULE DIRECTORIES
 ========================================================= */
 
-.ba-nav-directory:not(.ba-nav-subdirectory)
-> .ba-nav-directory-title {
-    color: #28384f;
-
-    font-size: 12px;
-    font-weight: 750;
-    letter-spacing: 0.055em;
-}
-
 /* Open module gets a very subtle emphasis */
-
-.ba-nav-directory[open]:not(.ba-nav-subdirectory)
-> .ba-nav-directory-title {
-    color: #113566;
-}
 
 /* =========================================================
    SERVICE MANAGEMENT SUBDIRECTORY
 ========================================================= */
 
-.ba-nav-subdirectory {
-    position: relative;
-
-    margin: 5px 0 3px 12px;
-    padding-left: 8px;
-
-    border-left: 1px solid #dce1e8;
-}
-
-.ba-nav-subdirectory
-> .ba-nav-directory-title {
-    min-height: 38px;
-
-    padding: 0 10px;
-
-    color: #606977;
-
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.ba-nav-subdirectory[open]
-> .ba-nav-directory-title {
-    color: #173a6b;
-}
-
-.ba-nav-subdirectory
-> .ba-nav-directory-content {
-    padding-left: 3px;
-}
-
 /* Indent actual Service Management pages */
-
-.ba-nav-subdirectory
-.ba-navitem {
-    margin-left: 3px;
-}
 
 /* =========================================================
    WATER OPERATIONS
 ========================================================= */
-
-.ba-water-directory {
-    margin-top: 10px;
-    padding-top: 10px;
-
-    border-top: 1px solid #e2e5eb;
-}
-
-.ba-water-directory
-> .ba-nav-directory-title {
-    color: #28384f;
-}
 
 /* =========================================================
    FINAL SIDEBAR MODULE REFINEMENT
@@ -1288,164 +846,27 @@
 
 /* Top-level module name + icon */
 
-.ba-directory-name {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-
-    min-width: 0;
-}
-
-.ba-directory-name > svg {
-    flex-shrink: 0;
-
-    color: #6c7889;
-}
-
 /* Top-level module rows */
-
-.ba-module-title {
-    min-height: 43px;
-
-    padding-left: 11px;
-    padding-right: 10px;
-
-    color: #34445b;
-}
-
-.ba-module-title .ba-directory-name > span {
-    font-size: 11.5px;
-    font-weight: 750;
-    letter-spacing: 0.055em;
-}
 
 /* Module hover */
 
-.ba-module-title:hover {
-    background: rgba(20, 115, 95, 0.06);
-}
-
-.ba-module-title:hover
-.ba-directory-name > svg {
-    color: #173a6b;
-}
-
 /* Open module */
-
-.ba-nav-directory[open]
-> .ba-module-title {
-    color: #173a6b;
-}
-
-.ba-nav-directory[open]
-> .ba-module-title
-.ba-directory-name > svg {
-    color: #173a6b;
-}
 
 /* =========================================================
    SERVICE MANAGEMENT
 ========================================================= */
 
-.ba-nav-subdirectory {
-    margin-top: 7px;
-    margin-left: 13px;
-
-    padding-left: 7px;
-
-    border-left: 1px solid #dce0e7;
-}
-
-.ba-nav-subdirectory
-> .ba-nav-directory-title {
-    min-height: 36px;
-
-    padding-left: 9px;
-    padding-right: 9px;
-
-    color: #697380;
-
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0;
-}
-
-.ba-nav-subdirectory
-> .ba-nav-directory-title:hover {
-    color: #173a6b;
-
-    background: rgba(20, 115, 95, 0.045);
-}
-
-.ba-nav-subdirectory[open]
-> .ba-nav-directory-title {
-    color: #173a6b;
-}
-
 /* Child pages */
-
-.ba-nav-subdirectory
-> .ba-nav-directory-content {
-    margin-top: 2px;
-    padding-left: 2px;
-}
-
-.ba-nav-subdirectory
-.ba-navitem {
-    margin-left: 2px;
-}
 
 /* =========================================================
    WATER OPERATIONS SEPARATION
 ========================================================= */
 
-.ba-water-directory {
-    margin-top: 13px;
-
-    padding-top: 12px;
-
-    border-top: 1px solid #e3e6eb;
-}
-
 /* Don't use a large placeholder card */
-
-.ba-module-empty {
-    margin: 3px 12px 7px 32px;
-
-    color: #9197a1;
-
-    font-size: 10.5px;
-    font-weight: 500;
-    line-height: 1.4;
-}
 
 /* =========================================================
    DIRECTORY CHEVRONS
 ========================================================= */
-
-.ba-directory-chevron {
-    flex-shrink: 0;
-
-    width: 14px;
-    height: 14px;
-
-    color: #939aa4;
-
-    transition:
-        transform 0.18s ease,
-        color 0.15s ease;
-}
-
-.ba-nav-directory[open]
-> .ba-nav-directory-title
-> .ba-directory-chevron {
-    transform: rotate(90deg);
-}
-
-.ba-nav-directory-title:hover
-> .ba-directory-chevron {
-    color: #566376;
-}
 
 /* ============================================================
    ADMIN ICON SIZING
@@ -1456,13 +877,6 @@
 ============================================================ */
 
 /* Dashboard statistic icons */
-.ba-stat-label svg {
-    width: 16px;
-    height: 16px;
-    min-width: 16px;
-    min-height: 16px;
-    flex: 0 0 16px;
-}
 
 /* Dashboard card header icons */
 .ba-cardtop > svg {
@@ -1474,13 +888,6 @@
 }
 
 /* Dashboard quick-action icons */
-.ba-quick-action > svg {
-    width: 16px;
-    height: 16px;
-    min-width: 16px;
-    min-height: 16px;
-    flex: 0 0 16px;
-}
 /* ============================================================
    RESPONSIVE SIDEBAR
 ============================================================ */
@@ -1494,7 +901,7 @@
     width: 40px;
     height: 40px;
     border-radius: 8px;
-    background: #111827;
+    background: var(--ba-ink);
     color: #ffffff;
     border: none;
     font-size: 18px;
@@ -1553,7 +960,7 @@
     color: var(--ba-muted);
     border: 1px dashed var(--ba-line);
     border-radius: 10px;
-    background: #f8fbff;
+    background: #f8fafc;
 }
 
 .ba-empty strong {
@@ -1570,7 +977,7 @@
     display: block;
     height: 12px;
     border-radius: 6px;
-    background: linear-gradient(90deg, #eef2f7 25%, #f8fbff 50%, #eef2f7 75%);
+    background: linear-gradient(90deg, #eef2f7 25%, #f8fafc 50%, #eef2f7 75%);
     background-size: 200% 100%;
     animation: ba-shimmer 1.4s infinite;
 }
@@ -1589,7 +996,7 @@
 .ba-admin input:focus-visible,
 .ba-admin select:focus-visible,
 .ba-admin textarea:focus-visible {
-    outline: 2px solid #111827;
+    outline: 2px solid var(--ba-accent);
     outline-offset: 2px;
     border-radius: 6px;
 }
@@ -1617,7 +1024,7 @@
     .ba-table th,
     .ba-table td {
         padding: 10px 12px;
-        font-size: 11px;
+        font-size: 13px;
     }
 
     
@@ -1770,11 +1177,11 @@
 }
 
 .ba-command-palette__panel li button:hover {
-    background: #f0f9ff;
+    background: var(--ba-accent-soft);
 }
 
 .ba-command-palette__panel kbd {
-    font-size: 10px;
+    font-size: 11px;
     padding: 2px 6px;
     border: 1px solid var(--ba-line);
     border-radius: 4px;
@@ -1797,7 +1204,7 @@
 
 .ba-table thead th:first-child {
     z-index: 6;
-    background: #f0f9ff;
+    background: #f8fafc;
 }
 
 /* ============================================================
@@ -1875,8 +1282,6 @@
 
 .ba-card, .ba-stat { animation: ba-fade-in 0.3s ease; }
 
-details.ba-nav-directory > div { transition: max-height 0.2s ease; }
-
 /* ============================================================
    REDUCED MOTION
 ============================================================ */
@@ -1905,7 +1310,7 @@ details.ba-nav-directory > div { transition: max-height 0.2s ease; }
     position: absolute;
     top: -40px;
     left: 0;
-    background: #111827;
+    background: var(--ba-accent);
     color: #ffffff;
     padding: 8px 12px;
     z-index: 100;
@@ -1922,46 +1327,299 @@ details.ba-nav-directory > div { transition: max-height 0.2s ease; }
 ============================================================ */
 
 /* Dashboard-only refinement. Leaves aqua-admin.css and Flux buttons intact. */
-.ba-admin .ba-main:has(.ba-overview){padding:28px 36px}
-.ba-admin [data-flux-main]:has(.ba-overview){padding:0!important;max-width:none;margin:0}
-.ba-overview{width:100%;min-width:0}
-.ba-overview .ba-titlebar{margin-bottom:28px;gap:20px}
-.ba-overview .ba-titlebar h1{font-size:27px;line-height:1.25;margin:0 0 7px}
-.ba-overview .ba-subtitle{font-size:12px;line-height:1.6;color:var(--ba-muted)}
-.ba-overview .ba-primary{background:#111827;color:#fff;display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:10px 15px;font-size:12px;text-decoration:none;border-radius:7px;white-space:nowrap}
-.ba-overview .ba-primary:hover{background:#000;color:#fff}
-.ba-overview .ba-stats{gap:20px;margin-bottom:24px}
-.ba-overview .ba-stat{padding:18px 20px;min-height:0}
-.ba-overview .ba-stat-label{font-size:12px;align-items:center}
-.ba-overview .ba-stat strong{font-size:29px;margin:14px 0 8px;line-height:1.25}
-.ba-overview .ba-stat strong.ba-money{font-size:clamp(18px,1.65vw,26px);overflow-wrap:anywhere}
-.ba-overview .ba-stat small{font-size:11px;line-height:1.5}
-.ba-overview .ba-middle{grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:20px;margin-bottom:20px;align-items:stretch}
-.ba-overview .ba-cardtop{padding:19px 22px;gap:12px}
-.ba-overview .ba-cardtop h2{font-size:15px;margin:0 0 5px}
-.ba-overview .ba-pill{font-size:10px;padding:6px 10px;white-space:nowrap}
-.ba-chart{display:grid;grid-template-columns:28px minmax(0,1fr);grid-template-rows:150px 25px;margin:4px 23px 0;gap:8px 10px}
-.ba-axis{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:10px;color:var(--ba-muted);line-height:1;transform:translateY(-5px)}
-.ba-plot{position:relative;min-width:0;height:150px}
-.ba-chart-grid{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
-.ba-chart-grid i{display:block;border-top:1px solid #dbeafe}
-.ba-chart-columns{position:absolute;inset:0;display:flex;justify-content:space-around;align-items:flex-end;gap:8px}
-.ba-chart-column{height:100%;flex:1;display:flex;align-items:flex-end;justify-content:center;min-width:0}
-.ba-chart-bar{position:relative;background:linear-gradient(180deg,#93c5fd,#3b82f6);width:55%;max-width:40px;min-height:0;border-radius:6px 6px 0 0;transition:filter .2s ease}
-.ba-chart-column:last-child .ba-chart-bar{background:linear-gradient(180deg,#60a5fa,#2563eb)}
-.ba-chart-bar span{position:absolute;bottom:100%;left:0;right:0;text-align:center;font-size:10px;color:var(--ba-ink);padding-bottom:4px}
-.ba-chart-labels{grid-column:2;display:flex;justify-content:space-around;color:var(--ba-muted);font-size:10px}
-.ba-chart-labels span{flex:1;text-align:center}
-.ba-chart-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 22px 18px;font-size:11px;color:var(--ba-muted)}
-.ba-chart-empty{font-size:11px;color:var(--ba-muted);text-align:center;margin:0 20px 8px}
-.ba-service-status{margin:0 22px 17px;padding:15px;background:#eff6ff;border-radius:8px;display:flex;align-items:center;gap:14px}
-.ba-service-count{font-size:30px;font-weight:650;color:var(--ba-blue);line-height:1.1}
-.ba-service-status strong{font-size:12px;display:block;margin-bottom:4px}
-.ba-service-actions{padding:0 22px 18px;display:grid;gap:9px}
-.ba-quick-action{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--ba-line);border-radius:7px;color:#111827;background:#fff;font-size:12px;text-decoration:none}
-.ba-quick-action>span:last-child{margin-left:auto}.ba-quick-action:hover{background:#f3f4f6}
-.ba-overview .ba-table th{padding:11px 22px}.ba-overview .ba-table td{padding:13px 22px}
 
-@media(max-width:1100px){.ba-admin .ba-main:has(.ba-overview){padding:24px}.ba-overview .ba-middle{grid-template-columns:minmax(0,1.5fr) minmax(250px,1fr)}.ba-overview .ba-stat{padding:16px}.ba-overview .ba-stat strong.ba-money{font-size:20px}}
-@media(max-width:900px){.ba-overview .ba-middle{grid-template-columns:1fr}.ba-overview .ba-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.ba-service-actions{grid-template-columns:1fr 1fr}}
-@media(max-width:600px){.ba-admin .ba-main:has(.ba-overview){padding:20px 16px}.ba-overview .ba-titlebar{flex-wrap:wrap}.ba-overview .ba-titlebar h1{font-size:24px}.ba-overview .ba-stats{gap:10px}.ba-overview .ba-stat-label{font-size:11px}.ba-overview .ba-stat strong{font-size:25px}.ba-overview .ba-stat strong.ba-money{font-size:17px}.ba-service-actions{grid-template-columns:1fr}.ba-chart{margin-left:15px;margin-right:15px}.ba-chart-foot{flex-wrap:wrap}.ba-overview .ba-cardtop{padding:17px}}
+/* ============================================================
+   NAVIGATION (grouped, data-driven: App\Support\AdminNavigation)
+============================================================ */
+
+.ba-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 24px;
+}
+
+.ba-navgroup-label {
+    margin: 0 0 4px;
+    padding: 0 12px;
+    color: var(--ba-muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.ba-admin .ba-navitem {
+    margin: 1px 0;
+    padding: 9px 12px;
+    color: #4b5869;
+}
+
+.ba-admin .ba-navitem:hover {
+    color: var(--ba-accent);
+    background: var(--ba-accent-soft);
+}
+
+.ba-admin .ba-navitem.is-active {
+    color: var(--ba-accent);
+    background: var(--ba-accent-soft);
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--ba-accent);
+}
+
+/* Icon rail on small laptops/tablets in landscape. */
+@media (max-width: 800px) {
+    .ba-navgroup-label {
+        display: none;
+    }
+}
+
+/* Phones and portrait tablets: a full-width labelled drawer, not an icon rail. */
+@media (max-width: 768px) {
+    .ba-sidebar {
+        width: min(280px, 85vw);
+        padding: 24px 16px;
+    }
+
+    .ba-brand > span:last-child,
+    .ba-navitem > span,
+    .ba-navgroup-label,
+    .ba-sidebottom {
+        display: revert;
+    }
+
+    .ba-brand {
+        justify-content: flex-start;
+    }
+
+    .ba-admin .ba-navitem {
+        justify-content: flex-start;
+        padding: 10px 12px;
+    }
+
+    .ba-workspace {
+        width: 100%;
+    }
+
+    .ba-header {
+        padding-left: 64px;
+    }
+}
+
+/* Headings read as headings: Flux defaults to a light weight. */
+.ba-admin [data-flux-heading] {
+    font-weight: 600;
+    color: var(--ba-ink);
+}
+
+/* ============================================================
+   TABLES: numbers, row actions and the phone "stacked card" layout
+============================================================ */
+
+.ba-admin .ba-table td.text-right,
+.ba-admin .ba-table th.text-right {
+    text-align: right;
+}
+
+.ba-table-actions {
+    white-space: nowrap;
+    text-align: right;
+}
+
+.ba-table-actions .ba-link + .ba-link {
+    margin-left: 14px;
+}
+
+@media (max-width: 640px) {
+    .ba-table-stack thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+    }
+
+    .ba-table-stack,
+    .ba-table-stack tbody,
+    .ba-table-stack tr,
+    .ba-table-stack td {
+        display: block;
+        width: 100%;
+    }
+
+    .ba-table-stack tr {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--ba-line);
+    }
+
+    .ba-admin .ba-table-stack td {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        padding: 4px 0;
+        border: 0;
+        text-align: right;
+    }
+
+    /* Cards, not rows: drop the pinned first column, hover tint and column dividers. */
+    .ba-admin .ba-table-stack td,
+    .ba-admin .ba-table-stack tbody tr:hover td {
+        position: static;
+        background: transparent;
+        box-shadow: none;
+        font-size: 13px;
+    }
+
+    .ba-table-stack td[data-label]::before {
+        content: attr(data-label);
+        color: var(--ba-muted);
+        font-size: 12px;
+        text-align: left;
+    }
+
+    .ba-table-stack td[data-label="Customer"] {
+        display: block;
+        text-align: left;
+        font-size: 15px;
+    }
+
+    .ba-table-stack td[data-label="Customer"]::before {
+        content: none;
+    }
+
+    .ba-table-stack td.ba-table-actions {
+        justify-content: flex-end;
+        padding-top: 8px;
+    }
+}
+
+
+/* ============================================================
+   NAVY SIDEBAR
+   A dark frame for navigation so it reads apart from the work area,
+   carrying the reversed (white) company logo.
+============================================================ */
+
+.ba-admin {
+    --ba-side-bg: #0b1a3a;
+    --ba-side-line: #1a2b52;
+    --ba-side-text: #cbd5e1;      /* 11.9:1 on the navy */
+    --ba-side-muted: #8ea0bb;     /* 6.8:1 on the navy */
+    --ba-side-hover: #13284f;
+    --ba-side-active: #0f3b4f;    /* navy tinted toward the teal accent */
+    --ba-side-mark: #2dd4bf;
+}
+
+.ba-admin .ba-sidebar {
+    background: var(--ba-side-bg);
+    border-right-color: var(--ba-side-line);
+}
+
+.ba-admin .ba-brand,
+.ba-admin .ba-brand:hover {
+    color: #ffffff;
+}
+
+.ba-admin .ba-navgroup-label {
+    color: var(--ba-side-muted);
+}
+
+.ba-admin .ba-navitem {
+    color: var(--ba-side-text);
+}
+
+.ba-admin .ba-navitem:hover {
+    color: #ffffff;
+    background: var(--ba-side-hover);
+}
+
+.ba-admin .ba-navitem.is-active {
+    color: #ffffff;
+    background: var(--ba-side-active);
+    box-shadow: inset 3px 0 0 var(--ba-side-mark);
+}
+
+.ba-admin .ba-sidebottom {
+    color: var(--ba-side-muted);
+    border-top-color: var(--ba-side-line);
+}
+
+.ba-admin .ba-sidebottom a,
+.ba-admin .ba-sidebottom a:hover {
+    color: #ffffff;
+}
+
+.ba-admin .ba-avatar {
+    color: #ffffff;
+    background: var(--ba-side-active);
+}
+
+.ba-admin .ba-logout {
+    color: var(--ba-side-muted);
+}
+
+.ba-admin .ba-logout:hover {
+    color: #ffffff;
+}
+
+.ba-admin .ba-navitem:focus-visible,
+.ba-admin .ba-brand:focus-visible,
+.ba-admin .ba-logout:focus-visible {
+    outline: 2px solid var(--ba-side-mark);
+    outline-offset: 2px;
+}
+
+.ba-admin .ba-brand {
+    display: block;
+    padding: 0 4px;
+}
+
+.ba-admin .ba-brand-logo {
+    display: block;
+    width: 188px;
+    max-width: 100%;
+    height: auto;
+}
+
+/* Phone drawer: the menu button stays fixed top-left, so start the logo below it. */
+@media (max-width: 768px) {
+    .ba-admin .ba-sidebar {
+        padding-top: 72px;
+    }
+}
+
+/* ============================================================
+   TOUCH TARGETS
+   Small text links keep their look but get a 44px tap area on
+   touch screens and phones (WCAG 2.5.8 asks for 24px; 44px is the
+   comfortable size for thumbs, which is what meter agents use).
+============================================================ */
+
+@media (pointer: coarse), (max-width: 768px) {
+    .ba-touch-link,
+    .ba-admin .ba-link,
+    .ba-admin .ba-logout {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+}
+
+/* ============================================================
+   PAGE RHYTHM AND TYPE SCALE
+   .ba-main already pads the content; Flux's <flux:main> inside it
+   added a second 32px, leaving ~70px above every title.
+   Three heading levels: page title 28px (see the heading rules
+   above), section 18px, labels 14px.
+============================================================ */
+
+.ba-admin .ba-main > [data-flux-main] {
+    padding: 0;
+}
+
+/* Section headings (<flux:heading size="lg">, which Flux renders at 16px). */
+.ba-admin [data-flux-heading].text-base {
+    font-size: 18px;
+    line-height: 1.35;
+}

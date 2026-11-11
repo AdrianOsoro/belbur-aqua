@@ -1,11 +1,14 @@
 <?php
 
+use Illuminate\Support\Facades\Gate;
+use App\Queries\ConnectionSearch;
 use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Models\ReconnectionRequest;
 use App\Services\AccountService;
 use App\Services\ReconnectionService;
 use Carbon\Carbon;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -32,7 +35,17 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->effectiveDate = now()->toDateString();
+        $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
+
+        // Opened from a customer's page: start with that connection selected.
+        $connectionId = request()->query('connection');
+        if (is_string($connectionId) && ctype_digit($connectionId)) {
+            try {
+                $this->selectConnection((int) $connectionId);
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                // Not eligible on this screen (for example, already disconnected): start with a search.
+            }
+        }
     }
 
     public function selectConnection(int $connectionId): void
@@ -50,7 +63,7 @@ new class extends Component
     public function clearSelection(): void
     {
         $this->reset('selectedConnectionId', 'selectedRequestId', 'selectedDisconnectionId', 'requestOperationKey', 'notes', 'allowWaterArrears', 'allowUnpaidFee', 'approvalReason', 'successMessage');
-        $this->effectiveDate = now()->toDateString();
+        $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
         $this->resetValidation();
     }
 
@@ -93,6 +106,7 @@ new class extends Component
             $this->successMessage = $connection->status === 'ACTIVE' && $latestEventId === $event->id
                 ? 'Actual reconnection confirmed. Service is now active.'
                 : "Reconnection recorded, but service state has since changed. Current status: {$connection->status}. Refresh before continuing.";
+            Flux::modal('confirm-reconnection')->close();
         });
     }
 
@@ -103,7 +117,7 @@ new class extends Component
 
     private function perform(callable $action): void
     {
-        abort_unless(Auth::user()?->active && Auth::user()?->role === 'ADMIN', 403);
+        abort_unless(Gate::allows('manage'), 403);
         $this->successMessage = null;
         $this->resetValidation();
         $this->validate(['selectedConnectionId' => ['required', 'integer'], 'notes' => ['nullable', 'string', 'max:2000']]);
@@ -117,19 +131,9 @@ new class extends Component
         }
     }
 
-    public function with(): array
+    public function with(ConnectionSearch $search): array
     {
-        $query = Connection::query()->with(['customer', 'latestDisconnection'])->where('status', 'DISCONNECTED');
-        if (strlen(trim($this->search)) >= 2) {
-            $search = trim($this->search);
-            $query->where(function ($query) use ($search) {
-                $query->where('connection_number', 'ilike', "%{$search}%")->orWhere('zone', 'ilike', "%{$search}%")
-                    ->orWhereHas('customer', function ($query) use ($search) {
-                        $query->where('name', 'ilike', "%{$search}%")->orWhere('customer_number', 'ilike', "%{$search}%")->orWhere('phone', 'ilike', "%{$search}%");
-                    });
-            });
-        }
-        $connections = $query->orderBy('connection_number')->limit(50)->get();
+        $connections = $search->find($this->search, status: 'DISCONNECTED', with: ['customer', 'latestDisconnection']);
         $selectedConnection = $this->selectedConnectionId
             ? ($connections->find($this->selectedConnectionId) ?? Connection::with(['customer', 'latestDisconnection'])->find($this->selectedConnectionId))
             : null;
@@ -151,73 +155,111 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <flux:heading size="xl">Reconnections</flux:heading>
-    <flux:text>Assess the fee, approve eligibility, then confirm actual restoration of service.</flux:text>
+    <x-ui.page-header title="Reconnections" description="Three steps: assess the fee, approve eligibility, then confirm the day service was actually restored. Only the last step turns water back on." />
+
     @if ($successMessage)
-        <div class="rounded-lg border p-4">{{ $successMessage }}</div>
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
-    <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" />
-    <div class="grid gap-6 lg:grid-cols-2">
-        <div class="space-y-3">
+
+    <div class="max-w-md">
+        <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, customer number or connection" />
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <ul class="space-y-3" aria-label="Disconnected connections">
             @forelse ($connections as $connection)
-                <div class="rounded-lg border p-4">
-                    <strong>{{ $connection->customer->name }}</strong>
-                    <p>{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}</p>
-                    <p>{{ $connection->latestDisconnection?->effective_date->format('d M Y') ?? '—' }}</p>
-                    <p>{{ $connection->latestDisconnection?->reason ?: '—' }}</p>
-                    <flux:button size="sm" wire:click="selectConnection({{ $connection->id }})">Review</flux:button>
-                </div>
-            @empty
-                <p>No disconnected connections.</p>
-            @endforelse
-        </div>
-        <div class="space-y-4 rounded-lg border p-5">
-            @if ($selectedConnection)
-                <flux:heading size="lg">{{ $selectedConnection->customer->name }}</flux:heading>
-                <p>{{ $selectedConnection->connection_number }} · {{ $selectedConnection->status }}</p>
-                <flux:button variant="ghost" wire:click="clearSelection">Close</flux:button>
-                @if ($lastDisconnection)
-                    <p>Disconnected: {{ $lastDisconnection->effective_date->format('d M Y') }}</p>
-                    <p>Reason: {{ $lastDisconnection->reason }}</p>
-                    <p>{{ $lastDisconnection->notes }}</p>
-                @endif
-                <p>WATER arrears: KES {{ $waterArrears }}</p>
-                @if ($request)
-                    <p>{{ $request->request_number }} · {{ $request->status }}</p>
-                    <p>Fee required: KES {{ $request->fee_amount }}</p>
-                    <p>Fee paid: KES {{ $request->payment_allocations_sum_amount ?? '0.00' }}</p>
-                    <p>Fee outstanding: KES {{ $feeOutstanding }}</p>
-                    @if ($approval = $request->latestApproval)
-                        <div class="rounded-lg border p-3 text-sm">
-                            <p>Approved by {{ $approval->approvedBy?->name ?? $approval->approved_by }} at {{ $approval->approved_at }}.</p>
-                            <p>Recorded WATER arrears: KES {{ $approval->water_arrears }}; fee outstanding: KES {{ $approval->fee_outstanding }}.</p>
-                            <p>Water arrears exception: {{ $approval->allow_water_arrears ? 'Yes' : 'No' }}.</p>
-                            <p>Unpaid fee authorised: {{ $approval->allow_unpaid_fee ? 'Yes — not a payment' : 'No' }}.</p>
-                            <p>Reason: {{ $approval->reason ?: 'Standard approval' }}</p>
+                <li @class(['rounded-xl border bg-white p-4', 'border-teal-300 ring-2 ring-teal-100' => $selectedConnection?->id === $connection->id, 'border-zinc-200' => $selectedConnection?->id !== $connection->id])>
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="font-semibold text-zinc-900">{{ $connection->customer->name }}</div>
+                            <div class="text-sm text-zinc-500">{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}</div>
+                            <div class="mt-1 text-sm text-zinc-600">
+                                Disconnected {{ $connection->latestDisconnection?->effective_date->format('d M Y') ?? '—' }}
+                                @if ($connection->latestDisconnection?->reason) · {{ $connection->latestDisconnection->reason }} @endif
+                            </div>
                         </div>
+                        <flux:button size="sm" wire:click="selectConnection({{ $connection->id }})">Review</flux:button>
+                    </div>
+                </li>
+            @empty
+                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">No disconnected connections.</li>
+            @endforelse
+        </ul>
+
+        <section class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5" aria-live="polite">
+            @if ($selectedConnection)
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <flux:heading size="lg">{{ $selectedConnection->customer->name }}</flux:heading>
+                        <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
+                            {{ $selectedConnection->connection_number }} <x-ui.status-badge :status="$selectedConnection->status" />
+                        </div>
+                    </div>
+                    <flux:button variant="ghost" size="sm" wire:click="clearSelection">Close</flux:button>
+                </div>
+
+                <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+                    @if ($lastDisconnection)
+                        <dt class="text-zinc-500">Disconnected</dt><dd>{{ $lastDisconnection->effective_date->format('d M Y') }}</dd>
+                        <dt class="text-zinc-500">Reason</dt><dd>{{ $lastDisconnection->reason }}@if ($lastDisconnection->notes)<span class="block text-zinc-500">{{ $lastDisconnection->notes }}</span>@endif</dd>
                     @endif
-                @else
-                    <p>Configured fee: KES {{ config('billing.reconnection_fee') }}. Assessment does not activate service.</p>
-                    <flux:button wire:click="requestFee" wire:loading.attr="disabled">Assess / request fee</flux:button>
+                    <dt class="text-zinc-500">Water bills owed</dt><dd><x-ui.money :amount="$waterArrears" /></dd>
+                    @if ($request)
+                        <dt class="text-zinc-500">Request</dt><dd class="flex flex-wrap items-center gap-2">{{ $request->request_number }} <x-ui.status-badge :status="$request->status" /></dd>
+                        <dt class="text-zinc-500">Fee required</dt><dd><x-ui.money :amount="$request->fee_amount" /></dd>
+                        <dt class="text-zinc-500">Fee paid</dt><dd><x-ui.money :amount="$request->payment_allocations_sum_amount ?? '0.00'" /></dd>
+                        <dt class="text-zinc-500">Fee outstanding</dt><dd class="font-semibold"><x-ui.money :amount="$feeOutstanding" /></dd>
+                    @endif
+                </dl>
+
+                @if ($approval = $request?->latestApproval)
+                    <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm">
+                        <div class="font-medium text-zinc-900">Approved by {{ $approval->approvedBy?->name ?? $approval->approved_by }} on {{ $approval->approved_at?->format('d M Y, H:i') }}</div>
+                        <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+                            <dt class="text-zinc-500">Water bills owed then</dt><dd><x-ui.money :amount="$approval->water_arrears" /></dd>
+                            <dt class="text-zinc-500">Fee outstanding then</dt><dd><x-ui.money :amount="$approval->fee_outstanding" /></dd>
+                            <dt class="text-zinc-500">Water arrears exception</dt><dd>{{ $approval->allow_water_arrears ? 'Yes' : 'No' }}</dd>
+                            <dt class="text-zinc-500">Unpaid fee authorised</dt><dd>{{ $approval->allow_unpaid_fee ? 'Yes — not a payment' : 'No' }}</dd>
+                            <dt class="text-zinc-500">Reason</dt><dd>{{ $approval->reason ?: 'Standard approval' }}</dd>
+                        </dl>
+                    </div>
                 @endif
-                <flux:textarea wire:model="notes" label="Notes" />
-                @if ($request?->status === 'PENDING')
-                    <flux:checkbox wire:model="allowWaterArrears" label="Allow WATER arrears exception" />
-                    <flux:checkbox wire:model="allowUnpaidFee" label="Authorise unpaid fee (not payment)" />
-                    <flux:textarea wire:model="approvalReason" label="Approval / exception reason" />
-                    <flux:button wire:click="approve" wire:loading.attr="disabled">Approve — keep disconnected</flux:button>
+
+                <div class="space-y-4 border-t border-zinc-100 pt-5">
+                    @if (! $request)
+                        <flux:text>Step 1. The reconnection fee is <x-ui.money :amount="(string) config('billing.reconnection_fee')" />. Assessing it does not turn service back on.</flux:text>
+                        <flux:button wire:click="requestFee" wire:loading.attr="disabled">Assess reconnection fee</flux:button>
+                    @endif
+
+                    <flux:textarea wire:model="notes" label="Notes" rows="2" />
+
+                    @if ($request?->status === 'PENDING')
+                        <flux:text>Step 2. Approve once the fee is paid and water bills are settled, or record an exception below.</flux:text>
+                        <flux:checkbox wire:model="allowWaterArrears" label="Allow reconnection with water bills still owed" />
+                        <flux:checkbox wire:model="allowUnpaidFee" label="Authorise an unpaid fee (this is not a payment)" />
+                        <flux:textarea wire:model="approvalReason" label="Reason for the exception" rows="2" />
+                        <flux:button wire:click="approve" wire:loading.attr="disabled" variant="primary">Approve — service stays off</flux:button>
+                    @endif
+
+                    @if ($request?->status === 'APPROVED')
+                        <flux:text>Step 3. Confirm only once water is actually flowing again.</flux:text>
+                        <div class="max-w-xs"><flux:input wire:model="effectiveDate" type="date" label="Date service was restored" /></div>
+                        <flux:modal.trigger name="confirm-reconnection">
+                            <flux:button variant="primary">Confirm reconnection</flux:button>
+                        </flux:modal.trigger>
+                        <x-ui.confirm name="confirm-reconnection" title="Turn service back on?" action="confirm" confirmLabel="Confirm reconnection">
+                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} becomes active from the restoration date you entered.</p>
+                            <p>This does not pay the fee or clear water bills.</p>
+                        </x-ui.confirm>
+                    @endif
+                </div>
+
+                @if ($errors->any())
+                    <x-ui.notice variant="error">@foreach ($errors->all() as $message)<p>{{ $message }}</p>@endforeach</x-ui.notice>
                 @endif
-                @if ($request?->status === 'APPROVED')
-                    <flux:input wire:model="effectiveDate" type="date" label="Actual reconnection date" />
-                    <flux:button wire:click="confirm" wire:loading.attr="disabled" variant="primary">Confirm actual reconnection</flux:button>
-                @endif
-                <p class="text-sm">Approval does not activate service, waive water debt or pay the fee. Only confirmed actual reconnection activates service.</p>
-                @foreach ($errors->all() as $message)
-                    <p role="alert" class="text-sm text-red-600">{{ $message }}</p>
-                @endforeach
             @else
-                <flux:heading>Select a connection</flux:heading>
+                <div class="py-10 text-center text-sm text-zinc-500">Choose a disconnected connection to review.</div>
             @endif
-        </div>
+        </section>
     </div>
 </div>

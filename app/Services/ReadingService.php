@@ -60,7 +60,7 @@ class ReadingService
             if ($operationalContext !== null && (
                 ! in_array($operationalContext, ['FINAL', 'VERIFICATION', 'INVESTIGATION'], true)
                 || $readingPurpose !== 'MONITORING'
-                || $recordedBy->role !== 'ADMIN'
+                || ! Staff::permits($recordedBy, 'manage')
                 || trim($notes ?? '') === ''
             )) {
                 throw ValidationException::withMessages(['operationalContext' => 'Operational readings require an administrator, Monitoring purpose, a valid context and a reason.']);

@@ -6,7 +6,8 @@
 </title>
 
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/images/brand/mark.png" type="image/png" sizes="256x256">
+<meta name="theme-color" content="#0b1a3a">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
 @fonts

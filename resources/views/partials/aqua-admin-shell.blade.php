@@ -9,7 +9,7 @@
     >
 
     <title>
-        {{ $title ?? 'Administration' }} · Belbur Aqua
+        {{ \App\Support\AdminNavigation::current()['label'] ?? ($title ?? 'Administration') }} · Belbur Aqua
     </title>
 
     @fonts
@@ -53,389 +53,33 @@
     <aside class="ba-sidebar">
 
         {{-- BRAND --}}
-        <a
-            class="ba-brand"
-            href="{{ route('dashboard') }}"
-            wire:navigate
-        >
-            <span class="ba-drop">
-                ≈
-            </span>
-
-            <span>
-                belbur aqua
-
-                <small>
-                    ADMINISTRATION
-                </small>
-            </span>
+        <a class="ba-brand" href="{{ route('dashboard') }}" wire:navigate>
+            <img src="{{ asset('images/brand/logo-reversed.png') }}" alt="Belbur Aqua Limited" width="188" height="51" class="ba-brand-logo">
         </a>
 
-        {{-- =====================================================
-            CORE SYSTEM
-        ====================================================== --}}
-
-        <details class="ba-nav-directory" open>
-
-        <summary class="ba-nav-directory-title ba-module-title">
-
-        <span class="ba-directory-name">
-            <flux:icon
-                name="squares-2x2"
-                class="size-4"
-            />
-
-            <span>CORE SYSTEM</span>
-        </span>
-
-        <flux:icon
-            name="chevron-right"
-            class="ba-directory-chevron size-4"
-        />
-
-        </summary>
-
-
-            <div class="ba-nav-directory-content">
-
-                @php
-                    $coreItems = [
-                        [
-                            'dashboard',
-                            'Overview',
-                            'layout-grid'
-                        ],
-
-                        [
-                            'admin.customers.index',
-                            'Customers',
-                            'users'
-                        ],
-
-                        [
-                            'admin.customers.cutover',
-                            'Go-live checklist',
-                            'clipboard-document-list'
-                        ],
-                    ];
-
-                    $billingItems = [
-                        [
-                            'admin.billing.accounts',
-                            'Customer accounts',
-                            'banknotes'
-                        ],
-
-                        [
-                            'admin.payments.record',
-                            'Payments',
-                            'currency-dollar'
-                        ],
-
-                        [
-                            'admin.billing.run',
-                            'Billing run',
-                            'calendar-days'
-                        ],
-
-                        [
-                            'admin.billing.tariffs',
-                            'Tariffs',
-                            'calculator'
-                        ],
-                    ];
-
-                    $operationItems = [
-                        [
-                            'readings.record',
-                            'Meter readings',
-                            'clipboard-document-check'
-                        ],
-
-                        [
-                            'admin.readings.corrections',
-                            'Reading corrections',
-                            'pencil-square'
-                        ],
-                    ];
-                @endphp
-
-
-                @foreach ($coreItems as [$routeName, $label, $icon])
-
-                    <a
-                        href="{{ route($routeName) }}"
-                        wire:navigate
-                        
-                        class="
-                            ba-navitem
-                            {{
-                                request()->routeIs(
-                                    $routeName === 'admin.billing.accounts'
-                                        ? 'admin.billing.accounts*'
-                                        : $routeName
-                                )
-                                    ? 'is-active'
-                                    : ''
-                            }}
-                        "
-
-                        title="{{ $label }}"
-
-                        @if(
-                            request()->routeIs(
-                                $routeName === 'admin.billing.accounts'
-                                    ? 'admin.billing.accounts*'
-                                    : $routeName
-                            )
-                        )
-                            aria-current="page"
-                        @endif
-                        >
-
-                        <flux:icon
-                            :name="$icon"
-                            class="size-5"
-                        />
-
-                        <span>
-                            {{ $label }}
-                        </span>
-
-                    </a>
-
-                @endforeach
-
-            </div>
-
-        </details>
-
-
-        {{-- =====================================================
-            BILLING
-        ====================================================== --}}
-
-        <details class="ba-nav-directory" open>
-
-        <summary class="ba-nav-directory-title ba-module-title">
-
-        <span class="ba-directory-name">
-            <flux:icon name="banknotes" class="size-4" />
-            <span>BILLING</span>
-        </span>
-
-        <flux:icon name="chevron-right" class="ba-directory-chevron size-4" />
-
-        </summary>
-
-            <div class="ba-nav-directory-content">
-
-                @foreach ($billingItems as [$routeName, $label, $icon])
-                    <a href="{{ route($routeName) }}" wire:navigate class="ba-navitem {{ request()->routeIs($routeName === 'admin.billing.accounts' ? 'admin.billing.accounts*' : $routeName) ? 'is-active' : '' }}" title="{{ $label }}">
-                        <flux:icon :name="$icon" class="size-5" />
-                        <span>{{ $label }}</span>
-                    </a>
-                @endforeach
-
-            </div>
-
-        </details>
-
-
-        {{-- =====================================================
-            OPERATIONS
-        ====================================================== --}}
-
-        <details class="ba-nav-directory" open>
-
-        <summary class="ba-nav-directory-title ba-module-title">
-
-        <span class="ba-directory-name">
-            <flux:icon name="wrench-screwdriver" class="size-4" />
-            <span>OPERATIONS</span>
-        </span>
-
-        <flux:icon name="chevron-right" class="ba-directory-chevron size-4" />
-
-        </summary>
-
-            <div class="ba-nav-directory-content">
-
-                @foreach ($operationItems as [$routeName, $label, $icon])
-                    <a href="{{ route($routeName) }}" wire:navigate class="ba-navitem {{ request()->routeIs($routeName) ? 'is-active' : '' }}" title="{{ $label }}">
-                        <flux:icon :name="$icon" class="size-5" />
-                        <span>{{ $label }}</span>
-                    </a>
-                @endforeach
-
-                {{-- SERVICE MANAGEMENT SUBDIRECTORY --}}
-
-                <details
-                    class="ba-nav-directory ba-nav-subdirectory"
-                    @if(
-                        request()->routeIs('admin.service-fees.*') ||
-                        request()->routeIs('admin.disconnections.*') ||
-                        request()->routeIs('admin.reconnections.*')
-                    )
-                        open
-                    @endif
-                >
-
-                    <summary class="ba-nav-directory-title">
-                        <span>Service Management</span>
-
-                        <flux:icon
-                            name="chevron-right"
-                            class="ba-directory-chevron size-4"
-                        />
-                    </summary>
-
-
-                    <div class="ba-nav-directory-content">
-
-                        <a
-                            href="{{ route('admin.service-fees.index') }}"
-                            wire:navigate
-                            class="
-                                ba-navitem
-                                {{
-                                    request()->routeIs(
-                                        'admin.service-fees.*'
-                                    )
-                                        ? 'is-active'
-                                        : ''
-                                }}
-                            "
-                        >
-                            <flux:icon
-                                name="credit-card"
-                                class="size-5"
-                            />
-
-                            <span>Service fees</span>
+        <nav class="ba-nav" aria-label="Main navigation">
+            @foreach (\App\Support\AdminNavigation::groups() as $group)
+                <div class="ba-navgroup">
+                    <p class="ba-navgroup-label">{{ $group['label'] }}</p>
+                    @foreach ($group['items'] as $item)
+                        @php
+                            $isActive = request()->routeIs(...$item['active']);
+                        @endphp
+                        <a href="{{ route($item['route']) }}" wire:navigate
+                            class="ba-navitem {{ $isActive ? 'is-active' : '' }}"
+                            @if ($isActive) aria-current="page" @endif>
+                            <flux:icon :name="$item['icon']" class="size-5" />
+                            <span>{{ $item['label'] }}</span>
                         </a>
+                    @endforeach
+                </div>
+            @endforeach
+        </nav>
 
-
-                        <a
-                            href="{{ route('admin.disconnections.index') }}"
-                            wire:navigate
-                            class="
-                                ba-navitem
-                                {{
-                                    request()->routeIs(
-                                        'admin.disconnections.*'
-                                    )
-                                        ? 'is-active'
-                                        : ''
-                                }}
-                            "
-                        >
-                            <flux:icon
-                                name="no-symbol"
-                                class="size-5"
-                            />
-
-                            <span>Disconnect service</span>
-                        </a>
-
-
-                        <a
-                            href="{{ route('admin.reconnections.index') }}"
-                            wire:navigate
-                            class="
-                                ba-navitem
-                                {{
-                                    request()->routeIs(
-                                        'admin.reconnections.*'
-                                    )
-                                        ? 'is-active'
-                                        : ''
-                                }}
-                            "
-                        >
-                            <flux:icon
-                                name="arrow-path"
-                                class="size-5"
-                            />
-
-                            <span>Reconnect service</span>
-                        </a>
-
-                    </div>
-
-                </details>
-
-            </div>
-
-        </details>
-
-
-        {{-- =====================================================
-            REPORTS
-        ====================================================== --}}
-
-        <details class="ba-nav-directory" open>
-
-        <summary class="ba-nav-directory-title ba-module-title">
-
-        <span class="ba-directory-name">
-            <flux:icon name="shield-check" class="size-4" />
-            <span>REPORTS</span>
-        </span>
-
-        <flux:icon name="chevron-right" class="ba-directory-chevron size-4" />
-
-        </summary>
-
-            <div class="ba-nav-directory-content">
-                <a href="{{ route('admin.reports.data-health') }}" wire:navigate class="ba-navitem {{ request()->routeIs('admin.reports.data-health') ? 'is-active' : '' }}" title="Data health">
-                    <flux:icon name="shield-check" class="size-5" />
-                    <span>Data health</span>
-                </a>
-            </div>
-
-        </details>
-
-
-        {{-- =====================================================
-            WATER OPERATIONS
-        ====================================================== --}}
-
-        <details class="ba-nav-directory ba-water-directory">
-
-        <summary class="ba-nav-directory-title ba-module-title">
-
-        <span class="ba-directory-name">
-            <flux:icon
-                name="beaker"
-                class="size-4"
-            />
-
-            <span>WATER OPERATIONS</span>
-        </span>
-
-        <flux:icon
-            name="chevron-right"
-            class="ba-directory-chevron size-4"
-        />
-
-        </summary>
-
-
-        <div class="ba-module-empty">
-            Water operations workspace coming soon
-        </div>
-
-        </details>
         {{-- =====================================================
             SIDEBAR BOTTOM / USER
         ====================================================== --}}
         <div class="ba-sidebottom">
-
-            <p>
-                Your business, flowing smoothly.
-            </p>
-
 
             <a
                 href="{{ route('profile.edit') }}"
@@ -483,31 +127,17 @@
         ====================================================== --}}
         <header class="ba-header">
 
+            @php
+                $current = \App\Support\AdminNavigation::current();
+            @endphp
             <div class="ba-breadcrumb">
-
-                <span>
-                    Workspace
-                </span>
-
-                <span class="ba-divider">
-                    /
-                </span>
-
-                <strong>
-                    {{ $title ?? 'Administration' }}
-                </strong>
-
+                <span>{{ $current['group'] ?? 'Belbur Aqua' }}</span>
+                <span class="ba-divider" aria-hidden="true">/</span>
+                <strong>{{ $current['label'] ?? ($title ?? 'Administration') }}</strong>
             </div>
 
 
             <div class="ba-header-right">
-
-                <span class="ba-pill">
-                    <span class="ba-status-dot"></span>
-
-                    Admin workspace
-                </span>
-
 
                 <time id="ba-local-date"></time>
 
@@ -658,24 +288,21 @@
         </div>
     </div>
 
+    @php
+        $paletteCommands = [];
+        foreach (\App\Support\AdminNavigation::groups() as $paletteGroup) {
+            foreach ($paletteGroup['items'] as $paletteItem) {
+                $paletteCommands[] = ['label' => $paletteItem['label'], 'url' => route($paletteItem['route'], absolute: false), 'keys' => ''];
+            }
+        }
+    @endphp
     <script>
         (function () {
             const palette = document.getElementById('ba-command-palette');
             const input = document.getElementById('ba-command-input');
             const list = document.getElementById('ba-command-list');
 
-            const commands = [
-                { label: 'Overview', url: '/dashboard', keys: 'O' },
-                { label: 'Customers', url: '/admin/customers', keys: 'C' },
-                { label: 'Customer accounts', url: '/admin/billing/accounts', keys: 'A' },
-                { label: 'Meter readings', url: '/readings', keys: 'R' },
-                { label: 'Reading corrections', url: '/admin/readings/corrections', keys: '' },
-                { label: 'Payments', url: '/admin/payments', keys: 'P' },
-                { label: 'Tariffs', url: '/admin/billing/tariffs', keys: '' },
-                { label: 'Data health', url: '/admin/reports/data-health', keys: '' },
-                { label: 'Import customers', url: '/admin/customers/import', keys: '' },
-                { label: 'New customer', url: '/admin/customers', keys: 'N' },
-            ];
+            const commands = @json($paletteCommands);
 
             function render(filter) {
                 const q = (filter || '').toLowerCase();

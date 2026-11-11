@@ -87,10 +87,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <div>
-        <flux:heading size="xl">Go-live checklist</flux:heading>
-        <flux:text class="mt-2">For each customer migrated from the spreadsheet, verify the meter's opening reading (the baseline for the first bill) and confirm the reconciled opening balance. Each is recorded once.</flux:text>
-    </div>
+    <x-ui.page-header title="Go-live checklist" description="For each customer migrated from the spreadsheet, verify the meter's opening reading (the baseline for the first bill) and confirm the reconciled opening balance. Each is recorded once." />
 
     <div class="grid gap-3 sm:grid-cols-3">
         <div class="rounded-xl border p-4">

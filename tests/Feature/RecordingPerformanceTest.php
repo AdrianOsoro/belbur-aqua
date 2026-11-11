@@ -99,8 +99,9 @@ it('bounds oldest-first bills and aggregates allocations without per-bill querie
     $queries = collect(DB::getQueryLog())->pluck('query');
     DB::disableQueryLog();
     $allocationReads = $queries->filter(fn ($sql) => str_contains($sql, 'payment_allocations'));
-    // One bill-page aggregate and one bounded eligible fee/debit union, never a query per bill.
-    expect($allocationReads)->toHaveCount(2);
+    // One bill-page aggregate, one bounded eligible fee/debit union and the one-statement
+    // account summary shown above the form; never a query per bill.
+    expect($allocationReads)->toHaveCount(3);
     expect($allocationReads->every(fn ($sql) => str_contains(strtolower($sql), 'sum(')))->toBeTrue();
     expect($queries->filter(fn ($sql) => str_starts_with($sql, 'select * from "payment_allocations"')))->toHaveCount(0);
     expect($queries->contains(fn ($sql) => str_contains($sql, 'ilike')))->toBeFalse();

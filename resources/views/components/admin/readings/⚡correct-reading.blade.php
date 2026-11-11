@@ -1,8 +1,10 @@
 <?php
 
+use App\Queries\MeterReadings;
 use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\MeterReading;
 use App\Services\MeterReadingCorrectionService;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -101,14 +103,19 @@ new class extends Component
     }
 
 
-    public function correctReading(
-        MeterReadingCorrectionService $service
-    ): void {
+    /** Validate, then show what will change and ask for confirmation. */
+    public function review(): void
+    {
         $this->successMessage = '';
-
         $this->errorMessage = '';
+        $this->validateCorrection();
+        Flux::modal('confirm-correction')->show();
+    }
 
-        $validated = $this->validate([
+    /** @return array<string, mixed> */
+    private function validateCorrection(): array
+    {
+        return $this->validate([
             'readingId' => [
                 'required',
                 'integer',
@@ -126,6 +133,16 @@ new class extends Component
                 'max:1000',
             ],
         ]);
+    }
+
+    public function correctReading(
+        MeterReadingCorrectionService $service
+    ): void {
+        $this->successMessage = '';
+
+        $this->errorMessage = '';
+
+        $validated = $this->validateCorrection();
 
         $reading = MeterReading::query()
             ->findOrFail(
@@ -166,73 +183,26 @@ new class extends Component
             report($exception);
             $this->errorMessage = 'Unable to correct the reading. Please try again or contact support.';
         }
+
+        // The outcome banner sits on the page, so close the dialog whether it worked or not.
+        Flux::modal('confirm-correction')->close();
     }
 
 
-    public function with(): array
+    public function with(MeterReadings $readings): array
     {
-        $query = MeterReading::query()
-            ->with(['meterInstallation.meter', 'meterInstallation.connection.customer', 'bill'])
-            ->withCount('corrections');
-
         $filters = $this->only(['search', 'readingDateFrom', 'readingDateTo', 'purposeFilter', 'perPage']);
-        if (Validator::make($filters, $this->filterRules())->fails()) {
-            // Invalid dates must never reach PostgreSQL, even during a re-render.
-            $query->whereRaw('1 = 0');
-        } else {
-            $search = trim($this->search);
-            $id = ltrim($search, '#');
-            $isReadingId = ctype_digit($id) && strlen($id) <= 18;
-            if (str_starts_with($search, '#') && $isReadingId) {
-                $query->whereKey((int) $id);
-            } elseif ($search !== '') {
-                $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';
-                $query->where(function ($query) use ($pattern, $id, $isReadingId) {
-                    $query->whereHas('meterInstallation.connection.customer', function ($query) use ($pattern) {
-                        $query->where('name', 'ilike', $pattern)->orWhere('customer_number', 'ilike', $pattern);
-                    })
-                    ->orWhereHas('meterInstallation.connection', fn ($query) => $query->where('connection_number', 'ilike', $pattern))
-                    ->orWhereHas('meterInstallation.meter', fn ($query) => $query->where('meter_number', 'ilike', $pattern));
-                    if ($isReadingId) {
-                        $query->orWhereKey((int) $id);
-                    }
-                });
-            }
-            if ($this->purposeFilter !== '') {
-                $query->where('reading_purpose', $this->purposeFilter);
-            }
-            if ($this->readingDateFrom !== '') {
-                $query->where('reading_date', '>=', $this->readingDateFrom);
-            }
-            if ($this->readingDateTo !== '') {
-                $query->where('reading_date', '<=', $this->readingDateTo);
-            }
-        }
-
-        $readings = $query->orderByDesc('created_at')->orderByDesc('id')
-            ->paginate(in_array($this->perPage, [25, 50, 100], true) ? $this->perPage : 25);
-
-        $selectedReading = null;
-
-        if ($this->readingId !== null) {
-            $selectedReading =
-                MeterReading::query()
-                    ->with([
-                        'meterInstallation.meter',
-                        'meterInstallation.connection.customer',
-                        'bill.paymentAllocations',
-                        'corrections.correctedBy',
-                        'corrections.billRevisions',
-                    ])
-                    ->find($this->readingId);
-        }
 
         return [
-            'readings' =>
-                $readings,
-
-            'selectedReading' =>
-                $selectedReading,
+            'readings' => $readings->search(
+                search: $this->search,
+                purpose: $this->purposeFilter,
+                from: $this->readingDateFrom,
+                to: $this->readingDateTo,
+                perPage: in_array($this->perPage, [25, 50, 100], true) ? $this->perPage : 25,
+                valid: ! Validator::make($filters, $this->filterRules())->fails(),
+            ),
+            'selectedReading' => $this->readingId === null ? null : $readings->forCorrection($this->readingId),
         ];
     }
 };
@@ -241,33 +211,16 @@ new class extends Component
 
 <div class="space-y-6">
 
-    <div>
-        <flux:heading size="xl">
-            Meter Reading Corrections
-        </flux:heading>
-
-        <flux:text class="mt-2">
-            Correct submitted meter readings while preserving
-            the original reading and correction history.
-        </flux:text>
-    </div>
+    <x-ui.page-header title="Meter reading corrections" description="Correct submitted meter readings while preserving the original reading and correction history." />
 
 
     @if ($successMessage)
-        <div
-            class="rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800"
-        >
-            {{ $successMessage }}
-        </div>
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
 
     @if ($errorMessage)
-        <div
-            class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
-        >
-            {{ $errorMessage }}
-        </div>
+        <x-ui.notice variant="error">{{ $errorMessage }}</x-ui.notice>
     @endif
 
 
@@ -304,7 +257,7 @@ new class extends Component
             >
                 <div>
                     <flux:heading size="lg">
-                        Correct Reading
+                        Correct reading
                     </flux:heading>
 
                     <flux:text class="mt-1">
@@ -316,7 +269,7 @@ new class extends Component
                     </flux:text>
 
                     <flux:text class="mt-1">
-                        Purpose: {{ ($selectedReading->reading_purpose ?? 'BILLING') === 'MONITORING' ? 'Monitoring only' : 'Monthly billing' }}
+                        Purpose: {{ ($selectedReading->reading_purpose ?? 'BILLING') === 'MONITORING' ? 'Check only' : 'Monthly bill' }}
                         · Read on {{ $selectedReading->reading_date->format('d M Y') }}
                         · Reading #{{ $selectedReading->id }}
                     </flux:text>
@@ -370,7 +323,7 @@ new class extends Component
                     <div
                         class="text-xs font-medium uppercase tracking-wide text-zinc-500"
                     >
-                        Billing Period
+                        Billing period
                     </div>
 
                     <div class="mt-1 font-medium">
@@ -385,7 +338,7 @@ new class extends Component
                     <div
                         class="text-xs font-medium uppercase tracking-wide text-zinc-500"
                     >
-                        Current Reading
+                        Current reading
                     </div>
 
                     <div class="mt-1 font-medium">
@@ -432,7 +385,7 @@ new class extends Component
                             <div
                                 class="text-xs font-medium uppercase tracking-wide text-zinc-500"
                             >
-                                Current Bill Total
+                                Current bill total
                             </div>
 
                             <div class="mt-1">
@@ -452,7 +405,7 @@ new class extends Component
                             <div
                                 class="text-xs font-medium uppercase tracking-wide text-zinc-500"
                             >
-                                Payment Allocations
+                                Payment allocations
                             </div>
 
                             <div class="mt-1">
@@ -468,7 +421,7 @@ new class extends Component
                             <div
                                 class="text-xs font-medium uppercase tracking-wide text-zinc-500"
                             >
-                                Amount Allocated
+                                Amount allocated
                             </div>
 
                             <div class="mt-1">
@@ -539,12 +492,12 @@ new class extends Component
             @endif
 
             <form
-                wire:submit="correctReading"
+                wire:submit="review"
                 class="mt-6 space-y-5"
             >
                 <flux:input
                     wire:model.live.debounce.150ms="correctedValue"
-                    label="Corrected Reading"
+                    label="Corrected reading"
                     type="number"
                     step="0.0001"
                     min="0"
@@ -563,7 +516,7 @@ new class extends Component
                     </span>
                     <span class="mx-2 text-zinc-400">→</span>
                     <span class="text-zinc-500">Corrected:</span>
-                    <span class="font-semibold {{ $newValue !== null && $newValue < $currentValue ? 'text-red-600' : 'text-blue-600' }}">
+                    <span class="font-semibold {{ $newValue !== null && $newValue < $currentValue ? 'text-red-600' : 'text-teal-600' }}">
                         {{ $newValue !== null ? number_format($newValue, 4) : '—' }}
                     </span>
                     @if ($newValue !== null && $newValue < $currentValue)
@@ -586,9 +539,9 @@ new class extends Component
                         type="submit"
                         variant="primary"
                         wire:loading.attr="disabled"
-                        wire:target="correctReading"
+                        wire:target="review"
                     >
-                        Correct Reading
+                        Review correction
                     </flux:button>
 
                     <flux:button
@@ -601,6 +554,23 @@ new class extends Component
                 </div>
             </form>
 
+            @php
+                $isMonitoring = ($selectedReading->reading_purpose ?? 'BILLING') === 'MONITORING';
+                $fmt = fn ($v) => is_numeric($v) ? \App\Support\Decimal::format((string) $v, 4) : '—';
+            @endphp
+            <x-ui.confirm name="confirm-correction" title="Correct this reading?" action="correctReading" confirmLabel="Correct reading">
+                <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                    <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedReading->meterInstallation?->connection?->customer?->name ?? '—' }}</dd>
+                    <dt class="text-zinc-500">Reading</dt><dd><span class="tabular-nums">{{ $fmt($selectedReading->reading_value) }}</span> → <strong class="tabular-nums">{{ $fmt($correctedValue) }}</strong></dd>
+                    <dt class="text-zinc-500">Reason</dt><dd>{{ $reason }}</dd>
+                </dl>
+                @if ($isMonitoring)
+                    <p>This is a monitoring reading. No bill or payment changes.</p>
+                @else
+                    <p>Its bill and the next month's bill (if there is one) will be recalculated, and payments on them reallocated. The old value is kept in the correction history.</p>
+                @endif
+            </x-ui.confirm>
+
 
             @if (
                 $selectedReading
@@ -609,7 +579,7 @@ new class extends Component
             )
                 <div class="mt-8">
                     <flux:heading size="md">
-                        Correction History
+                        Correction history
                     </flux:heading>
 
                     <div
@@ -652,7 +622,7 @@ new class extends Component
                                         >
                                             Admin
                                         </th>
-                                        <th class="px-4 py-3 text-left font-medium">Affected Bills</th>
+                                        <th class="px-4 py-3 text-left font-medium">Affected bills</th>
                                     </tr>
                                 </thead>
 
@@ -742,7 +712,7 @@ new class extends Component
         >
             <div class="border-b p-5 dark:border-zinc-700">
                 <flux:heading size="lg">
-                    Meter Readings
+                    Meter readings
                 </flux:heading>
 
                 <flux:text class="mt-1">
@@ -753,8 +723,8 @@ new class extends Component
                     <flux:input wire:model.live.debounce.300ms="search" label="Search readings" placeholder="Customer, connection, meter or #reading ID" type="search" />
                     <flux:select wire:model.live="purposeFilter" label="Reading purpose">
                         <flux:select.option value="">All purposes</flux:select.option>
-                        <flux:select.option value="BILLING">Monthly billing</flux:select.option>
-                        <flux:select.option value="MONITORING">Monitoring only</flux:select.option>
+                        <flux:select.option value="BILLING">Monthly bill</flux:select.option>
+                        <flux:select.option value="MONITORING">Check only (no bill)</flux:select.option>
                     </flux:select>
                     <flux:select wire:model.live="perPage" label="Readings per page">
                         <flux:select.option value="25">25</flux:select.option>
@@ -764,7 +734,7 @@ new class extends Component
                     <flux:input wire:model.live="readingDateFrom" type="date" label="Reading date from" />
                     <flux:input wire:model.live="readingDateTo" type="date" label="Reading date to" />
                     <div class="flex items-end">
-                        <flux:button type="button" wire:click="clearFilters">Clear Filters</flux:button>
+                        <flux:button type="button" wire:click="clearFilters">Clear filters</flux:button>
                     </div>
                 </div>
                 <flux:text class="mt-4" role="status" aria-live="polite">
@@ -774,172 +744,56 @@ new class extends Component
 
 
             <div class="overflow-x-auto" wire:loading.class="opacity-50" wire:target="search,readingDateFrom,readingDateTo,purposeFilter,perPage">
-                <table
-                    class="min-w-full divide-y divide-zinc-200 text-sm dark:divide-zinc-700"
-                >
-                    <thead
-                        class="bg-zinc-50 dark:bg-zinc-800"
-                    >
+                {{-- Four columns: when, whose meter, what was read, what it billed. --}}
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <caption class="sr-only">Submitted meter readings, newest first</caption>
+                    <thead>
                         <tr>
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Reading Date
-                            </th>
-                            <th class="px-4 py-3 text-left font-medium">
-                                Recorded At
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Purpose
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Customer
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Connection
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Meter
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Reading
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Bill
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-left font-medium"
-                            >
-                                Corrections
-                            </th>
-
-                            <th
-                                class="px-4 py-3 text-right font-medium"
-                            >
-                            </th>
+                            <th scope="col">Reading date</th>
+                            <th scope="col">Customer</th>
+                            <th scope="col" class="text-right">Reading (m³)</th>
+                            <th scope="col">Bill</th>
+                            <th scope="col"><span class="sr-only">Actions</span></th>
                         </tr>
                     </thead>
-
-                    <tbody
-                        class="divide-y divide-zinc-200 dark:divide-zinc-700"
-                    >
+                    <tbody>
                         @forelse ($readings as $reading)
+                            @php
+                                $connection = $reading->meterInstallation->connection;
+                                $isCheck = ($reading->reading_purpose ?? 'BILLING') === 'MONITORING';
+                            @endphp
                             <tr wire:key="reading-{{ $reading->id }}">
-                                <td class="px-4 py-3">
-                                    {{ $reading->reading_date->format('d M Y') }}
-                                    <div class="text-xs text-zinc-500">#{{ $reading->id }}</div>
+                                <td data-label="Reading date">
+                                    <span class="font-medium text-zinc-900">{{ $reading->reading_date->format('d M Y') }}</span>
+                                    <small>#{{ $reading->id }} · recorded {{ $reading->created_at?->format('d M Y H:i') ?? 'unknown' }}</small>
                                 </td>
-                                <td class="px-4 py-3">
-                                    {{ $reading->created_at?->format('d M Y H:i') ?? 'Unknown' }}
+                                <td data-label="Customer" class="!whitespace-normal">
+                                    <span class="font-medium text-zinc-900">{{ $connection->customer->name }}</span>
+                                    <small>{{ $connection->connection_number }} · meter {{ $reading->meterInstallation->meter->meter_number }}</small>
                                 </td>
-
-                                <td class="px-4 py-3">
-                                    {{ ($reading->reading_purpose ?? 'BILLING') === 'MONITORING' ? 'Monitoring only' : 'Monthly billing' }}
-                                    @if (($reading->reading_purpose ?? 'BILLING') === 'BILLING')
-                                        <div class="text-xs text-zinc-500">{{ $reading->billing_period->format('M Y') }}</div>
-                                    @endif
+                                <td data-label="Reading (m³)" class="text-right">
+                                    <span class="font-medium tabular-nums text-zinc-900">{{ \App\Support\Decimal::format((string) $reading->reading_value, 4) }}</span>
+                                    <small>{{ $isCheck ? 'Check only' : 'Monthly bill · '.$reading->billing_period->format('M Y') }}</small>
                                 </td>
-
-                                <td class="px-4 py-3">
-                                    {{ $reading
-                                        ->meterInstallation
-                                        ->connection
-                                        ->customer
-                                        ->name }}
-                                </td>
-
-                                <td class="px-4 py-3">
-                                    {{ $reading
-                                        ->meterInstallation
-                                        ->connection
-                                        ->connection_number }}
-                                </td>
-
-                                <td class="px-4 py-3">
-                                    {{ $reading
-                                        ->meterInstallation
-                                        ->meter
-                                        ->meter_number }}
-                                </td>
-
-                                <td class="px-4 py-3">
-                                    {{ number_format(
-                                        (float)
-                                        $reading
-                                            ->reading_value,
-                                        4
-                                    ) }}
-                                </td>
-
-                                <td class="px-4 py-3">
+                                <td data-label="Bill">
                                     @if ($reading->bill)
-                                        <a
-                                            href="{{ route('admin.billing.accounts.show', ['customer' => $reading->meterInstallation->connection->customer]) }}"
-                                            wire:navigate
-                                            class="block underline"
-                                            title="View bill in customer account"
-                                        >
-                                            {{ $reading->bill->bill_number }}
-                                        </a>
-                                        KES
-                                        {{ number_format(
-                                            (float)
-                                            $reading
-                                                ->bill
-                                                ->total_charges,
-                                            2
-                                        ) }}
+                                        <a href="{{ route('admin.billing.accounts.show', ['customer' => $connection->customer, 'tab' => 'bills']) }}" wire:navigate class="ba-touch-link font-medium text-teal-700 underline-offset-2 hover:underline" title="View bill in customer account">{{ $reading->bill->bill_number }}</a>
+                                        <small><x-ui.money :amount="(string) $reading->bill->total_charges" /></small>
                                     @else
-                                        {{ ($reading->reading_purpose ?? 'BILLING') === 'MONITORING' ? 'No bill (monitoring)' : 'No bill' }}
+                                        <span class="text-zinc-500">{{ $isCheck ? 'No bill (check only)' : 'No bill' }}</span>
                                     @endif
                                 </td>
-
-                                <td class="px-4 py-3">
-                                    {{ $reading->corrections_count }}
-                                </td>
-
-                                <td
-                                    class="px-4 py-3 text-right"
-                                >
-                                    <flux:button
-                                        size="sm"
-                                        wire:click="selectReading({{ $reading->id }})"
-                                    >
-                                        Review
-                                    </flux:button>
+                                <td class="ba-table-actions">
+                                    @if ($reading->corrections_count > 0)
+                                        <flux:badge size="sm" color="amber">{{ $reading->corrections_count }} {{ Str::plural('correction', $reading->corrections_count) }}</flux:badge>
+                                    @endif
+                                    <flux:button size="sm" wire:click="selectReading({{ $reading->id }})">Review</flux:button>
                                 </td>
                             </tr>
-
                         @empty
-
                             <tr>
-                                <td
-                                    colspan="10"
-                                    class="px-4 py-8 text-center text-zinc-500"
-                                >
-                                    No meter readings found.
-                                </td>
+                                <td colspan="5" class="px-4 py-8 text-center text-zinc-500">No meter readings found.</td>
                             </tr>
-
                         @endforelse
                     </tbody>
                 </table>

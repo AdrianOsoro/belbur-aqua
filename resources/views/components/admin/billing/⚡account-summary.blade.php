@@ -2,6 +2,7 @@
 
 use App\Models\Customer;
 use App\Services\AccountService;
+use App\Support\Decimal;
 use Livewire\Attributes\On;
 use Livewire\Component;
 
@@ -9,202 +10,72 @@ new class extends Component
 {
     public int $customerId;
 
-
-    /**
-     * Re-render the summary whenever an
-     * account adjustment is recorded.
-     */
+    /** Re-render the summary whenever an account adjustment is recorded. */
     #[On('account-adjustment-recorded')]
-    public function refreshSummary(): void
+    public function refreshSummary(): void {}
+
+    public function with(AccountService $accounts): array
     {
-        //
-    }
-
-
-    public function with(
-        AccountService $accountService
-    ): array {
-        $customer = Customer::findOrFail(
-            $this->customerId
-        );
-
-        $account = $accountService->summary(
-            $customer
-        );
+        $customer = Customer::findOrFail($this->customerId);
+        $summary = $accounts->summary($customer);
+        $parts = $accounts->chargeBreakdown($customer);
+        $charged = array_reduce(['water_bills', 'reconnection_fees', 'service_fees', 'debit_adjustments'], fn (string $sum, string $key) => Decimal::add($sum, $parts[$key]), '0.00');
+        $paid = Decimal::add($parts['payments'], $parts['credit_adjustments']);
+        $reconnection = $accounts->reconnectionTotals($customer);
 
         return [
-            'reconnectionTotals' => $accountService->reconnectionTotals($customer),
-            'totalBilled' =>
-                $account['total_billed'],
-
-            'totalPaid' =>
-                $account[
-                    'total_payments_received'
-                ],
-
-            'totalOutstanding' =>
-                $account[
-                    'total_outstanding'
-                ],
-
-            'unallocatedCredit' =>
-                $account[
-                    'unallocated_credit'
-                ],
-
-            'serviceFeeOutstanding' => $account['service_fee_outstanding'],
-
-            'accountBalance' =>
-                $account[
-                    'account_balance'
-                ],
+            'summary' => $summary,
+            'parts' => $parts,
+            'charged' => $charged,
+            'paid' => $paid,
+            'due' => [
+                'Water bills' => $summary['total_outstanding'],
+                'Reconnection fees' => $reconnection['outstanding'],
+                'New service fees' => $summary['service_fee_outstanding'],
+            ],
         ];
     }
 };
-
 ?>
 
-<div
-    class="
-        grid
-        gap-4
-        md:grid-cols-2
-        xl:grid-cols-5
-    "
->
+<div class="space-y-5">
+    {{-- The balance itself is in the page header; this tab shows how it is made up. --}}
+    @if (Decimal::compare($summary['unallocated_credit'], '0') > 0)
+        <x-ui.notice>
+            <x-ui.money :amount="$summary['unallocated_credit']" class="font-semibold" /> of payments is unused credit and will go towards the next bill.
+        </x-ui.notice>
+    @endif
 
-    {{-- Total Billed --}}
-    <div class="rounded-lg border p-4">
+    <div class="grid gap-5 lg:grid-cols-2">
+        <section class="rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="charged-heading">
+            <flux:heading id="charged-heading" size="lg">Charged</flux:heading>
+            <dl class="mt-3 divide-y divide-zinc-100 text-sm">
+                @foreach (['Water bills' => 'water_bills', 'Reconnection fees' => 'reconnection_fees', 'New service fees' => 'service_fees', 'Opening balance and debit adjustments' => 'debit_adjustments'] as $label => $key)
+                    <div class="flex justify-between gap-4 py-2"><dt class="text-zinc-600">{{ $label }}</dt><dd><x-ui.money :amount="$parts[$key]" /></dd></div>
+                @endforeach
+                <div class="flex justify-between gap-4 py-2 font-semibold"><dt>Total charged</dt><dd><x-ui.money :amount="$charged" /></dd></div>
+            </dl>
+        </section>
 
-        <div class="text-sm text-zinc-500">
-            Water Billed
-        </div>
-
-        <div class="mt-1 text-xl font-semibold">
-
-            KES
-            {{ number_format(
-                $totalBilled,
-                2
-            ) }}
-
-        </div>
-
+        <section class="rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="paid-heading">
+            <flux:heading id="paid-heading" size="lg">Paid and credited</flux:heading>
+            <dl class="mt-3 divide-y divide-zinc-100 text-sm">
+                <div class="flex justify-between gap-4 py-2"><dt class="text-zinc-600">Payments received</dt><dd><x-ui.money :amount="$parts['payments']" /></dd></div>
+                <div class="flex justify-between gap-4 py-2"><dt class="text-zinc-600">Credit adjustments</dt><dd><x-ui.money :amount="$parts['credit_adjustments']" /></dd></div>
+                <div class="flex justify-between gap-4 py-2 font-semibold"><dt>Total paid and credited</dt><dd><x-ui.money :amount="$paid" /></dd></div>
+            </dl>
+        </section>
     </div>
 
-
-    {{-- Total Payments --}}
-    <div class="rounded-lg border p-4">
-
-        <div class="text-sm text-zinc-500">
-            Total Payments Received
-        </div>
-
-        <div class="mt-1 text-xl font-semibold">
-
-            KES
-            {{ number_format(
-                $totalPaid,
-                2
-            ) }}
-
-        </div>
-
-    </div>
-
-
-    {{-- Outstanding Bills --}}
-    <div class="rounded-lg border p-4">
-
-        <div class="text-sm text-zinc-500">
-            Outstanding Water Bills
-        </div>
-
-        <div class="mt-1 text-xl font-semibold">
-
-            KES
-            {{ number_format(
-                $totalOutstanding,
-                2
-            ) }}
-
-        </div>
-
-    </div>
-
-
-    {{-- Unallocated Credit --}}
-    <div class="rounded-lg border p-4">
-
-        <div class="text-sm text-zinc-500">
-            Unallocated Credit
-        </div>
-
-        <div class="mt-1 text-xl font-semibold">
-
-            KES
-            {{ number_format(
-                $unallocatedCredit,
-                2
-            ) }}
-
-        </div>
-
-    </div>
-
-
-    @foreach (['charged' => 'Reconnection Fees Charged', 'paid' => 'Reconnection Fees Paid', 'outstanding' => 'Outstanding Reconnection Fees'] as $key => $label)
-        <div class="rounded-lg border p-4">
-            <div class="text-sm text-zinc-500">{{ $label }}</div>
-            <div class="mt-1 text-xl font-semibold">
-                KES {{ number_format($reconnectionTotals[$key], 2) }}
-            </div>
-        </div>
-    @endforeach
-
-    <div class="rounded-lg border p-4">
-        <div class="text-sm text-zinc-500">Outstanding New Service Fees</div>
-        <div class="mt-1 text-xl font-semibold">
-            KES {{ number_format($serviceFeeOutstanding, 2) }}
-        </div>
-    </div>
-
-    {{-- Account Balance --}}
-    <div class="rounded-lg border p-4">
-
-        <div class="text-sm text-zinc-500">
-            Consolidated Account Balance (Including Fees)
-        </div>
-
-        <div class="mt-1 text-xl font-semibold">
-
-            KES
-            {{ number_format(
-                abs($accountBalance),
-                2
-            ) }}
-
-        </div>
-
-
-        <div class="mt-1 text-xs text-zinc-500">
-
-            @if ($accountBalance > 0)
-
-                Customer owes Belbur
-
-            @elseif ($accountBalance < 0)
-
-                Customer credit
-
-            @else
-
-                Account settled
-
-            @endif
-
-        </div>
-
-    </div>
-
+    <section class="rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="due-heading">
+        <flux:heading id="due-heading" size="lg">Still due</flux:heading>
+        <dl class="mt-3 grid gap-3 sm:grid-cols-3">
+            @foreach ($due as $label => $amount)
+                <div class="rounded-lg bg-zinc-50 p-3">
+                    <dt class="text-xs font-medium text-zinc-500">{{ $label }}</dt>
+                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$amount" /></dd>
+                </div>
+            @endforeach
+        </dl>
+    </section>
 </div>

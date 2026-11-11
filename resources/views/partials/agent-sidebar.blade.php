@@ -1,226 +1,69 @@
+{{--
+    Meter agent layout. Agents only record readings, often outdoors on a phone, so this is a
+    light theme with one top bar: the brand, the one task, and the account menu.
+    Administrators use partials.aqua-admin-shell.
+--}}
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="dark">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         @include('partials.head')
     </head>
 
-    <body class="min-h-screen bg-white dark:bg-zinc-800">
+    <body class="min-h-screen bg-[#f5f7fb] text-[#13294b]">
+        <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:shadow">
+            Skip to content
+        </a>
 
-        <flux:sidebar
-            sticky
-            stashable
-            class="border-e border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900"
-        >
-
-            {{-- Mobile close button --}}
-            <flux:sidebar.toggle
-                class="lg:hidden"
-                icon="x-mark"
-            />
-
-
-            {{-- Brand --}}
-            <a
-                href="{{ route('dashboard') }}"
-                class="me-5 flex items-center space-x-2 rtl:space-x-reverse"
-                wire:navigate
-            >
-                <x-app-logo />
+        <flux:header class="border-b border-zinc-200 bg-white">
+            <a href="{{ route('dashboard') }}" class="me-4 flex shrink-0 items-center" wire:navigate>
+                <img src="{{ asset('images/brand/mark.png') }}" alt="Belbur Aqua Limited" width="36" height="36" class="size-9 sm:hidden">
+                <img src="{{ asset('images/brand/logo.png') }}" alt="Belbur Aqua Limited" width="148" height="40" class="hidden h-10 w-auto sm:block">
             </a>
 
-
-            <flux:navlist variant="outline">
-
-                {{-- Meter agents only record readings; administrators use partials.aqua-admin-shell. --}}
-
-                    <flux:sidebar.group
-                        :heading="__('Meter Readings')"
-                        class="grid"
-                    >
-                        <flux:sidebar.item
-                            icon="clipboard-document-check"
-                            :href="route('readings.record')"
-                            :current="request()->routeIs('readings.record')"
-                            wire:navigate
-                        >
-                            {{ __('Record Reading') }}
-                        </flux:sidebar.item>
-                    </flux:sidebar.group>
-
-
-            </flux:navlist>
-
+            <flux:navbar class="-mb-px">
+                <flux:navbar.item
+                    icon="clipboard-document-check"
+                    :href="route('readings.record')"
+                    :current="request()->routeIs('readings.record')"
+                    wire:navigate
+                >
+                    {{ __('Record reading') }}
+                </flux:navbar.item>
+            </flux:navbar>
 
             <flux:spacer />
 
-
-            {{-- USER MENU --}}
-            <flux:dropdown
-                position="top"
-                align="start"
-                class="max-lg:hidden"
-            >
-                <flux:profile
-                    :name="auth()->user()->name"
-                    :initials="auth()->user()->initials()"
-                    icon:trailing="chevrons-up-down"
-                />
+            <flux:dropdown position="bottom" align="end">
+                <flux:profile :initials="auth()->user()->initials()" icon-trailing="chevron-down" />
 
                 <flux:menu>
-
-                    <flux:menu.radio.group>
-                        <div class="p-0 text-sm font-normal">
-                            <div class="flex items-center gap-2 px-1 py-1.5 text-start text-sm">
-
-                                <span class="relative flex h-8 w-8 shrink-0 overflow-hidden rounded-lg">
-                                    <span class="flex h-full w-full items-center justify-center rounded-lg bg-neutral-200 text-black dark:bg-neutral-700 dark:text-white">
-                                        {{ auth()->user()->initials() }}
-                                    </span>
-                                </span>
-
-                                <div class="grid flex-1 text-start text-sm leading-tight">
-                                    <span class="truncate font-semibold">
-                                        {{ auth()->user()->name }}
-                                    </span>
-
-                                    <span class="truncate text-xs">
-                                        {{ auth()->user()->email }}
-                                    </span>
-                                </div>
-
-                            </div>
-                        </div>
-                    </flux:menu.radio.group>
-
+                    <div class="px-2 py-1.5 text-sm leading-tight">
+                        <div class="truncate font-semibold">{{ auth()->user()->name }}</div>
+                        <div class="truncate text-xs text-zinc-500">{{ auth()->user()->email }}</div>
+                    </div>
 
                     <flux:menu.separator />
 
-
-                    <flux:menu.item
-                        :href="route('profile.edit')"
-                        icon="cog"
-                        wire:navigate
-                    >
+                    <flux:menu.item :href="route('profile.edit')" icon="cog" wire:navigate>
                         {{ __('Settings') }}
                     </flux:menu.item>
 
-
                     <flux:menu.separator />
 
-
-                    <form
-                        method="POST"
-                        action="{{ route('logout') }}"
-                        class="w-full"
-                    >
+                    <form method="POST" action="{{ route('logout') }}" class="w-full">
                         @csrf
-
-                        <flux:menu.item
-                            as="button"
-                            type="submit"
-                            icon="arrow-right-start-on-rectangle"
-                            class="w-full"
-                        >
+                        <flux:menu.item as="button" type="submit" icon="arrow-right-start-on-rectangle" class="w-full">
                             {{ __('Log Out') }}
                         </flux:menu.item>
                     </form>
-
                 </flux:menu>
             </flux:dropdown>
-
-        </flux:sidebar>
-
-
-        {{-- MOBILE HEADER --}}
-        <flux:header class="lg:hidden">
-
-            <flux:sidebar.toggle
-                class="lg:hidden"
-                icon="bars-2"
-                inset="left"
-            />
-
-            <flux:spacer />
-
-
-            <flux:dropdown
-                position="top"
-                align="end"
-            >
-                <flux:profile
-                    :initials="auth()->user()->initials()"
-                    icon-trailing="chevron-down"
-                />
-
-
-                <flux:menu>
-
-                    <flux:menu.radio.group>
-                        <div class="p-0 text-sm font-normal">
-                            <div class="flex items-center gap-2 px-1 py-1.5 text-start text-sm">
-
-                                <span class="relative flex h-8 w-8 shrink-0 overflow-hidden rounded-lg">
-                                    <span class="flex h-full w-full items-center justify-center rounded-lg bg-neutral-200 text-black dark:bg-neutral-700 dark:text-white">
-                                        {{ auth()->user()->initials() }}
-                                    </span>
-                                </span>
-
-                                <div class="grid flex-1 text-start text-sm leading-tight">
-                                    <span class="truncate font-semibold">
-                                        {{ auth()->user()->name }}
-                                    </span>
-
-                                    <span class="truncate text-xs">
-                                        {{ auth()->user()->email }}
-                                    </span>
-                                </div>
-
-                            </div>
-                        </div>
-                    </flux:menu.radio.group>
-
-
-                    <flux:menu.separator />
-
-
-                    <flux:menu.item
-                        :href="route('profile.edit')"
-                        icon="cog"
-                        wire:navigate
-                    >
-                        {{ __('Settings') }}
-                    </flux:menu.item>
-
-
-                    <flux:menu.separator />
-
-
-                    <form
-                        method="POST"
-                        action="{{ route('logout') }}"
-                        class="w-full"
-                    >
-                        @csrf
-
-                        <flux:menu.item
-                            as="button"
-                            type="submit"
-                            icon="arrow-right-start-on-rectangle"
-                            class="w-full"
-                        >
-                            {{ __('Log Out') }}
-                        </flux:menu.item>
-                    </form>
-
-                </flux:menu>
-            </flux:dropdown>
-
         </flux:header>
 
-
-        {{ $slot }}
+        <main id="main-content" tabindex="-1">
+            {{ $slot }}
+        </main>
 
         @fluxScripts
-
     </body>
 </html>

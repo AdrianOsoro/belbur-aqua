@@ -4,6 +4,7 @@ use App\Queries\BillingRun;
 use App\Services\BillingPeriodService;
 use App\Support\BusinessDate;
 use Carbon\CarbonImmutable;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -41,6 +42,7 @@ new class extends Component
         $this->resetValidation();
         $periods->close($this->period(), Auth::user(), $this->reason);
         $this->reset('reason');
+        Flux::modal('confirm-close-month')->close();
         $this->dispatch('toast', message: $this->period()->format('F Y').' is closed. Its bills can no longer change.', type: 'success');
     }
 
@@ -49,6 +51,7 @@ new class extends Component
         $this->resetValidation();
         $periods->reopen($this->period(), Auth::user(), $this->reason);
         $this->reset('reason');
+        Flux::modal('confirm-reopen-month')->close();
         $this->dispatch('toast', message: $this->period()->format('F Y').' is open again.', type: 'warning');
     }
 
@@ -83,10 +86,7 @@ new class extends Component
 
 <div class="space-y-6">
     <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-            <flux:heading size="xl">Billing run</flux:heading>
-            <flux:text class="mt-2">Check a month's bills, record any missing meter readings, then close the month so its bills cannot change.</flux:text>
-        </div>
+        <x-ui.page-header title="Billing run" description="Check a month's bills, record any missing meter readings, then close the month so its bills cannot change." />
         <flux:input type="month" wire:model.live="month" label="Billing month" max="{{ $maxMonth }}" class="w-48" />
     </div>
 
@@ -103,7 +103,7 @@ new class extends Component
         </div>
         <div class="rounded-xl border p-4">
             <div class="text-sm text-zinc-500">Total billed</div>
-            <div class="mt-1 text-xl font-semibold">KES {{ number_format((float) $summary['total_charges'], 2) }}</div>
+            <div class="mt-1 text-xl font-semibold"><x-ui.money :amount="(string) ($summary['total_charges'])" /></div>
         </div>
         <div class="rounded-xl border p-4">
             <div class="text-sm text-zinc-500">Connections missing a reading</div>
@@ -125,7 +125,7 @@ new class extends Component
                     <tbody>
                         @foreach ($missing as $connection)
                             <tr class="border-t" wire:key="missing-{{ $connection->id }}">
-                                <td class="p-2 font-mono">{{ $connection->connection_number }}</td>
+                                <td class="p-2 tabular-nums">{{ $connection->connection_number }}</td>
                                 <td class="p-2">{{ $connection->zone ?? '—' }}</td>
                                 <td class="p-2">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
                                 <td class="p-2 text-right">
@@ -147,14 +147,32 @@ new class extends Component
             <flux:heading id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
             <flux:text>Closed {{ $summary['billing_period']?->closed_at?->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
             <flux:textarea wire:model="reason" label="Reason for reopening" rows="2" />
-            <flux:button variant="danger" wire:click="reopenMonth" wire:confirm="Reopen {{ $periodLabel }}? Its bills will be editable again.">Reopen month</flux:button>
+            <flux:modal.trigger name="confirm-reopen-month">
+                <flux:button variant="danger">Reopen month</flux:button>
+            </flux:modal.trigger>
+            <x-ui.confirm name="confirm-reopen-month" title="Reopen {{ $periodLabel }}?" action="reopenMonth" confirmLabel="Reopen month" danger>
+                <p>New bills can be issued and readings corrected for {{ $periodLabel }} again, so its bills may change.</p>
+                <p>The reopening and your reason are kept in the month's history.</p>
+            </x-ui.confirm>
         @else
             <flux:heading id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
             <flux:text>After closing, no new bills can be issued for this month and readings that would change its bills cannot be corrected. Corrections then belong in an account adjustment in an open month.</flux:text>
             @if ($summary['missing_readings'] > 0)
                 <flux:textarea wire:model="reason" label="Reason for closing with {{ $summary['missing_readings'] }} missing reading(s)" rows="2" />
             @endif
-            <flux:button variant="primary" wire:click="closeMonth" wire:confirm="Close {{ $periodLabel }}? Its bills will be frozen.">Close month</flux:button>
+            <flux:modal.trigger name="confirm-close-month">
+                <flux:button variant="primary">Close month</flux:button>
+            </flux:modal.trigger>
+            <x-ui.confirm name="confirm-close-month" title="Close {{ $periodLabel }}?" action="closeMonth" confirmLabel="Close month">
+                <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                    <dt class="text-zinc-500">Bills issued</dt><dd>{{ number_format($summary['bills']) }}, totalling <x-ui.money :amount="$summary['total_charges']" /></dd>
+                    <dt class="text-zinc-500">Still unread</dt><dd @class(['font-semibold text-amber-700' => $summary['missing_readings'] > 0])>{{ number_format($summary['missing_readings']) }} {{ Str::plural('meter', $summary['missing_readings']) }}</dd>
+                </dl>
+                @if ($summary['missing_readings'] > 0)
+                    <p class="font-medium text-amber-800">Those meters will get no bill for {{ $periodLabel }}.</p>
+                @endif
+                <p>Once closed, the month's bills are frozen. Later corrections go in as account adjustments.</p>
+            </x-ui.confirm>
         @endif
         @error('reason')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
         @error('month')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror

@@ -93,7 +93,7 @@
                 <div
                     class="text-sm text-zinc-500"
                 >
-                    Customer Status
+                    Customer status
                 </div>
 
                 <div>
@@ -261,7 +261,7 @@
                                         deactivateCustomer
                                     "
                                 >
-                                    Confirm Deactivation
+                                    Confirm deactivation
                                 </flux:button>
 
                             </div>

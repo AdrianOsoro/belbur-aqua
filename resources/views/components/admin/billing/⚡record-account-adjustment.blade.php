@@ -32,7 +32,7 @@ new class extends Component
     {
         $this->operationKey = (string) Str::uuid();
         $this->adjustmentDate =
-            now()->toDateString();
+            \App\Support\BusinessDate::today()->toDateString();
     }
 
 
@@ -111,7 +111,7 @@ new class extends Component
 <div class="rounded-lg border p-4">
 
     <flux:heading size="sm">
-        Record Account Adjustment
+        Record account adjustment
     </flux:heading>
 
     <flux:text class="mt-1">
@@ -138,19 +138,19 @@ new class extends Component
             <flux:select.option
                 value="OPENING_BALANCE"
             >
-                Opening Balance
+                Opening balance
             </flux:select.option>
 
             <flux:select.option
                 value="DEBIT_ADJUSTMENT"
             >
-                Debit Adjustment
+                Debit adjustment
             </flux:select.option>
 
             <flux:select.option
                 value="CREDIT_ADJUSTMENT"
             >
-                Credit Adjustment
+                Credit adjustment
             </flux:select.option>
         </flux:select>
 
@@ -196,7 +196,7 @@ new class extends Component
                 variant="primary"
                 wire:loading.attr="disabled"
             >
-                Record Adjustment
+                Record adjustment
             </flux:button>
 
         </div>

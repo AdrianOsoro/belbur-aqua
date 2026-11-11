@@ -1,0 +1,55 @@
+@extends('documents.layout')
+
+@php
+    $customer = $payment->customer;
+    $money = fn (string $amount): string => 'KES '.\App\Support\Decimal::format($amount);
+@endphp
+
+@section('title', 'Payment receipt')
+
+@section('reference')
+    <div class="num">{{ $payment->payment_number }}</div>
+@endsection
+
+@section('content')
+    <div class="grid">
+        <div>
+            <div class="label">Received from</div>
+            <div><strong>{{ $customer->name }}</strong></div>
+            <div class="muted">{{ $customer->customer_number }}@if ($payment->connection) · {{ $payment->connection->connection_number }}@endif</div>
+        </div>
+        <div>
+            <div class="label">Date paid</div>
+            <div>{{ $payment->paid_at->timezone(config('app.business_timezone'))->format('j M Y, H:i') }}</div>
+        </div>
+        <div>
+            <div class="label">Method</div>
+            <div>{{ $payment->method === 'MPESA' ? 'M-Pesa' : ucfirst(strtolower($payment->method)) }}@if ($payment->transaction_reference) · {{ $payment->transaction_reference }}@endif</div>
+        </div>
+        <div>
+            <div class="label">Received by</div>
+            <div>{{ $payment->recordedBy?->name ?? '—' }}</div>
+        </div>
+    </div>
+
+    <table>
+        <thead><tr><th>Applied to</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+            @foreach ($lines as $line)
+                <tr><td>{{ $line['label'] }}</td><td class="num">{{ $money($line['amount']) }}</td></tr>
+            @endforeach
+            @if (\App\Support\Decimal::compare($unallocated, '0') > 0)
+                <tr><td>Held as account credit</td><td class="num">{{ $money($unallocated) }}</td></tr>
+            @endif
+            <tr class="total"><td>Amount received</td><td class="num">{{ $money((string) $payment->amount) }}</td></tr>
+        </tbody>
+    </table>
+
+    <div class="note">
+        <strong>Account balance today:</strong>
+        @if (\App\Support\Decimal::compare($accountBalance, '0') > 0) {{ $money($accountBalance) }} owed
+        @elseif (\App\Support\Decimal::compare($accountBalance, '0') < 0) {{ $money(ltrim($accountBalance, '-')) }} in credit
+        @else settled
+        @endif
+    </div>
+@endsection

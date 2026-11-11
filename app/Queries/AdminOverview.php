@@ -4,56 +4,92 @@ namespace App\Queries;
 
 use App\Models\Connection;
 use App\Models\Customer;
-use App\Models\MeterReading;
 use App\Models\Payment;
+use App\Models\ReconnectionRequest;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
-/** Figures for the administrator overview dashboard. */
+/**
+ * The administrator's home page: how this month is going and what needs doing today.
+ * Figures are for the current Nairobi calendar month.
+ */
 final class AdminOverview
 {
+    /** How many rows each worklist shows; each links to the full screen. */
+    public const WORKLIST_SIZE = 6;
+
+    public function __construct(private BillingRun $billingRun) {}
+
     /**
-     * @return array{totalCustomers: int, activeConnections: int, disconnectedConnections: int, monthPayments: string, recentConnections: Collection<int, Connection>, dailyCounts: Collection<int, array{label: string, count: int}>, axisStep: int, axisMax: int}
+     * @return array{
+     *     month: CarbonImmutable,
+     *     monthStatus: string,
+     *     readingsDone: int,
+     *     readingsExpected: int,
+     *     billed: string,
+     *     collected: string,
+     *     activeCustomers: int,
+     *     disconnected: int,
+     *     toRead: Collection<int, object>,
+     *     overdueAccounts: Collection<int, \stdClass>,
+     *     overdueCount: int,
+     *     overdueTotal: string,
+     *     reconnections: Collection<int, ReconnectionRequest>,
+     *     pendingReconnections: int
+     * }
      */
     public function data(): array
     {
-        // Headline counts are cheap but run on every dashboard load; a minute of staleness is fine.
-        $totals = Cache::remember('belbur.overview', 60, fn (): array => [
-            'totalCustomers' => Customer::count(),
-            'activeConnections' => Connection::where('status', 'ACTIVE')->count(),
-            'disconnectedConnections' => Connection::where('status', 'DISCONNECTED')->count(),
-            'monthPayments' => Decimal::normalize((string) Payment::whereBetween('paid_at', [now()->startOfMonth(), now()->endOfMonth()])->sum('amount')),
-        ]);
+        $today = BusinessDate::today();
+        $month = $today->startOfMonth();
+        $run = $this->billingRun->summary($month);
 
-        $dailyCounts = $this->readingsPerDay(7);
-        $axisStep = max(1, (int) ceil($dailyCounts->max('count') / 4));
+        // Payment instants are stored in UTC; the month boundaries are Nairobi midnights.
+        $collected = Payment::query()
+            ->where('paid_at', '>=', $month->utc())
+            ->where('paid_at', '<', $month->addMonth()->utc())
+            ->sum('amount');
 
-        return $totals + [
-            'recentConnections' => Connection::with('customer')->latest()->limit(8)->get(),
-            'dailyCounts' => $dailyCounts,
-            'axisStep' => $axisStep,
-            'axisMax' => $axisStep * 4,
+        $overdue = $this->overdueByCustomer($today);
+
+        return [
+            'month' => $month,
+            'monthStatus' => $run['status'],
+            'readingsDone' => $run['billed_connections'],
+            'readingsExpected' => $run['billed_connections'] + $run['missing_readings'],
+            'billed' => $run['total_charges'],
+            'collected' => Decimal::normalize((string) $collected),
+            'activeCustomers' => Customer::query()->where('status', 'ACTIVE')->count(),
+            'disconnected' => Connection::query()->where('status', 'DISCONNECTED')->count(),
+            'toRead' => collect($this->billingRun->missingReadings($month, self::WORKLIST_SIZE)->items()),
+            'overdueAccounts' => (clone $overdue)->orderByDesc('overdue')->limit(self::WORKLIST_SIZE)->get(),
+            'overdueCount' => DB::query()->fromSub($overdue, 'o')->count(),
+            'overdueTotal' => Decimal::normalize((string) DB::query()->fromSub($overdue, 'o')->sum('overdue')),
+            'reconnections' => ReconnectionRequest::query()->where('status', 'APPROVED')
+                ->with('connection.customer')->oldest('updated_at')->limit(self::WORKLIST_SIZE)->get(),
+            'pendingReconnections' => ReconnectionRequest::query()->where('status', 'PENDING')->count(),
         ];
     }
 
-    /**
-     * Meter readings entered per day, oldest first, in one grouped query.
-     *
-     * @return Collection<int, array{label: string, count: int}>
-     */
-    private function readingsPerDay(int $days): Collection
+    /** Customers with water bills past their due date and not fully paid: amount and oldest due date. */
+    private function overdueByCustomer(CarbonImmutable $today): Builder
     {
-        // created_at is stored as UTC wall time and the application timezone is UTC.
-        $counts = MeterReading::query()
-            ->where('created_at', '>=', now()->subDays($days - 1)->startOfDay())
-            ->selectRaw('DATE(created_at) AS day, COUNT(*) AS total')
-            ->groupBy('day')
-            ->pluck('total', 'day');
+        $unpaid = DB::table('bills')
+            ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
+            ->where('bills.due_date', '<', $today->toDateString())
+            ->groupBy('bills.id', 'bills.total_charges', 'bills.due_date', 'connections.customer_id')
+            ->havingRaw('bills.total_charges > COALESCE(SUM(payment_allocations.amount), 0)')
+            ->selectRaw('connections.customer_id, bills.due_date, bills.total_charges - COALESCE(SUM(payment_allocations.amount), 0) AS outstanding');
 
-        return collect(range($days - 1, 0))->map(fn (int $offset): array => [
-            'label' => now()->subDays($offset)->format('D'),
-            'count' => (int) ($counts[now()->subDays($offset)->toDateString()] ?? 0),
-        ]);
+        return DB::query()->fromSub($unpaid, 'unpaid')
+            ->join('customers', 'customers.id', '=', 'unpaid.customer_id')
+            ->where('customers.status', 'ACTIVE')
+            ->groupBy('customers.id', 'customers.name', 'customers.customer_number')
+            ->selectRaw('customers.id, customers.name, customers.customer_number, SUM(unpaid.outstanding) AS overdue, MIN(unpaid.due_date) AS since');
     }
 }

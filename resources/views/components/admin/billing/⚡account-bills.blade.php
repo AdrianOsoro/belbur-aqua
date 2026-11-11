@@ -2,6 +2,7 @@
 
 use App\Models\Customer;
 use App\Services\AccountService;
+use App\Support\Decimal;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -31,182 +32,52 @@ new class extends Component
 ?>
 
 <div>
+    <flux:heading size="lg">Bills</flux:heading>
 
-    <flux:heading size="sm">
-        Bills
-    </flux:heading>
-
-
-    <div
-        class="
-            mt-3
-            overflow-x-auto
-            rounded-lg
-            border
-        "
-    >
-
-        <table class="w-full text-sm">
-
-            <thead class="border-b text-left">
-
+    <div class="mt-3 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Water bills for this customer, newest first</caption>
+            <thead>
                 <tr>
-
-                    <th class="p-3">
-                        Period
-                    </th>
-
-                    <th class="p-3">
-                        Connection
-                    </th>
-
-                    <th class="p-3 text-right">
-                        Consumption
-                    </th>
-
-                    <th class="p-3 text-right">
-                        Bill
-                    </th>
-
-                    <th class="p-3 text-right">
-                        Paid
-                    </th>
-
-                    <th class="p-3 text-right">
-                        Outstanding
-                    </th>
-
-                    <th class="p-3">
-                        Status
-                    </th>
-
+                    <th scope="col">Month</th>
+                    <th scope="col">Connection</th>
+                    <th scope="col" class="text-right">Water used</th>
+                    <th scope="col" class="text-right">Bill</th>
+                    <th scope="col" class="text-right">Paid</th>
+                    <th scope="col" class="text-right">Still due</th>
+                    <th scope="col">Status</th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
                 </tr>
-
             </thead>
-
-
             <tbody>
-
                 @forelse ($bills as $bill)
-
                     @php
-                        $allocated =
-                            (float) ($bill
-                                ->allocated_amount ?? 0);
-
-                        $outstanding = max(
-                            0,
-                            (float) $bill->total_charges
-                                - $allocated
-                        );
+                        // Exact decimal arithmetic, never floats, for money.
+                        $allocated = Decimal::normalize((string) ($bill->allocated_amount ?? '0'));
+                        $outstanding = Decimal::subtract((string) $bill->total_charges, $allocated);
+                        $outstanding = Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00';
+                        $overdue = Decimal::compare($outstanding, '0') > 0 && $bill->due_date->lt(\App\Support\BusinessDate::today());
                     @endphp
-
-                    <tr
-                        class="
-                            border-b
-                            last:border-b-0
-                        "
-                    >
-
-                        <td class="p-3">
-
-                            {{ $bill
-                                ->billing_period
-                                ->format('M Y') }}
-
-                        </td>
-
-
-                        <td class="p-3">
-
-                            {{ $bill
-                                ->connection
-                                ->connection_number }}
-
-                        </td>
-
-
-                        <td class="p-3 text-right">
-
-                            {{ number_format(
-                                (float) $bill
-                                    ->consumption,
-                                4
-                            ) }}
-                            m³
-
-                        </td>
-
-
-                        <td class="p-3 text-right">
-
-                            KES
-                            {{ number_format(
-                                (float) $bill
-                                    ->total_charges,
-                                2
-                            ) }}
-
-                        </td>
-
-
-                        <td class="p-3 text-right">
-
-                            KES
-                            {{ number_format(
-                                $allocated,
-                                2
-                            ) }}
-
-                        </td>
-
-
-                        <td class="p-3 text-right">
-
-                            KES
-                            {{ number_format(
-                                $outstanding,
-                                2
-                            ) }}
-
-                        </td>
-
-
-                        <td class="p-3">
-                            {{ $bill->status }}
-                        </td>
-
-                    </tr>
-
-                @empty
-
                     <tr>
-
-                        <td
-                            colspan="7"
-                            class="
-                                p-6
-                                text-center
-                                text-zinc-500
-                            "
-                        >
-                            No bills recorded.
+                        <td data-label="Month" class="font-medium text-zinc-900">{{ $bill->billing_period->format('M Y') }}</td>
+                        <td data-label="Connection">{{ $bill->connection->connection_number }}</td>
+                        <td data-label="Water used" class="text-right tabular-nums">{{ Decimal::format((string) $bill->consumption, 4) }} m³</td>
+                        <td data-label="Bill" class="text-right"><x-ui.money :amount="(string) $bill->total_charges" /></td>
+                        <td data-label="Paid" class="text-right"><x-ui.money :amount="$allocated" /></td>
+                        <td data-label="Still due" @class(['text-right', 'font-semibold text-amber-700' => $overdue, 'font-semibold text-zinc-900' => ! $overdue && Decimal::compare($outstanding, '0') > 0])><x-ui.money :amount="$outstanding" /></td>
+                        <td data-label="Status" class="whitespace-nowrap"><x-ui.status-badge :status="$bill->status" />@if ($overdue) <flux:badge size="sm" color="amber">Overdue</flux:badge>@endif</td>
+                        <td class="ba-table-actions text-right">
+                            <a href="{{ route('admin.billing.bills.print', $bill) }}" target="_blank" rel="noopener" class="text-sm font-medium text-teal-700 underline-offset-2 hover:underline ba-touch-link">Print bill</a>
                         </td>
-
                     </tr>
-
+                @empty
+                    <tr><td colspan="8" class="p-6 text-center text-zinc-500">No bills yet.</td></tr>
                 @endforelse
-
             </tbody>
-
         </table>
-
     </div>
 
     @if ($bills->hasPages())
-        <div class="mt-4">
-            {{ $bills->links() }}
-        </div>
+        <div class="mt-4">{{ $bills->links() }}</div>
     @endif
-
 </div>

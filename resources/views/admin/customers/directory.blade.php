@@ -3,301 +3,54 @@
      Customer directory
      ===================================================== --}}
 
-<section class="ba-card">
+@php
+    // Each figure is also a quick filter; it shows as selected when its filters are the ones in use.
+    $tiles = [
+        ['label' => 'Active customers', 'value' => $stats['total'], 'tone' => 'text-zinc-900', 'set' => ['customerStatusFilter' => 'ACTIVE', 'connectionFilter' => 'ALL', 'balanceFilter' => 'ALL']],
+        ['label' => 'Connected', 'value' => $stats['connected'], 'tone' => 'text-teal-700', 'set' => ['customerStatusFilter' => 'ACTIVE', 'connectionFilter' => 'ACTIVE']],
+        ['label' => 'Disconnected', 'value' => $stats['disconnected'], 'tone' => 'text-zinc-900', 'set' => ['customerStatusFilter' => 'ACTIVE', 'connectionFilter' => 'DISCONNECTED']],
+        ['label' => 'Customers owing', 'value' => $stats['owing'], 'tone' => 'text-amber-700', 'set' => ['customerStatusFilter' => 'ACTIVE', 'balanceFilter' => 'OWING']],
+        ['label' => 'In credit', 'value' => $stats['credit'], 'tone' => 'text-green-700', 'set' => ['customerStatusFilter' => 'ACTIVE', 'balanceFilter' => 'CREDIT']],
+        ['label' => 'Inactive', 'value' => $stats['inactive'], 'tone' => 'text-zinc-900', 'set' => ['customerStatusFilter' => 'INACTIVE', 'connectionFilter' => 'ALL', 'balanceFilter' => 'ALL']],
+    ];
+    $filters = ['customerStatusFilter' => $customerStatusFilter, 'connectionFilter' => $connectionFilter, 'balanceFilter' => $balanceFilter];
+@endphp
 
-    <div class="ba-cardtop">
+<section class="ba-card" aria-labelledby="customer-list-heading">
 
-        <div>
-
-            <h2>
-                Customer directory
-            </h2>
-
-            <p class="ba-subtitle">
-                Find customers by account,
-                balance and water-service status
-            </p>
-
-        </div>
-
-
+    <div class="flex flex-wrap items-center justify-between gap-3 px-6 pb-4 pt-5">
+        <h2 id="customer-list-heading" class="sr-only">Customer list</h2>
+        <p class="text-sm text-zinc-500">
+            Active customers owe <strong class="font-semibold text-zinc-900"><x-ui.money :amount="(string) $stats['total_outstanding']" /></strong> in total.
+        </p>
         <span class="ba-pill">
             @if ($customers->total() > 0)
-                {{
-                    number_format(
-                        $customers->firstItem()
-                    )
-                }}
-                –
-                {{
-                    number_format(
-                        $customers->lastItem()
-                    )
-                }}
-                of
-                {{
-                    number_format(
-                        $customers->total()
-                    )
-                }}
+                {{ number_format($customers->firstItem()) }}–{{ number_format($customers->lastItem()) }} of {{ number_format($customers->total()) }}
             @else
                 0 customers
             @endif
         </span>
-
     </div>
 
-
-    {{-- Summary cards --}}
-
-    <div
-        class="grid gap-3 px-6 pb-5
-               sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
-    >
-
-        <button
-            type="button"
-            wire:click="
-                $set(
-                    'customerStatusFilter',
-                    'ACTIVE'
-                );
-                $set(
-                    'connectionFilter',
-                    'ALL'
-                );
-                $set(
-                    'balanceFilter',
-                    'ALL'
-                )
-            "
-            class="rounded-xl border
-                   p-4 text-left
-                   min-w-0 overflow-hidden"
-        >
-
-            <div
-                class="text-2xl font-semibold"
-            >
-                {{ $stats['total'] }}
-            </div>
-
-            <div
-                class="text-sm text-zinc-500"
-            >
-                Active customers
-            </div>
-
-        </button>
-
-
-        <button
-            type="button"
-            wire:click="
-                $set(
-                    'customerStatusFilter',
-                    'ACTIVE'
-                );
-                $set(
-                    'connectionFilter',
-                    'ACTIVE'
-                )
-            "
-            class="rounded-xl border
-                   p-4 text-left
-                   min-w-0 overflow-hidden"
-        >
-
-            <div
-                class="text-2xl font-semibold
-                       text-emerald-600"
-            >
-                {{ $stats['connected'] }}
-            </div>
-
-            <div
-                class="text-sm text-zinc-500"
-            >
-                Connected
-            </div>
-
-        </button>
-
-
-        <button
-            type="button"
-            wire:click="
-                $set(
-                    'customerStatusFilter',
-                    'ACTIVE'
-                );
-                $set(
-                    'connectionFilter',
-                    'DISCONNECTED'
-                )
-            "
-            class="rounded-xl border
-                   p-4 text-left
-                   min-w-0 overflow-hidden"
-        >
-
-            <div
-                class="text-2xl font-semibold
-                       text-red-600"
-            >
-                {{ $stats['disconnected'] }}
-            </div>
-
-            <div
-                class="text-sm text-zinc-500"
-            >
-                Disconnected
-            </div>
-
-        </button>
-
-
-        <button
-            type="button"
-            wire:click="
-                $set(
-                    'customerStatusFilter',
-                    'ACTIVE'
-                );
-                $set(
-                    'balanceFilter',
-                    'OWING'
-                )
-            "
-            class="rounded-xl border
-                   p-4 text-left
-                   min-w-0 overflow-hidden"
-        >
-
-            <div
-                class="text-2xl font-semibold
-                       text-red-600"
-            >
-                {{ $stats['owing'] }}
-            </div>
-
-            <div
-                class="text-sm text-zinc-500"
-            >
-                Customers owing
-            </div>
-
-        </button>
-
-
-        <button
-            type="button"
-            wire:click="
-                $set(
-                    'customerStatusFilter',
-                    'ACTIVE'
-                );
-                $set(
-                    'balanceFilter',
-                    'CREDIT'
-                )
-            "
-            class="rounded-xl border
-                   p-4 text-left
-                   min-w-0 overflow-hidden"
-        >
-
-            <div
-                class="text-2xl font-semibold
-                       text-emerald-600"
-            >
-                {{ $stats['credit'] }}
-            </div>
-
-            <div
-                class="text-sm text-zinc-500"
-            >
-                In credit
-            </div>
-
-        </button>
-
-
-        <button
-            type="button"
-            wire:click="
-                $set(
-                    'customerStatusFilter',
-                    'INACTIVE'
-                );
-                $set(
-                    'connectionFilter',
-                    'ALL'
-                );
-                $set(
-                    'balanceFilter',
-                    'ALL'
-                )
-            "
-            class="rounded-xl border
-                   p-4 text-left
-                   min-w-0 overflow-hidden"
-        >
-
-            <div
-                class="text-2xl font-semibold"
-            >
-                {{ $stats['inactive'] }}
-            </div>
-
-            <div
-                class="text-sm text-zinc-500"
-            >
-                Inactive
-            </div>
-
-        </button>
-
+    <div class="-mx-px flex snap-x gap-2 overflow-x-auto px-6 pb-5 sm:grid sm:grid-cols-3 sm:gap-3 xl:grid-cols-6" role="group" aria-label="Quick filters">
+        @foreach ($tiles as $tile)
+            @php
+                $selected = collect($tile['set'])->every(fn ($value, $key) => $filters[$key] === $value)
+                    && collect($filters)->except(array_keys($tile['set']))->every(fn ($value) => $value === 'ALL');
+                $click = collect($tile['set'])->map(fn ($value, $key) => "\$set('{$key}', '{$value}')")->join('; ');
+            @endphp
+            <button type="button" wire:click="{{ $click }}" aria-pressed="{{ $selected ? 'true' : 'false' }}"
+                @class([
+                    'min-w-[8.5rem] shrink-0 snap-start overflow-hidden rounded-xl border px-3 py-2 text-left transition sm:min-w-0 sm:p-4',
+                    'hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700',
+                    'border-teal-700 bg-teal-50 ring-1 ring-teal-700' => $selected,
+                    'border-zinc-200 bg-white' => ! $selected,
+                ])>
+                <span class="block text-lg font-semibold tabular-nums sm:text-2xl {{ $tile['tone'] }}">{{ number_format($tile['value']) }}</span>
+                <span class="block text-sm text-zinc-500">{{ $tile['label'] }}</span>
+            </button>
+        @endforeach
     </div>
-
-
-    {{-- Total outstanding --}}
-
-    <div class="px-6 pb-5">
-
-        <div
-            class="rounded-xl border
-                   border-red-200
-                   bg-red-50 p-4"
-        >
-
-            <div
-                class="text-sm text-red-700"
-            >
-                Total active customer balances
-                outstanding
-            </div>
-
-
-            <div
-                class="mt-1 text-xl
-                       font-semibold text-red-700"
-            >
-                KES
-                {{
-                    number_format(
-                        $stats[
-                            'total_outstanding'
-                        ],
-                        2
-                    )
-                }}
-            </div>
-
-        </div>
-
-    </div>
-
 
     {{-- Search --}}
 
@@ -314,8 +67,9 @@
 
     {{-- Filters --}}
 
-    <details class="px-6 pb-6" open>
-        <summary class="cursor-pointer text-sm font-medium text-zinc-600 hover:text-zinc-900 mb-3">
+    <details class="group px-6 pb-6" open>
+        <summary class="ba-touch-link mb-3 flex min-h-8 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-zinc-600 hover:text-zinc-900 [&::-webkit-details-marker]:hidden">
+            <flux:icon name="chevron-right" variant="micro" class="size-4 transition-transform group-open:rotate-90" />
             Filters
         </summary>
 
@@ -472,311 +226,66 @@
             <span class="ba-skeleton"></span>
             <span class="ba-skeleton"></span>
         </div>
-        <table class="ba-table">
-
+        <table class="ba-table ba-table-stack">
+            <caption class="sr-only">Customers, their water service and account balance</caption>
             <thead>
-
                 <tr>
-                    <th>Customer</th>
-                    <th>Phone</th>
-                    <th>Service</th>
-                    <th>Account Balance</th>
-                    <th>Customer Status</th>
-                    <th>Action</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Phone</th>
+                    <th scope="col">Water service</th>
+                    <th scope="col" class="text-right">Account balance</th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
                 </tr>
-
             </thead>
-
-
             <tbody>
-
-                @forelse (
-                    $customers as $customer
-                )
-
-                    <tr
-                        wire:key="
-                            customer-row-
-                            {{ $customer->id }}
-                        "
-                    >
-
-                        {{-- Customer --}}
-
-                        <td>
-
-                            <strong>
-                                {{ $customer->name }}
-                            </strong>
-
-                            <small>
-                                {{
-                                    $customer
-                                        ->customer_number
-                                }}
-                            </small>
-
+                @forelse ($customers as $customer)
+                    @php
+                        // One status column: ordinary "connected" customers stay quiet so exceptions stand out.
+                        $exception = match (true) {
+                            $customer->status !== 'ACTIVE' => $customer->status,
+                            $customer->active_connections_count > 0 => null,
+                            $customer->disconnected_connections_count > 0 => 'DISCONNECTED',
+                            $customer->pending_connections_count > 0 => 'PENDING',
+                            default => 'NONE',
+                        };
+                        $connections = (int) $customer->connections_count;
+                    @endphp
+                    <tr wire:key="customer-row-{{ $customer->id }}">
+                        <td data-label="Customer">
+                            <a href="{{ route('admin.billing.accounts.show', $customer->id) }}" wire:navigate class="font-semibold text-[color:var(--ba-ink)] hover:text-[color:var(--ba-accent)] hover:underline">{{ $customer->name }}</a>
+                            <small>{{ $customer->customer_number }}</small>
                         </td>
-
-
-                        {{-- Phone --}}
-
-                        <td>
-                            {{
-                                $customer->phone
-                                    ?: '—'
-                            }}
-                        </td>
-
-
-                        {{-- Service status --}}
-
-                        <td>
-
-                            @if (
-                                $customer
-                                    ->active_connections_count
-                                > 0
-                            )
-
-                                <span
-                                    class="
-                                        inline-flex
-                                        rounded-full
-                                        bg-emerald-50
-                                        border border-emerald-200
-                                        px-2.5 py-1
-                                        text-xs
-                                        font-semibold
-                                        text-emerald-800
-                                    "
-                                >
-                                    Connected
-                                </span>
-
-                            @elseif (
-                                $customer
-                                    ->disconnected_connections_count
-                                > 0
-                            )
-
-                                <span
-                                    class="
-                                        inline-flex
-                                        rounded-full
-                                        bg-red-50
-                                        border border-red-200
-                                        px-2.5 py-1
-                                        text-xs
-                                        font-semibold
-                                        text-red-800
-                                    "
-                                >
-                                    Disconnected
-                                </span>
-
-                            @elseif (
-                                $customer
-                                    ->pending_connections_count
-                                > 0
-                            )
-
-                                <span
-                                    class="
-                                        inline-flex
-                                        rounded-full
-                                        bg-amber-50
-                                        border border-amber-200
-                                        px-2.5 py-1
-                                        text-xs
-                                        font-semibold
-                                        text-amber-900
-                                    "
-                                >
-                                    Pending
-                                </span>
-
+                        <td data-label="Phone">{{ $customer->phone ?: '—' }}</td>
+                        <td data-label="Water service">
+                            @if ($exception === null)
+                                <span class="text-zinc-700">Connected</span>
+                            @elseif ($exception === 'NONE')
+                                <span class="text-zinc-500">No connection</span>
                             @else
-
-                                <span
-                                    class="text-zinc-500"
-                                >
-                                    No connection
-                                </span>
-
+                                <x-ui.status-badge :status="$exception" />
                             @endif
-
-
-                            <small>
-                                {{
-                                    $customer
-                                        ->connections_count
-                                }}
-                                connection(s)
-                            </small>
-
-                        </td>
-
-
-                        {{-- Account balance --}}
-
-                        <td>
-
-                            @if (
-                                $customer
-                                    ->account_balance
-                                >= 10000
-                            )
-
-                                <span
-                                    class="
-                                        inline-flex
-                                        rounded-lg
-                                        bg-red-100
-                                        px-2.5 py-1.5
-                                        font-semibold
-                                        text-red-700
-                                    "
-                                >
-                                    KES
-                                    {{
-                                        number_format(
-                                            $customer
-                                                ->account_balance,
-                                            2
-                                        )
-                                    }}
-                                    owed
-                                </span>
-
-                            @elseif (
-                                $customer
-                                    ->account_balance
-                                > 0.009
-                            )
-
-                                <span
-                                    class="
-                                        font-semibold
-                                        text-red-600
-                                    "
-                                >
-                                    KES
-                                    {{
-                                        number_format(
-                                            $customer
-                                                ->account_balance,
-                                            2
-                                        )
-                                    }}
-                                    owed
-                                </span>
-
-                            @elseif (
-                                $customer
-                                    ->account_balance
-                                < -0.009
-                            )
-
-                                <span
-                                    class="
-                                        inline-flex
-                                        rounded-lg
-                                        bg-emerald-50
-                                        px-2.5 py-1.5
-                                        font-semibold
-                                        text-emerald-700
-                                    "
-                                >
-                                    KES
-                                    {{
-                                        number_format(
-                                            abs(
-                                                $customer
-                                                    ->account_balance
-                                            ),
-                                            2
-                                        )
-                                    }}
-                                    credit
-                                </span>
-
-                            @else
-
-                                <span
-                                    class="text-zinc-500"
-                                >
-                                    KES 0.00
-                                </span>
-
+                            @if ($connections > 1)
+                                <small>{{ $connections }} connections</small>
                             @endif
-
                         </td>
-
-
-                        {{-- Customer status --}}
-
-                        <td>
-
-                            <span
-                                class="
-                                    ba-badge
-                                    {{
-                                        $customer->status
-                                            === 'ACTIVE'
-                                            ? ''
-                                            : 'inactive'
-                                    }}
-                                "
-                            >
-                                {{
-                                    ucfirst(
-                                        strtolower(
-                                            $customer
-                                                ->status
-                                        )
-                                    )
-                                }}
-                            </span>
-
+                        <td data-label="Balance" class="text-right">
+                            <x-ui.money :amount="(string) $customer->account_balance" balance @class(['rounded-md bg-amber-50 px-2 py-1' => \App\Support\Decimal::compare((string) $customer->account_balance, '10000') >= 0]) />
                         </td>
-
-
-                        {{-- Action --}}
-
-                        <td>
-
-                            <button
-                                type="button"
-                                class="ba-link"
-                                wire:click="
-                                    selectCustomer(
-                                        {{ $customer->id }}
-                                    )
-                                "
-                            >
-                                Manage →
-                            </button>
-
+                        <td class="ba-table-actions">
+                            <button type="button" class="ba-link" wire:click="selectCustomer({{ $customer->id }})">Edit details</button>
                         </td>
-
                     </tr>
-
                 @empty
-
                     <tr>
-                        <td colspan="6" class="p-0">
+                        <td colspan="5" class="p-0">
                             <div class="ba-empty">
                                 <strong>No customers match</strong>
-                                <span>Try adjusting your search or filters.</span>
+                                <span>Try a different search, or clear the filters.</span>
                             </div>
                         </td>
                     </tr>
-
                 @endforelse
-
             </tbody>
-
         </table>
 
     </div>

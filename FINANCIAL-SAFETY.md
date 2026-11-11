@@ -10,11 +10,7 @@ Apply migrations before serving the updated application:
 php artisan migrate
 ```
 
-The financial-operation migration adds nullable operation keys to payments and account adjustments, and an allocation-operation ledger. Existing rows remain unchanged. The bill-revision migration adds correction snapshots; it does not recalculate old bills or reconstruct missing history.
-
-The `2026_10_12` migrations add financial lookup indexes, nullable service-fee payment operation keys/payload hashes with a global unique key, and a PostgreSQL tariff-period exclusion constraint. Existing service-fee payments remain unkeyed. Rolling back the operation-key migration removes replay metadata; reapplying it does not restore protection for earlier keyed payments.
-
-Rehearse these migrations on a backed-up staging copy and schedule a maintenance window. Lookup/unique indexes are built non-concurrently and can block affected writers. The tariff migration takes `ACCESS EXCLUSIVE` on `tariff_schedules`, blocking tariff reads and writes while inspecting history and installing the constraint. Existing overlapping periods abort that migration with the conflicting IDs; no records are repaired automatically. Resolve the schedule deliberately before retrying. This is not a guaranteed zero-downtime rollout.
+Rehearse migrations on a backed-up staging copy and schedule a maintenance window: some build indexes non-concurrently or take exclusive table locks (for example the tariff-period exclusion constraint, which aborts with the conflicting IDs if periods overlap). Never use destructive fresh-migration commands on real data.
 
 ## Financial arithmetic
 
@@ -116,15 +112,9 @@ Tariff schedule periods are globally non-overlapping, including inactive schedul
 
 New schedules start on the first day of a calendar month. Each monthly bill uses the schedule effective on that month's first day and one whole-consumption bracket; there is no automatic monthly rate change or mid-month proration. Active ADMIN supersession closes an ongoing schedule and creates its successor atomically, preserving old rates and issued bills. A boundary in/before an already issued predecessor billing month is rejected. Legacy mid-month starts are not silently rewritten.
 
-## Concurrency and performance verification
+## Concurrency and performance tests
 
-`tests/Unit/AutomaticCreditPostgresTest.php` uses two independent PHP workers and observes PostgreSQL lock waiting to test same-customer credit serialization. It requires an explicit `belbur_aqua_test` PostgreSQL connection, commits uniquely marked fixtures for worker visibility, and removes them in `finally`. Never point this test at development or production. Run database suites serially, not concurrently with migrations or schema-reset tests.
-
-The credit-history benchmark compares the old history scan with positive-credit filtering for 0/1/10/100/205 available payments, with and without 10,000 exhausted payments by default. It uses rotated samples, exact financial/FIFO checks, and plans for all candidate batches. Compact results are printed; full samples, SQL and plans are written to ignored `storage/framework/testing/credit-history-benchmark.json`. Local warm-cache measurements show substantial history-heavy improvements but do not establish a universal win: short-history workloads can be slower. Measurements exclude fixture setup and are not production latency guarantees.
-
-`tests/Benchmarks/AccountLedgerPerformance.md` records three serial ledger benchmark runs with seven samples per alternative at 264/2,640/13,200 entries, including first/middle/last/out-of-range pages and old corrections. Retain the single-snapshot lifetime window: alternative opening-balance/page and count-window strategies did not demonstrate a safe all-page improvement. Warm-cache synthetic data, changing/stale statistics, and limited tail samples constrain the evidence; PHP memory measurements do not bound database memory.
-
-Exact `#reading-ID` corrections searches bypass related-text search and use the primary key; bare numeric searches retain both ID and text matching. Broader text-search performance still needs representative-data query plans before adding indexes.
+`tests/Unit/AutomaticCreditPostgresTest.php` runs two PHP workers against PostgreSQL to prove same-customer credit serializes. It requires the `belbur_aqua_test` database; run database suites one at a time. Benchmarks in `tests/Benchmarks/` compare query strategies on synthetic data; they are evidence for the current designs, not production latency guarantees.
 
 ## Portable CI and browser verification
 

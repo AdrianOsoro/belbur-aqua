@@ -17,6 +17,12 @@ final class BusinessDate
         return CarbonImmutable::now(self::timezone())->startOfDay();
     }
 
+    /** The current moment on the business clock, for date/time inputs staff fill in. */
+    public static function now(): CarbonImmutable
+    {
+        return CarbonImmutable::now(self::timezone());
+    }
+
     public static function isFuture(CarbonInterface $date): bool
     {
         return $date->toDateString() > self::today()->toDateString();

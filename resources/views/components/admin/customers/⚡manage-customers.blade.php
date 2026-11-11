@@ -409,78 +409,20 @@ new class extends Component
 
 <div class="space-y-6">
 
-    {{-- =====================================================
-         Page heading
-         ===================================================== --}}
-
-    <div
-        class="flex items-start justify-between gap-4"
-    >
-
-        <div>
-
-            <flux:heading size="xl">
-                Customers
-            </flux:heading>
-
-            <flux:text class="mt-2">
-                Manage Belbur Aqua customer records.
-            </flux:text>
-
-        </div>
-
-
-        <div class="flex flex-wrap items-center gap-3">
-            <flux:button
-                :href="route('admin.customers.import')"
-                wire:navigate
-            >
-                Import customers
-            </flux:button>
-
-            <flux:button
-                variant="primary"
-                wire:click="createCustomer"
-            >
-                Add Customer
-            </flux:button>
-        </div>
-
-    </div>
-
-
-    {{-- =====================================================
-         Messages
-         ===================================================== --}}
+    <x-ui.page-header title="Customers" description="Find a customer, open their account, or add someone new.">
+        <x-slot:actions>
+            <flux:button icon="arrow-up-tray" :href="route('admin.customers.import')" wire:navigate>Import customers</flux:button>
+            <flux:button variant="primary" icon="plus" wire:click="createCustomer">Add customer</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     @if ($successMessage)
-
-        <div
-            class="rounded-lg border
-                   border-emerald-200
-                   bg-emerald-50 p-4
-                   text-emerald-800"
-        >
-            {{ $successMessage }}
-        </div>
-
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
-
 
     @if ($actionError)
-
-        <div
-            class="rounded-lg border
-                   border-red-200
-                   bg-red-50 p-4
-                   text-red-800"
-        >
-            {{ $actionError }}
-        </div>
-
+        <x-ui.notice variant="error">{{ $actionError }}</x-ui.notice>
     @endif
-
-
 
     @include('admin.customers.customer-form')
 

@@ -126,33 +126,13 @@ test('email verification status is unchanged when email address is unchanged', f
     expect($user->email_verified_at)->not->toBeNull();
 });
 
-test('user can delete their account', function () {
+test('staff cannot delete their own account, so the audit trail of who recorded what is kept', function () {
     $user = User::factory()->create();
 
-    $this->actingAs($user);
+    $this->actingAs($user)->get(route('profile.edit'))
+        ->assertOk()
+        ->assertDontSee('Delete account');
 
-    $response = Livewire::test('pages::settings.delete-user-modal')
-        ->set('password', 'password')
-        ->call('deleteUser');
-
-    $response
-        ->assertHasNoErrors()
-        ->assertRedirect('/');
-
-    expect($user->fresh())->toBeNull();
-    expect(auth()->check())->toBeFalse();
-});
-
-test('correct password must be provided to delete account', function () {
-    $user = User::factory()->create();
-
-    $this->actingAs($user);
-
-    $response = Livewire::test('pages::settings.delete-user-modal')
-        ->set('password', 'wrong-password')
-        ->call('deleteUser');
-
-    $response->assertHasErrors(['password']);
-
+    expect(fn () => Livewire::test('pages::settings.delete-user-modal'))->toThrow(Exception::class);
     expect($user->fresh())->not->toBeNull();
 });

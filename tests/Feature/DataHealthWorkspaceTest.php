@@ -75,7 +75,7 @@ it('forbids non-admin and inactive accounts at the route', function (string $rol
 
 it('allows an active admin through the actual route', function () {
     $this->actingAs($this->admin)->get(route('admin.reports.data-health'))
-        ->assertOk()->assertSeeText('Data Health')->assertSeeText('Refresh checks');
+        ->assertOk()->assertSeeText('Data health')->assertSeeText('Refresh checks');
 });
 
 it('forbids unauthorized direct Livewire mounts even without route middleware', function (string $identity) {

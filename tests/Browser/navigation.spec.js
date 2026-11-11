@@ -5,28 +5,27 @@ test('critical admin workspaces and customer account navigation keep the same Li
     await page.goto('/dashboard');
     await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
     await navigateSidebar(page, 'Customers', '/admin/customers', 'Customers');
-    await navigateSidebar(page, 'Customer accounts', '/admin/billing/accounts', 'Customer Accounts');
 
-    await livewireUpdate(page, () => page.getByLabel('Search customer accounts', { exact: true }).fill(fixtures.customers.owing.number), { property: 'search' });
+    await livewireUpdate(page, () => page.getByLabel('Search customers', { exact: true }).fill(fixtures.customers.owing.number), { property: 'search' });
     await wireNavigate(
         page,
-        page.locator('main a').filter({ hasText: fixtures.customers.owing.number }),
+        page.locator('main table a').filter({ hasText: fixtures.customers.owing.name }),
         `/admin/billing/accounts/${fixtures.customers.owing.id}`,
         fixtures.customers.owing.name,
     );
     await expect(page.locator('main')).toContainText('12,500.00');
     await expect(page.locator('main')).toContainText(`${fixtures.prefix}-owing`);
-    await wireNavigate(page, page.locator('main').getByRole('link', { name: 'Customer Accounts', exact: true }), '/admin/billing/accounts', 'Customer Accounts');
+    await wireNavigate(page, page.locator('main').getByRole('link', { name: 'Customers', exact: true }), '/admin/customers', 'Customers');
 
     for (const [label, pathname, heading] of [
-        ['Meter readings', '/readings', 'Record Meter Reading'],
-        ['Reading corrections', '/admin/readings/corrections', 'Meter Reading Corrections'],
-        ['Payments', '/admin/payments', 'Record Payment'],
-        ['Service fees', '/admin/service-management/new-service-fees', 'New Service Fees'],
-        ['Disconnect service', '/admin/service-management/disconnections', 'Disconnections'],
-        ['Reconnect service', '/admin/service-management/reconnections', 'Reconnections'],
+        ['Record reading', '/readings', 'Record meter reading'],
+        ['Reading corrections', '/admin/readings/corrections', 'Meter reading corrections'],
+        ['Record payment', '/admin/payments', 'Record payment'],
+        ['New service fees', '/admin/service-management/new-service-fees', 'New service fees'],
+        ['Disconnections', '/admin/service-management/disconnections', 'Disconnections'],
+        ['Reconnections', '/admin/service-management/reconnections', 'Reconnections'],
         ['Tariffs', '/admin/billing/tariffs', 'Tariffs'],
-        ['Data health', '/admin/reports/data-health', 'Data Health'],
+        ['Data health', '/admin/reports/data-health', 'Data health'],
         ['Overview', '/dashboard', 'Business overview'],
         ['Customers', '/admin/customers', 'Customers'],
     ]) {

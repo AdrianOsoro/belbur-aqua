@@ -108,6 +108,36 @@ class AccountService
             ->selectRaw('reconnection_requests.fee_amount, COALESCE(SUM(payment_allocations.amount), 0) AS allocated, GREATEST(reconnection_requests.fee_amount - COALESCE(SUM(payment_allocations.amount), 0), 0) AS outstanding');
     }
 
+    /**
+     * What has been charged and paid on the account, by type, in one statement. The parts reconcile:
+     * charges - payments - credit adjustments = account balance.
+     *
+     * @return array{water_bills: string, reconnection_fees: string, service_fees: string, debit_adjustments: string, credit_adjustments: string, payments: string}
+     */
+    public function chargeBreakdown(Customer $customer): array
+    {
+        $id = $customer->id;
+        $row = DB::query()->selectRaw(<<<'SQL'
+            (SELECT COALESCE(SUM(b.total_charges), 0) FROM bills b JOIN connections c ON c.id = b.connection_id WHERE c.customer_id = ?) AS water_bills,
+            (SELECT COALESCE(SUM(fee_amount), 0) FROM reconnection_requests WHERE customer_id = ?) AS reconnection_fees,
+            (SELECT COALESCE(SUM(f.standard_fee + f.piping_fee), 0) FROM service_fees f JOIN connections c ON c.id = f.connection_id WHERE c.customer_id = ?) AS service_fees,
+            (SELECT COALESCE(SUM(amount), 0) FROM account_adjustments WHERE customer_id = ? AND type IN ('OPENING_BALANCE', 'DEBIT_ADJUSTMENT')) AS debit_adjustments,
+            (SELECT COALESCE(SUM(amount), 0) FROM account_adjustments WHERE customer_id = ? AND type = 'CREDIT_ADJUSTMENT') AS credit_adjustments,
+            (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE customer_id = ?) AS payments
+            SQL, [$id, $id, $id, $id, $id, $id])->first();
+
+        $total = fn (string $key): string => Decimal::normalize((string) $row->{$key});
+
+        return [
+            'water_bills' => $total('water_bills'),
+            'reconnection_fees' => $total('reconnection_fees'),
+            'service_fees' => $total('service_fees'),
+            'debit_adjustments' => $total('debit_adjustments'),
+            'credit_adjustments' => $total('credit_adjustments'),
+            'payments' => $total('payments'),
+        ];
+    }
+
     /** @return array{charged: numeric-string, paid: numeric-string, outstanding: numeric-string} */
     public function reconnectionTotals(Customer $customer): array
     {

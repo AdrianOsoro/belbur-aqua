@@ -6,6 +6,7 @@ use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
 use App\Models\User;
 use App\Support\Staff;
+use Flux\Flux;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
@@ -120,6 +121,7 @@ new class extends Component
             'Import finished: %d customers created, %d existing customers given a connection, %d skipped, %d failed.',
             $result['created'], $result['service_added'], $result['skipped'], $result['failed'],
         );
+        Flux::modal('confirm-import')->close();
         $this->dispatch('toast', message: $message, type: $result['failed'] > 0 ? 'warning' : 'success');
         session()->flash('import-finished', $message);
     }
@@ -213,10 +215,7 @@ new class extends Component
 
 <div class="space-y-6">
     <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-            <flux:heading size="xl">Import customers</flux:heading>
-            <flux:text class="mt-2">Upload the customer spreadsheet, check what will happen to each row, then import.</flux:text>
-        </div>
+        <x-ui.page-header title="Import customers" description="Upload the customer spreadsheet, check what will happen to each row, then import." />
         <flux:button :href="route('admin.customers.index')" wire:navigate>Manage customers</flux:button>
     </div>
 
@@ -259,7 +258,7 @@ new class extends Component
                         <span class="block text-2xl font-semibold">{{ number_format($counts['CREATE']) }}</span>
                         <span class="text-sm text-zinc-500">new customers will be created</span>
                     </button>
-                    <button type="button" wire:click="$set('actionFilter', 'ADD_SERVICE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'ADD_SERVICE' ? 'ring-2 ring-blue-500' : '' }}">
+                    <button type="button" wire:click="$set('actionFilter', 'ADD_SERVICE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'ADD_SERVICE' ? 'ring-2 ring-teal-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['ADD_SERVICE']) }}</span>
                         <span class="text-sm text-zinc-500">existing customers will get their connection</span>
                     </button>
@@ -270,16 +269,19 @@ new class extends Component
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3">
-                    <flux:button
-                        variant="primary"
-                        wire:click="import"
-                        wire:confirm="Import {{ $counts['CREATE'] }} new customers and add connections to {{ $counts['ADD_SERVICE'] }} existing customers?"
-                        wire:loading.attr="disabled"
-                        wire:target="import"
-                        :disabled="$toImport === 0"
-                    >
-                        Import {{ number_format($toImport) }} {{ Str::plural('customer', $toImport) }}
-                    </flux:button>
+                    <flux:modal.trigger name="confirm-import">
+                        <flux:button variant="primary" :disabled="$toImport === 0">
+                            Import {{ number_format($toImport) }} {{ Str::plural('customer', $toImport) }}
+                        </flux:button>
+                    </flux:modal.trigger>
+                    <x-ui.confirm name="confirm-import" title="Import these customers?" action="import" confirmLabel="Import now">
+                        <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                            <dt class="text-zinc-500">New customers</dt><dd class="font-medium">{{ number_format($counts['CREATE']) }}</dd>
+                            <dt class="text-zinc-500">Existing customers getting a connection</dt><dd class="font-medium">{{ number_format($counts['ADD_SERVICE']) }}</dd>
+                            <dt class="text-zinc-500">Rows skipped</dt><dd>{{ number_format($counts['SKIP']) }}</dd>
+                        </dl>
+                        <p>Opening arrears are not imported. Large files can take a minute; keep this page open.</p>
+                    </x-ui.confirm>
                     <span wire:loading wire:target="import" role="status" class="text-sm text-zinc-500">Importing… this can take a minute for large files.</span>
                     @if ($toImport === 0)
                         <flux:text>Nothing left to import from this file.</flux:text>
@@ -317,9 +319,9 @@ new class extends Component
                             @forelse ($rows as $item)
                                 <tr class="border-t align-top" wire:key="plan-row-{{ $item['source_row'] }}">
                                     <td class="p-2 tabular-nums">{{ $item['source_row'] }}</td>
-                                    <td class="p-2 font-mono">{{ $item['legacy_customer_id'] ?? '—' }}</td>
+                                    <td class="p-2 tabular-nums">{{ $item['legacy_customer_id'] ?? '—' }}</td>
                                     <td class="p-2">{{ $item['name'] ?? '—' }}</td>
-                                    <td class="p-2 font-mono">{{ $item['meter'] ?? '—' }}</td>
+                                    <td class="p-2 tabular-nums">{{ $item['meter'] ?? '—' }}</td>
                                     <td class="p-2"><flux:badge size="sm" :color="$actionLabels[$item['action']][1]">{{ $actionLabels[$item['action']][0] }}</flux:badge></td>
                                     <td class="p-2">
                                         <ul class="space-y-1">
@@ -370,8 +372,8 @@ new class extends Component
                             @foreach ($results as $result)
                                 <tr class="border-t align-top" wire:key="result-{{ $result->id }}">
                                     <td class="p-2 tabular-nums">{{ $result->source_row }}</td>
-                                    <td class="p-2 font-mono">{{ $result->legacy_customer_id ?? '—' }}</td>
-                                    <td class="p-2 font-mono">{{ $result->customer?->customer_number ?? '—' }}</td>
+                                    <td class="p-2 tabular-nums">{{ $result->legacy_customer_id ?? '—' }}</td>
+                                    <td class="p-2 tabular-nums">{{ $result->customer?->customer_number ?? '—' }}</td>
                                     <td class="p-2"><flux:badge size="sm" :color="$outcomeLabels[$result->outcome][1] ?? 'zinc'">{{ $outcomeLabels[$result->outcome][0] ?? $result->outcome }}</flux:badge></td>
                                     <td class="p-2">{{ implode(' ', $result->messages) }}</td>
                                 </tr>

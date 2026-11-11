@@ -1,21 +1,27 @@
+{{-- Sign-in and account pages: the company logo on a calm light page, one card for the form. --}}
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="dark">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         @include('partials.head')
     </head>
-    <body class="min-h-screen bg-white antialiased dark:bg-linear-to-b dark:from-neutral-950 dark:to-neutral-900">
-        <div class="bg-background flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10">
-            <div class="flex w-full max-w-sm flex-col gap-2">
-                <a href="{{ route('home') }}" class="flex flex-col items-center gap-2 font-medium" wire:navigate>
-                    <span class="flex h-9 w-9 mb-1 items-center justify-center rounded-md">
-                        <x-app-logo-icon class="size-9 fill-current text-black dark:text-white" />
-                    </span>
-                    <span class="sr-only">{{ config('app.name', 'Laravel') }}</span>
+    <body class="min-h-screen bg-[#f5f7fb] text-[#13294b] antialiased">
+        <div class="flex min-h-svh flex-col">
+            {{-- A thin navy band ties the page to the app's navigation frame. --}}
+            <div class="h-1.5 bg-[#0b1a3a]" aria-hidden="true"></div>
+
+            <main class="flex flex-1 flex-col items-center justify-center gap-8 px-4 py-10 sm:px-6">
+                <a href="{{ route('home') }}" class="block" wire:navigate>
+                    <img src="{{ asset('images/brand/logo.png') }}" alt="Belbur Aqua Limited" width="260" height="70" class="h-auto w-56 sm:w-64">
                 </a>
-                <div class="flex flex-col gap-6">
-                    {{ $slot }}
+
+                <div class="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white px-6 py-8 shadow-sm sm:px-8">
+                    <div class="flex flex-col gap-6">
+                        {{ $slot }}
+                    </div>
                 </div>
-            </div>
+
+                <p class="text-center text-xs text-zinc-500">Staff access only · Belbur Aqua Limited</p>
+            </main>
         </div>
 
         @persist('toast')

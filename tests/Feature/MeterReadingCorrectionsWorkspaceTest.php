@@ -76,14 +76,14 @@ it('paginates newly recorded readings before future-dated readings by recorded t
             && $readings->perPage() === 25
             && $readings->currentPage() === 1
             && $readings->getCollection()->take(2)->pluck('id')->all() === [$sameTime->id, $recent->id])
-        ->assertSeeText('Reading Date')
-        ->assertSeeText('Recorded At')
+        ->assertSeeText('Reading date')
+        ->assertSeeText('recorded')
         ->assertSeeText('11 Oct 2026')
         ->assertSeeText('31 Oct 2026')
         ->assertSeeText('10 Oct 2026')
         ->assertSeeTextInOrder(['Showing', '1', 'to', '25', 'of', '54', 'results'])
         ->assertSee('68.9399')
-        ->assertSee('Monitoring only')
+        ->assertSee('Check only')
         ->call('selectReading', $recent->id)
         ->assertSet('readingId', $recent->id)
         ->assertSet('correctedValue', '68.9399');

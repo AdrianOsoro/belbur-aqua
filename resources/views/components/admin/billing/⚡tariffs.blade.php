@@ -245,43 +245,26 @@ new class extends Component
          HEADER
     ============================================================== --}}
 
-    <div>
-        <flux:heading size="xl">
-            Tariffs
-        </flux:heading>
-        <a href="{{ route('dashboard') }}" wire:navigate class="inline-flex items-center gap-2 text-sm font-medium text-zinc-500 hover:text-zinc-900 mt-1">
-            <flux:icon name="arrow-left" class="size-4" /> Back to overview
-        </a>
-
-        <flux:text class="mt-1">
-            Manage water consumption rates, standing fees and billing terms.
-        </flux:text>
-    </div>
+    <x-ui.page-header title="Tariffs" description="Manage water consumption rates, standing fees and billing terms." />
 
 
     @if ($successMessage)
-
-        <div
-            class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
-        >
-            {{ $successMessage }}
-        </div>
-
+        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
 
     <div
-        class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_440px]"
+        class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_440px]"
     >
 
         {{-- =========================================================
              EXISTING TARIFFS
         ========================================================== --}}
 
-        <div class="space-y-4">
+        <div class="min-w-0 space-y-4">
 
             <flux:heading size="lg">
-                Tariff History
+                Tariff history
             </flux:heading>
 
 
@@ -319,15 +302,11 @@ new class extends Component
                             <div
                                 class="text-xs uppercase tracking-wide text-zinc-500"
                             >
-                                Standing Fee
+                                Standing fee
                             </div>
 
                             <div class="font-semibold">
-                                KES
-                                {{ number_format(
-                                    (float) $tariff->standing_fee,
-                                    2
-                                ) }}
+                                <x-ui.money :amount="(string) $tariff->standing_fee" />
                             </div>
 
                             <div
@@ -372,10 +351,7 @@ new class extends Component
 
                                     <tr>
                                         <td class="px-5 py-3">
-                                            {{ number_format(
-                                                (float) $bracket->min_consumption,
-                                                4
-                                            ) }}
+                                            {{ \App\Support\Decimal::format((string) $bracket->min_consumption, 4) }}
                                             m³
                                         </td>
 
@@ -383,10 +359,7 @@ new class extends Component
 
                                             @if ($bracket->max_consumption !== null)
 
-                                                {{ number_format(
-                                                    (float) $bracket->max_consumption,
-                                                    4
-                                                ) }}
+                                                {{ \App\Support\Decimal::format((string) $bracket->max_consumption, 4) }}
                                                 m³
 
                                             @else
@@ -400,11 +373,7 @@ new class extends Component
                                         <td
                                             class="px-5 py-3 text-right font-medium"
                                         >
-                                            KES
-                                            {{ number_format(
-                                                (float) $bracket->rate_per_m3,
-                                                2
-                                            ) }}
+                                            <x-ui.money :amount="(string) $bracket->rate_per_m3" />
                                         </td>
                                     </tr>
 
@@ -441,7 +410,7 @@ new class extends Component
             >
 
                 <flux:heading size="lg">
-                    Create New Tariff
+                    Create new tariff
                 </flux:heading>
 
                 <flux:text class="mt-1">
@@ -464,33 +433,33 @@ new class extends Component
 
                     <flux:input
                         wire:model="name"
-                        label="Tariff Name"
+                        label="Tariff name"
                         placeholder="e.g. Belbur Tariff 2027"
                     />
 
 
-                    <div class="grid grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 
                         <flux:input
                             wire:model="effectiveFrom"
-                            label="Effective From (first day of month)"
+                            label="Effective from (first day of month)"
                             type="date"
                         />
 
                         <flux:input
                             wire:model="effectiveTo"
-                            label="Effective Until"
+                            label="Effective until"
                             type="date"
                         />
 
                     </div>
 
 
-                    <div class="grid grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 
                         <flux:input
                             wire:model="standingFee"
-                            label="Standing Fee (KES)"
+                            label="Standing fee (KES)"
                             type="number"
                             min="0"
                             step="0.01"
@@ -498,7 +467,7 @@ new class extends Component
 
                         <flux:input
                             wire:model="dueDays"
-                            label="Due Days"
+                            label="Due days"
                             type="number"
                             min="0"
                         />
@@ -513,7 +482,7 @@ new class extends Component
                         >
                             <div>
                                 <div class="font-medium">
-                                    Consumption Rates
+                                    Consumption rates
                                 </div>
 
                                 <div
@@ -529,7 +498,7 @@ new class extends Component
                                 variant="ghost"
                                 wire:click="loadBelburDefaults"
                             >
-                                Load Current Defaults
+                                Load current defaults
                             </flux:button>
                         </div>
 
@@ -544,7 +513,7 @@ new class extends Component
                                 >
 
                                     <div
-                                        class="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2"
+                                        class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
                                     >
 
                                         <flux:input
@@ -579,9 +548,9 @@ new class extends Component
                                             type="button"
                                             variant="ghost"
                                             wire:click="removeBracket({{ $index }})"
-                                        >
-                                            ×
-                                        </flux:button>
+                                            icon="x-mark"
+                                            aria-label="Remove band {{ $loop->iteration }}"
+                                        />
 
                                     </div>
 
