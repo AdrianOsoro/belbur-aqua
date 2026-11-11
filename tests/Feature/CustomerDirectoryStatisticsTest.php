@@ -94,7 +94,7 @@ it('preserves global balances and counts customers once per connection category'
         ->assertViewHas('stats', $expected);
 });
 
-it('uses one global statistics query independent of pagination and search', function () {
+it('computes the global statistics once per visit, not on pagination, filters or search', function () {
     Customer::factory()->count(51)->sequence(fn ($sequence) => [
         'customer_number' => sprintf('STATS-%03d', $sequence->index),
         'name' => sprintf('Statistics Customer %03d', $sequence->index),
@@ -111,10 +111,27 @@ it('uses one global statistics query independent of pagination and search', func
             DB::disableQueryLog();
         }
 
-        expect($queries->filter(fn ($sql) => str_contains($sql, '"customer_directory_stats"')))->toHaveCount(1);
+        // Computed on mount and reused: every customer's balance is too costly to recompute per keystroke.
+        expect($queries->filter(fn ($sql) => str_contains($sql, '"customer_directory_stats"')))->toBeEmpty();
         expect($queries->filter(fn ($sql) => str_starts_with($sql, 'select count(*) as aggregate from "customers"')))->toBeEmpty();
         $component->assertViewHas('stats', fn ($stats) => $stats['total'] === 51);
     }
+});
+
+it('recomputes the statistics after the page adds or changes a customer', function () {
+    $component = Livewire::test('admin.customers.manage-customers')
+        ->assertViewHas('stats', fn ($stats) => $stats['total'] === 0 && $stats['inactive'] === 0);
+
+    $component->call('createCustomer')->set('name', 'Fresh Customer')->set('status', 'ACTIVE')->call('saveCustomer')
+        ->assertHasNoErrors()
+        ->assertViewHas('stats', fn ($stats) => $stats['total'] === 1);
+
+    $customer = Customer::query()->where('name', 'Fresh Customer')->sole();
+    $component->call('requestDeactivateCustomer', $customer->id)->call('deactivateCustomer')
+        ->assertViewHas('stats', fn ($stats) => $stats['total'] === 0 && $stats['inactive'] === 1);
+
+    $component->call('reactivateCustomer', $customer->id)
+        ->assertViewHas('stats', fn ($stats) => $stats['total'] === 1 && $stats['inactive'] === 0);
 });
 
 it('returns zero statistics for an empty directory', function () {

@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Services\AccountService;
@@ -39,6 +40,7 @@ final class CustomerSnapshot
                 ->join('connections', 'connections.id', '=', 'bills.connection_id')
                 ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
                 ->where('connections.customer_id', $customer->id)
+                ->whereIn('bills.status', Bill::OPEN_STATUSES)
                 ->where('bills.due_date', '<', BusinessDate::today()->toDateString())
                 ->groupBy('bills.id', 'bills.total_charges', 'bills.due_date')
                 ->havingRaw('bills.total_charges > COALESCE(SUM(payment_allocations.amount), 0)')

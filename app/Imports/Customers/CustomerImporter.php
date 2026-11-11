@@ -113,7 +113,7 @@ final class CustomerImporter
     /**
      * @return array{run_id:string, created:int, service_added:int, skipped:int, failed:int}
      */
-    public function import(CustomerImportBatch $batch, User $actor): array
+    public function import(CustomerImportBatch $batch, User $actor, ?string $runId = null): array
     {
         $actor = Staff::admin($actor);
         if ($batch->status !== 'PREVIEWED') {
@@ -127,7 +127,7 @@ final class CustomerImporter
         }
 
         try {
-            $runId = (string) Str::uuid();
+            $runId ??= (string) Str::uuid();
             $counts = ['created' => 0, 'service_added' => 0, 'skipped' => 0, 'failed' => 0];
 
             foreach ($this->plan($batch) as $item) {

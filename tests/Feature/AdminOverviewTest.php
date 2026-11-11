@@ -1,11 +1,14 @@
 <?php
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Queries\AdminOverview;
+use App\Queries\CustomerSnapshot;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
@@ -64,4 +67,23 @@ it('gives meter agents the walk list of meters still to read and the usual water
         ->assertViewHas('typicalUse', '15.0000')
         ->assertViewHas('previousReading', '30.0000')
         ->assertSee('Water used since last bill');
+});
+
+it('counts only unpaid and part-paid bills as overdue', function () {
+    $readings = app(ReadingService::class);
+    $partPaid = ($this->install)('4', 'Part Payer');
+    $void = ($this->install)('5', 'Voided Bill');
+    $readings->record($partPaid, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '10', $this->admin);
+    $readings->record($void, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '10', $this->admin);
+    app(PaymentService::class)->recordAndAllocate($partPaid->connection->customer, null, '100.00', 'CASH', now(), $this->admin);
+    Bill::query()->where('connection_id', $void->connection_id)->update(['status' => 'VOID']);
+
+    $data = app(AdminOverview::class)->data();
+
+    expect($data['overdueCount'])->toBe(1)
+        ->and($data['overdueTotal'])->toBe('500.00')
+        ->and($data['overdueAccounts']->pluck('name')->all())->toBe(['Part Payer'])
+        ->and(array_keys((array) $data['overdueAccounts']->first()))->not->toContain('overdue_count');
+    expect(app(CustomerSnapshot::class)->for($void->connection->customer)['overdue'])->toBe('0.00')
+        ->and(app(CustomerSnapshot::class)->for($partPaid->connection->customer)['overdue'])->toBe('500.00');
 });

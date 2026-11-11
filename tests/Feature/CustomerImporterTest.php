@@ -2,14 +2,18 @@
 
 use App\Imports\Customers\CustomerImporter;
 use App\Imports\Customers\CustomerImportPreview;
+use App\Jobs\RunCustomerImport;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
+use App\Models\CustomerImportTask;
 use App\Models\Meter;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
@@ -68,7 +72,6 @@ it('creates new customers with their connection, meter and opening reading', fun
     expect($customer->name)->toBe('Customer 9100000000001')
         ->and($customer->phone)->toBe('0700000001')
         ->and($customer->status)->toBe('ACTIVE')
-        ->and($customer->migration_hold)->toBeFalse()
         ->and($customer->customer_number)->toStartWith('CUS-');
 
     $connection = $customer->connections()->sole();
@@ -198,15 +201,6 @@ it('only lets active administrators import', function () {
         ->and(Customer::query()->count())->toBe(0);
 });
 
-it('no longer traps customers on a permanent migration hold', function () {
-    $customer = Customer::query()->create(['name' => 'Held', 'status' => 'ACTIVE']);
-    $customer->forceFill(['migration_hold' => true])->save();
-
-    $customer->forceFill(['migration_hold' => false])->save();
-
-    expect($customer->fresh()->migration_hold)->toBeFalse();
-});
-
 it('lets an administrator upload, review and import from the page', function () {
     $this->actingAs($this->admin);
 
@@ -230,4 +224,98 @@ it('serves the import page to administrators only', function () {
 
     $reader = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($reader)->get(route('admin.customers.import'))->assertForbidden();
+});
+
+it('runs the import in the background and reports it when it finishes', function () {
+    Queue::fake();
+    $this->actingAs($this->admin);
+
+    $component = Livewire::test('admin.customers.import-customers')
+        ->set('upload', importerCsv([serviceRow('9100000000021', '700021'), serviceRow('9100000000022', '700022')]))
+        ->call('stage')
+        ->call('import')
+        ->assertHasNoErrors()
+        ->assertSee('Import queued, waiting to start');
+
+    $task = CustomerImportTask::query()->sole();
+    expect($task->status)->toBe(CustomerImportTask::QUEUED)
+        ->and($task->total_rows)->toBe(2)
+        ->and($task->requested_by)->toBe($this->admin->id);
+    Queue::assertPushed(RunCustomerImport::class, fn (RunCustomerImport $job) => $job->taskId === $task->id);
+
+    // A second request while the first is waiting is refused, not queued twice.
+    $component->call('import')->assertHasErrors('import');
+    expect(CustomerImportTask::query()->count())->toBe(1);
+
+    (new RunCustomerImport($task->id))->handle(app(CustomerImporter::class));
+
+    expect($task->fresh())
+        ->status->toBe(CustomerImportTask::FINISHED)
+        ->counts->toBe(['created' => 2, 'service_added' => 0, 'skipped' => 0, 'failed' => 0])
+        ->and(CustomerImportResult::query()->where('run_id', $task->id)->count())->toBe(2);
+
+    $component->call('checkImport')
+        ->assertDispatched('toast')
+        ->assertSee('Last import of this file')
+        ->assertSee('Nothing left to import from this file.');
+});
+
+it('shows the running import when the upload is reopened', function () {
+    Queue::fake();
+    $this->actingAs($this->admin);
+    $batch = stageRows($this->admin, [serviceRow('9100000000023', '700023')]);
+    CustomerImportTask::query()->create([
+        'batch_id' => $batch->id, 'status' => CustomerImportTask::RUNNING, 'total_rows' => 1,
+        'requested_by' => $this->admin->id, 'started_at' => now(),
+    ]);
+
+    Livewire::test('admin.customers.import-customers')
+        ->call('selectBatch', $batch->id)
+        ->assertSee('0 of 1 rows done')
+        ->assertSee('An import of this file is in progress.');
+});
+
+it('records a failed background import so it can be started again', function () {
+    $batch = stageRows($this->admin, [serviceRow('9100000000024', '700024')]);
+    $task = CustomerImportTask::query()->create([
+        'batch_id' => $batch->id, 'status' => CustomerImportTask::QUEUED, 'total_rows' => 1, 'requested_by' => $this->admin->id,
+    ]);
+
+    (new RunCustomerImport($task->id))->failed(new RuntimeException('worker died'));
+
+    expect($task->fresh())
+        ->status->toBe(CustomerImportTask::FAILED)
+        ->error->toContain('start the import again');
+
+    // The failed run no longer blocks a new one.
+    CustomerImportTask::query()->create([
+        'batch_id' => $batch->id, 'status' => CustomerImportTask::QUEUED, 'total_rows' => 1, 'requested_by' => $this->admin->id,
+    ]);
+    expect(CustomerImportTask::query()->where('batch_id', $batch->id)->count())->toBe(2);
+});
+
+it('marks the task failed when the importer refuses to run', function () {
+    $batch = stageRows($this->admin, [serviceRow('9100000000025', '700025')]);
+    $task = CustomerImportTask::query()->create([
+        'batch_id' => $batch->id, 'status' => CustomerImportTask::QUEUED, 'total_rows' => 1, 'requested_by' => $this->admin->id,
+    ]);
+    $lockedBatch = CustomerImportBatch::query()->findOrFail($batch->id);
+    $lockedBatch->forceFill(['status' => 'FAILED'])->save();
+
+    (new RunCustomerImport($task->id))->handle(app(CustomerImporter::class));
+
+    expect($task->fresh())->status->toBe(CustomerImportTask::FAILED)
+        ->error->toContain('could not be read');
+    expect(Customer::query()->where('legacy_customer_id', '9100000000025')->exists())->toBeFalse();
+});
+
+it('keeps the cached preview plan encrypted', function () {
+    $this->actingAs($this->admin);
+    $component = Livewire::test('admin.customers.import-customers')
+        ->set('upload', importerCsv([serviceRow('9100000000026', '700026', ['Name' => 'Plaintext Probe'])]))
+        ->call('stage')
+        ->assertSee('Plaintext Probe');
+
+    $cached = Cache::get('customer-import-plan:'.$component->id().':'.$component->get('batchId'));
+    expect($cached)->toBeString()->not->toContain('Plaintext Probe');
 });

@@ -111,6 +111,8 @@ new class extends Component
         $this->successMessage =
             'Connection and meter installed successfully.';
 
+        $this->dispatch('connection-created');
+
         $this->resetConnectionForm();
     }
 
