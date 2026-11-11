@@ -54,28 +54,4 @@ class ReconnectionRequest extends Model
     {
         return $this->hasOne(ReconnectionApproval::class)->latestOfMany();
     }
-
-    /** @return BelongsTo<User, $this> */
-    public function requestedBy(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'requested_by');
-    }
-
-    /** @return BelongsTo<User, $this> */
-    public function confirmedBy(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'confirmed_by');
-    }
-
-    /** @return BelongsTo<ConnectionStatusEvent, $this> */
-    public function statusEvent(): BelongsTo
-    {
-        return $this->belongsTo(ConnectionStatusEvent::class, 'status_event_id');
-    }
-
-    /** @return BelongsTo<ConnectionStatusEvent, $this> */
-    public function disconnectionEvent(): BelongsTo
-    {
-        return $this->belongsTo(ConnectionStatusEvent::class, 'disconnection_event_id');
-    }
 }
