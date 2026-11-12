@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Nightly backup of the Belbur Aqua database and private files (meter photos, import uploads) to S3,
+# with the last few nights also kept on the server, then a report to the app's Backups page.
+#
+# Runs as the `belbur` user from /etc/cron.d/belbur-backup. Settings: /etc/belbur-backup.env
+# (see backup.env.example). Install and S3 setup: DEPLOYMENT.md §8.
+#
+# Deliberately not part of the PHP app, so backups keep running when the app is broken.
+set -Eeuo pipefail
+umask 077
+
+CONFIG=${BELBUR_BACKUP_CONFIG:-/etc/belbur-backup.env}
+# shellcheck source=/dev/null
+source "$CONFIG"
+: "${BACKUP_BUCKET:?set BACKUP_BUCKET in $CONFIG}" "${DB_NAME:?set DB_NAME in $CONFIG}" "${DB_USER:?set DB_USER in $CONFIG}"
+DB_HOST=${DB_HOST:-127.0.0.1}
+DB_PORT=${DB_PORT:-5432}
+LOCAL_DIR=${LOCAL_DIR:-/var/backups/belbur}
+KEEP_LOCAL_DAYS=${KEEP_LOCAL_DAYS:-3}
+FILES_DIR=${FILES_DIR:-/var/www/belbur-aqua/storage/app/private}
+
+started=$(date -u +%FT%TZ)
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+step="starting"
+
+# Send one report to the app. The URL holds a secret, so it is passed to curl through a config file
+# descriptor rather than the command line, where other users could read it in `ps`.
+report() { # status size location detail
+    [ -n "${BACKUP_REPORT_URL:-}" ] || return 0
+    jq -n --arg status "$1" --arg size "$2" --arg location "$3" --arg detail "$4" --arg started "$started" \
+        '{kind: "BACKUP", status: $status, source: "belbur-backup.sh", started_at: $started,
+          finished_at: (now | todate), size_bytes: (if $size == "" then null else ($size | tonumber) end),
+          location: (if $location == "" then null else $location end), detail: (if $detail == "" then null else $detail end)}' \
+        | curl -fsS --max-time 30 -H 'Content-Type: application/json' -H 'Accept: application/json' \
+            --data-binary @- -K <(printf 'url = "%s"\n' "$BACKUP_REPORT_URL") >/dev/null \
+        || logger -t belbur-backup "could not report to the app"
+}
+
+fail() {
+    logger -t belbur-backup "backup FAILED while $step (exit $1)"
+    echo "$(date -u +%FT%TZ) backup FAILED while $step (exit $1)" >&2
+    report FAILED "" "" "Failed while $step (exit $1). See /var/log/belbur-backup.log on the server."
+}
+trap 'fail $?' ERR
+
+mkdir -p "$LOCAL_DIR"
+exec 9>"$LOCAL_DIR/.lock"
+step="waiting for an earlier backup that is still running"
+flock -n 9
+
+step="dumping the database"
+name="belbur-$stamp.dump"
+dump="$LOCAL_DIR/$name"
+pg_dump --no-password -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -Fc -Z 6 -f "$dump.partial"
+mv "$dump.partial" "$dump"
+
+step="checking the dump can be read"
+tables=$(pg_restore --list "$dump" | grep -c ' TABLE DATA ' || true)
+[ "$tables" -gt 0 ]
+(cd "$LOCAL_DIR" && sha256sum "$name" > "$name.sha256")
+size=$(stat -c %s "$dump")
+
+step="uploading the database backup to S3"
+key="db/$(date -u +%Y/%m)/$name"
+aws s3 cp "$dump" "s3://$BACKUP_BUCKET/$key" --only-show-errors
+aws s3 cp "$dump.sha256" "s3://$BACKUP_BUCKET/$key.sha256" --only-show-errors
+
+step="uploading meter photos and import files to S3"
+# Never --delete: a file removed on the server stays in the backup.
+aws s3 sync "$FILES_DIR" "s3://$BACKUP_BUCKET/files/" --exclude "livewire-tmp/*" --only-show-errors
+
+step="removing local copies older than $KEEP_LOCAL_DAYS days"
+find "$LOCAL_DIR" -maxdepth 1 -name 'belbur-*.dump*' -mtime +"$KEEP_LOCAL_DAYS" -delete
+
+trap - ERR
+echo "$(date -u +%FT%TZ) backup OK: s3://$BACKUP_BUCKET/$key ($size bytes, $tables tables)"
+report OK "$size" "s3://$BACKUP_BUCKET/$key" "$tables tables; meter photos and import files synced."

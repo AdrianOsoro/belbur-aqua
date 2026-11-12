@@ -1,0 +1,7 @@
+# Install as /etc/cron.d/belbur-backup (root-owned, mode 644). Times are UTC (the server's clock):
+# 22:30 UTC = 01:30 Nairobi, before the 02:00 data health scan. Restore check Sundays 00:30 UTC = 03:30 Nairobi.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+
+30 22 * * * belbur /opt/belbur-backup/belbur-backup.sh >> /var/log/belbur-backup.log 2>&1
+30 0 * * 0 root /opt/belbur-backup/belbur-restore-check.sh >> /var/log/belbur-backup.log 2>&1

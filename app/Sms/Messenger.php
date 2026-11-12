@@ -7,6 +7,7 @@ use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\SmsMessage;
 use App\Models\User;
+use App\Support\ActivityLog;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
@@ -73,10 +74,52 @@ final class Messenger
         return $sent;
     }
 
-    public function retry(SmsMessage $message): void
+    /**
+     * Send a failed message again. A message that may already have reached the customer (unconfirmed, or a
+     * send that was interrupted) is only re-sent when an administrator says so, after checking Africa's Talking.
+     *
+     * @return bool whether it was queued
+     */
+    public function retry(SmsMessage $message, ?User $evenIfMaybeSentBy = null): bool
     {
-        if ($message->status === SmsMessage::FAILED && $message->phone !== null) {
-            SendSms::dispatch($message->id);
+        if ($message->phone === null) {
+            return false;
         }
+        if ($message->status === SmsMessage::FAILED) {
+            SendSms::dispatch($message->id);
+
+            return true;
+        }
+        if ($evenIfMaybeSentBy === null || ! $message->maybeSent()) {
+            return false;
+        }
+        $requeued = DB::transaction(function () use ($message, $evenIfMaybeSentBy): bool {
+            $requeued = SmsMessage::query()->whereKey($message->id)->where('status', $message->status)
+                ->update(['status' => SmsMessage::QUEUED, 'updated_at' => now()]) === 1;
+            $requeued && ActivityLog::record('text re-sent', $message, [], 'Sent a text again that may already have reached the customer (checked by '.$evenIfMaybeSentBy->name.').');
+
+            return $requeued;
+        });
+        $requeued && SendSms::dispatch($message->id)->afterCommit();
+
+        return $requeued;
+    }
+
+    /** Send every paused text (after the pause switch is turned off, or the next day under the daily limit). */
+    public function resumePaused(): int
+    {
+        $resumed = 0;
+        SmsMessage::query()->where('status', SmsMessage::PAUSED)->orderBy('id')->select('id')
+            ->chunkById(500, function ($messages) use (&$resumed) {
+                foreach ($messages as $message) {
+                    if (SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::PAUSED)
+                        ->update(['status' => SmsMessage::QUEUED, 'error' => null, 'updated_at' => now()]) === 1) {
+                        SendSms::dispatch($message->id);
+                        $resumed++;
+                    }
+                }
+            });
+
+        return $resumed;
     }
 }

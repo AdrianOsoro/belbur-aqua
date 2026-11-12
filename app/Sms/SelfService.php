@@ -4,14 +4,17 @@ namespace App\Sms;
 
 use App\Models\Customer;
 use App\Services\AccountService;
+use App\Support\ActivityLog;
 use App\Support\Decimal;
 use App\Support\PaymentInstructions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Answers customers' texts without staff: BAL (or BALANCE) replies with the balance and how to pay.
+ * Answers customers' texts without staff: BAL (or BALANCE) replies with the balance and how to pay;
+ * STOP turns off announcements (bills and account notices still go) and START turns them back on.
  * Anything else gets a short help text. One reply per number every ten minutes, so a loop or a
  * prankster cannot run up the SMS bill. Numbers not on any account get no reply.
  */
@@ -31,16 +34,48 @@ final class SelfService
 
             return;
         }
+        $keyword = strtoupper(strtok(trim($text), " \n") ?: '');
+        // An opt-out is recorded every time, even when the reply below is rate-limited.
+        $optOut = match (true) {
+            in_array($keyword, self::STOP, true) => true,
+            in_array($keyword, self::START, true) => false,
+            default => null,
+        };
+        if ($optOut !== null) {
+            $this->setOptOut($customers, $optOut, $phone);
+        }
         if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10))) {
             return;
         }
-        $keyword = strtoupper(strtok(trim($text), " \n") ?: '');
         $phoneLine = filled(config('billing.business.phone')) ? ' Queries: '.config('billing.business.phone').'.' : '';
         foreach ($customers as $customer) {
-            $body = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true)
-                ? $this->balanceText($customer).$phoneLine
-                : 'Belbur Aqua: text BAL to get your water balance.'.$phoneLine;
+            $body = match (true) {
+                $optOut === true => 'Belbur Aqua: you will no longer get announcements. Bills, receipts and account notices will still be sent. Text START to get announcements again.',
+                $optOut === false => 'Belbur Aqua: you will get our announcements again. Text STOP to stop them.',
+                in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true) => $this->balanceText($customer).$phoneLine,
+                default => 'Belbur Aqua: text BAL to get your water balance, or STOP to stop announcements.'.$phoneLine,
+            };
             $this->messenger->queue($customer, 'self_service', $body, toPhone: $phone);
+        }
+    }
+
+    /** Words that stop announcements (English and Swahili), and words that turn them back on. */
+    private const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'ACHA', 'SITISHA'];
+
+    private const START = ['START', 'ANZA'];
+
+    /** @param  Collection<int, Customer>  $customers */
+    private function setOptOut(Collection $customers, bool $optOut, string $phone): void
+    {
+        foreach ($customers as $customer) {
+            if ($customer->sms_opt_out === $optOut) {
+                continue;
+            }
+            DB::transaction(function () use ($customer, $optOut, $phone) {
+                $customer->update(['sms_opt_out' => $optOut]);
+                ActivityLog::record($optOut ? 'announcements stopped' : 'announcements restarted', $customer, ['sms_opt_out' => [! $optOut, $optOut]],
+                    ($optOut ? 'Customer texted STOP from ' : 'Customer texted START from ').$phone.($optOut ? ': no more announcements.' : ': announcements on again.'));
+            });
         }
     }
 

@@ -13,6 +13,15 @@ return [
         'sandbox' => env('AFRICASTALKING_SANDBOX', env('AFRICASTALKING_USERNAME', 'sandbox') === 'sandbox'),
     ],
 
+    // Safety switches, also on Administration → Settings → Text messages (app/Sms/SendingControls.php).
+    // paused: nothing goes out; held texts are sent from Messages once turned off.
+    // daily_limit: most texts handed to Africa's Talking per day (0 = no limit); the rest wait as paused.
+    // test_mode: only the staff phones in test_numbers (comma-separated) get real texts; the rest are logged.
+    'paused' => (bool) env('SMS_PAUSED', false),
+    'daily_limit' => (int) env('SMS_DAILY_LIMIT', 0),
+    'test_mode' => (bool) env('SMS_TEST_MODE', false),
+    'test_numbers' => (string) env('SMS_TEST_NUMBERS', ''),
+
     // Bill texts wait on the billing run for an administrator to review, edit or skip, then send all
     // (as with the SMS_Review sheet). Set to false to send each bill text as soon as the bill exists.
     'bill_review' => (bool) env('SMS_BILL_REVIEW', true),

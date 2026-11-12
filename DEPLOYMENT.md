@@ -192,22 +192,50 @@ Check with `php artisan schedule:list`: it shows `data-health:scan` at 02:00 and
 
 ## 8. Backups
 
-Financial records must be recoverable. Do all three:
+Financial records must be recoverable. The backup is two shell scripts in `deploy/backup/`, run by cron outside the PHP app so they keep working when the app does not. They report each run to the app; *Administration → Backups* shows the history and the dashboard's Today list warns when a backup is missing or failed.
 
-1. **Nightly database dump to S3** (skip if using RDS automated backups). Create an S3 bucket with versioning and a lifecycle rule (e.g. keep 90 days), and an IAM role for the instance allowed to `s3:PutObject` on it. Install the AWS CLI (`sudo snap install aws-cli --classic`), then as `belbur`:
+| What | When (Nairobi) | Where it goes |
+|---|---|---|
+| `belbur-backup.sh`: `pg_dump` of the database, checked and checksummed, plus meter photos and import files | nightly 01:30 | S3 bucket; last 3 nights also in `/var/backups/belbur` |
+| `belbur-restore-check.sh`: newest backup downloaded from S3, restored into a scratch database, row counts compared with the live database | Sundays 03:30 | nothing kept; the scratch database is deleted |
 
-   ```sh
-   # /home/belbur/backup.sh
-   set -euo pipefail
-   stamp=$(date -u +%Y%m%dT%H%M%SZ)
-   PGPASSWORD="$DB_PASSWORD" pg_dump -h 127.0.0.1 -U belbur -Fc belbur_aqua > /tmp/belbur-$stamp.dump
-   aws s3 cp /tmp/belbur-$stamp.dump s3://your-backup-bucket/db/ && rm /tmp/belbur-$stamp.dump
-   aws s3 sync /var/www/belbur-aqua/storage/app/private s3://your-backup-bucket/files/ --exclude "livewire-tmp/*"
-   ```
+**1. S3 bucket.** Create a private bucket in the instance's region with *Block all public access*, *Versioning* on, default encryption (SSE-S3), and a lifecycle rule: expire current versions after 90 days and noncurrent versions after 30. Give the instance's IAM role only this (no `s3:DeleteObject`, so a compromised server cannot erase the backups; versioning keeps anything overwritten):
 
-   Cron it for 01:30 (before the 02:00 health scan): `30 22 * * * DB_PASSWORD=... /home/belbur/backup.sh` (22:30 UTC).
-2. **EBS snapshots** of the volume daily via Amazon Data Lifecycle Manager, kept 14 days.
-3. **Test a restore** before go-live and then quarterly: `pg_restore -d a_scratch_db belbur-<stamp>.dump`, then sign in against it.
+```json
+{"Version": "2012-10-17", "Statement": [
+  {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"], "Resource": "arn:aws:s3:::your-backup-bucket/*"},
+  {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::your-backup-bucket"}
+]}
+```
+
+**2. Read-only database role.** The backup never uses the app's password:
+
+```sh
+sudo apt -y install jq && sudo snap install aws-cli --classic
+sudo -u postgres psql -c "CREATE ROLE belbur_backup LOGIN PASSWORD '<long random password>'" -c "GRANT pg_read_all_data TO belbur_backup"
+sudo -iu belbur sh -c 'echo "127.0.0.1:5432:belbur_aqua:belbur_backup:<that password>" > ~/.pgpass && chmod 600 ~/.pgpass'
+```
+
+**3. Install the scripts** to a root-owned directory (never run them from `/var/www`, which the `belbur` user can change, because the restore check runs as root):
+
+```sh
+sudo install -d -o root -g root -m 755 /opt/belbur-backup
+sudo install -o root -g root -m 755 deploy/backup/belbur-backup.sh deploy/backup/belbur-restore-check.sh /opt/belbur-backup/
+sudo install -o root -g belbur -m 640 deploy/backup/backup.env.example /etc/belbur-backup.env   # then edit it
+sudo install -d -o belbur -g belbur -m 700 /var/backups/belbur
+sudo install -o belbur -g adm -m 640 /dev/null /var/log/belbur-backup.log
+sudo install -o root -g root -m 644 deploy/backup/belbur-backup.cron /etc/cron.d/belbur-backup
+```
+
+Re-run the `install` lines for the scripts after a release that changes them.
+
+**4. Reporting.** Put a random secret of at least 32 characters (`openssl rand -hex 32`) in the app's `.env` as `BACKUP_REPORT_TOKEN`, run `php artisan config:cache`, and set `BACKUP_REPORT_URL=https://<your site>/backups/report/<that secret>` in `/etc/belbur-backup.env`.
+
+**5. Try it now** rather than waiting for the night: `sudo -u belbur /opt/belbur-backup/belbur-backup.sh`, then `sudo /opt/belbur-backup/belbur-restore-check.sh`. Both appear on *Administration → Backups*. Failures also go to `/var/log/belbur-backup.log` and the system log (`journalctl -t belbur-backup`).
+
+**Restoring for real** (after data loss): stop the queue worker and put the app in maintenance mode, download the dump (`aws s3 cp s3://your-backup-bucket/db/<yyyy>/<mm>/belbur-<stamp>.dump .`), check it with `sha256sum -c`, restore into a new database (`sudo -u postgres createdb belbur_aqua_restored && sudo -u postgres pg_restore --no-owner -d belbur_aqua_restored belbur-<stamp>.dump`), check it, then point `DB_DATABASE` at it. Payments that arrived after the backup are still in the M-Pesa statement: import it to bring them back.
+
+Also keep **EBS snapshots** of the volume daily via Amazon Data Lifecycle Manager, kept 14 days (a whole-server copy, for when the instance itself is lost). With **Amazon RDS** instead of local PostgreSQL, RDS makes the database backups; keep the restore check, pointed at a snapshot restored to a scratch instance.
 
 `storage/app/private` holds meter photos (`reading-photos`) and the original customer import files (`customer-imports`); both are only in this directory and the backups.
 
@@ -270,6 +298,12 @@ php artisan mpesa:system-user        # the account automatic payments are record
 Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer number.
 
 ## 13. Text messages
+
+**Going live safely.** Before adding the Africa's Talking key, turn on *Test mode* on Settings → Text messages and list the staff phones (or set `SMS_TEST_MODE=true` and `SMS_TEST_NUMBERS=0712 345 678, 0722 000 111`). Real texts then go only to those phones and every customer text is recorded as *Logged*. Check a bill text, a receipt, `BAL`, `STOP` and the delivery reports, then turn test mode off. Set *Most texts to send in one day* (`SMS_DAILY_LIMIT`) a little above a billing run's size, so a mistake cannot text everyone twice; texts over it wait as *Paused*. *Pause all texts* (`SMS_PAUSED`) stops everything at once; paused texts are sent with *Send paused texts* on Messages once it is off.
+
+**Never texting twice.** Each text is claimed by one queue worker before it is handed to Africa's Talking. A temporary fault (cannot connect, provider busy) is retried after 1 and then 5 minutes. When Africa's Talking gives no clear answer (the connection drops after the request went out, a 500 error), the text is marked *Not confirmed* and is never re-sent automatically: check the Africa's Talking dashboard, then use *Send again anyway* only if it did not go out.
+
+**Opting out.** A customer who texts `STOP` (or `ACHA`, `SITISHA`, `UNSUBSCRIBE`) no longer gets announcements; `START` or `ANZA` turns them back on. Bills, receipts and account notices are still sent. Each change is in the activity log.
 
 **Delivery reports.** In the Africa's Talking dashboard set the delivery-reports callback to `https://<your site>/sms/delivery/<SMS_INBOUND_TOKEN>` (the same secret). Each text then shows *Delivered*, or *Failed* with the reason in plain words (phone off, blocked promotional texts, no credit), and texts that did not arrive this week appear on the dashboard's Today list. The dashboard also warns when the credit falls below `SMS_LOW_BALANCE` (default KES 500, also on Settings → Text messages).
 

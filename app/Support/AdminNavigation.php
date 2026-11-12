@@ -70,6 +70,7 @@ final class AdminNavigation
                     ['admin.customers.cutover', 'Go-live checklist'],
                 ]),
                 self::item('admin.activity.index', 'Activity log', 'clock'),
+                self::item('admin.backups.index', 'Backups', 'circle-stack'),
             ]],
         ];
     }

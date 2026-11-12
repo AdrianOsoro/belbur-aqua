@@ -24,7 +24,6 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
-use RuntimeException;
 use Tests\Support\ReferenceAccountService;
 
 uses(RefreshDatabase::class);

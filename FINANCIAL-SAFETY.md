@@ -160,7 +160,7 @@ The next actual reading trues it up inside the same customer-locked transaction:
 
 ## Customer messages
 
-Bills, payments, overdue reminders and disconnection warnings queue a text message (`sms_messages`) after the money record is written; a message that cannot be recorded never blocks the bill or payment. Automatic messages are unique per subject (`bill:12`, `payment:7`, `customer:3:2026-11`), so retries and reruns never text twice. See `config/sms.php` and DEPLOYMENT.md. There are no late-payment penalties (business decision, November 2026).
+Bills, payments, overdue reminders and disconnection warnings queue a text message (`sms_messages`) after the money record is written; a message that cannot be recorded never blocks the bill or payment. Automatic messages are unique per subject (`bill:12`, `payment:7`, `customer:3:2026-11`), so retries and reruns never text twice. Sending is at most once per message: `SendSms` claims a message (QUEUED/FAILED → SENDING) in one conditional UPDATE, and an unclear provider outcome is stored as UNCONFIRMED, which only an administrator can re-send (logged as "text re-sent"). See `config/sms.php` and DEPLOYMENT.md. There are no late-payment penalties (business decision, November 2026).
 
 ## M-Pesa statement import and notifications
 

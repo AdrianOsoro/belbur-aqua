@@ -11,6 +11,7 @@ use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Sms\SmsGateway;
+use App\Support\BackupStatus;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -56,6 +57,12 @@ final class TodayChecklist
                 ->orderByRaw("CASE priority WHEN 'URGENT' THEN 0 ELSE 1 END")->orderByRaw('due_on NULLS LAST')->limit(self::ROWS)->get()
                 ->map(fn (WorkOrder $job) => ['label' => $job->title, 'detail' => trim($job->number().' · '.($job->customer->name ?? $job->zone ?? '').($job->due_on ? ' · by '.$job->due_on->format('j M') : '')), 'url' => route('admin.jobs.index', ['show' => 'urgent', 'job' => $job->id])])->all());
 
+        // Backups: reported by the backup tool on the server (config/backup.php).
+        $backup = BackupStatus::backupProblem();
+        $add('backup', $backup !== null, 'red', 'circle-stack', (string) $backup, 'Backups', route('admin.backups.index'));
+        $restoreCheck = BackupStatus::restoreCheckProblem();
+        $add('restore-check', $restoreCheck !== null, 'amber', 'circle-stack', (string) $restoreCheck, 'Backups', route('admin.backups.index'));
+
         // Texts: credit running out, and texts that did not reach the customer this week.
         $credit = Cache::remember('sms-credit', 1800, fn () => app(SmsGateway::class)->balance());
         $add('sms-credit', $credit !== null && Decimal::compare($credit, (string) config('sms.low_balance', '500')) < 0, 'red', 'exclamation-triangle',
@@ -64,6 +71,14 @@ final class TodayChecklist
         $add('sms-failed', $failed > 0, 'amber', 'chat-bubble-left-right', $failed.' '.($failed > 1 ? 'texts' : 'text').' did not reach the customer this week.', 'See which', route('admin.messages.index', ['status' => 'FAILED']),
             fn () => SmsMessage::query()->with('customer:id,name')->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->latest('updated_at')->limit(self::ROWS)->get()
                 ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim(str_replace('_', ' ', $m->kind).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
+
+        $unconfirmed = SmsMessage::query()->where(fn ($q) => $q->where('status', SmsMessage::UNCONFIRMED)
+            ->orWhere(fn ($q) => $q->where('status', SmsMessage::SENDING)->where('updated_at', '<', now()->subMinutes(SmsMessage::STALE_SENDING_MINUTES))))
+            ->where('updated_at', '>=', now()->subDays(7))->count();
+        $add('sms-unconfirmed', $unconfirmed > 0, 'amber', 'question-mark-circle', $unconfirmed.' '.($unconfirmed > 1 ? 'texts' : 'text').' may or may not have gone out. Check Africa\'s Talking before sending again.', 'See which', route('admin.messages.index', ['status' => SmsMessage::UNCONFIRMED]));
+
+        $paused = SmsMessage::query()->where('status', SmsMessage::PAUSED)->count();
+        $add('sms-paused', $paused > 0, 'amber', 'pause-circle', $paused.' '.($paused > 1 ? 'texts are' : 'text is').' paused and not yet sent.', 'Messages', route('admin.messages.index', ['status' => SmsMessage::PAUSED]));
 
         $mpesa = MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)->count();
         $add('mpesa', $mpesa > 0, 'amber', 'device-phone-mobile', $mpesa.' M-Pesa '.($mpesa > 1 ? 'payments' : 'payment').' could not be matched to a customer.', 'Work through them', route('admin.payments.mpesa', ['start' => 1]).'#queue-heading',
