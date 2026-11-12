@@ -146,23 +146,23 @@ new #[Title('Messages')] class extends Component
     </div>
 
     <div class="overflow-x-auto rounded-xl border">
-        <table class="min-w-full text-left text-sm">
-            <thead class="bg-zinc-50"><tr><th class="p-3">When</th><th class="p-3">Customer</th><th class="p-3">Message</th><th class="p-3">Status</th></tr></thead>
+        <table class="ba-table-stack min-w-full text-left text-sm">
+            <thead class="bg-zinc-50"><tr><th class="p-3">Customer</th><th class="p-3">When</th><th class="p-3">Message</th><th class="p-3">Status</th></tr></thead>
             <tbody class="divide-y">
                 @forelse ($messages as $message)
                     <tr wire:key="sms-{{ $message->id }}" class="align-top">
-                        <td class="p-3 whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                        <td class="p-3">
+                        <td data-label="Customer" class="p-3">
                             @if ($message->customer)
                                 <a class="underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
                                 <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}</div>
                             @endif
                         </td>
-                        <td class="p-3 max-w-xl">
+                        <td data-label="When" class="p-3 whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
+                        <td class="p-3 max-w-xl max-sm:!block max-sm:!text-left">
                             <div class="text-xs font-medium text-zinc-500">{{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}</div>
                             <div>{{ $message->body }}</div>
                         </td>
-                        <td class="p-3">
+                        <td data-label="Status" class="p-3 max-sm:!block max-sm:!text-left">
                             @php($maybeSent = $message->maybeSent())
                             <flux:badge size="sm" :color="$maybeSent ? 'orange' : match ($message->status) { 'SENT' => 'green', 'DELIVERED' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', 'HELD' => 'sky', default => 'amber' }">{{ $maybeSent ? 'Not confirmed' : (\App\Models\SmsMessage::STATUSES[$message->status] ?? $message->status) }}</flux:badge>
                             @if ($message->error)

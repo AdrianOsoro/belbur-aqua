@@ -114,7 +114,12 @@
                                 <span class="hidden size-9 shrink-0 items-center justify-center rounded-full bg-teal-50 text-xs font-semibold text-teal-800 sm:flex" aria-hidden="true">{{ $initials }}</span>
                                 <div class="min-w-0">
                                     <a href="{{ $url }}" wire:navigate data-open class="font-semibold text-[color:var(--ba-ink)] hover:text-[color:var(--ba-accent)] hover:underline">{{ $customer->name }}</a>
-                                    <small class="block text-zinc-500">{{ $customer->customer_number }}<span class="md:hidden">@if ($customer->phone) · {{ $customer->phone }}@endif</span></small>
+                                    <small class="block text-zinc-500">{{ $customer->customer_number }}</small>
+                                    @if ($customer->phone)<small class="block text-zinc-500 md:hidden">{{ $customer->phone }}</small>@endif
+                                    {{-- The Water column is hidden on phones: show anything other than connected here. --}}
+                                    @if ($water !== 'ACTIVE')
+                                        <span class="mt-1 inline-block sm:hidden">@if ($water)<x-ui.status-badge :status="$water" />@else<small class="text-zinc-500">No connection</small>@endif</span>
+                                    @endif
                                 </div>
                             </div>
                         </td>

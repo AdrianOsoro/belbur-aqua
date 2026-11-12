@@ -96,3 +96,8 @@ select[data-flux-control]:not(:focus),
 [data-flux-button].bg-red-500:hover {
     background-color: #912018;
 }
+
+/* Alpine: hide x-cloak elements until Alpine has started (e.g. the offline banner). */
+[x-cloak] {
+    display: none !important;
+}

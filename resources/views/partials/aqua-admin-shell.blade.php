@@ -188,6 +188,8 @@
             All Admin pages now receive one predictable,
             full-width content container.
         ====================================================== --}}
+        @include('partials.offline-banner')
+
         <main class="ba-main" id="ba-main-content">
 
             {{ $slot }}

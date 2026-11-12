@@ -341,7 +341,9 @@ new class extends CustomerEditingComponent
         <div x-show="tab === 'overview'" x-cloak role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
             <div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
                 <livewire:admin.customers.customer-overview :customer-id="$customer->id" :key="'customer-overview-'.$customer->id" />
-                <div class="space-y-5">
+                {{-- Below the wide layout the short side column (jobs, notes, connections) comes first, so a
+                     note can be added on a phone without scrolling past the whole timeline. --}}
+                <div class="space-y-5 max-xl:order-first">
                     @if ($openJobs->isNotEmpty())
                         <section class="ba-card space-y-2 p-4" aria-labelledby="side-jobs-heading">
                             <div class="flex items-center justify-between">

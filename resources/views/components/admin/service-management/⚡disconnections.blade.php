@@ -426,17 +426,17 @@ new class extends Component
             </div>
             <flux:error name="selected" />
             <div class="overflow-x-auto rounded-lg border">
-                <table class="min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="w-10 p-2"><span class="sr-only">Tick</span></th><th class="p-2">Customer</th><th class="p-2">Overdue</th><th class="p-2">Since</th><th class="p-2">Warned</th><th class="p-2"></th></tr></thead>
+                <table class="ba-table-stack min-w-full text-left text-sm">
+                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="w-10 p-2"><span class="sr-only">Tick</span></th><th class="p-2">Overdue</th><th class="p-2">Since</th><th class="p-2">Warned</th><th class="p-2"><span class="sr-only">Actions</span></th></tr></thead>
                     <tbody>
                         @foreach ($due as $row)
                             <tr class="border-t" wire:key="due-{{ $row->id }}">
-                                <td class="p-2">@if ($row->connection_id)<input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}">@endif</td>
-                                <td class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
-                                <td class="p-2"><x-ui.money :amount="(string) $row->overdue" /></td>
-                                <td class="p-2 whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
-                                <td class="p-2 whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
-                                <td class="p-2 text-right whitespace-nowrap">@if ($row->connection_id)
+                                <td data-label="Customer" class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
+                                <td data-label="Tick to disconnect" class="p-2">@if ($row->connection_id)<input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}">@endif</td>
+                                <td data-label="Overdue" class="p-2"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                <td data-label="Since" class="p-2 whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
+                                <td data-label="Warned" class="p-2 whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
+                                <td class="ba-table-actions p-2 text-right whitespace-nowrap">@if ($row->connection_id)
                                     @if (in_array($row->connection_id, $ordered, true))
                                         <span class="mr-2 text-xs text-zinc-500">On field list</span>
                                     @else

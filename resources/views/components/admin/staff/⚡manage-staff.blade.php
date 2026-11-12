@@ -154,23 +154,23 @@ new #[Title('Staff')] class extends Component
     @error('active')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
 
     <div class="overflow-x-auto rounded-xl border">
-        <table class="min-w-full text-left text-sm">
+        <table class="ba-table-stack min-w-full text-left text-sm">
             <thead class="bg-zinc-50"><tr><th class="p-3">Name</th><th class="p-3">Role</th><th class="p-3">Status</th><th class="p-3">Last sign-in</th><th class="p-3">Actions</th></tr></thead>
             <tbody class="divide-y">
                 @foreach ($staff as $user)
                     <tr wire:key="staff-{{ $user->id }}" @class(['align-top', 'text-zinc-500' => ! $user->active])>
-                        <td class="p-3">
+                        <td class="ba-stack-title p-3">
                             <div class="font-medium">{{ $user->name }} @if ($user->id === $me)<span class="text-xs text-zinc-500">(you)</span>@endif</div>
                             <div class="text-xs text-zinc-500">{{ $user->email }}</div>
                         </td>
-                        <td class="p-3">{{ $roles[$user->role] ?? $user->role }}</td>
-                        <td class="p-3">
+                        <td data-label="Role" class="p-3">{{ $roles[$user->role] ?? $user->role }}</td>
+                        <td data-label="Status" class="p-3">
                             <flux:badge size="sm" :color="$user->active ? 'green' : 'zinc'">{{ $user->active ? 'Active' : 'Deactivated' }}</flux:badge>
                             @if ($user->two_factor_confirmed_at)<flux:badge size="sm" color="sky">2FA</flux:badge>@endif
                         </td>
-                        <td class="p-3 whitespace-nowrap">{{ $user->last_login_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'Never' }}</td>
-                        <td class="p-3">
-                            <div class="flex flex-wrap gap-x-3 gap-y-1">
+                        <td data-label="Last sign-in" class="p-3 whitespace-nowrap">{{ $user->last_login_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'Never' }}</td>
+                        <td class="ba-table-actions p-3">
+                            <div class="flex flex-wrap gap-x-4 gap-y-2">
                                 <button type="button" class="underline" wire:click="edit({{ $user->id }})">Edit</button>
                                 <button type="button" class="underline" wire:click="startReset({{ $user->id }})">Reset password</button>
                                 @if ($user->id !== $me)

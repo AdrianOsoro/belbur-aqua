@@ -387,7 +387,7 @@ new class extends Component
         <flux:input
             wire:model.live.debounce.300ms="search"
             label="Search"
-            placeholder="Customer name, customer number, connection or meter..."
+            placeholder="Name, number or meter"
         />
 
         @if (strlen(trim($search)) >= 2)
@@ -441,18 +441,25 @@ new class extends Component
             <section aria-labelledby="route-heading" class="space-y-3">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                     <flux:heading id="route-heading" size="lg">Still to read for {{ $routeMonth->format('F') }}</flux:heading>
-                    <flux:text>{{ number_format($stillToRead->total()) }} {{ Str::plural('meter', $stillToRead->total()) }}, by zone</flux:text>
+                    <flux:text>{{ number_format($stillToRead->total()) }} {{ Str::plural('meter', $stillToRead->total()) }}, in walking order by zone</flux:text>
                 </div>
                 @if ($stillToRead->isEmpty())
                     <x-ui.notice>Every meter has a reading for {{ $routeMonth->format('F') }}.</x-ui.notice>
                 @else
                     <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                        @php($lastZone = false)
                         @foreach ($stillToRead as $stop)
+                            @if ($stop->zone !== $lastZone)
+                                {{-- A heading each time the zone changes, so the agent sees where one area ends. --}}
+                                <li class="bg-zinc-50 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-600" role="presentation">{{ $stop->zone ?: 'No zone' }}</li>
+                                @php($lastZone = $stop->zone)
+                            @endif
                             <li>
-                                <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                                <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
                                     <span class="min-w-0">
                                         <span class="block truncate font-medium text-zinc-900">{{ $stop->customer_name }}</span>
-                                        <span class="block text-sm text-zinc-500">{{ $stop->connection_number }}@if ($stop->zone) · {{ $stop->zone }}@endif</span>
+                                        @if ($address = \App\Models\Connection::usableAddress($stop->address))<span class="block truncate text-sm text-zinc-700">{{ $address }}</span>@endif
+                                        <span class="block text-sm text-zinc-500">{{ $stop->meter_number ? 'Meter '.$stop->meter_number : $stop->connection_number }}</span>
                                         @if ($stop->missed_reason)<span class="mt-0.5 inline-block rounded bg-amber-50 px-1.5 text-xs font-medium text-amber-800">Not read: {{ \App\Models\MissedReading::label($stop->missed_reason) }}</span>@endif
                                     </span>
                                     <flux:icon name="chevron-right" class="size-5 shrink-0 text-zinc-400" />
@@ -481,6 +488,15 @@ new class extends Component
                     <flux:text>
                         {{ $selectedConnection->customer->customer_number }}
                     </flux:text>
+                    @if ($address = \App\Models\Connection::usableAddress($selectedConnection->address))
+                        <flux:text class="mt-1 font-medium text-zinc-800">{{ $address }}</flux:text>
+                    @endif
+                    @if ($selectedConnection->customer->phone)
+                        {{-- One tap to ask the customer to open the gate or point out the meter. --}}
+                        <a href="tel:{{ preg_replace('/[^0-9+]/', '', $selectedConnection->customer->phone) }}" class="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-zinc-200 px-3 text-sm font-medium text-teal-700">
+                            <flux:icon name="phone" variant="mini" class="size-4" /> Call {{ $selectedConnection->customer->phone }}
+                        </a>
+                    @endif
                 </div>
 
                 <flux:button
@@ -651,9 +667,19 @@ new class extends Component
         :label="$operationalContext !== '' ? 'Reason (required)' : 'Notes (optional)'"
     />
 
-    <div class="space-y-2">
-        <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo of the meter (optional)" description="Shows the dial clearly; kept with the reading in case it is questioned." />
-        <p wire:loading wire:target="photo" class="text-sm text-zinc-500">Uploading photo…</p>
+    {{-- The photo is shrunk in the browser first (resources/js/app.js), so it uploads quickly over mobile data. --}}
+    <div class="space-y-2" x-data="{ uploading: false, failed: false }">
+        <flux:input type="file" accept="image/*" capture="environment" label="Photo of the meter (optional)" description="Shows the dial clearly; kept with the reading in case it is questioned."
+            x-on:change="
+                const file = $event.target.files[0];
+                if (! file) return;
+                uploading = true; failed = false;
+                let upload = file;
+                try { upload = await window.belburShrinkPhoto(file); } catch (e) { upload = file; }
+                $wire.upload('photo', upload, () => { uploading = false }, () => { uploading = false; failed = true });
+            " />
+        <p x-show="uploading" x-cloak class="text-sm text-zinc-500">Uploading photo…</p>
+        <p x-show="failed" x-cloak class="text-sm text-red-700">The photo did not upload. Check the signal and choose it again.</p>
         @if ($photo && method_exists($photo, 'isPreviewable') && $photo->isPreviewable())
             <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
         @endif

@@ -285,17 +285,17 @@ new class extends Component
                 </x-ui.confirm>
             @endif
             <div class="overflow-x-auto rounded-lg border">
-                <table class="min-w-full text-left text-sm">
+                <table class="ba-table-stack min-w-full text-left text-sm">
                     <thead class="bg-zinc-50 dark:bg-zinc-800">
-                        <tr><th class="p-2">Connection</th><th class="p-2">Zone</th><th class="p-2">Customer</th><th class="p-2">Why not read</th><th class="p-2"></th></tr>
+                        <tr><th class="p-2">Customer</th><th class="p-2">Connection</th><th class="p-2">Zone</th><th class="p-2">Why not read</th><th class="p-2"><span class="sr-only">Actions</span></th></tr>
                     </thead>
                     <tbody>
                         @foreach ($missing as $connection)
                             <tr class="border-t" wire:key="missing-{{ $connection->id }}">
-                                <td class="p-2 tabular-nums">{{ $connection->connection_number }}</td>
-                                <td class="p-2">{{ $connection->zone ?? '—' }}</td>
-                                <td class="p-2">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
-                                <td class="p-2">
+                                <td data-label="Customer" class="p-2">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
+                                <td data-label="Connection" class="p-2 tabular-nums">{{ $connection->connection_number }}</td>
+                                <td data-label="Zone" class="p-2">{{ $connection->zone ?? '—' }}</td>
+                                <td data-label="Why not read" class="p-2">
                                     @if ($connection->missed_reason)
                                         <span @class(['font-medium', 'text-red-700' => in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true), 'text-amber-700' => ! in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true)])>{{ \App\Models\MissedReading::label($connection->missed_reason) }}</span>
                                         @if ($connection->missed_notes)<span class="block text-xs text-zinc-500">{{ Str::limit($connection->missed_notes, 80) }}</span>@endif
@@ -304,9 +304,9 @@ new class extends Component
                                         <span class="text-zinc-400">Not reported</span>
                                     @endif
                                 </td>
-                                <td class="p-2 text-right">
+                                <td class="ba-table-actions p-2 text-right">
                                     @if ($summary['status'] !== 'CLOSED')
-                                        <div class="flex justify-end gap-2">
+                                        <div class="flex flex-wrap justify-end gap-2">
                                             <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id, 'readingDate' => $readingDate])">Record reading</flux:button>
                                             <flux:button size="sm" variant="ghost" wire:click="estimate({{ $connection->id }})" wire:confirm="Bill this connection on an ESTIMATED reading (its recent average)?">Estimate</flux:button>
                                         </div>
@@ -337,13 +337,13 @@ new class extends Component
                 <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
             </x-ui.confirm>
             <div class="overflow-x-auto rounded-lg border">
-                <table class="min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Message</th><th class="p-2">Size</th><th class="p-2"></th></tr></thead>
+                <table class="ba-table-stack min-w-full text-left text-sm">
+                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Message</th><th class="p-2">Size</th><th class="p-2"><span class="sr-only">Actions</span></th></tr></thead>
                     <tbody>
                         @foreach ($heldTexts as $text)
                             <tr class="border-t align-top" wire:key="held-{{ $text->id }}">
-                                <td class="p-2 whitespace-nowrap">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
-                                <td class="p-2">
+                                <td data-label="Customer" class="p-2 whitespace-nowrap">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
+                                <td class="p-2 max-sm:!block max-sm:!text-left">
                                     @if ($editingTextId === $text->id)
                                         <form wire:submit="saveText" class="space-y-2">
                                             <flux:textarea wire:model="textBody" rows="6" />
@@ -354,8 +354,8 @@ new class extends Component
                                         @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>@endif
                                     @endif
                                 </td>
-                                <td class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
-                                <td class="p-2 whitespace-nowrap space-x-2">
+                                <td data-label="Size" class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
+                                <td class="ba-table-actions p-2 whitespace-nowrap space-x-4">
                                     <button type="button" class="text-xs underline" wire:click="editText({{ $text->id }})">Edit</button>
                                     <button type="button" class="text-xs underline" wire:click="skipText({{ $text->id }})">Skip</button>
                                 </td>
@@ -373,16 +373,16 @@ new class extends Component
             <flux:heading id="estimated-bills" size="lg">Bills on estimated readings · {{ $periodLabel }}</flux:heading>
             <flux:text>These meters were not read; their bills use an estimate. Read them next month: the actual reading settles the difference, and an estimate that was too high is lowered automatically.</flux:text>
             <div class="overflow-x-auto rounded-lg border">
-                <table class="min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Bill</th><th class="p-2">Connection</th><th class="p-2">Customer</th><th class="p-2">Estimated use</th><th class="p-2">Basis</th></tr></thead>
+                <table class="ba-table-stack min-w-full text-left text-sm">
+                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Bill</th><th class="p-2">Connection</th><th class="p-2">Estimated use</th><th class="p-2">Basis</th></tr></thead>
                     <tbody>
                         @foreach ($estimatedBills as $bill)
                             <tr class="border-t" wire:key="estimated-{{ $bill->id }}">
-                                <td class="p-2"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
-                                <td class="p-2 tabular-nums">{{ $bill->connection_number }}</td>
-                                <td class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
-                                <td class="p-2 tabular-nums">{{ number_format((float) $bill->consumption, 2) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
-                                <td class="p-2 text-zinc-600">{{ $bill->estimate_basis }}</td>
+                                <td data-label="Customer" class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
+                                <td data-label="Bill" class="p-2"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
+                                <td data-label="Connection" class="p-2 tabular-nums">{{ $bill->connection_number }}</td>
+                                <td data-label="Estimated use" class="p-2 tabular-nums">{{ number_format((float) $bill->consumption, 2) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
+                                <td data-label="Basis" class="p-2 text-zinc-600">{{ $bill->estimate_basis }}</td>
                             </tr>
                         @endforeach
                     </tbody>
