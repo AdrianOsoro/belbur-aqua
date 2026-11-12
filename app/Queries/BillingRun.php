@@ -54,13 +54,21 @@ final class BillingRun
             ->paginate($perPage, pageName: $pageName);
     }
 
-    /** @return LengthAwarePaginator<int, object> */
+    /** @return LengthAwarePaginator<int, \stdClass> */
     public function missingReadings(CarbonInterface $month, int $perPage = 25, string $pageName = 'missingPage'): LengthAwarePaginator
     {
-        return $this->missingReadingsQuery($this->period($month))
+        $period = $this->period($month);
+        // Why the meter was not read, when an agent reported it from the walk list.
+        $missed = DB::table('missed_readings')->whereColumn('missed_readings.connection_id', 'connections.id')
+            ->whereDate('missed_readings.billing_period', $period->toDateString())->latest('missed_readings.id')->limit(1);
+
+        return $this->missingReadingsQuery($period)
             ->join('customers', 'customers.id', '=', 'connections.customer_id')
             ->select('connections.id', 'connections.connection_number', 'connections.zone', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
-            ->orderBy('connections.zone')->orderBy('connections.connection_number')
+            ->selectSub((clone $missed)->select('missed_readings.reason'), 'missed_reason')
+            ->selectSub((clone $missed)->select('missed_readings.notes'), 'missed_notes')
+            ->leftJoin('zones', 'zones.name', '=', 'connections.zone')
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number')
             ->paginate($perPage, pageName: $pageName);
     }
 

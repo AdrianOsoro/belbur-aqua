@@ -31,6 +31,13 @@ abstract class CustomerEditingComponent extends Component
     /** Customers can ask not to receive announcements; account texts still go out. */
     public bool $smsOptOut = false;
 
+    /**
+     * More about who the customer is (optional). Keys match customers columns.
+     *
+     * @var array<string, string>
+     */
+    public array $details = ['kind' => 'PERSON', 'id_number' => '', 'kra_pin' => '', 'alt_phone' => '', 'email' => '', 'landlord_name' => '', 'landlord_phone' => ''];
+
     public bool $showDeactivateConfirmation = false;
 
     public ?int $deactivatingCustomerId = null;
@@ -53,6 +60,9 @@ abstract class CustomerEditingComponent extends Component
         $this->phone = $customer->phone ?? '';
         $this->status = $customer->status;
         $this->smsOptOut = (bool) $customer->sms_opt_out;
+        foreach (array_keys($this->details) as $field) {
+            $this->details[$field] = (string) ($customer->{$field} ?? ($field === 'kind' ? 'PERSON' : ''));
+        }
         $this->showForm = true;
         $this->actionError = null;
         $this->cancelDeactivateCustomer();
@@ -64,7 +74,14 @@ abstract class CustomerEditingComponent extends Component
             'name' => ['required', 'string', 'max:150'],
             'phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s()-]*$/'],
             'status' => ['required', Rule::in(['ACTIVE', 'INACTIVE'])],
-        ], ['phone.regex' => 'Use digits only, for example 0712 345 678.']);
+            'details.kind' => ['required', Rule::in(['PERSON', 'BUSINESS', 'INSTITUTION'])],
+            'details.id_number' => ['nullable', 'string', 'max:30'],
+            'details.kra_pin' => ['nullable', 'string', 'max:20'],
+            'details.alt_phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s()-]*$/'],
+            'details.email' => ['nullable', 'email', 'max:150'],
+            'details.landlord_name' => ['nullable', 'string', 'max:150'],
+            'details.landlord_phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s()-]*$/'],
+        ], ['phone.regex' => 'Use digits only, for example 0712 345 678.', 'details.alt_phone.regex' => 'Use digits only.', 'details.landlord_phone.regex' => 'Use digits only.']);
 
         $editing = $this->editingCustomerId !== null;
         $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer($this->editingCustomerId, [
@@ -72,7 +89,7 @@ abstract class CustomerEditingComponent extends Component
             'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
             'status' => $validated['status'],
             'sms_opt_out' => $this->smsOptOut,
-        ], Auth::user());
+        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user());
 
         $this->resetForm();
         $this->announceCustomerChange($customer, $editing ? 'Customer details saved.' : "{$customer->name} added as {$customer->customer_number}.");
@@ -151,6 +168,7 @@ abstract class CustomerEditingComponent extends Component
         $this->phone = '';
         $this->status = 'ACTIVE';
         $this->smsOptOut = false;
+        $this->details = ['kind' => 'PERSON', 'id_number' => '', 'kra_pin' => '', 'alt_phone' => '', 'email' => '', 'landlord_name' => '', 'landlord_phone' => ''];
         $this->resetValidation();
     }
 }

@@ -29,6 +29,13 @@ class Customer extends Model
         'status',
         'legacy_customer_id',
         'sms_opt_out',
+        'kind',
+        'id_number',
+        'kra_pin',
+        'alt_phone',
+        'email',
+        'landlord_name',
+        'landlord_phone',
     ];
 
     protected static function booted(): void

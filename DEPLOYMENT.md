@@ -7,7 +7,7 @@ A single Ubuntu 24.04 EC2 instance running nginx, PHP-FPM, PostgreSQL, a queue w
 | Piece | Why | Section |
 | --- | --- | --- |
 | PHP 8.4 + nginx | the web app | 2, 5 |
-| PostgreSQL 16+ with `pg_trgm` | all data; fast customer search | 3 |
+| PostgreSQL 16+ with `pg_trgm` and `btree_gist` | all data; fast customer search; tariff periods per category | 3 |
 | **Queue worker** (Supervisor) | customer imports, data health re-runs, text messages | 6 |
 | **Scheduler** (cron) | nightly data health scan (02:00), daily SMS reminders and disconnection warnings (09:00) | 7 |
 | **Backups** | the database and the private files (meter photos, import uploads) | 8 |
@@ -47,6 +47,7 @@ CREATE ROLE belbur LOGIN PASSWORD 'choose-a-long-random-password';
 CREATE DATABASE belbur_aqua OWNER belbur;
 \c belbur_aqua
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 SQL
 ```
 
@@ -108,7 +109,7 @@ BELBUR_ADMIN_NAME="Belbur Administrator"
 BELBUR_ADMIN_PASSWORD=at-least-12-characters
 ```
 
-Collection rules (defaults shown) can also be set here: `BILLING_DISCONNECT_AFTER_DAYS=30`, `BILLING_DISCONNECT_MIN_ARREARS=1000.00`, `BILLING_REMINDER_AFTER_DAYS=7`, `BILLING_ESTIMATE_MAX_CONSECUTIVE=2`. Each message type can be switched off, for example `SMS_SEND_BILL_ISSUED=false`.
+Most of these (business details, collection rules, message wording and which texts are sent) can now be changed by an administrator on **Administration → Settings** without a redeploy; a value saved there overrides `.env`. Collection rules (defaults shown) can also be set here: `BILLING_DISCONNECT_AFTER_DAYS=30`, `BILLING_DISCONNECT_MIN_ARREARS=1000.00`, `BILLING_REMINDER_AFTER_DAYS=7`, `BILLING_ESTIMATE_MAX_CONSECUTIVE=2`. Each message type can be switched off, for example `SMS_SEND_BILL_ISSUED=false`.
 
 Then:
 
@@ -178,6 +179,8 @@ sudo supervisorctl reread && sudo supervisorctl update && sudo supervisorctl sta
 `stopwaitsecs=960` lets a long customer import finish before a restart; it matches the queue's `retry_after` (`DB_QUEUE_RETRY_AFTER`, 960 s), which must stay longer than the longest job (900 s). Jobs set their own retry counts (imports and scans run once; text messages retry twice).
 
 ## 7. Scheduler (cron)
+
+The scheduler runs, each day (Nairobi time): `data-health:scan` at 02:00, `collections:review-plans` at 08:30 (payment plans kept or broken, instalment reminders, and, when `BILLING_AUTO_FIELD_AFTER_DAYS` or the matching setting is above 0, adding warned customers to the field job list), and `sms:collections` at 09:00 (overdue reminders and disconnection warnings).
 
 ```sh
 sudo -iu belbur crontab -e
@@ -267,5 +270,7 @@ php artisan mpesa:system-user        # the account automatic payments are record
 Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer number.
 
 ## 13. Text messages
+
+**Customers texting in.** Set `SMS_INBOUND_TOKEN` to a random secret of at least 32 characters and, in the Africa's Talking dashboard, set the incoming-messages callback to `https://<your site>/sms/inbound/<that token>`. A customer who texts `BAL` gets their balance and payment details back; any other text gets a short help reply. One reply per number every ten minutes; numbers on no account get no reply.
 
 Belbur already has an Africa's Talking account: put its username and API key in `.env` (`AFRICASTALKING_USERNAME`, `AFRICASTALKING_API_KEY`, `AFRICASTALKING_SANDBOX=false`). Ask Africa's Talking for a registered sender ID for transactional messages; customers who blocked promotional texts ("UserInBlacklist") are otherwise not reached. Bill texts wait on the billing run for review (`SMS_BILL_REVIEW=true`); wording is in `config/sms.php` → `templates`, kept to plain characters so each SMS part holds 160 characters.

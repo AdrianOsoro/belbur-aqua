@@ -1,0 +1,453 @@
+<?php
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\WorkOrder;
+use App\Models\Zone;
+use App\Queries\CustomerDirectory;
+use App\Services\WorkOrderService;
+use App\Support\BusinessDate;
+use Flux\Flux;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithFileUploads;
+use Livewire\WithPagination;
+
+new #[Title('Jobs')] class extends Component
+{
+    use WithFileUploads, WithPagination;
+
+    #[Url]
+    public string $show = 'open';
+
+    #[Url]
+    public string $type = '';
+
+    #[Url]
+    public string $zone = '';
+
+    #[Url]
+    public string $search = '';
+
+    #[Url(as: 'job')]
+    public ?int $openId = null;
+
+    /** The job window is open. */
+    public bool $showDetail = false;
+
+    public function closeJob(): void
+    {
+        $this->openId = null;
+        $this->showDetail = false;
+    }
+
+    /** New job form. */
+    public array $form = ['type' => '', 'priority' => 'NORMAL', 'title' => '', 'description' => '', 'customer_id' => null, 'connection_id' => null, 'zone' => '', 'assignee' => '', 'due_on' => ''];
+
+    public string $customerSearch = '';
+
+    /** Closing a job. */
+    public string $outcome = '';
+
+    public $photo = null;
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function mount(): void
+    {
+        $this->showDetail = $this->openId !== null;
+        if ($this->openId === null && request()->boolean('start')) {
+            $this->startQueue();
+        }
+        // Raised from another page: /admin/jobs?new=1&customer=..&connection=..&type=..&title=..
+        if (request()->boolean('new')) {
+            $this->startNew(
+                request()->integer('customer') ?: null,
+                request()->integer('connection') ?: null,
+                (string) request()->query('type', ''),
+                (string) request()->query('title', ''),
+            );
+        }
+    }
+
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['show', 'type', 'zone', 'search'], true)) {
+            $this->resetPage();
+        }
+    }
+
+    public function startNew(?int $customerId = null, ?int $connectionId = null, string $type = '', string $title = ''): void
+    {
+        $this->resetValidation();
+        $connection = $connectionId ? Connection::query()->find($connectionId) : null;
+        $this->form = [
+            'type' => array_key_exists($type, WorkOrder::TYPES) ? $type : '', 'priority' => 'NORMAL', 'title' => mb_substr($title, 0, 200), 'description' => '',
+            'customer_id' => $connection?->customer_id ?? $customerId, 'connection_id' => $connection?->id,
+            'zone' => (string) ($connection?->zone ?? ''), 'assignee' => '', 'due_on' => '',
+        ];
+        $this->customerSearch = '';
+        if ($connection === null && $customerId !== null) {
+            $this->chooseCustomer($customerId);
+        }
+        Flux::modal('job-new')->show();
+    }
+
+    public function chooseCustomer(?int $customerId): void
+    {
+        $this->form['customer_id'] = $customerId;
+        $this->form['connection_id'] = $customerId ? Connection::query()->where('customer_id', $customerId)->orderByRaw("status = 'ACTIVE' DESC")->value('id') : null;
+        $this->form['zone'] = (string) ($this->form['connection_id'] ? Connection::query()->whereKey($this->form['connection_id'])->value('zone') : '');
+    }
+
+    public function create(WorkOrderService $service): void
+    {
+        $order = $service->create($this->form, Auth::user());
+        Flux::modal('job-new')->close();
+        $this->openId = $order->id;
+        $this->showDetail = true;
+        $this->dispatch('toast', message: $order->number().' raised.', type: 'success');
+    }
+
+    public function open(int $id): void
+    {
+        $this->openId = $id;
+        $this->showDetail = true;
+        $this->doneMessage = null;
+        $this->reset('outcome', 'photo');
+        $this->resetValidation();
+    }
+
+    public function setStatus(string $status, WorkOrderService $service): void
+    {
+        $service->update(WorkOrder::query()->findOrFail($this->openId), ['status' => $status], Auth::user());
+    }
+
+    public function saveDetails(string $assignee, string $dueOn, string $priority, WorkOrderService $service): void
+    {
+        $service->update(WorkOrder::query()->findOrFail($this->openId), ['assignee' => trim($assignee) ?: null, 'due_on' => $dueOn ?: null, 'priority' => $priority], Auth::user());
+        $this->dispatch('toast', message: 'Job updated.', type: 'success');
+    }
+
+    public function complete(WorkOrderService $service): void
+    {
+        $queue = $this->queue();
+        $this->validate(['photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192']]);
+        $path = $this->photo ? $this->photo->store('jobs/'.now()->format('Y/m'), 'reading-photos') : null;
+        try {
+            $service->complete(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user(), $path);
+            $path = null;
+            $this->reset('outcome', 'photo');
+            $this->advance($queue, 'Job done.');
+        } finally {
+            if ($path) {
+                Storage::disk('reading-photos')->delete($path);
+            }
+        }
+        $this->reset('outcome', 'photo');
+    }
+
+    public function cancel(WorkOrderService $service): void
+    {
+        $queue = $this->queue();
+        $service->cancel(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user());
+        $this->reset('outcome');
+        $this->advance($queue, 'Job cancelled.');
+    }
+
+    public function reopen(WorkOrderService $service): void
+    {
+        $service->reopen(WorkOrder::query()->findOrFail($this->openId), Auth::user());
+    }
+
+    /** @return \Illuminate\Database\Eloquent\Builder<WorkOrder> the jobs listed, in list order */
+    private function filtered(): \Illuminate\Database\Eloquent\Builder
+    {
+        $today = BusinessDate::today()->toDateString();
+
+        return WorkOrder::query()
+            ->when($this->show === 'open', fn ($q) => $q->open())
+            ->when($this->show === 'overdue', fn ($q) => $q->open()->where('due_on', '<', $today))
+            ->when($this->show === 'urgent', fn ($q) => $q->open()->where(fn ($q) => $q->where('priority', 'URGENT')->orWhere('due_on', '<', $today)))
+            ->when($this->show === 'closed', fn ($q) => $q->whereNotIn('status', WorkOrder::OPEN_STATUSES))
+            ->when($this->type !== '', fn ($q) => $q->where('type', $this->type))
+            ->when($this->zone !== '', fn ($q) => $q->where('zone', $this->zone))
+            ->when(trim($this->search) !== '', function ($q) {
+                $like = '%'.trim($this->search).'%';
+                $q->where(fn ($q) => $q->where('title', 'ilike', $like)->orWhere('assignee', 'ilike', $like)
+                    ->orWhereHas('customer', fn ($c) => $c->where('name', 'ilike', $like)->orWhere('customer_number', 'ilike', $like))
+                    ->orWhereRaw("CONCAT('JOB-', LPAD(id::text, 5, '0')) ILIKE ?", [$like]));
+            })
+            ->orderByRaw("CASE priority WHEN 'URGENT' THEN 0 WHEN 'NORMAL' THEN 1 ELSE 2 END")
+            ->orderByRaw('due_on NULLS LAST')->orderBy('id');
+    }
+
+    /** @return list<int> */
+    private function queue(): array
+    {
+        return array_values(array_map('intval', $this->filtered()->limit(500)->pluck('id')->all()));
+    }
+
+    public function startQueue(): void
+    {
+        $first = $this->queue()[0] ?? null;
+        if ($first !== null) {
+            $this->open($first);
+        }
+    }
+
+    public function step(int $direction): void
+    {
+        $queue = $this->queue();
+        $index = array_search($this->openId, $queue, true);
+        $target = $index === false ? ($queue[0] ?? null) : ($queue[$index + $direction] ?? null);
+        if ($target !== null) {
+            $this->open($target);
+        }
+    }
+
+    public ?string $doneMessage = null;
+
+    /** After closing a job: open the next one in the list, or close the window when there is none. */
+    private function advance(array $queue, string $done): void
+    {
+        $remaining = $this->queue();
+        $index = array_search($this->openId, $queue, true);
+        $next = null;
+        foreach ($index === false ? [] : array_slice($queue, $index + 1) as $candidate) {
+            if (in_array($candidate, $remaining, true)) {
+                $next = $candidate;
+                break;
+            }
+        }
+        if ($next !== null) {
+            $this->open($next);
+            $this->doneMessage = $done.' Now showing the next one ('.(array_search($next, $remaining, true) + 1).' of '.count($remaining).').';
+        } else {
+            $this->closeJob();
+            $this->doneMessage = $done.' All done: nothing left in this list.';
+        }
+        $this->dispatch('toast', message: $this->doneMessage, type: 'success');
+    }
+
+    public function with(CustomerDirectory $directory): array
+    {
+        $today = BusinessDate::today()->toDateString();
+        $orders = $this->filtered()->with(['customer:id,name,customer_number', 'connection:id,connection_number'])
+            ->paginate(25);
+
+        return [
+            'orders' => $orders,
+            'counts' => [
+                'open' => WorkOrder::query()->open()->count(),
+                'overdue' => WorkOrder::query()->open()->where('due_on', '<', $today)->count(),
+                'urgent' => WorkOrder::query()->open()->where('priority', 'URGENT')->count(),
+            ],
+            'jobQueue' => $this->openId ? $this->queue() : [],
+            'selected' => $this->openId ? WorkOrder::query()->with(['customer', 'connection', 'creator:id,name', 'completer:id,name'])->find($this->openId) : null,
+            'zones' => Zone::names(),
+            'matches' => $this->form['customer_id'] === null ? $directory->quickSearch($this->customerSearch, 6) : collect(),
+            'formCustomer' => $this->form['customer_id'] ? Customer::query()->find($this->form['customer_id']) : null,
+            'formConnections' => $this->form['customer_id'] ? Connection::query()->where('customer_id', $this->form['customer_id'])->orderBy('connection_number')->get() : collect(),
+            'today' => $today,
+        ];
+    }
+};
+
+?>
+
+<div class="space-y-6">
+    <x-ui.page-header title="Jobs" description="Field work and customer requests: leaks, no water, meters to check, disconnections and reconnections to carry out.">
+        <x-slot:actions>
+            <flux:button :href="route('admin.jobs.print', array_filter(['zone' => $zone, 'type' => $type]))" target="_blank" icon="printer">Print field list</flux:button>
+            <flux:button variant="primary" icon="plus" wire:click="startNew">New job</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
+
+    @if ($doneMessage && ! $showDetail)
+        <div role="status" class="flex items-start gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm font-medium text-green-900">
+            <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-5 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
+        </div>
+    @endif
+
+    <div class="grid gap-3 sm:grid-cols-3">
+        <button type="button" wire:click="$set('show', 'open')" class="ba-card p-4 text-left"><div class="text-sm text-zinc-500">Open</div><div class="mt-1 text-xl font-semibold">{{ number_format($counts['open']) }}</div></button>
+        <button type="button" wire:click="$set('show', 'overdue')" class="ba-card p-4 text-left"><div class="text-sm text-zinc-500">Past their date</div><div @class(['mt-1 text-xl font-semibold', 'text-red-700' => $counts['overdue'] > 0])>{{ number_format($counts['overdue']) }}</div></button>
+        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Urgent</div><div @class(['mt-1 text-xl font-semibold', 'text-amber-700' => $counts['urgent'] > 0])>{{ number_format($counts['urgent']) }}</div></div>
+    </div>
+
+    <div class="flex flex-wrap items-end gap-3">
+        <flux:select wire:model.live="show" label="Show" size="sm" class="w-40">
+            <flux:select.option value="open">Open</flux:select.option>
+            <flux:select.option value="overdue">Past their date</flux:select.option>
+            <flux:select.option value="urgent">Urgent or late</flux:select.option>
+            <flux:select.option value="closed">Closed</flux:select.option>
+            <flux:select.option value="all">All</flux:select.option>
+        </flux:select>
+        <flux:select wire:model.live="type" label="Type" size="sm" class="w-56">
+            <flux:select.option value="">All types</flux:select.option>
+            @foreach (WorkOrder::TYPES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+        </flux:select>
+        @if ($zones !== [])
+            <flux:select wire:model.live="zone" label="Zone" size="sm" class="w-44">
+                <flux:select.option value="">All zones</flux:select.option>
+                @foreach ($zones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
+            </flux:select>
+        @endif
+        <div class="min-w-48 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" size="sm" icon="magnifying-glass" placeholder="Job number, customer, title or who" /></div>
+    </div>
+
+    <div>
+        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <thead><tr><th scope="col">Job</th><th scope="col">Customer</th><th scope="col">Who</th><th scope="col">By</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                    @forelse ($orders as $order)
+                        <tr wire:key="job-{{ $order->id }}" wire:click="open({{ $order->id }})" @class(['cursor-pointer hover:bg-zinc-50', 'bg-teal-50' => $openId === $order->id])>
+                            <td data-label="Job">
+                                <span class="font-medium">{{ $order->title }}</span>
+                                <span class="block text-xs text-zinc-500">{{ $order->number() }} · {{ $order->typeLabel() }}@if ($order->zone) · {{ $order->zone }}@endif</span>
+                            </td>
+                            <td data-label="Customer">{{ $order->customer?->name ?? '—' }}@if ($order->connection)<span class="block text-xs text-zinc-500">{{ $order->connection->connection_number }}</span>@endif</td>
+                            <td data-label="Who">{{ $order->assignee ?? 'Not assigned' }}</td>
+                            <td data-label="By" @class(['whitespace-nowrap', 'font-medium text-red-700' => $order->isOpen() && $order->due_on && $order->due_on->toDateString() < $today])>{{ $order->due_on?->format('j M') ?? '—' }}</td>
+                            <td data-label="Status">
+                                @if ($order->priority === 'URGENT' && $order->isOpen())<span class="mr-1 rounded bg-red-50 px-1.5 text-xs font-medium text-red-800">Urgent</span>@endif
+                                {{ WorkOrder::STATUSES[$order->status] }}
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="5" class="p-6 text-center text-zinc-500">No jobs here.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+            @if ($orders->hasPages())<div class="p-3">{{ $orders->links() }}</div>@endif
+        </div>
+
+        <flux:modal name="job-detail" variant="flyout" class="w-full max-w-xl" wire:model.self="showDetail" wire:close="closeJob">
+        @if ($selected)
+                @if ($doneMessage)
+                    <div role="status" class="mb-4 flex items-start gap-2 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-sm font-medium text-green-900">
+                        <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-4 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
+                    </div>
+                @endif
+            @php($jobPosition = array_search($selected->id, $jobQueue, true))
+            @if ($jobPosition !== false)
+                <div class="mb-4 flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                    <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$jobPosition === 0">Previous</flux:button>
+                    <span class="font-medium">{{ $jobPosition + 1 }} of {{ count($jobQueue) }}</span>
+                    <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$jobPosition >= count($jobQueue) - 1">Next</flux:button>
+                </div>
+            @endif
+            <div class="space-y-4" aria-label="Job {{ $selected->number() }}" x-data="{ assignee: @js((string) $selected->assignee), dueOn: @js((string) $selected->due_on?->toDateString()), priority: @js($selected->priority) }">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <flux:heading size="lg">{{ $selected->title }}</flux:heading>
+                        <flux:text>{{ $selected->number() }} · {{ $selected->typeLabel() }} · {{ WorkOrder::STATUSES[$selected->status] }}</flux:text>
+                    </div>
+                </div>
+                @if ($selected->customer)
+                    <p class="text-sm"><a class="font-medium text-teal-700 hover:underline" href="{{ route('admin.billing.accounts.show', $selected->customer_id) }}" wire:navigate>{{ $selected->customer->name }} · {{ $selected->customer->customer_number }}</a>
+                        @if ($selected->connection)<span class="block text-zinc-500">{{ $selected->connection->connection_number }}@if ($selected->connection->address) · {{ $selected->connection->address }}@endif @if ($selected->zone) · {{ $selected->zone }}@endif</span>@endif
+                        @if ($selected->customer->phone)<a class="block text-zinc-600" href="tel:{{ $selected->customer->phone }}">{{ $selected->customer->phone }}</a>@endif
+                    </p>
+                @endif
+                @if ($selected->description)<p class="whitespace-pre-line text-sm text-zinc-700">{{ $selected->description }}</p>@endif
+                <p class="text-xs text-zinc-500">Raised {{ $selected->created_at->timezone(BusinessDate::timezone())->format('j M Y H:i') }} by {{ $selected->creator?->name }}@if ($selected->source) (automatically) @endif</p>
+
+                @if ($selected->type === 'RECONNECTION' && $selected->connection_id && $selected->isOpen())
+                    <flux:button size="sm" :href="route('admin.reconnections.index', ['connection' => $selected->connection_id])" wire:navigate>Confirm on Reconnections</flux:button>
+                @elseif ($selected->type === 'DISCONNECTION' && $selected->connection_id && $selected->isOpen())
+                    <flux:button size="sm" :href="route('admin.disconnections.index', ['connection' => $selected->connection_id])" wire:navigate>Record on Disconnections</flux:button>
+                @elseif ($selected->type === 'METER_FAULT' && $selected->customer_id && $selected->isOpen())
+                    <flux:button size="sm" :href="route('admin.billing.accounts.show', ['customer' => $selected->customer_id, 'tab' => 'connections'])" wire:navigate>Replace meter</flux:button>
+                @endif
+
+                @if ($selected->isOpen())
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <flux:input x-model="assignee" label="Who" size="sm" placeholder="Name of staff or plumber" />
+                        <flux:input x-model="dueOn" type="date" label="Do by" size="sm" />
+                        <flux:select x-model="priority" label="Priority" size="sm">
+                            @foreach (WorkOrder::PRIORITIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+                        </flux:select>
+                        <div class="flex items-end"><flux:button size="sm" x-on:click="$wire.saveDetails(assignee, dueOn, priority)">Save</flux:button></div>
+                    </div>
+                    @if ($selected->status === 'OPEN')
+                        <flux:button size="sm" variant="ghost" wire:click="setStatus('IN_PROGRESS')">Mark in progress</flux:button>
+                    @endif
+                    <div class="space-y-2 border-t pt-3">
+                        <flux:textarea wire:model="outcome" label="What was done" rows="2" />
+                        <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo (optional)" size="sm" />
+                        <flux:error name="outcome" />
+                        <div class="flex gap-2">
+                            <flux:button size="sm" variant="primary" wire:click="complete">Complete</flux:button>
+                            <flux:button size="sm" variant="ghost" wire:click="cancel">Cancel job</flux:button>
+                        </div>
+                    </div>
+                @else
+                    <div class="rounded-lg bg-zinc-50 p-3 text-sm">
+                        <p class="font-medium">{{ WorkOrder::STATUSES[$selected->status] }} {{ $selected->completed_at?->timezone(BusinessDate::timezone())->format('j M Y') }} by {{ $selected->completer?->name ?? '—' }}</p>
+                        <p class="text-zinc-700">{{ $selected->outcome }}</p>
+                        @if ($selected->photo_path)<a class="text-teal-700 underline" href="{{ route('admin.jobs.photo', $selected) }}" target="_blank">Photo</a>@endif
+                    </div>
+                    <flux:button size="sm" variant="ghost" wire:click="reopen">Reopen</flux:button>
+                    <flux:error name="status" />
+                @endif
+            </div>
+        @endif
+        </flux:modal>
+    </div>
+
+    <flux:modal name="job-new" class="w-full max-w-lg">
+        <form wire:submit="create" class="space-y-4">
+            <flux:heading size="lg">New job</flux:heading>
+            <flux:select wire:model="form.type" label="Type" placeholder="Choose">
+                @foreach (WorkOrder::TYPES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+            </flux:select>
+            <flux:error name="type" />
+            <flux:input wire:model="form.title" label="Short title (optional)" placeholder="e.g. Burst pipe outside plot 12" />
+            @if ($formCustomer)
+                <div class="flex items-center justify-between rounded-lg border bg-zinc-50 px-3 py-2 text-sm">
+                    <span><strong>{{ $formCustomer->name }}</strong> · {{ $formCustomer->customer_number }}</span>
+                    <flux:button size="xs" variant="ghost" wire:click="chooseCustomer(null)">Change</flux:button>
+                </div>
+                @if ($formConnections->count() > 1)
+                    <flux:select wire:model="form.connection_id" label="Connection">
+                        @foreach ($formConnections as $c)<flux:select.option :value="$c->id">{{ $c->connection_number }} {{ $c->zone ? '· '.$c->zone : '' }}</flux:select.option>@endforeach
+                    </flux:select>
+                @endif
+            @else
+                <flux:input wire:model.live.debounce.300ms="customerSearch" label="Customer (optional)" icon="magnifying-glass" placeholder="Leave empty for network work" />
+                @if ($matches->isNotEmpty())
+                    <ul class="divide-y rounded-lg border">
+                        @foreach ($matches as $m)<li><button type="button" class="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" wire:click="chooseCustomer({{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
+                    </ul>
+                @endif
+                @if ($zones !== [])
+                    <flux:select wire:model="form.zone" label="Zone (optional)" placeholder="No zone">
+                        @foreach ($zones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
+                    </flux:select>
+                @endif
+            @endif
+            <flux:textarea wire:model="form.description" label="Details" rows="3" />
+            <div class="grid gap-3 sm:grid-cols-3">
+                <flux:select wire:model="form.priority" label="Priority">
+                    @foreach (WorkOrder::PRIORITIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+                </flux:select>
+                <flux:input wire:model="form.assignee" label="Who" />
+                <flux:input wire:model="form.due_on" type="date" label="Do by" />
+            </div>
+            <div class="flex justify-end gap-2">
+                <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
+                <flux:button type="submit" variant="primary">Raise job</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+</div>

@@ -172,17 +172,13 @@ class MeterService
             /*
              * Create the new physical meter.
              */
-            $newMeter = Meter::create([
-                'meter_number' => trim($newMeterNumber),
-
-                'status' => 'INSTALLED',
-            ]);
+            $newMeter = Meter::takeForInstall($newMeterNumber, 'newMeterNumber');
 
             /*
              * Install the replacement meter onto
              * the same water connection.
              */
-            return MeterInstallation::create([
+            $installation = MeterInstallation::create([
                 'connection_id' => $connection->id,
 
                 'meter_id' => $newMeter->id,
@@ -193,6 +189,10 @@ class MeterService
 
                 'created_by' => $performedBy->id,
             ]);
+            // A meter-fault job for this connection is done once the meter is replaced.
+            app(WorkOrderService::class)->closeFor($connection->id, 'METER_FAULT', 'Meter replaced with '.$newMeter->meter_number.'.', $performedBy);
+
+            return $installation;
         });
     }
 }

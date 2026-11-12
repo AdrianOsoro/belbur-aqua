@@ -62,6 +62,9 @@ new #[Title('Financial reports')] class extends Component
     public function with(FinancialReports $reports): array
     {
         $aged = $this->tab === 'aged';
+        if ($this->tab === 'cashup') {
+            return ['aged' => null, 'totals' => null, 'collections' => [], 'bands' => FinancialReports::BANDS];
+        }
 
         return [
             'aged' => $aged ? DB::query()->fromSub($reports->agedDebt($this->search, $this->sort), 'aged')->orderBy($this->sort === 'oldest' ? 'oldest_due' : 'total', $this->sort === 'oldest' ? 'asc' : 'desc')->orderBy('id')->paginate(50) : null,
@@ -79,7 +82,12 @@ new #[Title('Financial reports')] class extends Component
     <div class="flex gap-2" role="tablist">
         <flux:button :variant="$tab === 'aged' ? 'primary' : 'ghost'" wire:click="$set('tab', 'aged')" role="tab" aria-selected="{{ $tab === 'aged' ? 'true' : 'false' }}">Aged debt</flux:button>
         <flux:button :variant="$tab === 'collections' ? 'primary' : 'ghost'" wire:click="$set('tab', 'collections')" role="tab" aria-selected="{{ $tab === 'collections' ? 'true' : 'false' }}">Billing and collections</flux:button>
+        <flux:button :variant="$tab === 'cashup' ? 'primary' : 'ghost'" wire:click="$set('tab', 'cashup')" role="tab" aria-selected="{{ $tab === 'cashup' ? 'true' : 'false' }}">Cash-up</flux:button>
     </div>
+
+    @if ($tab === 'cashup')
+        <livewire:admin.reports.cash-up />
+    @endif
 
     @if ($tab === 'aged')
         <flux:text>Unpaid charges by how long they have been overdue: water bills from their due date; fees and adjustments from the day they were charged. Credit a customer holds is shown in their account balance.</flux:text>
@@ -117,7 +125,7 @@ new #[Title('Financial reports')] class extends Component
             </table>
         </div>
         {{ $aged->links() }}
-    @else
+    @elseif ($tab === 'collections')
         <div class="flex flex-wrap items-end gap-3">
             <flux:select wire:model.live="months" label="Period" class="w-48">
                 <flux:select.option value="6">Last 6 months</flux:select.option>

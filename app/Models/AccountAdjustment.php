@@ -26,6 +26,7 @@ class AccountAdjustment extends Model
         'created_by',
         'operation_key',
         'operation_payload_hash',
+        'category',
     ];
 
     protected function casts(): array

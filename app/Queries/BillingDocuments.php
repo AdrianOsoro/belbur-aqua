@@ -18,11 +18,15 @@ final class BillingDocuments
     public const ENTRY_LABELS = [
         'BILL' => 'Water bill',
         'PAYMENT' => 'Payment',
+        'PAYMENT_REVERSAL' => 'Payment reversed',
+        'PAYMENT_TRANSFER' => 'Payment moved to another account',
         'RECONNECTION_FEE' => 'Reconnection fee',
         'SERVICE_FEE' => 'New service fee',
         'OPENING_BALANCE' => 'Opening balance',
         'DEBIT_ADJUSTMENT' => 'Debit adjustment',
         'CREDIT_ADJUSTMENT' => 'Credit adjustment',
+        'REFUND' => 'Credit refunded',
+        'WRITE_OFF' => 'Debt written off',
     ];
 
     /** A printed statement runs to this many entries per page. */
@@ -57,7 +61,8 @@ final class BillingDocuments
             ->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->whereDate('bills.billing_period', $month->copy()->startOfMonth()->toDateString())
             ->when($zone !== null, fn ($query) => $query->where('connections.zone', $zone))
-            ->orderBy('connections.zone')->orderBy('connections.connection_number')
+            ->leftJoin('zones', 'zones.name', '=', 'connections.zone')
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number')
             ->select('bills.*')
             ->with(['connection.customer', 'meterReading.meterInstallation.meter'])
             ->withSum('paymentAllocations', 'amount')
@@ -81,7 +86,7 @@ final class BillingDocuments
      */
     public function receipt(Payment $payment): array
     {
-        $payment->load(['customer', 'connection', 'recordedBy:id,name']);
+        $payment->load(['customer', 'connection', 'recordedBy:id,name', 'transferredTo.customer:id,customer_number']);
         $allocations = $payment->allocations()
             ->with(['bill:id,bill_number,billing_period', 'reconnectionRequest:id,request_number', 'accountAdjustment:id,type,reference', 'serviceFee:id'])
             ->where('amount', '>', 0)->orderBy('id')->get();
@@ -101,7 +106,7 @@ final class BillingDocuments
         return [
             'payment' => $payment,
             'lines' => $lines,
-            'unallocated' => Decimal::subtract((string) $payment->amount, $allocated),
+            'unallocated' => $payment->reversed_at !== null ? '0.00' : Decimal::subtract((string) $payment->amount, $allocated),
             'accountBalance' => $this->accounts->accountBalance($payment->customer),
         ];
     }

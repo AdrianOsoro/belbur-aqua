@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\MpesaTransaction;
 use App\Models\SmsMessage;
+use App\Models\WorkOrder;
 use App\Queries\CollectionsWorklist;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -12,7 +13,7 @@ use Illuminate\Support\Facades\DB;
  * The administrator navigation: sidebar groups, breadcrumbs and the command palette all read
  * this one list. Frequent daily tasks come first.
  *
- * @phpstan-type NavItem array{route: string, label: string, icon: string, active: list<string>}
+ * @phpstan-type NavItem array{route: string, label: string, icon: string, active: list<string>, tabs?: list<array{route: string, label: string}>}
  * @phpstan-type NavGroup array{label: string, items: list<NavItem>, collapsible?: bool}
  */
 final class AdminNavigation
@@ -25,20 +26,32 @@ final class AdminNavigation
                 self::item('dashboard', 'Overview', 'layout-grid'),
                 self::item('admin.customers.index', 'Customers', 'users', ['admin.customers.index', 'admin.billing.accounts*']),
                 self::item('readings.record', 'Record reading', 'clipboard-document-check'),
-                self::item('admin.payments.record', 'Record payment', 'banknotes'),
-                self::item('admin.payments.mpesa', 'M-Pesa payments', 'device-phone-mobile'),
+                self::hub('Payments', 'banknotes', [
+                    ['admin.payments.record', 'Record payment'],
+                    ['admin.payments.mpesa', 'M-Pesa payments'],
+                ]),
+                self::item('admin.jobs.index', 'Jobs', 'wrench', ['admin.jobs.*']),
                 self::item('admin.messages.index', 'Messages', 'chat-bubble-left-right', ['admin.messages.*']),
             ]],
             ['label' => 'Billing', 'items' => [
-                self::item('admin.billing.run', 'Billing run', 'calendar-days'),
-                self::item('admin.readings.corrections', 'Reading corrections', 'pencil-square'),
+                self::hub('Billing run', 'calendar-days', [
+                    ['admin.billing.run', 'Billing run'],
+                    ['admin.readings.corrections', 'Reading corrections'],
+                ]),
                 self::item('admin.billing.tariffs', 'Tariffs', 'calculator'),
             ]],
             ['label' => 'Water service', 'items' => [
-                self::item('admin.disconnections.index', 'Disconnections', 'no-symbol'),
-                self::item('admin.reconnections.index', 'Reconnections', 'arrow-path'),
-                self::item('admin.service-fees.index', 'New service fees', 'wrench-screwdriver'),
-                self::item('readings.source', 'Source meters', 'arrow-up-circle'),
+                self::hub('Collections', 'no-symbol', [
+                    ['admin.disconnections.index', 'Disconnections'],
+                    ['admin.reconnections.index', 'Reconnections'],
+                ]),
+                self::item('admin.service-fees.index', 'New connections', 'wrench-screwdriver'),
+                self::hub('Water network', 'map', [
+                    ['admin.interruptions.index', 'Interruptions'],
+                    ['admin.meters.index', 'Meters'],
+                    ['readings.source', 'Source meters'],
+                    ['admin.plant.index', 'Plant log'],
+                ]),
             ]],
             ['label' => 'Reports', 'items' => [
                 self::item('admin.reports.finance', 'Financial reports', 'presentation-chart-line'),
@@ -46,12 +59,34 @@ final class AdminNavigation
                 self::item('admin.reports.data-health', 'Data health', 'shield-check'),
             ]],
             ['label' => 'Administration', 'collapsible' => true, 'items' => [
-                self::item('admin.customers.import', 'Import customers', 'arrow-up-tray'),
-                self::item('admin.customers.cutover', 'Go-live checklist', 'clipboard-document-list'),
+                self::item('admin.settings.index', 'Settings', 'cog-6-tooth'),
                 self::item('admin.staff.index', 'Staff', 'user-group'),
+                self::hub('Customer import', 'arrow-up-tray', [
+                    ['admin.customers.import', 'Import customers'],
+                    ['admin.customers.cutover', 'Go-live checklist'],
+                ]),
                 self::item('admin.activity.index', 'Activity log', 'clock'),
             ]],
         ];
+    }
+
+    /**
+     * The tabs of the current page's menu item, when it groups several pages (e.g. Payments: Record
+     * payment, M-Pesa payments). Shown above the page so related screens are one click apart.
+     *
+     * @return list<array{route: string, label: string, active: bool}>
+     */
+    public static function tabs(): array
+    {
+        foreach (self::groups() as $group) {
+            foreach ($group['items'] as $item) {
+                if (($item['tabs'] ?? []) !== [] && request()->routeIs(...$item['active'])) {
+                    return array_map(fn (array $tab) => $tab + ['active' => request()->routeIs($tab['route'])], $item['tabs']);
+                }
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -62,7 +97,32 @@ final class AdminNavigation
      */
     public static function badges(): array
     {
+        $counts = self::routeCounts();
+
+        // A menu item that groups several pages shows the total waiting across them.
+        $badges = [];
+        foreach (self::groups() as $group) {
+            foreach ($group['items'] as $item) {
+                $routes = array_column($item['tabs'] ?? [], 'route') ?: [$item['route']];
+                $total = array_sum(array_map(fn (string $route) => $counts[$route] ?? 0, $routes));
+                if ($total > 0) {
+                    $badges[$item['route']] = $total;
+                }
+            }
+        }
+
+        return $badges;
+    }
+
+    /**
+     * Work waiting on each page, by route (cached for a minute).
+     *
+     * @return array<string, int>
+     */
+    public static function routeCounts(): array
+    {
         return Cache::remember('admin-navigation-badges', 60, fn () => array_filter([
+            'admin.jobs.index' => WorkOrder::query()->open()->count(),
             'admin.payments.mpesa' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW])->count(),
             'admin.billing.run' => SmsMessage::query()->where('status', SmsMessage::HELD)->count(),
             'admin.reconnections.index' => DB::table('reconnection_requests')->where('status', 'PENDING')->count(),
@@ -80,7 +140,9 @@ final class AdminNavigation
         foreach (self::groups() as $group) {
             foreach ($group['items'] as $item) {
                 if (request()->routeIs(...$item['active'])) {
-                    return ['group' => $group['label'], 'label' => $item['label']];
+                    $tab = collect($item['tabs'] ?? [])->first(fn (array $tab) => request()->routeIs($tab['route']));
+
+                    return ['group' => $group['label'], 'label' => $tab['label'] ?? $item['label']];
                 }
             }
         }
@@ -93,6 +155,18 @@ final class AdminNavigation
         }
 
         return null;
+    }
+
+    /**
+     * One menu item for several related pages, shown as tabs; it opens the first.
+     *
+     * @param  list<array{0: string, 1: string}>  $tabs  [route, label]
+     * @return NavItem
+     */
+    private static function hub(string $label, string $icon, array $tabs): array
+    {
+        return ['route' => $tabs[0][0], 'label' => $label, 'icon' => $icon, 'active' => array_column($tabs, 0),
+            'tabs' => array_map(fn (array $tab) => ['route' => $tab[0], 'label' => $tab[1]], $tabs)];
     }
 
     /**

@@ -1,0 +1,71 @@
+<?php
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\ServiceInterruption;
+use App\Models\SmsMessage;
+use App\Models\User;
+use App\Services\InterruptionService;
+use Carbon\Carbon;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-11-15 09:00:00', 'Africa/Nairobi'));
+    config(['queue.default' => 'sync', 'sms.send.interruption_notice' => true, 'sms.send.supply_restored' => true]);
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->actingAs($this->admin);
+    foreach (['North' => 2, 'South' => 1] as $zone => $count) {
+        for ($i = 1; $i <= $count; $i++) {
+            $customer = Customer::create(['customer_number' => "INT-{$zone}-{$i}", 'name' => "{$zone} {$i}", 'status' => 'ACTIVE', 'phone' => '07110000'.strlen($zone).$i, 'sms_opt_out' => $i === 2]);
+            Connection::create(['connection_number' => "INT-CON-{$zone}-{$i}", 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'zone' => $zone]);
+        }
+    }
+    $this->service = app(InterruptionService::class);
+});
+
+it('texts every customer in the affected zones, including those who opted out of announcements, then again on restore', function () {
+    $interruption = $this->service->announce('UNPLANNED', 'a burst on the main line', ['North'], CarbonImmutable::now(), CarbonImmutable::now()->addHours(6), true, $this->admin);
+
+    expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(2)
+        ->and(SmsMessage::query()->where('kind', 'interruption_notice')->first()->body)->toContain('a burst on the main line')->toContain('North')
+        ->and($interruption->fresh()->notice_sent_at)->not->toBeNull();
+
+    $this->travel(5)->hours();
+    $this->service->end($interruption, CarbonImmutable::now(), $this->admin);
+    expect(SmsMessage::query()->where('kind', 'supply_restored')->count())->toBe(2)
+        ->and($interruption->fresh()->hours())->toBe(5.0);
+    expect(fn () => $this->service->end($interruption, CarbonImmutable::now(), $this->admin))->toThrow(ValidationException::class);
+});
+
+it('covers the whole network when no zone is chosen, and can stay quiet', function () {
+    $this->service->announce('PLANNED', 'tank cleaning', [], CarbonImmutable::now()->addDay(), null, true, $this->admin);
+    expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(3);
+
+    $this->service->announce('PLANNED', 'valve work', ['South'], CarbonImmutable::now()->addDay(), null, false, $this->admin);
+    expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(3);
+});
+
+it('logs and restores from the page and shows the outage on the dashboard and customer page', function () {
+    Livewire::test('admin.service-management.interruptions')
+        ->call('startNew')
+        ->set('cause', 'pump failure')
+        ->call('announce')
+        ->assertHasErrors('zones')
+        ->set('zones', ['South'])
+        ->call('announce')
+        ->assertHasNoErrors()
+        ->assertSee('Pump failure');
+
+    $this->get(route('dashboard'))->assertOk()->assertSee('No water')->assertSee('pump failure');
+    $south = Customer::query()->where('customer_number', 'INT-South-1')->first();
+    $this->get(route('admin.billing.accounts.show', $south))->assertOk()->assertSee('No water in South');
+
+    $id = ServiceInterruption::query()->value('id');
+    Livewire::test('admin.service-management.interruptions')->call('startEnd', $id)->call('end')->assertHasNoErrors()->assertSee('No interruptions right now');
+    expect(ServiceInterruption::query()->first()->ended_at)->not->toBeNull();
+});

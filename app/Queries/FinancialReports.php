@@ -106,7 +106,7 @@ final class FinancialReports
         $adjustments = DB::table('account_adjustments')->where('type', 'DEBIT_ADJUSTMENT')->where('adjustment_date', '>=', $from)
             ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(amount) AS amount")->groupByRaw('1');
         // Payments are UTC instants; months are Nairobi calendar months.
-        $paid = DB::table('payments')->where('paid_at', '>=', $start->utc())
+        $paid = DB::table('payments')->whereNull('reversed_at')->where('paid_at', '>=', BusinessDate::instant($start))
             ->selectRaw("date_trunc('month', paid_at AT TIME ZONE ?)::date AS month, SUM(amount) AS amount", [BusinessDate::timezone()])->groupByRaw('1');
 
         $rows = DB::query()->fromSub($series, 's')

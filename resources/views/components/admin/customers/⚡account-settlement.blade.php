@@ -1,0 +1,111 @@
+<?php
+
+use App\Models\Customer;
+use App\Services\AccountService;
+use App\Services\AccountSettlementService;
+use App\Support\Decimal;
+use Flux\Flux;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
+use Livewire\Component;
+
+/** Refund a customer's credit, or write off debt that will not be collected. */
+new class extends Component
+{
+    #[Locked]
+    public int $customerId;
+
+    #[Locked]
+    public string $operationKey = '';
+
+    public string $mode = '';
+
+    public string $amount = '';
+
+    public string $method = 'M-Pesa';
+
+    public string $reference = '';
+
+    public string $reason = '';
+
+    public bool $confirmed = false;
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    #[On('open-settlement')]
+    public function open(string $mode): void
+    {
+        $this->resetValidation();
+        $this->reset('reference', 'reason', 'confirmed');
+        $this->mode = $mode === 'writeoff' ? 'writeoff' : 'refund';
+        $this->operationKey = (string) Str::uuid();
+        $balance = app(AccountService::class)->accountBalance(Customer::query()->findOrFail($this->customerId));
+        $this->amount = $this->mode === 'refund'
+            ? (Decimal::compare($balance, '0') < 0 ? Decimal::multiply($balance, '-1', 2) : '')
+            : (Decimal::compare($balance, '0') > 0 ? $balance : '');
+        Flux::modal('account-settlement')->show();
+    }
+
+    public function save(AccountSettlementService $service): void
+    {
+        $this->resetValidation();
+        $customer = Customer::query()->findOrFail($this->customerId);
+        if ($this->mode === 'writeoff') {
+            if (! $this->confirmed) {
+                $this->addError('confirmed', 'Tick the box to confirm the write-off.');
+
+                return;
+            }
+            $service->writeOff($customer, $this->amount, $this->reason, Auth::user(), $this->operationKey);
+            $message = 'KES '.Decimal::format($this->amount).' written off.';
+        } else {
+            $service->refundCredit($customer, $this->amount, $this->method, $this->reference, $this->reason, Auth::user(), $this->operationKey);
+            $message = 'Refund of KES '.Decimal::format($this->amount).' recorded.';
+        }
+        Flux::modal('account-settlement')->close();
+        $this->dispatch('toast', message: $message, type: 'success');
+        $this->dispatch('account-adjustment-recorded');
+    }
+};
+?>
+
+<div>
+    <flux:modal name="account-settlement" class="w-full max-w-md">
+        @if ($mode !== '')
+            <form wire:submit="save" class="space-y-4">
+                <flux:heading size="lg">{{ $mode === 'writeoff' ? 'Write off debt' : 'Refund credit' }}</flux:heading>
+                @if ($mode === 'writeoff')
+                    <flux:text>For debt you have decided not to collect: the customer has left, died, or cannot be traced. It reduces the balance and shows as a write-off on the statement and in the financial report. It cannot be undone except with a new debit adjustment.</flux:text>
+                @else
+                    <flux:text>Record money paid back to the customer from their credit (for example when they move out).</flux:text>
+                @endif
+                <flux:input wire:model="amount" type="number" step="0.01" min="0" label="Amount (KES)" />
+                @if ($mode === 'refund')
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <flux:select wire:model="method" label="Paid by">
+                            <flux:select.option value="M-Pesa">M-Pesa</flux:select.option>
+                            <flux:select.option value="bank transfer">Bank transfer</flux:select.option>
+                            <flux:select.option value="cash">Cash</flux:select.option>
+                        </flux:select>
+                        <flux:input wire:model="reference" label="Reference" />
+                    </div>
+                @endif
+                <flux:input wire:model="reason" label="Reason" />
+                @if ($mode === 'writeoff')
+                    <flux:checkbox wire:model="confirmed" label="I confirm this debt will not be collected" />
+                    <flux:error name="confirmed" />
+                @endif
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
+                    <flux:button type="submit" :variant="$mode === 'writeoff' ? 'danger' : 'primary'">{{ $mode === 'writeoff' ? 'Write off' : 'Record refund' }}</flux:button>
+                </div>
+            </form>
+        @endif
+    </flux:modal>
+</div>

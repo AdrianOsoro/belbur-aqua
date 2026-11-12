@@ -29,8 +29,12 @@ class AccountAdjustmentService
         ?Connection $connection = null,
         ?string $reference = null,
         ?string $operationKey = null,
+        ?string $category = null,
     ): AccountAdjustment {
         Idempotency::assertValidKey($operationKey);
+        if ($category !== null && ! in_array([$category, $type], [['REFUND', 'DEBIT_ADJUSTMENT'], ['WRITE_OFF', 'CREDIT_ADJUSTMENT']], true)) {
+            throw ValidationException::withMessages(['type' => 'Invalid adjustment category.']);
+        }
         if (! in_array($type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'], true)) {
             throw ValidationException::withMessages(['type' => 'Invalid account adjustment type.']);
         }
@@ -54,10 +58,10 @@ class AccountAdjustmentService
             'customer' => $customer->id, 'connection' => $connection?->id, 'actor' => $createdBy->id,
             'type' => $type, 'amount' => $amount, 'date' => $date,
             'reference' => $reference, 'reason' => $reason,
-        ]);
+        ] + ($category !== null ? ['category' => $category] : []));
 
         try {
-            return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash) {
+            return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
                 $createdBy = Staff::admin($createdBy);
                 if ($existing = Idempotency::replay(AccountAdjustment::query(), $operationKey, $hash)) {
@@ -73,7 +77,7 @@ class AccountAdjustmentService
                 $adjustment = AccountAdjustment::create([
                     'customer_id' => $customer->id, 'connection_id' => $connection?->id,
                     'type' => $type, 'amount' => $amount, 'adjustment_date' => $date,
-                    'reference' => $reference, 'reason' => $reason, 'created_by' => $createdBy->id,
+                    'reference' => $reference, 'reason' => $reason, 'created_by' => $createdBy->id, 'category' => $category,
                     'operation_key' => $operationKey,
                     'operation_payload_hash' => $operationKey === null ? null : $hash,
                 ]);

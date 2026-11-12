@@ -23,6 +23,15 @@ class TariffSchedule extends Model
         'standing_fee',
         'due_days',
         'created_by',
+        'category',
+    ];
+
+    /** Customer categories with their own tariff. A connection is billed on its category's tariff. */
+    public const CATEGORIES = [
+        'DOMESTIC' => 'Domestic',
+        'COMMERCIAL' => 'Commercial',
+        'INSTITUTION' => 'Institution (school, church, clinic)',
+        'KIOSK' => 'Water kiosk',
     ];
 
     protected function casts(): array

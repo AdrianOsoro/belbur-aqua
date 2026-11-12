@@ -65,6 +65,9 @@
                             @if ($link)
                                 <a class="block underline" href="{{ $link['url'] }}" wire:navigate>{{ $link['label'] }}</a>
                             @endif
+                            @if (($finding->customer_id ?? null) !== null && $check->audience() === \App\Health\Check::ISSUE)
+                                <a class="block text-teal-700 underline" href="{{ route('admin.jobs.index', ['new' => 1, 'customer' => $finding->customer_id, 'type' => in_array($check->key(), ['unusual_consumption', 'zero_consumption', 'estimated_reading', 'meter_access_problem'], true) ? 'METER_CHECK' : 'OTHER', 'title' => Str::limit($check->label().': '.$finding->reference, 190, '')]) }}" wire:navigate>Raise a job</a>
+                            @endif
                             @if ($issue)
                                 @if ($finding->acknowledged_reason)
                                     <button type="button" class="text-xs underline" wire:click="unacknowledge('{{ $finding->record_id }}')">Undo “OK”</button>

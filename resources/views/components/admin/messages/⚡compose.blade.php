@@ -87,7 +87,7 @@ new #[Title('New message')] class extends Component
                 : [MessageAudience::SELECTED => 'Customers chosen on the Customers page'] + MessageAudience::AUDIENCES,
             'chosenNames' => $chosen === [] ? collect() : DB::table('customers')->whereIntegerInRaw('id', array_slice($chosen, 0, 6))->orderBy('name')->pluck('name'),
             'chosenCount' => count($chosen),
-            'zones' => DB::table('connections')->whereNotNull('zone')->where('status', 'ACTIVE')->distinct()->orderBy('zone')->pluck('zone'),
+            'zones' => collect(\App\Models\Zone::names()),
             'count' => $count,
             'countError' => $error,
             'parts' => MessageTemplate::parts($sample === '' ? '' : str_replace(MessageTemplate::PLACEHOLDERS, str_repeat('x', 12), $sample)),

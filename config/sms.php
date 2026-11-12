@@ -29,8 +29,17 @@ return [
             .'Due date: {due}. Queries: {phone}',
         'payment_received' => 'Dear {name}, payment of KES {amount} received (Ref: {ref}, {date}). New balance: KES {balance}. Thank you - Belbur Aqua.',
         'overdue_reminder' => 'Dear {name}, your {month} water bill has KES {outstanding} unpaid, due {due}. Please pay via M-Pesa {pay} to avoid disconnection. Queries: {phone}.',
+        'arrangement_agreed' => 'Dear {name}, your Belbur Aqua payment plan is agreed: KES {total} in {count} instalments, first KES {amount} due {first_due}, plus new bills as they come. Pay via M-Pesa {pay}. Queries: {phone}.',
+        'instalment_reminder' => 'Dear {name}, your payment plan instalment of KES {amount} is due on {due}. Please pay via M-Pesa {pay} to keep your plan. Queries: {phone}.',
+        'missed_reading' => 'Dear {name}, we could not read your water meter ({reason}). Please give us access, or text a clear photo of the meter to {phone}, so your bill is not estimated - Belbur Aqua.',
+        'interruption_notice' => 'Dear {name}, water supply to {zones} will be interrupted from {start}{until} for {cause}. We apologise for the inconvenience. Queries: {phone}.',
+        'supply_restored' => 'Dear {name}, water supply to {zones} has been restored. Thank you for your patience - Belbur Aqua. Queries: {phone}.',
         'disconnection_warning' => 'Dear {name}, your Belbur Aqua account has an outstanding balance of KES {arrears}, overdue since {since}. To avoid disconnection, please pay via M-Pesa {pay} promptly. Queries: {phone}.',
     ],
+
+    // Customers texting in (Africa's Talking incoming-message callback): BAL replies with the balance.
+    // Off until set; then point Africa's Talking at https://<site>/sms/inbound/<token>.
+    'inbound_token' => env('SMS_INBOUND_TOKEN'),
 
     // Which messages are sent automatically.
     'send' => [
@@ -38,5 +47,10 @@ return [
         'payment_received' => (bool) env('SMS_SEND_PAYMENT_RECEIVED', true),
         'overdue_reminder' => (bool) env('SMS_SEND_OVERDUE_REMINDER', true),
         'disconnection_warning' => (bool) env('SMS_SEND_DISCONNECTION_WARNING', true),
+        'arrangement_agreed' => (bool) env('SMS_SEND_ARRANGEMENT_AGREED', true),
+        'interruption_notice' => (bool) env('SMS_SEND_INTERRUPTION_NOTICE', true),
+        'missed_reading' => (bool) env('SMS_SEND_MISSED_READING', true),
+        'supply_restored' => (bool) env('SMS_SEND_SUPPLY_RESTORED', true),
+        'instalment_reminder' => (bool) env('SMS_SEND_INSTALMENT_REMINDER', true),
     ],
 ];

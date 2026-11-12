@@ -141,10 +141,23 @@
             @php
                 $current = \App\Support\AdminNavigation::current();
             @endphp
+            @php
+                $sectionTabs = \App\Support\AdminNavigation::tabs();
+                $tabCounts = $sectionTabs === [] ? [] : \App\Support\AdminNavigation::routeCounts();
+            @endphp
             <div class="ba-breadcrumb">
                 <span>{{ $current['group'] ?? 'Belbur Aqua' }}</span>
                 <span class="ba-divider" aria-hidden="true">/</span>
-                <strong>{{ $current['label'] ?? ($title ?? 'Administration') }}</strong>
+                @if ($sectionTabs === [])
+                    <strong>{{ $current['label'] ?? ($title ?? 'Administration') }}</strong>
+                @else
+                    {{-- Pages grouped under one menu item switch here, in the header, so the page keeps the full width. --}}
+                    <nav class="ba-section-tabs" aria-label="{{ $current['group'] ?? 'Section' }} pages">
+                        @foreach ($sectionTabs as $tab)
+                            <a href="{{ route($tab['route']) }}" wire:navigate @class(['ba-section-tab', 'is-active' => $tab['active']]) @if ($tab['active']) aria-current="page" @endif>{{ $tab['label'] }}@if ($tabCounts[$tab['route']] ?? 0)<em class="ba-section-count" title="{{ $tabCounts[$tab['route']] }} waiting">{{ $tabCounts[$tab['route']] > 99 ? '99+' : $tabCounts[$tab['route']] }}<span class="sr-only"> waiting</span></em>@endif</a>
+                        @endforeach
+                    </nav>
+                @endif
             </div>
 
 
@@ -305,7 +318,10 @@
         $paletteCommands = [];
         foreach (\App\Support\AdminNavigation::groups() as $paletteGroup) {
             foreach ($paletteGroup['items'] as $paletteItem) {
-                $paletteCommands[] = ['label' => $paletteItem['label'], 'url' => route($paletteItem['route'], absolute: false), 'keys' => ''];
+                // Every page stays findable by name, including those behind a tab.
+                foreach ($paletteItem['tabs'] ?? [['route' => $paletteItem['route'], 'label' => $paletteItem['label']]] as $paletteTab) {
+                    $paletteCommands[] = ['label' => $paletteTab['label'], 'url' => route($paletteTab['route'], absolute: false), 'keys' => ''];
+                }
             }
         }
     @endphp

@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -18,6 +19,145 @@ new class extends Component
     use WithPagination;
 
     public string $search = '';
+
+    /** Due list: all, or only those not yet on the field list (linked from the dashboard). */
+    #[\Livewire\Attributes\Url(as: 'due')]
+    public string $dueFilter = 'all';
+
+    /** The review window is open. */
+    public bool $showDetail = false;
+
+    /** What was just done, shown as a green banner (in the window, or on the page once the list is finished). */
+    public ?string $doneMessage = null;
+
+    /**
+     * After finishing a record: open the next one in the list, or close the window when there is none.
+     *
+     * @param  list<int>  $queue  the list before the action
+     */
+    private function finishAndAdvance(array $queue, int|false $position, string $done): void
+    {
+        $remaining = $this->queue();
+        $next = null;
+        if ($position !== false) {
+            foreach (array_slice($queue, $position + 1) as $candidate) {
+                if (in_array($candidate, $remaining, true)) {
+                    $next = $candidate;
+                    break;
+                }
+            }
+        }
+        if ($next !== null) {
+            $this->selectConnection($next);
+            $this->doneMessage = $done.' Now showing the next one ('.(array_search($next, $remaining, true) + 1).' of '.count($remaining).').';
+        } else {
+            $this->clearSelection();
+            $this->doneMessage = $done.($position !== false ? ' All done: nothing left in this list.' : '');
+        }
+        $this->dispatch('toast', message: $this->doneMessage, type: 'success');
+    }
+
+    /** Ticked rows of the due list (connection ids), for bulk actions. */
+    public array $selected = [];
+
+    public string $bulkDate = '';
+
+    public string $bulkReason = 'Non-payment of bills';
+
+    public string $bulkNotes = '';
+
+    /** @var array{done: list<string>, failed: list<string>}|null */
+    public ?array $bulkResult = null;
+
+    /** @return list<int> the due list being worked through, in order */
+    private function queue(): array
+    {
+        return app(CollectionsWorklist::class)->queue($this->dueFilter === 'unsent');
+    }
+
+    /** Open the first customer of the list and work through it. */
+    public function startQueue(): void
+    {
+        $first = $this->queue()[0] ?? null;
+        if ($first !== null) {
+            $this->selectConnection($first);
+        }
+    }
+
+    /** Previous (-1) or next (+1) customer in the list. */
+    public function step(int $direction): void
+    {
+        $queue = $this->queue();
+        $index = array_search($this->selectedConnectionId, $queue, true);
+        $target = $index === false ? ($queue[0] ?? null) : ($queue[$index + $direction] ?? null);
+        if ($target !== null) {
+            $this->selectConnection($target);
+        }
+    }
+
+    public function selectAll(): void
+    {
+        $this->selected = array_map('strval', $this->queue());
+    }
+
+    public function clearSelected(): void
+    {
+        $this->selected = [];
+    }
+
+    /** @return list<int> ticked connections still due, in list order */
+    private function selectedIds(): array
+    {
+        $ticked = array_map('intval', $this->selected);
+
+        return array_values(array_filter($this->queue(), fn (int $id) => in_array($id, $ticked, true)));
+    }
+
+    public function sendSelectedToField(): void
+    {
+        $count = 0;
+        foreach ($this->selectedIds() as $connectionId) {
+            $this->orderDisconnection($connectionId);
+            $count++;
+        }
+        $this->selected = [];
+        $this->successMessage = $count.' '.Str::plural('customer', $count).' added to the field list (Jobs). Print it from Jobs → Print field list.';
+    }
+
+    public function reviewBulk(): void
+    {
+        $this->bulkResult = null;
+        $this->validate([
+            'selected' => ['required', 'array', 'min:1'],
+            'bulkDate' => ['required', 'date'],
+            'bulkReason' => ['required', 'string', 'max:255'],
+            'bulkNotes' => ['nullable', 'string', 'max:2000'],
+        ], ['selected.required' => 'Tick the customers to disconnect first.']);
+        Flux::modal('confirm-bulk-disconnect')->show();
+    }
+
+    /** Record the disconnection of every ticked connection, each on its own; one failing does not stop the rest. */
+    public function disconnectSelected(ConnectionStatusService $service): void
+    {
+        $this->validate(['bulkDate' => ['required', 'date'], 'bulkReason' => ['required', 'string', 'max:255'], 'bulkNotes' => ['nullable', 'string', 'max:2000']]);
+        $result = ['done' => [], 'failed' => []];
+        foreach ($this->selectedIds() as $connectionId) {
+            $connection = Connection::query()->with('customer:id,name')->find($connectionId);
+            if ($connection === null) {
+                continue;
+            }
+            try {
+                $service->disconnect($connection, Carbon::parse($this->bulkDate), $this->bulkReason, Auth::user(), $this->bulkNotes ?: null,
+                    (string) Str::uuid(), $connection->statusEvents()->orderByDesc('id')->value('id'));
+                $result['done'][] = $connection->customer->name;
+            } catch (ValidationException $e) {
+                $result['failed'][] = $connection->customer->name.': '.collect($e->errors())->flatten()->first();
+            }
+        }
+        $this->bulkResult = $result;
+        $this->selected = [];
+        Flux::modal('confirm-bulk-disconnect')->close();
+    }
 
     #[Locked]
     public ?int $selectedConnectionId = null;
@@ -39,6 +179,7 @@ new class extends Component
 
     public function mount(): void
     {
+        $this->bulkDate = \App\Support\BusinessDate::today()->toDateString();
         $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
 
         // Opened from a customer's page: start with that connection selected.
@@ -50,11 +191,29 @@ new class extends Component
                 // Not eligible on this screen (for example, already disconnected): start with a search.
             }
         }
+
+        // From the dashboard: open the first customer of the list straight away.
+        if ($this->selectedConnectionId === null && request()->boolean('start')) {
+            $this->startQueue();
+        }
     }
 
 
+    /** Send someone to turn the water off: a job on the field list, closed when the disconnection is recorded. */
+    public function orderDisconnection(int $connectionId): void
+    {
+        $connection = Connection::query()->with('customer')->where('status', 'ACTIVE')->findOrFail($connectionId);
+        $order = app(\App\Services\WorkOrderService::class)->raise('disconnection:'.$connection->id, [
+            'type' => 'DISCONNECTION', 'connection_id' => $connection->id,
+            'title' => 'Disconnect '.$connection->connection_number.' for arrears',
+            'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.',
+        ], Auth::user());
+        $this->successMessage = $order->number().' is on the field list for '.$connection->customer->name.'.';
+    }
+
     public function selectConnection(int $connectionId): void
     {
+        $this->doneMessage = null;
         $connection = Connection::query()
             ->where('status', 'ACTIVE')
             ->findOrFail($connectionId);
@@ -68,7 +227,7 @@ new class extends Component
 
         $this->reason = 'Non-payment of bills';
 
-        $this->dispatch('connection-selected');
+        $this->showDetail = true;
 
         $this->notes = '';
 
@@ -81,6 +240,7 @@ new class extends Component
     public function clearSelection(): void
     {
         $this->selectedConnectionId = null;
+        $this->showDetail = false;
 
         $this->expectedStatusEventId = null;
         $this->operationKey = null;
@@ -116,6 +276,8 @@ new class extends Component
 
 
         $customerName = $connection->customer->name;
+        $queue = $this->queue();
+        $position = array_search($connection->id, $queue, true);
 
 
         $service->disconnect(
@@ -130,9 +292,16 @@ new class extends Component
 
 
         $currentStatus = $connection->fresh()->status;
-        $this->successMessage =
+        $message =
             "Disconnection recorded for {$customerName}. Current service status: {$currentStatus}. Replaying this action does not change the current status.";
         Flux::modal('confirm-disconnect')->close();
+
+        // Working through the list: go straight on to the next customer, or close when the list is done.
+        if ($currentStatus === 'DISCONNECTED') {
+            $this->finishAndAdvance($queue, $position, "Disconnected {$customerName} ({$connection->connection_number}).");
+        } else {
+            $this->successMessage = $message;
+        }
     }
 
     private function validateDisconnection(): void
@@ -178,7 +347,12 @@ new class extends Component
         return [
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
-            'due' => $worklist->paginate(10),
+            'due' => $worklist->paginate(10, notSentOnly: $this->dueFilter === 'unsent'),
+            'dueUnsent' => $worklist->unsentCount(),
+            'protected' => $worklist->protectedCustomers(),
+            'ordered' => \App\Models\WorkOrder::query()->open()->where('type', 'DISCONNECTION')->pluck('connection_id')->map(fn ($id) => (int) $id)->all(),
+            'queueIds' => $queueIds = $this->queue(),
+            'queuePosition' => $selectedConnection ? array_search($selectedConnection->id, $queueIds, true) : false,
             'selectedBalance' => $selectedConnection === null ? '0.00'
                 : ($balances->get($selectedConnection->customer_id) ?? $accounts->accountBalance($selectedConnection->customer)),
         ];
@@ -195,25 +369,73 @@ new class extends Component
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
+    @if ($doneMessage && ! $showDetail)
+        <div role="status" class="flex items-start gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm font-medium text-green-900">
+            <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-5 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
+        </div>
+    @endif
+
+    <flux:input wire:model.live.debounce.300ms="search" label="Find any active connection" icon="magnifying-glass" placeholder="Customer name, customer number, phone, connection or zone" />
+
     <section class="space-y-3 rounded-xl border border-amber-200 bg-white p-5" aria-labelledby="due-heading">
         <div>
-            <flux:heading id="due-heading" size="lg">Due for disconnection · {{ number_format($due->total()) }}</flux:heading>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <flux:heading id="due-heading" size="lg">Due for disconnection · {{ number_format($due->total()) }}</flux:heading>
+                <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
+                    <button type="button" wire:click="$set('dueFilter', 'all')" aria-pressed="{{ $dueFilter !== 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-teal-700 text-white' => $dueFilter !== 'unsent', 'text-zinc-600 hover:bg-zinc-100' => $dueFilter === 'unsent'])>All due</button>
+                    <button type="button" wire:click="$set('dueFilter', 'unsent')" aria-pressed="{{ $dueFilter === 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-teal-700 text-white' => $dueFilter === 'unsent', 'text-zinc-600 hover:bg-zinc-100' => $dueFilter !== 'unsent'])>Not on field list yet <span class="opacity-75">{{ $dueUnsent }}</span></button>
+                </div>
+            </div>
             <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to KES {{ number_format((float) config('billing.collections.disconnect_min_arrears')) }} or more. Each is sent a warning text first; record the disconnection here only once water is actually turned off.</flux:text>
         </div>
+        @if ($bulkResult)
+            <x-ui.notice :variant="$bulkResult['failed'] === [] ? 'success' : 'warning'">
+                <div>
+                    <p><strong>{{ count($bulkResult['done']) }} disconnected</strong>@if ($bulkResult['done'] !== []): {{ implode(', ', $bulkResult['done']) }}@endif.</p>
+                    @if ($bulkResult['failed'] !== [])
+                        <p class="mt-1"><strong>{{ count($bulkResult['failed']) }} not disconnected:</strong></p>
+                        <ul class="list-disc pl-5">@foreach ($bulkResult['failed'] as $failure)<li>{{ $failure }}</li>@endforeach</ul>
+                    @endif
+                </div>
+            </x-ui.notice>
+        @endif
         @if ($due->total() === 0)
-            <flux:text>Nobody meets the disconnection rule today.</flux:text>
+            <flux:text>Nobody {{ $dueFilter === 'unsent' ? 'is left in this list' : 'meets the disconnection rule today' }}.</flux:text>
         @else
+            {{-- Work through the list: one by one in the review window, or tick and act on many at once. --}}
+            <div class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2">
+                <flux:button size="sm" variant="primary" icon="play" wire:click="startQueue">Start with the most overdue</flux:button>
+                <span class="mx-1 h-6 w-px bg-zinc-300" aria-hidden="true"></span>
+                @if (count($selected) > 0)
+                    <span class="text-sm font-medium">{{ count($selected) }} ticked</span>
+                    <flux:button size="sm" wire:click="sendSelectedToField">Send ticked to field</flux:button>
+                    <flux:button size="sm" variant="danger" wire:click="reviewBulk">Disconnect ticked…</flux:button>
+                    <flux:button size="sm" variant="ghost" wire:click="clearSelected">Clear</flux:button>
+                @else
+                    <flux:button size="sm" variant="ghost" wire:click="selectAll">Tick all {{ count($queueIds) }} in this list</flux:button>
+                    <span class="text-sm text-zinc-500">or tick customers below to act on several at once.</span>
+                @endif
+            </div>
+            <flux:error name="selected" />
             <div class="overflow-x-auto rounded-lg border">
                 <table class="min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Overdue</th><th class="p-2">Since</th><th class="p-2">Warned</th><th class="p-2"></th></tr></thead>
+                    <thead class="bg-zinc-50"><tr><th class="w-10 p-2"><span class="sr-only">Tick</span></th><th class="p-2">Customer</th><th class="p-2">Overdue</th><th class="p-2">Since</th><th class="p-2">Warned</th><th class="p-2"></th></tr></thead>
                     <tbody>
                         @foreach ($due as $row)
                             <tr class="border-t" wire:key="due-{{ $row->id }}">
+                                <td class="p-2">@if ($row->connection_id)<input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}">@endif</td>
                                 <td class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
                                 <td class="p-2"><x-ui.money :amount="(string) $row->overdue" /></td>
                                 <td class="p-2 whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
                                 <td class="p-2 whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
-                                <td class="p-2 text-right">@if ($row->connection_id)<flux:button size="sm" wire:click="selectConnection({{ $row->connection_id }})">Review</flux:button>@endif</td>
+                                <td class="p-2 text-right whitespace-nowrap">@if ($row->connection_id)
+                                    @if (in_array($row->connection_id, $ordered, true))
+                                        <span class="mr-2 text-xs text-zinc-500">On field list</span>
+                                    @else
+                                        <flux:button size="sm" variant="ghost" wire:click="orderDisconnection({{ $row->connection_id }})">Send to field</flux:button>
+                                    @endif
+                                    <flux:button size="sm" wire:click="selectConnection({{ $row->connection_id }})">Review</flux:button>
+                                @endif</td>
                             </tr>
                         @endforeach
                     </tbody>
@@ -221,15 +443,27 @@ new class extends Component
             </div>
             {{ $due->links() }}
         @endif
+        @if ($protected->isNotEmpty())
+            <details class="text-sm">
+                <summary class="cursor-pointer text-zinc-600">{{ $protected->count() }} {{ Str::plural('customer', $protected->count()) }} left out on purpose (payment plan or paused collections)</summary>
+                <ul class="mt-2 divide-y rounded-lg border">
+                    @foreach ($protected as $row)
+                        <li class="flex flex-wrap justify-between gap-2 px-3 py-2">
+                            <a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }} · {{ $row->customer_number }}</a>
+                            <span class="text-zinc-600">
+                                @if ($row->plan_id) Payment plan, KES {{ \App\Support\Decimal::format((string) $row->plan_total) }} @endif
+                                @if ($row->hold_until) Paused until {{ \Carbon\CarbonImmutable::parse($row->hold_until)->format('j M Y') }}: {{ $row->hold_reason }} @endif
+                            </span>
+                        </li>
+                    @endforeach
+                </ul>
+            </details>
+        @endif
     </section>
 
-    <div class="max-w-md">
-        <flux:input wire:model.live.debounce.300ms="search" label="Find another active connection" icon="magnifying-glass" placeholder="Customer name, number, phone, connection or zone" />
-    </div>
-
-    <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-
-        <ul class="space-y-3" aria-label="Active connections">
+    @if ($connections->isNotEmpty() || mb_strlen(trim($search)) >= \App\Queries\ConnectionSearch::MIN_LENGTH)
+    <section class="space-y-3" aria-label="Search results">
+        <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Active connections">
             @forelse ($connections as $connection)
                 <li @class(['rounded-xl border bg-white p-4', 'border-teal-300 ring-2 ring-teal-100' => $selectedConnection?->id === $connection->id, 'border-zinc-200' => $selectedConnection?->id !== $connection->id])>
                     <div class="flex items-start justify-between gap-3">
@@ -242,38 +476,57 @@ new class extends Component
                     </div>
                 </li>
             @empty
-                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">
-                    {{ mb_strlen(trim($search)) < \App\Queries\ConnectionSearch::MIN_LENGTH ? 'Customers due for disconnection are listed above. To disconnect anyone else, type at least '.\App\Queries\ConnectionSearch::MIN_LENGTH.' characters.' : 'No active connection matches.' }}
-                </li>
+                <li class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 md:col-span-2 xl:col-span-3">No active connection matches.</li>
             @endforelse
         </ul>
+    </section>
+    @endif
 
         {{-- =========================================================
              REVIEW / DISCONNECT
         ========================================================== --}}
 
-        <div id="disconnection-review" class="scroll-mt-4" x-data x-on:connection-selected.window="$nextTick(() => $el.scrollIntoView({ behavior: 'smooth', block: 'start' }))">
-
-            @if (! $selectedConnection)
-
-                <div
-                    class="rounded-xl border border-dashed p-8 text-center"
-                >
-                    <flux:heading size="lg">
-                        Select a connection
-                    </flux:heading>
-
-                    <flux:text class="mt-2">
-                        Choose an active connection to review before disconnection.
-                    </flux:text>
+        <flux:modal name="confirm-bulk-disconnect" class="w-full max-w-lg">
+            <form wire:submit="disconnectSelected" class="space-y-4">
+                <flux:heading size="lg">Disconnect {{ count($selected) }} {{ Str::plural('connection', count($selected)) }}?</flux:heading>
+                <flux:text>Record this only for connections whose water has actually been turned off. Each is recorded on its own; any that cannot be (for example, already disconnected) are listed afterwards and the rest still go through.</flux:text>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <flux:input wire:model="bulkDate" type="date" label="Disconnection date" />
+                    <flux:select wire:model="bulkReason" label="Reason">
+                        @foreach (['Non-payment of bills', 'Customer request', 'Illegal connection', 'Meter or service issue', 'Other'] as $option)
+                            <flux:select.option :value="$option">{{ $option }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
                 </div>
+                <flux:input wire:model="bulkNotes" label="Notes (optional)" />
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>
+                    <flux:button type="submit" variant="danger">Disconnect {{ count($selected) }}</flux:button>
+                </div>
+            </form>
+        </flux:modal>
 
+        <flux:modal name="disconnection-review" variant="flyout" class="w-full max-w-xl" wire:model.self="showDetail" wire:close="clearSelection">
 
-            @else
+            @if ($selectedConnection)
 
-                <div
-                    class="rounded-xl border bg-white p-5 dark:bg-zinc-900"
-                >
+                <div class="space-y-4">
+            @if ($doneMessage)
+                <div role="status" class="flex items-start gap-2 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-sm font-medium text-green-900">
+                    <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-4 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
+                </div>
+            @endif
+                    @if ($queuePosition !== false)
+                        {{-- Working through the list without going back to it. --}}
+                        <div class="mb-4 flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                            <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$queuePosition === 0">Previous</flux:button>
+                            <span class="font-medium">{{ $queuePosition + 1 }} of {{ count($queueIds) }} {{ $dueFilter === 'unsent' ? 'not on the field list' : 'due' }}</span>
+                            <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$queuePosition >= count($queueIds) - 1">Next</flux:button>
+                        </div>
+                    @endif
+                    @if ($successMessage)
+                        <x-ui.notice class="mb-4">{{ $successMessage }}</x-ui.notice>
+                    @endif
 
                     <div
                         class="flex items-start justify-between gap-4"
@@ -381,8 +634,8 @@ new class extends Component
                         </div>
 
 
-                        <div class="flex justify-end">
-
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <span class="text-xs text-zinc-500">@if ($queuePosition !== false) After this, the next customer opens. @endif</span>
                             <flux:button
                                 type="submit"
                                 variant="danger"
@@ -409,8 +662,6 @@ new class extends Component
 
             @endif
 
-        </div>
-
-    </div>
+        </flux:modal>
 
 </div>

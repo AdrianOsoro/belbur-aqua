@@ -5,10 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Models\WorkOrder;
 use App\Queries\BillingDocuments;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** Print-ready bills, receipts and statements (browser print or "Save as PDF"). */
 class PrintableDocumentController extends Controller
@@ -33,6 +36,29 @@ class PrintableDocumentController extends Controller
     public function receipt(Payment $payment): View
     {
         return view('documents.receipt', $this->documents->receipt($payment));
+    }
+
+    /** Open jobs for the field, by zone (optionally one zone or type). */
+    public function jobs(Request $request): View
+    {
+        $zone = filled($request->query('zone')) ? (string) $request->query('zone') : null;
+        $type = filled($request->query('type')) ? (string) $request->query('type') : null;
+        $orders = WorkOrder::query()->open()->with(['customer', 'connection'])
+            ->when($zone, fn ($q) => $q->where('zone', $zone))->when($type, fn ($q) => $q->where('type', $type))
+            ->leftJoin('zones', 'zones.name', '=', 'work_orders.zone')->select('work_orders.*')
+            ->orderByRaw("CASE work_orders.priority WHEN 'URGENT' THEN 0 ELSE 1 END")
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('work_orders.id')->get();
+
+        return view('documents.jobs', ['orders' => $orders, 'zone' => $zone]);
+    }
+
+    /** The photo kept with a finished job. */
+    public function jobPhoto(WorkOrder $order): StreamedResponse
+    {
+        $disk = Storage::disk('reading-photos');
+        abort_unless($order->photo_path !== null && $disk->exists($order->photo_path), 404);
+
+        return $disk->response($order->photo_path, $order->number().'.'.pathinfo($order->photo_path, PATHINFO_EXTENSION), ['Cache-Control' => 'private, max-age=3600', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     public function statement(Customer $customer): View

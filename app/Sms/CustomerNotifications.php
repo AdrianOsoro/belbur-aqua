@@ -4,7 +4,11 @@ namespace App\Sms;
 
 use App\Models\Bill;
 use App\Models\Customer;
+use App\Models\MissedReading;
 use App\Models\Payment;
+use App\Models\PaymentArrangement;
+use App\Models\PaymentArrangementInstalment;
+use App\Models\ServiceInterruption;
 use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -87,6 +91,57 @@ final class CustomerNotifications
         $this->safely('disconnection_warning', function () use ($customer, $overdue, $since) {
             $body = $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
             $this->messenger->queue($customer, 'disconnection_warning', $body, 'customer:'.$customer->id.':'.BusinessDate::today()->format('Y-m'));
+        });
+    }
+
+    public function arrangementAgreed(PaymentArrangement $plan): void
+    {
+        $this->safely('arrangement_agreed', function () use ($plan) {
+            $first = $plan->instalments->first();
+            $body = $this->render('arrangement_agreed', $plan->customer, [
+                '{total}' => Decimal::format((string) $plan->total_amount), '{count}' => (string) $plan->instalments->count(),
+                '{amount}' => Decimal::format((string) $first?->amount), '{first_due}' => (string) $first?->due_date->format('j M Y'),
+            ]);
+            $this->messenger->queue($plan->customer, 'arrangement_agreed', $body, 'plan:'.$plan->id);
+        });
+    }
+
+    public function interruptionNotice(Customer $customer, ServiceInterruption $interruption): void
+    {
+        $this->safely('interruption_notice', function () use ($customer, $interruption) {
+            $tz = BusinessDate::timezone();
+            $body = $this->render('interruption_notice', $customer, [
+                '{zones}' => $interruption->zonesLabel(), '{cause}' => $interruption->cause,
+                '{start}' => $interruption->starts_at->timezone($tz)->format('j M g:ia'),
+                '{until}' => $interruption->expected_end_at ? ' to '.$interruption->expected_end_at->timezone($tz)->format('j M g:ia') : '',
+            ]);
+            $this->messenger->queue($customer, 'interruption_notice', $body, 'interruption:'.$interruption->id.':'.$customer->id);
+        });
+    }
+
+    public function supplyRestored(Customer $customer, ServiceInterruption $interruption): void
+    {
+        $this->safely('supply_restored', function () use ($customer, $interruption) {
+            $body = $this->render('supply_restored', $customer, ['{zones}' => $interruption->zonesLabel()]);
+            $this->messenger->queue($customer, 'supply_restored', $body, 'restored:'.$interruption->id.':'.$customer->id);
+        });
+    }
+
+    public function missedReading(Customer $customer, MissedReading $missed): void
+    {
+        $this->safely('missed_reading', function () use ($customer, $missed) {
+            $body = $this->render('missed_reading', $customer, ['{reason}' => strtolower(MissedReading::label($missed->reason))]);
+            $this->messenger->queue($customer, 'missed_reading', $body, 'missed:'.$missed->meter_installation_id.':'.$missed->billing_period->format('Y-m'));
+        });
+    }
+
+    public function instalmentReminder(Customer $customer, PaymentArrangementInstalment $instalment): void
+    {
+        $this->safely('instalment_reminder', function () use ($customer, $instalment) {
+            $body = $this->render('instalment_reminder', $customer, [
+                '{amount}' => Decimal::format((string) $instalment->amount), '{due}' => $instalment->due_date->format('j M Y'),
+            ]);
+            $this->messenger->queue($customer, 'instalment_reminder', $body, 'instalment:'.$instalment->id);
         });
     }
 

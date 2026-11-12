@@ -1,0 +1,253 @@
+<?php
+
+use App\Models\Zone;
+use App\Services\ZoneService;
+use App\Sms\MessageTemplate;
+use App\Support\Settings;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+
+new #[Title('Settings')] class extends Component
+{
+    #[Url]
+    public string $tab = 'business';
+
+    /** Form values keyed by Settings::field($configKey). */
+    public array $values = [];
+
+    public string $zoneName = '';
+
+    public ?int $renamingId = null;
+
+    public string $renameTo = '';
+
+    public ?int $mergingId = null;
+
+    public string $mergeInto = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function mount(): void
+    {
+        if (! in_array($this->tab, ['business', 'collections', 'messages', 'zones'], true)) {
+            $this->tab = 'business';
+        }
+        $this->loadValues();
+    }
+
+    private function loadValues(): void
+    {
+        foreach (Settings::DEFINITIONS as $key => $definition) {
+            $value = config($key);
+            $this->values[Settings::field($key)] = $definition['type'] === 'boolean' ? (bool) $value : (string) $value;
+        }
+    }
+
+    public function save(string $group): void
+    {
+        $this->resetValidation();
+        $values = [];
+        foreach (Settings::group($group) as $key => $definition) {
+            $values[$key] = $this->values[Settings::field($key)] ?? null;
+        }
+        try {
+            $changed = Settings::save($values, Auth::user());
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // Show each error beside its field (values.<field>).
+            throw \Illuminate\Validation\ValidationException::withMessages(collect($e->errors())->mapWithKeys(fn ($messages, $field) => ['values.'.$field => $messages])->all());
+        }
+        $this->loadValues();
+        $this->dispatch('toast', message: $changed === [] ? 'Nothing changed.' : 'Saved '.count($changed).' '.Str::plural('setting', count($changed)).'.', type: 'success');
+    }
+
+    public function resetSetting(string $field): void
+    {
+        Settings::reset(Settings::key($field), Auth::user());
+        // The default comes back from config on the next request; reload it now from the config files.
+        config([Settings::key($field) => data_get(require config_path(Str::before(Settings::key($field), '.').'.php'), Str::after(Settings::key($field), '.'))]);
+        $this->loadValues();
+        $this->dispatch('toast', message: 'Returned to the default.', type: 'success');
+    }
+
+    public function addZone(ZoneService $zones): void
+    {
+        $zones->create($this->zoneName, Auth::user());
+        $this->reset('zoneName');
+    }
+
+    public function startRename(int $id): void
+    {
+        $this->renamingId = $id;
+        $this->renameTo = Zone::query()->findOrFail($id)->name;
+        $this->mergingId = null;
+    }
+
+    public function rename(ZoneService $zones): void
+    {
+        $zones->rename(Zone::query()->findOrFail($this->renamingId), $this->renameTo, Auth::user());
+        $this->reset('renamingId', 'renameTo');
+    }
+
+    public function startMerge(int $id): void
+    {
+        $this->mergingId = $id;
+        $this->mergeInto = '';
+        $this->renamingId = null;
+    }
+
+    public function merge(ZoneService $zones): void
+    {
+        $this->validate(['mergeInto' => ['required', 'integer', 'exists:zones,id']], ['mergeInto.required' => 'Choose the zone to merge into.']);
+        $moved = $zones->merge(Zone::query()->findOrFail($this->mergingId), Zone::query()->findOrFail((int) $this->mergeInto), Auth::user());
+        $this->reset('mergingId', 'mergeInto');
+        $this->dispatch('toast', message: "Merged: {$moved} ".Str::plural('connection', $moved).' moved.', type: 'success');
+    }
+
+    public function deleteZone(int $id, ZoneService $zones): void
+    {
+        $zones->delete(Zone::query()->findOrFail($id), Auth::user());
+    }
+
+    public function move(int $id, int $direction, ZoneService $zones): void
+    {
+        $ids = Zone::query()->orderBy('sort_order')->orderBy('name')->pluck('id')->all();
+        $position = array_search($id, $ids, true);
+        $swap = $position === false ? false : $position + $direction;
+        if ($swap === false || ! isset($ids[$swap])) {
+            return;
+        }
+        [$ids[$position], $ids[$swap]] = [$ids[$swap], $ids[$position]];
+        $zones->reorder($ids, Auth::user());
+    }
+
+    public function with(): array
+    {
+        $saved = Settings::saved();
+
+        return [
+            'groups' => ['business' => 'Business details', 'collections' => 'Collections and billing', 'messages' => 'Text messages', 'zones' => 'Zones'],
+            'saved' => $saved,
+            'zones' => $this->tab === 'zones'
+                ? Zone::query()->orderBy('sort_order')->orderBy('name')->get()->each(function (Zone $zone) {
+                    $zone->setAttribute('connection_count', DB::table('connections')->where('zone', $zone->name)->count());
+                })
+                : collect(),
+        ];
+    }
+};
+
+?>
+
+<div class="space-y-6">
+    <x-ui.page-header title="Settings" description="Business details, collection rules, text messages and zones. Changes apply straight away and are kept in the activity log." />
+
+    <div role="tablist" class="flex flex-wrap gap-1 border-b border-zinc-200">
+        @foreach ($groups as $key => $label)
+            <button type="button" role="tab" wire:click="$set('tab', '{{ $key }}')" aria-selected="{{ $tab === $key ? 'true' : 'false' }}"
+                @class(['-mb-px border-b-2 px-3 py-2 text-sm font-medium', 'border-teal-700 text-teal-700' => $tab === $key, 'border-transparent text-zinc-600 hover:text-zinc-900' => $tab !== $key])>{{ $label }}</button>
+        @endforeach
+    </div>
+
+    @if ($tab !== 'zones')
+        <form wire:submit="save('{{ $tab }}')" class="max-w-3xl space-y-5">
+            @if ($tab === 'collections')
+                <x-ui.notice variant="info">These rules decide who is reminded, who appears as due for disconnection and how estimates are made. Customers on an active payment plan or hold are left out either way.</x-ui.notice>
+            @endif
+            @foreach (Settings::group($tab) as $key => $definition)
+                @php($field = Settings::field($key))
+                <div class="space-y-1" wire:key="setting-{{ $field }}">
+                    @if ($definition['type'] === 'boolean')
+                        <flux:checkbox wire:model="values.{{ $field }}" :label="$definition['label']" />
+                    @elseif ($definition['type'] === 'template')
+                        <flux:textarea wire:model.live.debounce.500ms="values.{{ $field }}" :label="$definition['label']" rows="4" />
+                        @php($text = (string) ($values[$field] ?? ''))
+                        <p class="text-xs text-zinc-500">
+                            {{ mb_strlen($text) }} characters · about {{ MessageTemplate::parts($text) }} SMS {{ Str::plural('part', MessageTemplate::parts($text)) }} before placeholders are filled.
+                            Placeholders: {{ implode(' ', array_merge(Settings::COMMON_PLACEHOLDERS, $definition['placeholders'] ?? [])) }}
+                        </p>
+                        @if ($text !== '' && MessageTemplate::parts($text) > 0 && preg_match('/[^\x0A\x0D\x20-\x7E]/u', $text))
+                            <p class="text-xs text-amber-700">This text has a special character (for example ³, → or an emoji). Each SMS part then holds 70 characters instead of 160, which roughly doubles the cost.</p>
+                        @endif
+                    @else
+                        <flux:input wire:model="values.{{ $field }}" :label="$definition['label']" :type="in_array($definition['type'], ['integer', 'money'], true) ? 'number' : 'text'" :step="$definition['type'] === 'money' ? '0.01' : '1'" />
+                    @endif
+                    @if (isset($definition['help']))<p class="text-xs text-zinc-500">{{ $definition['help'] }}</p>@endif
+                    <flux:error name="values.{{ $field }}" />
+                    @if (array_key_exists($key, $saved))
+                        <button type="button" class="text-xs text-zinc-500 underline" wire:click="resetSetting('{{ $field }}')" wire:confirm="Return this setting to its default?">Use default</button>
+                    @endif
+                </div>
+            @endforeach
+            <flux:button type="submit" variant="primary">Save {{ strtolower($groups[$tab]) }}</flux:button>
+        </form>
+    @else
+        <div class="max-w-3xl space-y-4">
+            <flux:text>Zones group connections for the meter-reading walk list (in this order), printed bills and texts. Merge spelling variants into one zone; renaming a zone renames it on every connection.</flux:text>
+            <form wire:submit="addZone" class="flex items-end gap-2">
+                <div class="flex-1"><flux:input wire:model="zoneName" label="New zone" placeholder="e.g. Kiamumbi North" /></div>
+                <flux:button type="submit">Add zone</flux:button>
+            </form>
+            <flux:error name="zoneName" />
+            <flux:error name="zone" />
+
+            <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                <table class="ba-table w-full text-sm">
+                    <thead><tr><th scope="col">Zone</th><th scope="col" class="text-right">Connections</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                        @forelse ($zones as $zone)
+                            <tr wire:key="zone-{{ $zone->id }}">
+                                <td>
+                                    @if ($renamingId === $zone->id)
+                                        <form wire:submit="rename" class="flex gap-2">
+                                            <flux:input wire:model="renameTo" size="sm" aria-label="New name" />
+                                            <flux:button size="sm" type="submit" variant="primary">Save</flux:button>
+                                            <flux:button size="sm" variant="ghost" wire:click="$set('renamingId', null)">Cancel</flux:button>
+                                        </form>
+                                    @elseif ($mergingId === $zone->id)
+                                        <form wire:submit="merge" class="flex flex-wrap items-center gap-2">
+                                            <span>Merge <strong>{{ $zone->name }}</strong> into</span>
+                                            <flux:select wire:model="mergeInto" size="sm" placeholder="Choose zone">
+                                                @foreach ($zones->where('id', '!=', $zone->id) as $other)
+                                                    <flux:select.option :value="$other->id">{{ $other->name }}</flux:select.option>
+                                                @endforeach
+                                            </flux:select>
+                                            <flux:button size="sm" type="submit" variant="primary">Merge</flux:button>
+                                            <flux:button size="sm" variant="ghost" wire:click="$set('mergingId', null)">Cancel</flux:button>
+                                        </form>
+                                        <flux:error name="mergeInto" />
+                                    @else
+                                        {{ $zone->name }}
+                                    @endif
+                                </td>
+                                <td class="text-right tabular-nums">{{ number_format($zone->connection_count) }}</td>
+                                <td class="text-right whitespace-nowrap">
+                                    <flux:button size="xs" variant="ghost" icon="chevron-up" wire:click="move({{ $zone->id }}, -1)" aria-label="Move {{ $zone->name }} up" />
+                                    <flux:button size="xs" variant="ghost" icon="chevron-down" wire:click="move({{ $zone->id }}, 1)" aria-label="Move {{ $zone->name }} down" />
+                                    <flux:dropdown align="end">
+                                        <flux:button size="xs" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $zone->name }}" />
+                                        <flux:menu>
+                                            <flux:menu.item icon="pencil" wire:click="startRename({{ $zone->id }})">Rename</flux:menu.item>
+                                            <flux:menu.item icon="arrows-pointing-in" wire:click="startMerge({{ $zone->id }})">Merge into another zone</flux:menu.item>
+                                            @if ($zone->connection_count === 0)
+                                                <flux:menu.item icon="trash" variant="danger" wire:click="deleteZone({{ $zone->id }})">Delete</flux:menu.item>
+                                            @endif
+                                        </flux:menu>
+                                    </flux:dropdown>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="3" class="p-6 text-center text-zinc-500">No zones yet.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    @endif
+</div>

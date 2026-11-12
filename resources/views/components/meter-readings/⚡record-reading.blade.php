@@ -37,6 +37,10 @@ new class extends Component
     public ?string $successMessage = null;
     public string $readingPurpose = 'BILLING';
     public ?string $billNumber = null;
+    public string $missedReason = '';
+    /** After saving a reading, open the next meter on the walk list. */
+    public bool $nextAfterSave = true;
+    public string $missedNotes = '';
     #[Locked]
     public array $pendingConfirmation = [];
 
@@ -80,6 +84,31 @@ new class extends Component
                 // Malformed query values are ignored rather than becoming form errors.
             }
         }
+
+        // From the dashboard: open the first meter still to read.
+        if ($this->selectedConnectionId === null && request()->boolean('start')) {
+            $this->openNextAfter(null, $this->walkList());
+        }
+    }
+
+    /** @return list<int> this month's meters still to read, in walk-list order */
+    private function walkList(): array
+    {
+        return array_values(array_map(fn ($row) => (int) $row->id,
+            app(BillingRun::class)->missingReadings(BusinessDate::today(), 500, 'walkQueue')->items()));
+    }
+
+    /** Open the next meter on the walk list after $connectionId (or the first). */
+    private function openNextAfter(?int $connectionId, array $walk): bool
+    {
+        $index = $connectionId === null ? false : array_search($connectionId, $walk, true);
+        $next = $index === false ? ($walk[0] ?? null) : ($walk[$index + 1] ?? null);
+        if ($next === null) {
+            return false;
+        }
+        $this->selectConnection($next);
+
+        return true;
     }
 
     private function queryDate(mixed $value): ?string
@@ -170,6 +199,8 @@ new class extends Component
             return;
         }
 
+        $walk = $this->readingPurpose === 'BILLING' && $this->nextAfterSave ? $this->walkList() : [];
+
         // Stored before saving so the reading row records it; removed again if the reading is refused.
         $photoPath = $this->photo ? $this->photo->store(now()->format('Y/m'), 'reading-photos') : null;
         try {
@@ -205,6 +236,20 @@ new class extends Component
             $this->billNumber = $bill?->bill_number;
             $this->pendingConfirmation = [];
             $this->currentReading = '';
+            // Walking the round: straight on to the next meter.
+            $saved = $this->successMessage;
+            $doneName = $connection->customer?->name;
+            if ($walk !== [] && $this->openNextAfter($connection->id, $walk)) {
+                $this->successMessage = 'Saved '.$doneName.'. Now showing the next meter on the list.';
+                $this->billNumber = null;
+                $this->dispatch('toast', message: 'Saved '.$doneName.'. Next meter opened.', type: 'success');
+            } elseif ($walk !== []) {
+                // That was the last meter on the round: keep its bill on screen and say so.
+                $this->successMessage = $saved.' All done: every meter on the list is read.';
+                $this->dispatch('toast', message: 'All done: every meter on the list is read.', type: 'success');
+            } else {
+                $this->successMessage = $saved;
+            }
         } catch (ValidationException $e) {
             $this->pendingConfirmation = [];
             if (isset($e->errors()['sameDayConfirmation'])) {
@@ -235,6 +280,32 @@ new class extends Component
         }
     }
 
+    public function reportMissed(\App\Services\MissedReadingService $service): void
+    {
+        $this->resetValidation();
+        $this->validate([
+            'missedReason' => ['required', 'in:'.implode(',', array_keys(\App\Models\MissedReading::REASONS))],
+            'missedNotes' => ['nullable', 'string', 'max:1000'],
+            'billingPeriod' => ['required', 'date'],
+            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
+        ], ['missedReason.required' => 'Choose why the meter could not be read.']);
+        $installation = \App\Models\MeterInstallation::query()->whereKey($this->selectedInstallationId)->where('connection_id', $this->selectedConnectionId)->firstOrFail();
+        $photoPath = $this->photo ? $this->photo->store(now()->format('Y/m'), 'reading-photos') : null;
+        try {
+            $service->report($installation, Carbon::parse($this->billingPeriod), $this->missedReason, Auth::user(), $this->missedNotes, $photoPath);
+            $photoPath = null;
+            $this->photo = null;
+        } finally {
+            if ($photoPath) {
+                Storage::disk('reading-photos')->delete($photoPath);
+            }
+        }
+        $this->dispatch('toast', message: 'Reported: '.\App\Models\MissedReading::label($this->missedReason).'.', type: 'success');
+        $this->reset('missedReason', 'missedNotes');
+        // Back to the walk list for the next meter.
+        $this->clearSelection();
+    }
+
     public function with(ConnectionSearch $search, MeterReadings $readings, BillingRun $billingRun): array
     {
         // Meter agents only see active service; administrators can also find non-active connections.
@@ -255,6 +326,9 @@ new class extends Component
             ->orderByDesc('billing_period')->orderByDesc('id')->first(['billing_period', 'reading_value', 'is_estimated', 'estimate_basis']);
 
         return [
+            'missedReport' => $activeInstallation && $this->billingPeriod !== ''
+                ? \App\Models\MissedReading::query()->with('reporter:id,name')->where('meter_installation_id', $activeInstallation->id)->whereDate('billing_period', Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())->first()
+                : null,
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
@@ -362,6 +436,7 @@ new class extends Component
                                     <span class="min-w-0">
                                         <span class="block truncate font-medium text-zinc-900">{{ $stop->customer_name }}</span>
                                         <span class="block text-sm text-zinc-500">{{ $stop->connection_number }}@if ($stop->zone) · {{ $stop->zone }}@endif</span>
+                                        @if ($stop->missed_reason)<span class="mt-0.5 inline-block rounded bg-amber-50 px-1.5 text-xs font-medium text-amber-800">Not read: {{ \App\Models\MissedReading::label($stop->missed_reason) }}</span>@endif
                                     </span>
                                     <flux:icon name="chevron-right" class="size-5 shrink-0 text-zinc-400" />
                                 </button>
@@ -572,6 +647,10 @@ new class extends Component
         </div>
     @endif
 
+    @if (! $pendingConfirmation && $readingPurpose === 'BILLING')
+        <flux:checkbox wire:model="nextAfterSave" label="Then open the next meter on the list" />
+    @endif
+
     @if (! $pendingConfirmation)
     <flux:button
         type="submit"
@@ -589,6 +668,28 @@ new class extends Component
     @endif
 
 </form>
+
+{{-- Could not read: say why, so the office can estimate knowingly or send someone back. --}}
+<details class="rounded-lg border border-zinc-200 p-4" @if ($missedReport) open @endif>
+    <summary class="cursor-pointer font-medium text-zinc-800">Can't read this meter?</summary>
+    <div class="mt-3 space-y-3">
+        @if ($missedReport)
+            <x-ui.notice variant="warning">
+                Reported for {{ $missedReport->billing_period->format('F Y') }}: <strong>{{ \App\Models\MissedReading::label($missedReport->reason) }}</strong>
+                @if ($missedReport->notes) · {{ $missedReport->notes }} @endif
+                · by {{ $missedReport->reporter?->name }}. You can still record the reading if you get to it.
+            </x-ui.notice>
+        @endif
+        <flux:select wire:model.live="missedReason" label="What stopped the reading?" placeholder="Choose a reason">
+            @foreach (\App\Models\MissedReading::REASONS as $value => $label)
+                <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+            @endforeach
+        </flux:select>
+        <flux:input wire:model="missedNotes" label="Notes {{ $missedReason === 'OTHER' ? '(required)' : '(optional)' }}" placeholder="e.g. Meter under a parked lorry" />
+        <flux:text class="text-xs">A photo chosen above is kept with the report.</flux:text>
+        <flux:button wire:click="reportMissed" variant="filled" icon="exclamation-triangle">Report not read for {{ \Carbon\Carbon::parse($billingPeriod)->format('F Y') }}</flux:button>
+    </div>
+</details>
 
 <div class="mt-6 space-y-3">
     <flux:heading>Recent readings</flux:heading>

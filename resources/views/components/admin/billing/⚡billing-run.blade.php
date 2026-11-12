@@ -260,7 +260,7 @@ new class extends Component
             <div class="overflow-x-auto rounded-lg border">
                 <table class="min-w-full text-left text-sm">
                     <thead class="bg-zinc-50 dark:bg-zinc-800">
-                        <tr><th class="p-2">Connection</th><th class="p-2">Zone</th><th class="p-2">Customer</th><th class="p-2"></th></tr>
+                        <tr><th class="p-2">Connection</th><th class="p-2">Zone</th><th class="p-2">Customer</th><th class="p-2">Why not read</th><th class="p-2"></th></tr>
                     </thead>
                     <tbody>
                         @foreach ($missing as $connection)
@@ -268,6 +268,15 @@ new class extends Component
                                 <td class="p-2 tabular-nums">{{ $connection->connection_number }}</td>
                                 <td class="p-2">{{ $connection->zone ?? '—' }}</td>
                                 <td class="p-2">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
+                                <td class="p-2">
+                                    @if ($connection->missed_reason)
+                                        <span @class(['font-medium', 'text-red-700' => in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true), 'text-amber-700' => ! in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true)])>{{ \App\Models\MissedReading::label($connection->missed_reason) }}</span>
+                                        @if ($connection->missed_notes)<span class="block text-xs text-zinc-500">{{ Str::limit($connection->missed_notes, 80) }}</span>@endif
+                                        @if (in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true))<span class="block text-xs text-red-700">Meter needs replacing</span>@endif
+                                    @else
+                                        <span class="text-zinc-400">Not reported</span>
+                                    @endif
+                                </td>
                                 <td class="p-2 text-right">
                                     @if ($summary['status'] !== 'CLOSED')
                                         <div class="flex justify-end gap-2">

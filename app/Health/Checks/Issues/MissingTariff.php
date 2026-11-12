@@ -38,14 +38,19 @@ final class MissingTariff extends Check
     {
         $months = (int) config('data-health.tariff_months_ahead', 1);
         $start = BusinessDate::today()->startOfMonth()->toDateString();
+        // Every category with active connections (Domestic always) needs a tariff for each month.
+        $categories = DB::table('connections')->where('status', 'ACTIVE')->distinct()->select('tariff_category AS category')
+            ->union(DB::query()->selectRaw("'DOMESTIC' AS category"));
         $query = DB::query()->fromSub(
             DB::query()->selectRaw('(CAST(? AS DATE) + make_interval(months => g))::date AS month', [$start])->fromRaw('generate_series(0, ?) AS g', [$months]),
             'm',
-        )->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('tariff_schedules as t')
-            ->whereColumn('t.effective_from', '<=', 'm.month')
-            ->where(fn (Builder $q) => $q->whereNull('t.effective_to')->orWhereColumn('t.effective_to', '>=', 'm.month')));
+        )->crossJoinSub($categories, 'cat')
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('tariff_schedules as t')
+                ->whereColumn('t.category', 'cat.category')
+                ->whereColumn('t.effective_from', '<=', 'm.month')
+                ->where(fn (Builder $q) => $q->whereNull('t.effective_to')->orWhereColumn('t.effective_to', '>=', 'm.month')));
 
-        return $this->columns($query, 'm.month', "TO_CHAR(m.month, 'FMMonth YYYY')", 'NULL',
+        return $this->columns($query, "CONCAT(m.month, ':', cat.category)", "CONCAT(TO_CHAR(m.month, 'FMMonth YYYY'), CASE WHEN cat.category = 'DOMESTIC' THEN '' ELSE CONCAT(' (', INITCAP(cat.category), ')') END)", 'NULL',
             'No tariff covers this month.', "'A tariff schedule'", "'None'", 'NULL', 'NULL');
     }
 

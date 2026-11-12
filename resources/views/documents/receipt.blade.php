@@ -12,6 +12,13 @@
 @endsection
 
 @section('content')
+    @if ($payment->reversed_at)
+        <div class="note" style="border:2px solid #b91c1c;color:#b91c1c;font-weight:600">
+            REVERSED on {{ $payment->reversed_at->timezone(config('app.business_timezone'))->format('j M Y') }}: {{ $payment->reversal_reason }}.
+            @if ($payment->transferredTo) Moved to {{ $payment->transferredTo->customer->customer_number }} as {{ $payment->transferredTo->payment_number }}. @endif
+            This receipt is no longer valid.
+        </div>
+    @endif
     <div class="grid">
         <div>
             <div class="label">Received from</div>

@@ -174,3 +174,17 @@ Administrators can text one customer from their account (Messages tab) or a grou
 
 Customers pay through KCB's Paybill into one bank account, so a payment's account reference rarely identifies the customer. Statement rows are matched by an account reference after `#`, then by the payer's full phone number when exactly one active customer has it; name matches are only suggestions an administrator confirms. One M-Pesa receipt may pay for several customers: an M-Pesa code can be recorded again only for a **different** customer and only when the administrator confirms the split (`allowRepeatedReference`), which marks the later payments `reference_shared`. The same code twice for one customer is always refused. The M-Pesa queue's *Split* records all parts in one transaction and requires them to add up to the receipt. Data health's duplicate-reference check ignores confirmed splits.
 
+
+## Payment reversals and transfers
+
+A payment recorded by mistake is reversed, never deleted (`PaymentReversalService`). The payment row keeps its amount and gets `reversed_at`, `reversed_by` and `reversal_reason`; each of its allocations is released to zero with a `payment_allocation_adjustments` row; the bills it paid return to unpaid or partly paid; then the customer's other credit is applied oldest charge first, as for any payment. Reversed payments are excluded from balances, credit, collections figures and the duplicate-reference check (so the money can be recorded again correctly). The statement shows the payment on its date and a matching *Payment reversed* debit on the reversal date, so statements printed earlier still reconcile.
+
+A transfer is a reversal plus a new payment on the right customer with the same amount, method, reference and date, linked both ways (`transferred_to_payment_id` / `transferred_from_payment_id`); both customers are locked in id order. A reversed M-Pesa receipt goes back to *M-Pesa payments* for review; a transferred one follows the new payment.
+
+## Credit adjustments, refunds and write-offs
+
+Credit adjustments (opening credits, write-offs) reduce the balance but do not settle bills: only payments are allocated. Collections therefore cap a customer's overdue amount at their overall balance: nobody is reminded or listed for disconnection while their balance is zero or less. Refunds are debit adjustments with `category = REFUND`, write-offs credit adjustments with `category = WRITE_OFF`; neither may exceed the credit or the debt.
+
+## timestamptz values
+
+Every value written to, or compared with, a `timestamptz` column must carry an explicit offset (`BusinessDate::instant()`, or the model mutators on `Payment` and `ServiceInterruption`). Without one PostgreSQL reads it in its session time zone, which on a development machine may not be UTC.

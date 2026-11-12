@@ -1,0 +1,96 @@
+<?php
+
+namespace App\Queries;
+
+use App\Models\Payment;
+use App\Support\BusinessDate;
+use App\Support\Decimal;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * A day's money: what was received, by method and by who recorded it, what was reversed, and how
+ * much cash is waiting to be banked. Days are Nairobi calendar days; payments count on the day paid.
+ */
+final class CashUp
+{
+    /**
+     * @return array{byMethod: Collection<int, \stdClass>, byRecorder: Collection<int, \stdClass>, total: string, count: int, reversals: Collection<int, \stdClass>, deposits: Collection<int, \stdClass>, cashReceived: string, cashBanked: string, cashOnHand: string}
+     */
+    public function day(CarbonInterface $day): array
+    {
+        $tz = BusinessDate::timezone();
+        $start = CarbonImmutable::parse($day->toDateString(), $tz)->startOfDay()->utc();
+        $end = $start->addDay();
+        [$from, $to] = [BusinessDate::instant($start), BusinessDate::instant($end)];
+        $payments = DB::table('payments')->whereNull('reversed_at')->where('paid_at', '>=', $from)->where('paid_at', '<', $to);
+
+        $byMethod = (clone $payments)->groupBy('method')->orderBy('method')
+            ->selectRaw('method, COUNT(*) AS count, SUM(amount) AS total')->get()
+            ->each(fn ($row) => $row->label = Payment::methodLabel($row->method));
+        $byRecorder = (clone $payments)->leftJoin('users', 'users.id', '=', 'payments.recorded_by')
+            ->groupBy('users.name')->orderBy('users.name')
+            ->selectRaw('users.name AS recorder, COUNT(*) AS count, SUM(payments.amount) AS total')->get();
+        $reversals = DB::table('payments')->join('customers', 'customers.id', '=', 'payments.customer_id')
+            ->whereNotNull('reversed_at')->where('reversed_at', '>=', $from)->where('reversed_at', '<', $to)
+            ->orderBy('reversed_at')->get(['payments.payment_number', 'payments.amount', 'payments.method', 'payments.reversal_reason', 'payments.transferred_to_payment_id', 'customers.customer_number']);
+        $deposits = DB::table('cash_deposits')->leftJoin('users', 'users.id', '=', 'cash_deposits.recorded_by')
+            ->whereDate('deposited_on', $day->toDateString())->orderBy('cash_deposits.id')
+            ->get(['cash_deposits.id', 'cash_deposits.amount', 'cash_deposits.bank_reference', 'cash_deposits.notes', 'users.name AS by']);
+
+        // Cash on hand as at the end of the day.
+        $cashReceived = (string) DB::table('payments')->whereNull('reversed_at')->where('method', 'CASH')->where('paid_at', '<', $to)->sum('amount');
+        $cashBanked = (string) DB::table('cash_deposits')->where('deposited_on', '<=', $day->toDateString())->sum('amount');
+
+        return [
+            'byMethod' => $byMethod,
+            'byRecorder' => $byRecorder,
+            'total' => Decimal::normalize((string) (clone $payments)->sum('amount')),
+            'count' => (int) $byMethod->sum('count'),
+            'reversals' => $reversals,
+            'deposits' => $deposits,
+            'cashReceived' => Decimal::normalize($cashReceived),
+            'cashBanked' => Decimal::normalize($cashBanked),
+            'cashOnHand' => Decimal::subtract($cashReceived, $cashBanked),
+        ];
+    }
+
+    /**
+     * One month's totals by day and kind, for the accountant: charges raised (water bills by billing
+     * month day 1, fees and adjustments by their date) and money received by method, net of reversals.
+     *
+     * @return list<array{date: string, kind: string, amount: string}>
+     */
+    public function monthJournal(CarbonInterface $month): array
+    {
+        $from = CarbonImmutable::parse($month->toDateString())->startOfMonth();
+        $to = $from->endOfMonth();
+        $tz = BusinessDate::timezone();
+        $rows = collect()
+            ->concat(DB::table('bills')->where('status', '<>', 'VOID')->whereBetween('billing_period', [$from->toDateString(), $to->toDateString()])
+                ->groupBy('billing_period')->selectRaw("billing_period::date AS date, 'Water billed' AS kind, SUM(total_charges) AS amount")->get())
+            ->concat(DB::table('reconnection_requests')->whereBetween('assessed_at', [$from->toDateString(), $to->toDateString()])
+                ->groupBy('assessed_at')->selectRaw("assessed_at::date AS date, 'Reconnection fees' AS kind, SUM(fee_amount) AS amount")->get())
+            ->concat(DB::table('service_fees')->whereBetween('assessed_at', [$from->toDateString(), $to->toDateString()])
+                ->groupBy('assessed_at')->selectRaw("assessed_at::date AS date, 'New service fees' AS kind, SUM(standard_fee + piping_fee) AS amount")->get())
+            ->concat(DB::table('account_adjustments')->whereBetween('adjustment_date', [$from->toDateString(), $to->toDateString()])
+                ->groupByRaw('adjustment_date, COALESCE(category, type)')
+                ->selectRaw("adjustment_date::date AS date, CASE COALESCE(category, type) WHEN 'OPENING_BALANCE' THEN 'Opening balances' WHEN 'DEBIT_ADJUSTMENT' THEN 'Debit adjustments' WHEN 'CREDIT_ADJUSTMENT' THEN 'Credit adjustments' WHEN 'REFUND' THEN 'Credit refunded' WHEN 'WRITE_OFF' THEN 'Debt written off' END AS kind, SUM(amount) AS amount")->get())
+            // The local date is computed once in a subquery, so the time zone is bound a single time.
+            ->concat(DB::query()->fromSub(DB::table('payments')->whereNull('reversed_at')
+                ->selectRaw('(paid_at AT TIME ZONE ?)::date AS local_date, method, amount', [$tz]), 'p')
+                ->whereBetween('local_date', [$from->toDateString(), $to->toDateString()])
+                ->groupBy('local_date', 'method')
+                ->selectRaw("local_date AS date, CONCAT('Received: ', method) AS kind, SUM(amount) AS amount")->get())
+            ->concat(DB::table('cash_deposits')->whereBetween('deposited_on', [$from->toDateString(), $to->toDateString()])
+                ->groupBy('deposited_on')->selectRaw("deposited_on::date AS date, 'Cash banked' AS kind, SUM(amount) AS amount")->get());
+
+        return array_values($rows->map(fn ($row) => [
+            'date' => CarbonImmutable::parse($row->date)->toDateString(),
+            'kind' => str_replace(['Received: MPESA', 'Received: CASH', 'Received: BANK', 'Received: OTHER'], ['Received: M-Pesa', 'Received: cash', 'Received: bank', 'Received: other'], (string) $row->kind),
+            'amount' => Decimal::normalize((string) $row->amount),
+        ])->sortBy(fn ($row) => $row['date'].$row['kind'])->all());
+    }
+}

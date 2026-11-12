@@ -21,6 +21,9 @@ return [
         'reminder_after_days' => (int) env('BILLING_REMINDER_AFTER_DAYS', 7),
         // Only bills that passed that point within this many days are reminded, so going live does
         // not message every old debt at once (older debt gets the disconnection warning instead).
+        // Days after the disconnection warning text before a customer still due is put on the field job
+        // list automatically. 0 leaves it to the administrator (Disconnections → Send to field).
+        'auto_field_after_days' => (int) env('BILLING_AUTO_FIELD_AFTER_DAYS', 0),
         'reminder_window_days' => (int) env('BILLING_REMINDER_WINDOW_DAYS', 30),
     ],
 

@@ -153,6 +153,8 @@ it('reverses and recreates only the exclusion constraint without changing data o
     $data = DB::table('tariff_schedules')->get()->all();
     $extensions = DB::select('SELECT extname FROM pg_extension ORDER BY extname');
     $migration = require database_path('migrations/2026_10_12_000002_enforce_tariff_period_non_overlap.php');
+    // The per-category constraint (November 2026) is built on this one: unwind it first, re-apply it last.
+    $categories = require database_path('migrations/2026_11_20_000008_add_tariff_categories.php');
 
     $constraint = DB::selectOne(<<<'SQL'
         SELECT constraint_row.contype, access_method.amname
@@ -164,13 +166,17 @@ it('reverses and recreates only the exclusion constraint without changing data o
         SQL);
     expect($constraint->contype)->toBe('x')->and($constraint->amname)->toBe('gist');
 
+    $categories->down();
+    $global = tariffConcurrencyConstraints();
     $migration->down();
     expect(tariffConcurrencyConstraints())->toBe(array_values(array_filter(
-        $before, fn ($row) => $row['conname'] !== 'tariff_schedules_period_non_overlap',
-    )))->and(DB::table('tariff_schedules')->get()->all())->toEqual($data);
+        $global, fn ($row) => $row['conname'] !== 'tariff_schedules_period_non_overlap',
+    )));
     $overlap = tariffConcurrencyRawSchedule($actor, '2027-01-15', '2027-02-15', 'Allowed after down');
     DB::table('tariff_schedules')->where('id', $overlap)->delete();
     $migration->up();
+    expect(tariffConcurrencyConstraints())->toBe($global);
+    $categories->up();
 
     expect(tariffConcurrencyConstraints())->toBe($before)
         ->and(DB::table('tariff_schedules')->get()->all())->toEqual($data)

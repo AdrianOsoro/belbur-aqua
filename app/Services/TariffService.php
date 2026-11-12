@@ -27,9 +27,14 @@ class TariffService
         int $dueDays,
         array $brackets,
         User $createdBy,
+        string $category = 'DOMESTIC',
     ): TariffSchedule {
+        if (! array_key_exists($category, TariffSchedule::CATEGORIES)) {
+            throw ValidationException::withMessages(['category' => 'Choose a customer category.']);
+        }
         try {
             return DB::transaction(function () use (
+                $category,
                 $name,
                 $effectiveFrom,
                 $effectiveTo,
@@ -90,6 +95,7 @@ class TariffService
                  * periods overlap.
                  */
                 $overlapExists = TariffSchedule::query()
+                    ->where('category', $category)
                     ->where(function ($query) use (
                         $effectiveFrom
 
@@ -130,6 +136,7 @@ class TariffService
                     'standing_fee' => $standingFee,
                     'due_days' => $dueDays,
                     'created_by' => $createdBy->id,
+                    'category' => $category,
                 ]);
 
                 foreach ($brackets as $bracket) {
@@ -210,7 +217,7 @@ class TariffService
 
             // All successor validation and overlap handling use the ordinary creation path.
             // Any failure rolls back both this end date and the nested creation savepoint.
-            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor);
+            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category);
         });
     }
 

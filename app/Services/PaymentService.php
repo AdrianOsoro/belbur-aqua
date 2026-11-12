@@ -112,7 +112,7 @@ class PaymentService
             while ($index < $charges->count()) {
                 $allocated = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
                     ->whereColumn('payment_id', 'payments.id');
-                $query = Payment::query()->where('customer_id', $customer->id)->select('payments.*')
+                $query = Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->select('payments.*')
                     ->selectSub($allocated, 'allocated_amount')->where('payments.amount', '>', $allocated);
                 if ($cursor !== null) {
                     $query->where(function ($query) use ($cursor) {
@@ -330,7 +330,8 @@ class PaymentService
         if ($reference === null) {
             return false;
         }
-        $existing = Payment::query()->with('customer:id,customer_number,name')
+        // A reversed payment no longer holds its reference: the money can be recorded again correctly.
+        $existing = Payment::query()->with('customer:id,customer_number,name')->whereNull('reversed_at')
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->orderBy('id')->get();
         if ($existing->isEmpty()) {
             return false;

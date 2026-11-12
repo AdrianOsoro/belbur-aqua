@@ -24,9 +24,11 @@ class BillingService
     ) {}
 
     public function findTariff(
-        CarbonInterface $billingPeriod
+        CarbonInterface $billingPeriod,
+        string $category = 'DOMESTIC',
     ): TariffSchedule {
         $query = TariffSchedule::query()
+            ->where('category', $category)
             ->whereDate('effective_from', '<=', $billingPeriod)
             ->where(function ($query) use ($billingPeriod) {
                 $query
@@ -45,7 +47,9 @@ class BillingService
         }
 
         if (! $tariff) {
-            throw ValidationException::withMessages(['billingPeriod' => 'No tariff schedule exists for this billing period.']);
+            throw ValidationException::withMessages(['billingPeriod' => $category === 'DOMESTIC'
+                ? 'No tariff schedule exists for this billing period.'
+                : 'No '.strtolower(TariffSchedule::CATEGORIES[$category] ?? $category).' tariff exists for this billing period. Add one in Billing → Tariffs.']);
         }
 
         return $tariff;
@@ -76,9 +80,10 @@ class BillingService
     public function calculate(
         CarbonInterface $billingPeriod,
         string $previousReading,
-        string $currentReading
+        string $currentReading,
+        string $category = 'DOMESTIC',
     ): array {
-        $tariff = $this->findTariff($billingPeriod);
+        $tariff = $this->findTariff($billingPeriod, $category);
 
         return $this->calculateForTariff($tariff, $previousReading, $currentReading) + [
             'due_date' => $billingPeriod->copy()->addDays($tariff->due_days)->toDateString(),
@@ -167,7 +172,8 @@ class BillingService
             $result = $this->calculate(
                 $reading->billing_period,
                 $persistedPrevious,
-                $reading->reading_value
+                $reading->reading_value,
+                (string) ($connection->tariff_category ?? 'DOMESTIC'),
             );
 
             $bill = Bill::create([

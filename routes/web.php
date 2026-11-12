@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\CustomerLookupController;
+use App\Http\Controllers\InboundSmsController;
 use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\PrintableDocumentController;
 use App\Http\Controllers\ReadingPhotoController;
@@ -14,6 +15,7 @@ Route::redirect('/', '/dashboard')->name('home');
 // Safaricom M-Pesa (Daraja C2B) payment notifications: no session or CSRF; guarded by a secret token.
 Route::withoutMiddleware([ValidateCsrfToken::class])->middleware('throttle:120,1')->group(function () {
     Route::post('/mpesa/c2b/{token}/validation', [MpesaCallbackController::class, 'validation'])->name('mpesa.c2b.validation');
+    Route::post('/sms/inbound/{token}', InboundSmsController::class)->name('sms.inbound');
     Route::post('/mpesa/c2b/{token}/confirmation', [MpesaCallbackController::class, 'confirmation'])->name('mpesa.c2b.confirmation');
 });
 
@@ -151,6 +153,13 @@ Route::middleware([
         'admin.billing.tariffs'
     )->name('billing.tariffs');
 
+    Route::livewire('/settings', 'admin.settings.settings')->name('settings.index');
+    Route::livewire('/jobs', 'admin.jobs.jobs')->name('jobs.index');
+    Route::livewire('/meters', 'admin.meters.meters')->name('meters.index');
+    Route::livewire('/plant', 'admin.plant.plant-log')->name('plant.index');
+    Route::livewire('/service-management/interruptions', 'admin.service-management.interruptions')->name('interruptions.index');
+    Route::get('/jobs/print', [PrintableDocumentController::class, 'jobs'])->name('jobs.print');
+    Route::get('/jobs/{order}/photo', [PrintableDocumentController::class, 'jobPhoto'])->name('jobs.photo');
     Route::livewire('/staff', 'admin.staff.manage-staff')->name('staff.index');
     Route::livewire('/activity', 'admin.activity.activity-log')->name('activity.index');
     Route::livewire('/messages', 'admin.messages.sms-messages')->name('messages.index');

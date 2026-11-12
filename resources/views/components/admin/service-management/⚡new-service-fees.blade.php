@@ -26,6 +26,9 @@ new class extends Component
 
     public ?int $selectedConnectionId = null;
 
+    /** The fee window is open. */
+    public bool $showDetail = false;
+
     /*
     |--------------------------------------------------------------------------
     | Service Fee Form
@@ -74,6 +77,7 @@ new class extends Component
     public function selectConnection(int $connectionId): void
     {
         $this->selectedConnectionId = $connectionId;
+        $this->showDetail = true;
 
         $this->resetPage('paymentsPage');
 
@@ -86,6 +90,7 @@ new class extends Component
     public function clearSelection(): void
     {
         $this->selectedConnectionId = null;
+        $this->showDetail = false;
 
         $this->resetPage('paymentsPage');
 
@@ -219,37 +224,20 @@ new class extends Component
         </div>
     @enderror
 
-    <div class="grid gap-6 {{ $selectedConnection ? 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : 'lg:grid-cols-[260px_minmax(0,1fr)]' }}">
+    <div class="flex flex-wrap items-end gap-3">
+        <div class="min-w-64 flex-1">
+            <flux:input
+                wire:model.live.debounce.300ms="search"
+                label="Search connections"
+                icon="magnifying-glass"
+                placeholder="Customer name, customer number, phone, connection number or zone"
+            />
+        </div>
+    </div>
 
-        {{-- ========================================================= --}}
-        {{-- LEFT: CONNECTION SEARCH --}}
-        {{-- ========================================================= --}}
+    @if (strlen(trim($search)) >= 2)
+        {{-- Search results, full width; clicking one opens its fee. --}}
 
-        <div class="space-y-4">
-
-            <div class="rounded-xl border bg-white p-4 dark:bg-zinc-900">
-
-                <flux:heading size="lg">
-                    Find connection
-                </flux:heading>
-
-                <flux:text class="mt-1">
-                    Search by customer, customer number, phone, connection number or zone.
-                </flux:text>
-
-                <div class="mt-4">
-                    <flux:input
-                        wire:model.live.debounce.300ms="search"
-                        label="Search connections"
-                        icon="magnifying-glass"
-                        placeholder="Name, number, phone or zone"
-                    />
-                </div>
-
-            </div>
-
-
-            @if (strlen(trim($search)) >= 2)
 
                 <div class="overflow-hidden rounded-xl border bg-white dark:bg-zinc-900">
 
@@ -311,18 +299,9 @@ new class extends Component
 
                 </div>
 
-            @endif
+            
+    @else
 
-        </div>
-
-
-        {{-- ========================================================= --}}
-        {{-- RIGHT: SELECTED CONNECTION --}}
-        {{-- ========================================================= --}}
-
-        <div>
-
-            @if (! $selectedConnection)
 
                 <div class="overflow-hidden rounded-xl border bg-white dark:bg-zinc-900">
 
@@ -420,7 +399,14 @@ new class extends Component
                 </div>
 
 
-            @else
+    @endif
+
+    {{-- The selected connection's fee and receipts, in a window over the list. --}}
+    <flux:modal name="service-fee-detail" variant="flyout" class="w-full max-w-3xl" wire:model.self="showDetail" wire:close="clearSelection">
+        @if ($selectedConnection)
+            @if ($successMessage)
+                <x-ui.notice class="mb-4">{{ $successMessage }}</x-ui.notice>
+            @endif
 
                 <div class="space-y-5">
 
@@ -745,10 +731,7 @@ new class extends Component
 
                 </div>
 
-            @endif
-
-        </div>
-
-    </div>
+        @endif
+    </flux:modal>
 
 </div>

@@ -1,0 +1,192 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\User;
+use App\Models\WorkOrder;
+use App\Models\Zone;
+use App\Support\ActivityLog;
+use App\Support\BusinessDate;
+use App\Support\Staff;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Raises, updates and closes jobs. Administrators manage jobs; the app also raises some itself (a
+ * meter reported broken, a reconnection approved, a disconnection ordered) and closes them when the
+ * matching record is made (meter replaced, reconnection confirmed, disconnection recorded).
+ */
+class WorkOrderService
+{
+    /**
+     * @param  array{type: string, title?: string|null, description?: string|null, priority?: string|null, customer_id?: int|null, connection_id?: int|null, zone?: string|null, assignee?: string|null, due_on?: string|null}  $data
+     */
+    public function create(array $data, User $actor): WorkOrder
+    {
+        return DB::transaction(function () use ($data, $actor) {
+            $actor = Staff::admin($actor);
+
+            return $this->insert($this->validated($data), $actor, null);
+        });
+    }
+
+    /**
+     * Raise a job on the app's behalf, once while it is open: a second call with the same source returns
+     * the open job. The actor is whoever's action caused it (it may be a meter agent's report).
+     *
+     * @param  array{type: string, title?: string|null, description?: string|null, priority?: string|null, customer_id?: int|null, connection_id?: int|null, zone?: string|null, due_on?: string|null}  $data
+     */
+    public function raise(string $source, array $data, User $actor): WorkOrder
+    {
+        $existing = WorkOrder::query()->open()->where('source', $source)->first();
+        if ($existing) {
+            return $existing;
+        }
+        try {
+            return DB::transaction(fn () => $this->insert($this->validated($data), $actor, $source));
+        } catch (UniqueConstraintViolationException) {
+            return WorkOrder::query()->open()->where('source', $source)->firstOrFail();
+        }
+    }
+
+    /** @param  array{status?: string, priority?: string, assignee?: string|null, due_on?: string|null, description?: string|null, title?: string}  $changes */
+    public function update(WorkOrder $order, array $changes, User $actor): WorkOrder
+    {
+        return DB::transaction(function () use ($order, $changes, $actor) {
+            $actor = Staff::admin($actor);
+            $order = WorkOrder::query()->lockForUpdate()->findOrFail($order->id);
+            if (! $order->isOpen()) {
+                throw ValidationException::withMessages(['status' => 'This job is closed. Reopen it to change it.']);
+            }
+            if (isset($changes['status']) && ! in_array($changes['status'], WorkOrder::OPEN_STATUSES, true)) {
+                throw ValidationException::withMessages(['status' => 'Use Complete or Cancel to close a job.']);
+            }
+            if (isset($changes['priority']) && ! array_key_exists($changes['priority'], WorkOrder::PRIORITIES)) {
+                throw ValidationException::withMessages(['priority' => 'Choose a priority.']);
+            }
+            $order->update(array_intersect_key($changes, array_flip(['status', 'priority', 'assignee', 'due_on', 'description', 'title'])));
+
+            return $order;
+        });
+    }
+
+    public function complete(WorkOrder $order, string $outcome, User $actor, ?string $photoPath = null): WorkOrder
+    {
+        $outcome = trim($outcome);
+        if (mb_strlen($outcome) < 3) {
+            throw ValidationException::withMessages(['outcome' => 'Say what was done.']);
+        }
+
+        return $this->close($order, 'DONE', $outcome, $actor, $photoPath);
+    }
+
+    public function cancel(WorkOrder $order, string $reason, User $actor): WorkOrder
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < 3) {
+            throw ValidationException::withMessages(['outcome' => 'Say why the job is cancelled.']);
+        }
+
+        return $this->close($order, 'CANCELLED', $reason, $actor);
+    }
+
+    public function reopen(WorkOrder $order, User $actor): WorkOrder
+    {
+        return DB::transaction(function () use ($order, $actor) {
+            $actor = Staff::admin($actor);
+            $order = WorkOrder::query()->lockForUpdate()->findOrFail($order->id);
+            if ($order->isOpen()) {
+                return $order;
+            }
+            if ($order->source !== null && WorkOrder::query()->open()->where('source', $order->source)->exists()) {
+                throw ValidationException::withMessages(['status' => 'Another open job already covers this.']);
+            }
+            $order->update(['status' => 'OPEN', 'completed_at' => null, 'completed_by' => null]);
+            ActivityLog::record('reopened', $order, [], 'Job reopened');
+
+            return $order;
+        });
+    }
+
+    /**
+     * Close open jobs of a type on a connection because the work was recorded elsewhere (e.g. the
+     * reconnection was confirmed). Returns how many were closed.
+     */
+    public function closeFor(int $connectionId, string $type, string $outcome, User $actor): int
+    {
+        $closed = 0;
+        WorkOrder::query()->open()->where('connection_id', $connectionId)->where('type', $type)->get()
+            ->each(function (WorkOrder $order) use ($outcome, $actor, &$closed) {
+                $order->update(['status' => 'DONE', 'outcome' => $outcome, 'completed_at' => now(), 'completed_by' => $actor->id]);
+                ActivityLog::record('completed', $order, [], $order->number().' done: '.$outcome);
+                $closed++;
+            });
+
+        return $closed;
+    }
+
+    private function close(WorkOrder $order, string $status, string $outcome, User $actor, ?string $photoPath = null): WorkOrder
+    {
+        return DB::transaction(function () use ($order, $status, $outcome, $actor, $photoPath) {
+            $actor = Staff::admin($actor);
+            $order = WorkOrder::query()->lockForUpdate()->findOrFail($order->id);
+            if (! $order->isOpen()) {
+                throw ValidationException::withMessages(['outcome' => 'This job is already closed.']);
+            }
+            $order->update(['status' => $status, 'outcome' => $outcome, 'completed_at' => now(), 'completed_by' => $actor->id]
+                + ($photoPath !== null ? ['photo_path' => $photoPath] : []));
+            ActivityLog::record($status === 'DONE' ? 'completed' : 'cancelled', $order, [], $order->number().' '.($status === 'DONE' ? 'done' : 'cancelled').': '.$outcome);
+
+            return $order;
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function validated(array $data): array
+    {
+        $type = (string) ($data['type'] ?? '');
+        if (! array_key_exists($type, WorkOrder::TYPES)) {
+            throw ValidationException::withMessages(['type' => 'Choose what kind of job this is.']);
+        }
+        $priority = (string) ($data['priority'] ?? 'NORMAL');
+        if (! array_key_exists($priority, WorkOrder::PRIORITIES)) {
+            throw ValidationException::withMessages(['priority' => 'Choose a priority.']);
+        }
+        $connection = ! empty($data['connection_id']) ? Connection::query()->whereKey((int) $data['connection_id'])->firstOrFail() : null;
+        $customerId = $connection !== null ? $connection->customer_id
+            : (! empty($data['customer_id']) ? Customer::query()->whereKey((int) $data['customer_id'])->firstOrFail()->id : null);
+        if ($connection && isset($data['customer_id']) && $data['customer_id'] && (int) $data['customer_id'] !== $connection->customer_id) {
+            throw ValidationException::withMessages(['connection_id' => 'That connection belongs to another customer.']);
+        }
+        $title = trim((string) ($data['title'] ?? ''));
+        $dueOn = filled($data['due_on'] ?? null) ? (string) $data['due_on'] : null;
+        if ($dueOn !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueOn) !== 1) {
+            throw ValidationException::withMessages(['due_on' => 'Enter a valid date.']);
+        }
+
+        return [
+            'type' => $type, 'priority' => $priority,
+            'title' => mb_substr($title !== '' ? $title : WorkOrder::TYPES[$type], 0, 200),
+            'description' => filled($data['description'] ?? null) ? trim((string) $data['description']) : null,
+            'customer_id' => $customerId, 'connection_id' => $connection?->id,
+            'zone' => $connection !== null && $connection->zone !== null ? $connection->zone : (filled($data['zone'] ?? null) ? Zone::ensure((string) $data['zone']) : null),
+            'assignee' => filled($data['assignee'] ?? null) ? mb_substr(trim((string) $data['assignee']), 0, 100) : null,
+            'due_on' => $dueOn ?? ($priority === 'URGENT' ? BusinessDate::today()->toDateString() : null),
+        ];
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function insert(array $data, User $actor, ?string $source): WorkOrder
+    {
+        $order = WorkOrder::query()->create($data + ['status' => 'OPEN', 'source' => $source, 'created_by' => $actor->id]);
+        ActivityLog::record('created', $order, [], $order->number().' raised: '.$order->title);
+
+        return $order;
+    }
+}

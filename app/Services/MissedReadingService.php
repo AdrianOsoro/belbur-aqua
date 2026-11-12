@@ -1,0 +1,69 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\MeterInstallation;
+use App\Models\MissedReading;
+use App\Models\User;
+use App\Sms\CustomerNotifications;
+use App\Support\ActivityLog;
+use App\Support\BusinessDate;
+use App\Support\Staff;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/** Records why a meter could not be read. Meter agents and administrators may report. */
+class MissedReadingService
+{
+    public function report(MeterInstallation $installation, CarbonInterface $month, string $reason, User $actor, ?string $notes = null, ?string $photoPath = null): MissedReading
+    {
+        if (! array_key_exists($reason, MissedReading::REASONS)) {
+            throw ValidationException::withMessages(['missedReason' => 'Choose why the meter could not be read.']);
+        }
+        $notes = $notes === null ? null : (trim($notes) === '' ? null : trim($notes));
+        if ($reason === 'OTHER' && $notes === null) {
+            throw ValidationException::withMessages(['missedNotes' => 'Say what stopped the reading.']);
+        }
+        $period = CarbonImmutable::parse($month->toDateString())->startOfMonth();
+        if ($period->toDateString() > BusinessDate::today()->startOfMonth()->toDateString()) {
+            throw ValidationException::withMessages(['missedReason' => 'A future month cannot be reported.']);
+        }
+
+        $missed = DB::transaction(function () use ($installation, $period, $reason, $actor, $notes, $photoPath) {
+            $actor = Staff::readingRecorder($actor);
+            $installation = MeterInstallation::query()->lockForUpdate()->findOrFail($installation->id);
+            if ($installation->removed_at !== null) {
+                throw ValidationException::withMessages(['missedReason' => 'This meter has been removed.']);
+            }
+            $hasReading = $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $period->toDateString())->exists();
+            if ($hasReading) {
+                throw ValidationException::withMessages(['missedReason' => 'This meter already has a reading for '.$period->format('F Y').'.']);
+            }
+
+            $missed = MissedReading::query()->updateOrCreate(
+                ['meter_installation_id' => $installation->id, 'billing_period' => $period->toDateString()],
+                ['connection_id' => $installation->connection_id, 'reason' => $reason, 'notes' => $notes, 'reported_by' => $actor->id]
+                    + ($photoPath !== null ? ['photo_path' => $photoPath] : []),
+            );
+            if ($missed->isMeterFault()) {
+                app(WorkOrderService::class)->raise('meter-fault:'.$installation->connection_id, [
+                    'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
+                    'title' => 'Meter '.MissedReading::label($reason).' – replace or repair',
+                    'description' => 'Reported from the walk list for '.$period->format('F Y').($notes ? ': '.$notes : '.').' Bills are estimated until the meter is replaced.',
+                ], $actor);
+            }
+            ActivityLog::record('reported', $installation->connection, [], 'Meter not read for '.$period->format('F Y').': '.MissedReading::label($reason).($notes ? ' ('.$notes.')' : ''));
+
+            return $missed;
+        });
+
+        // Access problems the customer can fix: ask them, once a month per meter.
+        if (in_array($missed->reason, MissedReading::ACCESS_PROBLEMS, true)) {
+            app(CustomerNotifications::class)->missedReading($missed->connection->customer, $missed);
+        }
+
+        return $missed;
+    }
+}

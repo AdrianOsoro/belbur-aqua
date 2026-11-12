@@ -37,6 +37,33 @@ new class extends Component
 
     public ?string $successMessage = null;
 
+    #[Locked]
+    public ?int $editingDetailsId = null;
+
+    public string $editZone = '';
+
+    public string $editAddress = '';
+
+    public string $editCategory = 'DOMESTIC';
+
+    public function editDetails(int $connectionId): void
+    {
+        $connection = \App\Models\Connection::query()->where('customer_id', $this->customerId)->findOrFail($connectionId);
+        $this->editingDetailsId = $connection->id;
+        $this->editZone = (string) $connection->zone;
+        $this->editAddress = (string) $connection->address;
+        $this->editCategory = (string) ($connection->tariff_category ?? 'DOMESTIC');
+    }
+
+    public function saveDetails(): void
+    {
+        $this->validate(['editZone' => ['nullable', 'string', 'max:100'], 'editAddress' => ['nullable', 'string', 'max:1000'], 'editCategory' => ['required', 'in:'.implode(',', array_keys(\App\Models\TariffSchedule::CATEGORIES))]]);
+        $connection = \App\Models\Connection::query()->where('customer_id', $this->customerId)->findOrFail($this->editingDetailsId);
+        app(CustomerConnectionLifecycleService::class)->updateConnectionDetails($connection, $this->editZone, $this->editAddress, Auth::user(), $this->editCategory);
+        $this->editingDetailsId = null;
+        $this->successMessage = 'Connection details saved.';
+    }
+
     public function createConnection(): void
     {
         $this->resetConnectionForm();
@@ -89,10 +116,7 @@ new class extends Component
                 'required',
                 'string',
                 'max:50',
-                Rule::unique(
-                    'meters',
-                    'meter_number'
-                ),
+                \App\Models\Meter::installableRule(),
             ],
 
             'initialReading' => [
@@ -168,6 +192,7 @@ new class extends Component
             ->findOrFail($this->customerId);
 
         return [
+            'zoneOptions' => \App\Models\Zone::names(),
             'customer' => $customer,
         ];
     }
@@ -182,15 +207,20 @@ new class extends Component
             Water connections
         </flux:heading>
 
-        <flux:button
-            size="sm"
-            variant="primary"
-            wire:click="createConnection"
-        >
-            Add connection
-        </flux:button>
+        <div class="flex gap-2">
+            <flux:button size="sm" x-on:click="$dispatch('open-connection-change', { action: 'apply', connection: null })">New application</flux:button>
+            <flux:button
+                size="sm"
+                variant="primary"
+                wire:click="createConnection"
+            >
+                Add connection
+            </flux:button>
+        </div>
 
     </div>
+
+    <livewire:admin.customers.connection-changes :customer-id="$customerId" :key="'connection-changes-'.$customerId" />
 
     @error('customer')
         <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
@@ -230,11 +260,15 @@ new class extends Component
                     label="Connection date"
                 />
 
-                <flux:input
-                    wire:model="zone"
-                    label="Zone"
-                    placeholder="e.g. Zone A"
-                />
+                @if ($zoneOptions !== [])
+                    <flux:select wire:model="zone" label="Zone" placeholder="Choose a zone" description="Add zones on Settings → Zones.">
+                        @foreach ($zoneOptions as $option)
+                            <flux:select.option :value="$option">{{ $option }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                @else
+                    <flux:input wire:model="zone" label="Zone" placeholder="e.g. Zone A" />
+                @endif
 
                 <flux:input
                     wire:model="address"
@@ -325,17 +359,42 @@ new class extends Component
         {{ $connection->connection_number }}
     </div>
 
-    <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
-        {{ $connection->zone ?? 'No zone' }}
-        <x-ui.status-badge :status="$connection->status" />
-    </div>
-
-    @if ($connection->address)
-
-        <div class="mt-2 text-sm">
-            {{ $connection->address }}
+    @if ($editingDetailsId === $connection->id)
+        <form wire:submit="saveDetails" class="mt-3 grid gap-3 md:grid-cols-2">
+            <flux:select wire:model="editZone" label="Zone" placeholder="No zone">
+                <flux:select.option value="">No zone</flux:select.option>
+                @foreach ($zoneOptions as $option)
+                    <flux:select.option :value="$option">{{ $option }}</flux:select.option>
+                @endforeach
+            </flux:select>
+            <flux:input wire:model="editAddress" label="Premises / Address" />
+            <flux:select wire:model="editCategory" label="Tariff" description="Applies from the next bill.">
+                @foreach (\App\Models\TariffSchedule::CATEGORIES as $value => $label)
+                    <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+                @endforeach
+            </flux:select>
+            <div class="flex gap-2 md:col-span-2">
+                <flux:button size="sm" type="submit" variant="primary">Save details</flux:button>
+                <flux:button size="sm" variant="ghost" wire:click="$set('editingDetailsId', null)">Cancel</flux:button>
+            </div>
+        </form>
+    @else
+        <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
+            {{ $connection->zone ?? 'No zone' }}
+            <x-ui.status-badge :status="$connection->status" />
+            @if (($connection->tariff_category ?? 'DOMESTIC') !== 'DOMESTIC')
+                <span class="rounded bg-violet-50 px-1.5 text-xs font-medium text-violet-800">{{ \App\Models\TariffSchedule::CATEGORIES[$connection->tariff_category] }}</span>
+            @endif
+            <button type="button" class="text-xs font-medium text-teal-700 hover:underline" wire:click="editDetails({{ $connection->id }})">Edit zone, address or tariff</button>
         </div>
 
+        @if ($connection->address)
+
+            <div class="mt-2 text-sm">
+                {{ $connection->address }}
+            </div>
+
+        @endif
     @endif
 
 
@@ -383,12 +442,28 @@ new class extends Component
 
         </div>
 
-    @else
+    @elseif ($connection->status === 'PENDING')
+
+        <div class="mt-3 border-t pt-3 text-sm text-amber-800">
+            Applied for; no meter yet.
+            <flux:button size="sm" class="ml-2" x-on:click="$dispatch('open-connection-change', { action: 'install', connection: {{ $connection->id }} })">Install meter</flux:button>
+        </div>
+
+    @elseif ($connection->status !== 'CLOSED')
 
         <div class="mt-3 text-sm text-red-600">
             No active meter installed.
         </div>
 
+    @endif
+
+    @if (in_array($connection->status, ['ACTIVE', 'DISCONNECTED', 'PENDING'], true))
+        <div class="mt-3 flex flex-wrap gap-3 text-xs">
+            @if ($connection->status === 'ACTIVE' && $activeInstallation)
+                <button type="button" class="font-medium text-teal-700 hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'owner', connection: {{ $connection->id }} })">Change of owner</button>
+            @endif
+            <button type="button" class="font-medium text-red-700 hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'close', connection: {{ $connection->id }} })">Close connection</button>
+        </div>
     @endif
 
     {{-- Meter installation history --}}

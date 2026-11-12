@@ -21,6 +21,7 @@ The page has two parts.
 | Customers sharing a phone number | Review | Active customers whose numbers match on the last nine digits. |
 | Customers without a phone number | Review | Active customers with no phone. |
 | Meters last billed on an estimate | Review | Active meters whose latest bill used an estimated reading (see FINANCIAL-SAFETY.md, Estimated bills). |
+| Meters that cannot be read | Review | Active meters an agent reported broken or missing, or could not read in two of the last three months (reported with **Can't read this meter?** on Record reading). |
 
 Thresholds live in `config/data-health.php`.
 

@@ -1,7 +1,14 @@
 <?php
 
 use App\Models\Customer;
+use App\Models\Payment;
+use App\Queries\CustomerDirectory;
 use App\Services\AccountService;
+use App\Services\PaymentReversalService;
+use App\Support\Staff;
+use Flux\Flux;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -11,17 +18,69 @@ new class extends Component
 
     public int $customerId;
 
-    public function with(
-        AccountService $accountService
-    ): array {
-        $customer = Customer::findOrFail(
-            $this->customerId
-        );
+    /** The payment being reversed or moved, and how. */
+    public ?int $paymentId = null;
+
+    public string $mode = 'reverse';
+
+    public string $reason = '';
+
+    public string $customerSearch = '';
+
+    public ?int $transferToId = null;
+
+    #[On('account-adjustment-recorded')]
+    public function refresh(): void {}
+
+    public function start(int $paymentId, string $mode): void
+    {
+        $payment = Payment::query()->where('customer_id', $this->customerId)->whereNull('reversed_at')->findOrFail($paymentId);
+        $this->paymentId = $payment->id;
+        $this->mode = $mode === 'move' ? 'move' : 'reverse';
+        $this->reset('reason', 'customerSearch', 'transferToId');
+        $this->resetErrorBag();
+        Flux::modal('payment-correction')->show();
+    }
+
+    public function chooseCustomer(int $customerId): void
+    {
+        $this->transferToId = $customerId;
+    }
+
+    public function save(PaymentReversalService $service): void
+    {
+        abort_unless(Staff::permits(Auth::user(), 'manage'), 403);
+        $this->validate([
+            'reason' => ['required', 'string', 'min:'.PaymentReversalService::MIN_REASON, 'max:500'],
+            'transferToId' => $this->mode === 'move' ? ['required', 'integer', 'exists:customers,id'] : ['nullable'],
+        ], ['transferToId.required' => 'Choose the customer the payment belongs to.']);
+
+        $payment = Payment::query()->where('customer_id', $this->customerId)->findOrFail($this->paymentId);
+        if ($this->mode === 'move') {
+            $moved = $service->transfer($payment, Customer::query()->findOrFail($this->transferToId), Auth::user(), $this->reason);
+            session()->flash('payment-status', 'Payment moved to '.$moved->customer->customer_number.' as '.$moved->payment_number.'.');
+        } else {
+            $service->reverse($payment, Auth::user(), $this->reason);
+            session()->flash('payment-status', 'Payment '.$payment->payment_number.' reversed. The charges it paid are open again.');
+        }
+
+        Flux::modal('payment-correction')->close();
+        $this->reset('paymentId', 'reason', 'customerSearch', 'transferToId');
+        $this->dispatch('account-adjustment-recorded');
+    }
+
+    public function with(AccountService $accountService, CustomerDirectory $directory): array
+    {
+        $customer = Customer::findOrFail($this->customerId);
+        $selected = $this->paymentId ? Payment::query()->find($this->paymentId) : null;
 
         return [
-            'payments' => $accountService->paginatedPayments(
-                $customer
-            ),
+            'payments' => $accountService->paginatedPayments($customer),
+            'selected' => $selected,
+            'matches' => $this->mode === 'move' && $this->transferToId === null
+                ? $directory->quickSearch($this->customerSearch, 6)->reject(fn ($row) => (int) $row->id === $this->customerId)
+                : collect(),
+            'transferTo' => $this->transferToId ? Customer::query()->find($this->transferToId) : null,
         ];
     }
 };
@@ -29,8 +88,13 @@ new class extends Component
 ?>
 
 @php($methodLabels = \App\Models\Payment::METHOD_LABELS)
+@php($tz = \App\Support\BusinessDate::timezone())
 <div>
     <flux:heading size="lg">Payments</flux:heading>
+
+    @if (session('payment-status'))
+        <x-ui.notice variant="success" class="mt-3">{{ session('payment-status') }}</x-ui.notice>
+    @endif
 
     <div class="mt-3 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
         <table class="ba-table ba-table-stack w-full text-sm">
@@ -47,14 +111,36 @@ new class extends Component
             </thead>
             <tbody>
                 @forelse ($payments as $payment)
-                    <tr>
-                        <td data-label="Received">{{ $payment->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('d M Y H:i') }}</td>
+                    <tr @class(['text-zinc-400' => $payment->reversed_at])>
+                        <td data-label="Received">
+                            {{ $payment->paid_at->timezone($tz)->format('d M Y H:i') }}
+                            @if ($payment->transferredFrom)
+                                <span class="block text-xs text-zinc-500">Moved from {{ $payment->transferredFrom->customer->customer_number }}</span>
+                            @endif
+                        </td>
                         <td data-label="Method">{{ $methodLabels[$payment->method] ?? $payment->method }}</td>
                         <td data-label="Reference">{{ $payment->transaction_reference ?? '—' }}</td>
                         <td data-label="Connection">{{ $payment->connection?->connection_number ?? '—' }}</td>
-                        <td data-label="Amount" class="text-right font-medium"><x-ui.money :amount="(string) $payment->amount" /></td>
-                        <td class="ba-table-actions text-right">
+                        <td data-label="Amount" class="text-right font-medium">
+                            <span @class(['line-through' => $payment->reversed_at])><x-ui.money :amount="(string) $payment->amount" /></span>
+                            @if ($payment->reversed_at)
+                                <span class="block text-xs font-normal text-red-700">
+                                    {{ $payment->transferredTo ? 'Moved to '.$payment->transferredTo->customer->customer_number : 'Reversed' }}
+                                    {{ $payment->reversed_at->timezone($tz)->format('j M Y') }} · {{ $payment->reversal_reason }}
+                                </span>
+                            @endif
+                        </td>
+                        <td class="ba-table-actions text-right whitespace-nowrap">
                             <a href="{{ route('admin.payments.receipt', $payment) }}" target="_blank" rel="noopener" class="text-sm font-medium text-teal-700 underline-offset-2 hover:underline ba-touch-link">Receipt</a>
+                            @if (! $payment->reversed_at)
+                                <flux:dropdown align="end">
+                                    <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="Correct payment {{ $payment->payment_number }}" />
+                                    <flux:menu>
+                                        <flux:menu.item icon="arrows-right-left" wire:click="start({{ $payment->id }}, 'move')">Move to another customer</flux:menu.item>
+                                        <flux:menu.item icon="arrow-uturn-left" variant="danger" wire:click="start({{ $payment->id }}, 'reverse')">Reverse payment</flux:menu.item>
+                                    </flux:menu>
+                                </flux:dropdown>
+                            @endif
                         </td>
                     </tr>
                 @empty
@@ -67,4 +153,60 @@ new class extends Component
     @if ($payments->hasPages())
         <div class="mt-4">{{ $payments->links() }}</div>
     @endif
+
+    <flux:modal name="payment-correction" class="w-full max-w-lg">
+        @if ($selected)
+            <form wire:submit="save" class="space-y-5">
+                <div>
+                    <flux:heading size="lg">{{ $mode === 'move' ? 'Move payment to another customer' : 'Reverse payment' }}</flux:heading>
+                    <flux:text class="mt-1">
+                        <x-ui.money :amount="(string) $selected->amount" /> · {{ $methodLabels[$selected->method] ?? $selected->method }}
+                        @if ($selected->transaction_reference) · {{ $selected->transaction_reference }} @endif
+                        · {{ $selected->paid_at->timezone($tz)->format('j M Y') }}
+                    </flux:text>
+                </div>
+
+                <div class="space-y-2 text-sm text-zinc-700">
+                    @if ($mode === 'move')
+                        <p>Use this when the money was recorded on the wrong account. This account's bills that the payment paid open again; the same amount, reference and date are recorded on the customer you choose and applied to their oldest charges.</p>
+                    @else
+                        <p>Use this for a duplicate entry, a bounced cheque or money that never arrived. The payment stays on the statement, marked reversed; the bills it paid open again and the customer owes that amount once more.</p>
+                        @if ($selected->method === 'MPESA')
+                            <p class="text-amber-800">If this M-Pesa money really arrived, use <strong>Move</strong> instead. A reversed M-Pesa receipt goes back to M-Pesa payments for review.</p>
+                        @endif
+                    @endif
+                </div>
+
+                @if ($mode === 'move')
+                    @if ($transferTo)
+                        <div class="flex items-center justify-between rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm">
+                            <span><strong>{{ $transferTo->name }}</strong> · {{ $transferTo->customer_number }}</span>
+                            <flux:button size="sm" variant="ghost" wire:click="$set('transferToId', null)">Change</flux:button>
+                        </div>
+                    @else
+                        <flux:input wire:model.live.debounce.300ms="customerSearch" label="Customer the payment belongs to" icon="magnifying-glass" placeholder="Name, customer number, phone or meter" />
+                        @if ($matches->isNotEmpty())
+                            <ul class="divide-y rounded-lg border">
+                                @foreach ($matches as $match)
+                                    <li><button type="button" wire:click="chooseCustomer({{ $match->id }})" class="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">
+                                        <strong>{{ $match->name }}</strong> · {{ $match->customer_number }}@if ($match->phone) · {{ $match->phone }}@endif
+                                    </button></li>
+                                @endforeach
+                            </ul>
+                        @endif
+                    @endif
+                    <flux:error name="transferTo" />
+                    <flux:error name="transferToId" />
+                @endif
+
+                <flux:textarea wire:model="reason" label="Reason" rows="2" placeholder="{{ $mode === 'move' ? 'e.g. Customer typed a neighbour\'s account number' : 'e.g. Entered twice; cheque returned unpaid' }}" />
+                <flux:error name="payment" />
+
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>
+                    <flux:button type="submit" :variant="$mode === 'move' ? 'primary' : 'danger'">{{ $mode === 'move' ? 'Move payment' : 'Reverse payment' }}</flux:button>
+                </div>
+            </form>
+        @endif
+    </flux:modal>
 </div>

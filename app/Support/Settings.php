@@ -1,0 +1,191 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
+use PDOException;
+
+/**
+ * Settings an administrator changes on Administration → Settings, without a redeploy.
+ *
+ * Each setting is a config key (config/billing.php, config/sms.php). A saved value overrides the config
+ * value for every request; a setting never saved keeps its config (.env) value. Values are read once per
+ * request from a cache that every save clears.
+ */
+final class Settings
+{
+    private const CACHE_KEY = 'app-settings';
+
+    /** Placeholders every customer text can use, in addition to its own. */
+    public const COMMON_PLACEHOLDERS = ['{name}', '{customer_number}', '{balance}', '{pay}', '{phone}'];
+
+    /**
+     * Every setting: config key => how it is shown and checked.
+     *
+     * @var array<string, array{group: string, label: string, type: string, rules: list<string>, help?: string, placeholders?: list<string>}>
+     */
+    public const DEFINITIONS = [
+        'billing.business.name' => ['group' => 'business', 'label' => 'Business name', 'type' => 'text', 'rules' => ['required', 'string', 'max:150']],
+        'billing.business.address' => ['group' => 'business', 'label' => 'Address', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:255']],
+        'billing.business.phone' => ['group' => 'business', 'label' => 'Phone for customer queries', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:40'], 'help' => 'Shown on bills and as {phone} in texts.'],
+        'billing.business.email' => ['group' => 'business', 'label' => 'Email', 'type' => 'text', 'rules' => ['nullable', 'email', 'max:150']],
+        'billing.business.kra_pin' => ['group' => 'business', 'label' => 'KRA PIN', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:20']],
+        'billing.business.slogan' => ['group' => 'business', 'label' => 'Slogan', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:150']],
+        'billing.business.mpesa_paybill' => ['group' => 'business', 'label' => 'M-Pesa Paybill', 'type' => 'text', 'rules' => ['nullable', 'regex:/^[0-9]{5,7}$/'], 'help' => 'Printed on bills and used as {pay} in texts.'],
+        'billing.business.mpesa_account' => ['group' => 'business', 'label' => 'M-Pesa account number', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:30'], 'help' => 'Leave empty when customers pay with their own customer number as the account.'],
+
+        'billing.collections.reminder_after_days' => ['group' => 'collections', 'label' => 'Send a reminder when a bill is overdue by (days)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:90']],
+        'billing.collections.disconnect_after_days' => ['group' => 'collections', 'label' => 'Due for disconnection when arrears are overdue by (days)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:7', 'max:365']],
+        'billing.collections.disconnect_min_arrears' => ['group' => 'collections', 'label' => 'Minimum overdue amount for disconnection (KES)', 'type' => 'money', 'rules' => ['required', 'numeric', 'min:0', 'max:1000000']],
+        'billing.collections.auto_field_after_days' => ['group' => 'collections', 'label' => 'Put customers on the field list this many days after their disconnection warning (0 = never, do it by hand)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:0', 'max:60']],
+        'billing.reconnection_fee' => ['group' => 'collections', 'label' => 'Reconnection fee (KES)', 'type' => 'money', 'rules' => ['required', 'numeric', 'min:0', 'max:1000000']],
+        'billing.estimation.history_bills' => ['group' => 'collections', 'label' => 'Estimates use the average of the last (bills)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:12']],
+        'billing.estimation.max_consecutive' => ['group' => 'collections', 'label' => 'Most estimates in a row before a meter must be read', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:6']],
+
+        'sms.bill_review' => ['group' => 'messages', 'label' => 'Hold bill texts for review on the billing run before sending', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.bill_issued' => ['group' => 'messages', 'label' => 'Text each customer their bill', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.payment_received' => ['group' => 'messages', 'label' => 'Text a receipt when a payment is recorded', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.overdue_reminder' => ['group' => 'messages', 'label' => 'Text overdue reminders', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.disconnection_warning' => ['group' => 'messages', 'label' => 'Text disconnection warnings', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.arrangement_agreed' => ['group' => 'messages', 'label' => 'Text the customer when a payment plan is agreed', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.instalment_reminder' => ['group' => 'messages', 'label' => 'Remind customers two days before a plan instalment', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.missed_reading' => ['group' => 'messages', 'label' => 'Ask for access when an agent could not reach a meter', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.interruption_notice' => ['group' => 'messages', 'label' => 'Text affected customers about supply interruptions', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.supply_restored' => ['group' => 'messages', 'label' => 'Text them again when supply is restored', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.templates.bill_issued' => ['group' => 'messages', 'label' => 'Bill text', 'type' => 'template', 'rules' => ['required', 'string', 'max:640'],
+            'placeholders' => ['{month}', '{estimated}', '{meter}', '{prev}', '{curr}', '{used}', '{charge}', '{standing}', '{bill}', '{arrears}', '{total}', '{due}']],
+        'sms.templates.payment_received' => ['group' => 'messages', 'label' => 'Payment receipt text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{amount}', '{ref}', '{date}']],
+        'sms.templates.overdue_reminder' => ['group' => 'messages', 'label' => 'Overdue reminder text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{month}', '{outstanding}', '{due}']],
+        'sms.templates.disconnection_warning' => ['group' => 'messages', 'label' => 'Disconnection warning text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{arrears}', '{since}']],
+        'sms.templates.arrangement_agreed' => ['group' => 'messages', 'label' => 'Payment plan agreed text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{total}', '{count}', '{amount}', '{first_due}']],
+        'sms.templates.interruption_notice' => ['group' => 'messages', 'label' => 'Interruption notice text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{zones}', '{start}', '{until}', '{cause}']],
+        'sms.templates.supply_restored' => ['group' => 'messages', 'label' => 'Supply restored text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{zones}']],
+        'sms.templates.missed_reading' => ['group' => 'messages', 'label' => 'Meter not reached text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{reason}']],
+        'sms.templates.instalment_reminder' => ['group' => 'messages', 'label' => 'Plan instalment reminder text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
+            'placeholders' => ['{amount}', '{due}']],
+    ];
+
+    /** Apply saved settings on top of config. Called once per request from AppServiceProvider. */
+    public static function apply(): void
+    {
+        foreach (self::saved() as $key => $value) {
+            if (array_key_exists($key, self::DEFINITIONS)) {
+                config([$key => $value]);
+            }
+        }
+    }
+
+    /** @return array<string, mixed> saved values by key */
+    public static function saved(): array
+    {
+        try {
+            return Cache::rememberForever(self::CACHE_KEY, fn () => DB::table('settings')->pluck('value', 'key')
+                ->map(fn ($value) => json_decode((string) $value, true))->all());
+        } catch (QueryException|PDOException) {
+            // Before the settings table exists (first migration) config values apply.
+            return [];
+        }
+    }
+
+    /** @return array<string, array{group: string, label: string, type: string, rules: list<string>, help?: string, placeholders?: list<string>}> */
+    public static function group(string $group): array
+    {
+        return array_filter(self::DEFINITIONS, fn (array $definition) => $definition['group'] === $group);
+    }
+
+    /**
+     * Validate and save values; only keys that changed are written. Returns the keys changed.
+     *
+     * @param  array<string, mixed>  $values  config key => new value
+     * @return list<string>
+     */
+    public static function save(array $values, User $actor): array
+    {
+        $values = array_intersect_key($values, self::DEFINITIONS);
+        $rules = [];
+        $data = [];
+        foreach ($values as $key => $value) {
+            $field = self::field($key);
+            $rules[$field] = self::DEFINITIONS[$key]['rules'];
+            $data[$field] = is_string($value) ? trim($value) : $value;
+        }
+        $attributes = collect($values)->mapWithKeys(fn ($v, $key) => [self::field($key) => strtolower(self::DEFINITIONS[$key]['label'])])->all();
+        $validated = Validator::make($data, $rules, [], $attributes)->validate();
+
+        $changed = DB::transaction(function () use ($validated, $actor) {
+            Staff::admin($actor);
+            $changed = [];
+            foreach ($validated as $field => $value) {
+                $key = self::key($field);
+                $value = self::cast($key, $value);
+                $before = config($key);
+                if ($before === $value) {
+                    continue;
+                }
+                DB::table('settings')->updateOrInsert(['key' => $key], [
+                    'value' => json_encode($value, JSON_THROW_ON_ERROR), 'updated_by' => $actor->id,
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+                ActivityLog::record('setting changed', null, [$key => [$before, $value]], 'Setting changed: '.self::DEFINITIONS[$key]['label']);
+                $changed[] = $key;
+            }
+
+            return $changed;
+        });
+
+        Cache::forget(self::CACHE_KEY);
+        self::apply();
+        foreach ($changed as $key) {
+            config([$key => self::cast($key, $validated[self::field($key)])]);
+        }
+
+        return $changed;
+    }
+
+    /** Return a setting to its config (.env) value. */
+    public static function reset(string $key, User $actor): void
+    {
+        if (! array_key_exists($key, self::DEFINITIONS)) {
+            throw ValidationException::withMessages(['settings' => 'Unknown setting.']);
+        }
+        DB::transaction(function () use ($key, $actor) {
+            Staff::admin($actor);
+            DB::table('settings')->where('key', $key)->delete();
+            ActivityLog::record('setting reset', null, [], 'Setting returned to default: '.self::DEFINITIONS[$key]['label']);
+        });
+        Cache::forget(self::CACHE_KEY);
+    }
+
+    /** Livewire-safe field name for a config key (dots would nest). */
+    public static function field(string $key): string
+    {
+        return str_replace('.', '__', $key);
+    }
+
+    public static function key(string $field): string
+    {
+        return str_replace('__', '.', $field);
+    }
+
+    private static function cast(string $key, mixed $value): mixed
+    {
+        return match (self::DEFINITIONS[$key]['type']) {
+            'integer' => (int) $value,
+            'boolean' => (bool) $value,
+            'money' => Decimal::normalize((string) $value),
+            default => $value === null ? '' : (string) $value,
+        };
+    }
+}

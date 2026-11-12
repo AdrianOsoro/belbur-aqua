@@ -27,10 +27,18 @@ class Connection extends Model
         'address',
         'connected_at',
         'status',
+        'tariff_category',
     ];
 
     protected static function booted(): void
     {
+        // A zone must be on the zones list: match an existing one regardless of case and spacing, or add it.
+        static::saving(function (Connection $connection) {
+            if ($connection->isDirty('zone')) {
+                $connection->zone = Zone::ensure($connection->zone);
+            }
+        });
+
         static::creating(function (Connection $connection) {
 
             /*

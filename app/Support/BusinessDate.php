@@ -28,6 +28,15 @@ final class BusinessDate
         return $date->toDateString() > self::today()->toDateString();
     }
 
+    /**
+     * An instant written for comparison with (or storage in) a timestamptz column: UTC with an explicit
+     * offset, so PostgreSQL never reads it in its own session time zone.
+     */
+    public static function instant(CarbonInterface $at): string
+    {
+        return $at->copy()->utc()->format('Y-m-d H:i:sP');
+    }
+
     public static function timezone(): string
     {
         // Pure unit tests and standalone scripts have no configuration repository: use UTC.

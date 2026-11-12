@@ -1,0 +1,210 @@
+<?php
+
+use App\Models\Meter;
+use App\Services\MeterStockService;
+use App\Services\WorkOrderService;
+use App\Support\BusinessDate;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Title('Meters')] class extends Component
+{
+    use WithPagination;
+
+    #[Url]
+    public string $status = '';
+
+    #[Url]
+    public string $search = '';
+
+    #[Url]
+    public string $sort = 'number';
+
+    public string $newMeters = '';
+
+    public string $newNotes = '';
+
+    public ?int $editingId = null;
+
+    public string $newStatus = '';
+
+    public string $statusNote = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['status', 'search', 'sort'], true)) {
+            $this->resetPage();
+        }
+    }
+
+    public function addStock(MeterStockService $stock): void
+    {
+        $result = $stock->addToStock($this->newMeters, Auth::user(), $this->newNotes);
+        $this->reset('newMeters', 'newNotes');
+        $this->dispatch('toast', message: count($result['added']).' added to stock'.($result['skipped'] ? '; already registered: '.implode(', ', $result['skipped']) : '').'.', type: 'success');
+    }
+
+    public function edit(int $id): void
+    {
+        $this->resetValidation();
+        $this->editingId = $id;
+        $this->newStatus = (string) Meter::query()->whereKey($id)->value('status');
+        $this->statusNote = '';
+    }
+
+    public function saveStatus(MeterStockService $stock): void
+    {
+        $stock->setStatus(Meter::query()->findOrFail($this->editingId), $this->newStatus, $this->statusNote, Auth::user());
+        $this->editingId = null;
+    }
+
+    /** An installed meter that is not working: raise a job to replace it. */
+    public function reportFault(int $installationId, WorkOrderService $jobs): void
+    {
+        $installation = \App\Models\MeterInstallation::query()->with('meter')->whereNull('removed_at')->findOrFail($installationId);
+        $job = $jobs->raise('meter-fault:'.$installation->connection_id, [
+            'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
+            'title' => 'Meter '.$installation->meter->meter_number.' faulty – replace or repair',
+        ], Auth::user());
+        $this->dispatch('toast', message: $job->number().' raised to replace the meter.', type: 'success');
+    }
+
+    public function with(): array
+    {
+        $current = DB::table('meter_installations as i')->whereNull('i.removed_at')
+            ->join('connections as c', 'c.id', '=', 'i.connection_id')->join('customers as cu', 'cu.id', '=', 'c.customer_id')
+            ->select('i.meter_id', 'i.id as installation_id', 'i.installed_at', 'c.connection_number', 'c.zone', 'c.status as connection_status', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number');
+        $lastReading = DB::table('meter_readings as r')->join('meter_installations as ri', 'ri.id', '=', 'r.meter_installation_id')
+            ->selectRaw('DISTINCT ON (ri.meter_id) ri.meter_id, r.reading_value, r.reading_date, r.is_estimated')
+            ->orderBy('ri.meter_id')->orderByDesc('r.reading_date')->orderByDesc('r.id');
+        $firstUse = DB::table('meter_installations')->groupBy('meter_id')->selectRaw('meter_id, MIN(installed_at) AS first_installed, COUNT(*) AS installs');
+
+        $meters = DB::table('meters as m')
+            ->leftJoinSub($current, 'cur', 'cur.meter_id', '=', 'm.id')
+            ->leftJoinSub($lastReading, 'lr', 'lr.meter_id', '=', 'm.id')
+            ->leftJoinSub($firstUse, 'fu', 'fu.meter_id', '=', 'm.id')
+            ->when($this->status !== '', fn ($q) => $q->where('m.status', $this->status))
+            ->when(trim($this->search) !== '', function ($q) {
+                $like = '%'.addcslashes(trim($this->search), '%_\\').'%';
+                $q->where(fn ($q) => $q->where('m.meter_number', 'ilike', $like)->orWhere('cur.customer_name', 'ilike', $like)
+                    ->orWhere('cur.customer_number', 'ilike', $like)->orWhere('cur.connection_number', 'ilike', $like)->orWhere('cur.zone', 'ilike', $like));
+            })
+            ->select('m.id', 'm.meter_number', 'm.status', 'm.notes', 'cur.installation_id', 'cur.connection_number', 'cur.zone', 'cur.connection_status', 'cur.customer_id', 'cur.customer_name',
+                'lr.reading_value', 'lr.reading_date', 'lr.is_estimated', 'fu.first_installed', 'fu.installs')
+            ->when($this->sort === 'oldest', fn ($q) => $q->orderByRaw('fu.first_installed NULLS LAST'), fn ($q) => $q->orderBy($this->sort === 'zone' ? 'cur.zone' : 'm.meter_number'))
+            ->orderBy('m.meter_number')
+            ->paginate(50);
+
+        return [
+            'meters' => $meters,
+            'counts' => DB::table('meters')->groupBy('status')->selectRaw('status, COUNT(*) AS n')->pluck('n', 'status')->map(fn ($n) => (int) $n)->all(),
+            'notRead' => DB::table('meter_installations as i')->whereNull('i.removed_at')
+                ->join('connections as c', 'c.id', '=', 'i.connection_id')->where('c.status', 'ACTIVE')
+                ->where('i.installed_at', '<', BusinessDate::today()->subMonths(3)->toDateString())
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('meter_readings as r')->whereColumn('r.meter_installation_id', 'i.id')
+                    ->where('r.is_estimated', false)->where('r.reading_date', '>=', BusinessDate::today()->subMonths(3)->toDateString()))->count(),
+            'today' => BusinessDate::today(),
+        ];
+    }
+};
+?>
+
+<div class="space-y-6">
+    <x-ui.page-header title="Meters" description="Every meter Belbur owns: where it is, when it went in, and its last reading. New meters go into stock here and are taken from stock when installed." />
+
+    <div class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <button type="button" wire:click="$set('status', '')" @class(['ba-card p-3 text-left', 'ring-2 ring-teal-600' => $status === ''])><div class="text-xs text-zinc-500">All meters</div><div class="text-xl font-semibold">{{ number_format(array_sum($counts)) }}</div></button>
+        @foreach (Meter::STATUSES as $value => $label)
+            <button type="button" wire:click="$set('status', '{{ $value }}')" @class(['ba-card p-3 text-left', 'ring-2 ring-teal-600' => $status === $value])><div class="text-xs text-zinc-500">{{ $label }}</div><div @class(['text-xl font-semibold', 'text-red-700' => in_array($value, ['FAULTY', 'LOST'], true) && ($counts[$value] ?? 0) > 0])>{{ number_format($counts[$value] ?? 0) }}</div></button>
+        @endforeach
+    </div>
+    @if ($notRead > 0)
+        <x-ui.notice variant="warning">{{ number_format($notRead) }} installed {{ Str::plural('meter', $notRead) }} on active connections {{ $notRead === 1 ? 'has' : 'have' }} had no actual reading in three months.</x-ui.notice>
+    @endif
+
+    <div class="flex flex-wrap items-end gap-3">
+        <div class="min-w-56 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Meter, customer, connection or zone" size="sm" /></div>
+        <flux:select wire:model.live="sort" label="Order" size="sm" class="w-44">
+            <flux:select.option value="number">Meter number</flux:select.option>
+            <flux:select.option value="zone">Zone</flux:select.option>
+            <flux:select.option value="oldest">Oldest first</flux:select.option>
+        </flux:select>
+    </div>
+
+    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <thead><tr><th>Meter</th><th>Status</th><th>Where</th><th>In service since</th><th>Last reading</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+                @forelse ($meters as $meter)
+                    <tr wire:key="meter-{{ $meter->id }}">
+                        <td data-label="Meter" class="font-medium">{{ $meter->meter_number }}@if ($meter->notes)<span class="block whitespace-pre-line text-xs font-normal text-zinc-500">{{ Str::limit($meter->notes, 120) }}</span>@endif</td>
+                        <td data-label="Status">
+                            @if ($editingId === $meter->id)
+                                <form wire:submit="saveStatus" class="space-y-1">
+                                    <flux:select wire:model="newStatus" size="sm">
+                                        @foreach (['AVAILABLE', 'FAULTY', 'LOST', 'RETIRED'] as $value)<flux:select.option :value="$value">{{ Meter::STATUSES[$value] }}</flux:select.option>@endforeach
+                                    </flux:select>
+                                    <flux:input wire:model="statusNote" size="sm" placeholder="Note (optional)" />
+                                    <flux:error name="status" />
+                                    <div class="flex gap-1"><flux:button size="xs" type="submit" variant="primary">Save</flux:button><flux:button size="xs" variant="ghost" wire:click="$set('editingId', null)">Cancel</flux:button></div>
+                                </form>
+                            @else
+                                <span @class(['font-medium', 'text-green-700' => $meter->status === 'INSTALLED', 'text-teal-700' => $meter->status === 'AVAILABLE', 'text-red-700' => in_array($meter->status, ['FAULTY', 'LOST'], true), 'text-zinc-500' => $meter->status === 'RETIRED'])>{{ Meter::STATUSES[$meter->status] ?? $meter->status }}</span>
+                            @endif
+                        </td>
+                        <td data-label="Where">
+                            @if ($meter->customer_id)
+                                <a class="text-teal-700 hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $meter->customer_id, 'tab' => 'connections']) }}" wire:navigate>{{ $meter->customer_name }}</a>
+                                <span class="block text-xs text-zinc-500">{{ $meter->connection_number }}@if ($meter->zone) · {{ $meter->zone }}@endif @if ($meter->connection_status !== 'ACTIVE') · {{ strtolower($meter->connection_status) }}@endif</span>
+                            @else
+                                <span class="text-zinc-400">Not on a connection</span>
+                            @endif
+                        </td>
+                        <td data-label="In service since">
+                            @if ($meter->first_installed)
+                                {{ \Carbon\CarbonImmutable::parse($meter->first_installed)->format('M Y') }}
+                                <span class="block text-xs text-zinc-500">{{ number_format(\Carbon\CarbonImmutable::parse($meter->first_installed)->floatDiffInYears($today), 1) }} years @if ($meter->installs > 1) · {{ $meter->installs }} installs @endif</span>
+                            @else — @endif
+                        </td>
+                        <td data-label="Last reading">
+                            @if ($meter->reading_date)
+                                {{ \App\Support\Decimal::format((string) $meter->reading_value, 2) }} m³
+                                <span class="block text-xs text-zinc-500">{{ \Carbon\CarbonImmutable::parse($meter->reading_date)->format('j M Y') }}@if ($meter->is_estimated) · estimated @endif</span>
+                            @else — @endif
+                        </td>
+                        <td class="ba-table-actions whitespace-nowrap text-right">
+                            @if ($meter->installation_id)
+                                <flux:button size="xs" variant="ghost" wire:click="reportFault({{ $meter->installation_id }})">Report fault</flux:button>
+                            @elseif ($editingId !== $meter->id)
+                                <flux:button size="xs" variant="ghost" wire:click="edit({{ $meter->id }})">Change status</flux:button>
+                            @endif
+                        </td>
+                    </tr>
+                @empty
+                    <tr><td colspan="6" class="p-6 text-center text-zinc-500">No meters match.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+        @if ($meters->hasPages())<div class="p-3">{{ $meters->links() }}</div>@endif
+    </div>
+
+    <details class="ba-card p-4">
+        <summary class="cursor-pointer font-medium">Add new meters to stock</summary>
+        <form wire:submit="addStock" class="mt-3 max-w-xl space-y-3">
+            <flux:textarea wire:model="newMeters" label="Meter numbers" rows="3" placeholder="One per line, or separated by commas" />
+            <flux:input wire:model="newNotes" label="Notes (optional)" placeholder="e.g. Bought Nov 2026, batch of 20" />
+            <flux:error name="newMeters" />
+            <flux:button type="submit">Add to stock</flux:button>
+        </form>
+    </details>
+</div>
