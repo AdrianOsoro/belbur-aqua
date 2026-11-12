@@ -3,7 +3,9 @@
 namespace App\Queries;
 
 use App\Models\SourceMeter;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -48,7 +50,7 @@ final class WaterBalance
         $from = CarbonImmutable::parse($from->toDateString())->startOfMonth();
         $to = CarbonImmutable::parse($to->toDateString())->startOfMonth();
         $volumes = $this->sourceVolumes($to);
-        $billed = DB::table('bills')
+        $billed = DB::table('bills')->where('status', '<>', 'VOID') // as on the finance reports
             ->whereBetween('billing_period', [$from->toDateString(), $to->toDateString()])
             ->groupBy('billing_period')
             ->selectRaw('billing_period, COALESCE(SUM(consumption), 0) AS m3')
@@ -89,6 +91,7 @@ final class WaterBalance
         $to = CarbonImmutable::parse($to->toDateString())->startOfMonth();
         $perBill = DB::table('bills')
             ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
+            ->where('bills.status', '<>', 'VOID')
             ->whereBetween('bills.billing_period', [$from->toDateString(), $to->toDateString()])
             ->groupBy('bills.id', 'bills.billing_period', 'bills.total_charges')
             ->selectRaw('bills.billing_period, bills.total_charges, LEAST(COALESCE(SUM(payment_allocations.amount), 0), bills.total_charges) AS paid');
@@ -124,6 +127,7 @@ final class WaterBalance
     {
         return array_values(DB::table('bills')
             ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->where('bills.status', '<>', 'VOID')
             ->whereDate('bills.billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
             ->groupByRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone')")
             ->selectRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone') AS zone, SUM(bills.consumption) AS m3, COUNT(DISTINCT bills.connection_id) AS connections")
@@ -140,7 +144,7 @@ final class WaterBalance
      */
     public function usageBands(CarbonInterface $period): array
     {
-        $consumptions = DB::table('bills')
+        $consumptions = DB::table('bills')->where('status', '<>', 'VOID')
             ->whereDate('billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
             ->pluck('consumption')
             ->map(fn ($m3) => Decimal::normalize((string) $m3, 4));
@@ -154,12 +158,18 @@ final class WaterBalance
         return $bands;
     }
 
-    /** The most recent month with bills or source readings, so the page opens on real figures. */
+    /**
+     * The most recent month with bills or source readings whose reading round is done, so the page opens
+     * on complete figures: a month still being read has only some of its bills (one bill made the
+     * report open on "Bills paid 0.0%").
+     */
     public function latestMonthWithData(): ?CarbonImmutable
     {
+        $today = BusinessDate::today()->startOfMonth();
+        $cap = (ReadingRound::isDone($today) ? $today : $today->subMonth())->toDateString();
         $latest = DB::query()->fromSub(
-            DB::table('bills')->selectRaw('MAX(billing_period) AS period')
-                ->unionAll(DB::table('source_readings')->selectRaw('MAX(period) AS period')),
+            DB::table('bills')->where('status', '<>', 'VOID')->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
+                ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period')),
             'latest',
         )->max('period');
 
@@ -207,6 +217,10 @@ final class WaterBalance
             if ($loss !== null && Decimal::compare($loss, '0', 4) < 0) {
                 $warnings[] = "Negative {$label}: check this month's readings.";
             }
+        }
+        // Without a bulk meter the two losses above are unknown, so check the whole balance too.
+        if ($total !== null && $hasBills && Decimal::compare($total, '0', 4) < 0 && ($transmission === null || $distribution === null)) {
+            $warnings[] = 'More water was billed than was pumped (after the homestead\'s use): check the borehole and homestead readings, and any estimated bills.';
         }
 
         return [

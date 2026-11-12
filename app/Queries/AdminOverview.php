@@ -3,7 +3,6 @@
 namespace App\Queries;
 
 use App\Models\Bill;
-use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\ReconnectionRequest;
@@ -85,7 +84,9 @@ final class AdminOverview
             'estimatedBills' => $run['estimated'],
             'collected' => Decimal::normalize((string) $collected),
             'activeCustomers' => Customer::query()->where('status', 'ACTIVE')->count(),
-            'disconnected' => Connection::query()->where('status', 'DISCONNECTED')->count(),
+            // Counted as on the Customers page: active customers with a disconnected connection.
+            'disconnected' => Customer::query()->where('status', 'ACTIVE')
+                ->whereHas('connections', fn ($q) => $q->where('status', 'DISCONNECTED'))->count(),
             'toRead' => collect($this->billingRun->missingReadings($month, self::WORKLIST_SIZE)->items()),
             'overdueAccounts' => $overdue,
             'overdueCount' => $overdueCount,
@@ -93,6 +94,7 @@ final class AdminOverview
             'reconnections' => ReconnectionRequest::query()->where('status', 'APPROVED')
                 ->with('connection.customer')->oldest('updated_at')->limit(self::WORKLIST_SIZE)->get(),
             'pendingReconnections' => ReconnectionRequest::query()->where('status', 'PENDING')->count(),
+            'readyToReconnect' => app(TodayChecklist::class)->readyToReconnect()->count(),
             'checklist' => app(TodayChecklist::class)->items(),
             'interruptions' => ServiceInterruption::query()->unresolved()->where('starts_at', '<=', BusinessDate::instant(now()->addDays(7)))->orderBy('starts_at')->get(),
             'jobs' => [

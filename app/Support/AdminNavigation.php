@@ -120,6 +120,32 @@ final class AdminNavigation
     }
 
     /**
+     * What each badge adds up, for its tooltip: e.g. "28 Disconnections, 3 Reconnections" behind 31.
+     *
+     * @return array<string, string>
+     */
+    public static function badgeTitles(): array
+    {
+        $counts = self::routeCounts();
+        $titles = [];
+        foreach (self::groups() as $group) {
+            foreach ($group['items'] as $item) {
+                $parts = [];
+                foreach ($item['tabs'] ?? [] as $tab) {
+                    if (($counts[$tab['route']] ?? 0) > 0) {
+                        $parts[] = $counts[$tab['route']].' '.$tab['label'];
+                    }
+                }
+                if (count($parts) > 1) {
+                    $titles[$item['route']] = implode(', ', $parts);
+                }
+            }
+        }
+
+        return $titles;
+    }
+
+    /**
      * Work waiting on each page, by route (cached for a minute).
      *
      * @return array<string, int>

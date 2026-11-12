@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
@@ -149,4 +150,49 @@ it('picks clean axis ticks and readable numbers', function () {
         ->and(ChartScale::format(52.4555, 'pct'))->toBe('52.5%')
         ->and(ChartScale::format(null, 'm3'))->toBe('—')
         ->and(ChartScale::tick(25000, 'kes'))->toBe('25K');
+});
+
+it('opens on the latest month whose reading round is done, not a half-read one', function () {
+    config(['billing.reading_cutoff_day' => 25]);
+    ($this->bill)('D1', 'North', '2026-10-01', '10');
+    // November is being read: one meter so far, read today.
+    $customer = Customer::create(['customer_number' => 'CUS-WSD2', 'name' => 'Household D2', 'status' => 'ACTIVE']);
+    $connection = Connection::create(['connection_number' => 'CON-WSD2', 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'zone' => 'North']);
+    $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'M-WSD2', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-11'), '2', $this->admin);
+
+    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-10');
+    $this->actingAs($this->admin);
+    Livewire::test('admin.reports.water-statistics')->assertSet('month', '2026-10');
+    Livewire::test('admin.reports.water-statistics')->set('month', '2026-11')->assertSee('November 2026 is still being read');
+
+    $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
+    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-11');
+});
+
+it('leaves voided bills out, as the finance reports do', function () {
+    ($this->bill)('V1', 'North', '2026-09-01', '10');
+    ($this->bill)('V2', 'South', '2026-09-01', '30');
+    Bill::query()->whereHas('connection', fn ($q) => $q->where('zone', 'South'))->update(['status' => 'VOID']);
+    $wb = app(WaterBalance::class);
+
+    expect($wb->month(Carbon::parse('2026-09-01'))['billed'])->toBe('10.0000')
+        ->and($wb->billing(Carbon::parse('2026-09-01'), Carbon::parse('2026-09-01'))[0]['bills'])->toBe(1)
+        ->and(collect($wb->byZone(Carbon::parse('2026-09-01')))->pluck('zone')->all())->toBe(['North'])
+        ->and(array_sum(array_column($wb->usageBands(Carbon::parse('2026-09-01')), 'bills')))->toBe(1);
+});
+
+it('warns when more water was billed than pumped, instead of calling it good', function () {
+    SourceMeter::where('code', 'EXTRACTION')->first()->update(['opening_reading' => '1000.0000']);
+    $this->sources->recordMonth(['EXTRACTION' => '1100'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $this->agent);
+    ($this->bill)('N1', 'North', '2026-09-01', '300');
+
+    $september = app(WaterBalance::class)->month(Carbon::parse('2026-09-01'));
+    expect($september['nrw'])->toBeLessThan(0)
+        ->and($september['warnings'])->toContain('More water was billed than was pumped (after the homestead\'s use): check the borehole and homestead readings, and any estimated bills.');
+
+    $this->actingAs($this->admin);
+    Livewire::test('admin.reports.water-statistics')->set('month', '2026-09')
+        ->assertSeeText('More water was billed than was pumped', escape: false)->assertSee('Check readings')->assertDontSee('>Good<', escape: false);
 });

@@ -8,12 +8,15 @@ use App\Models\User;
 use App\Sms\AfricasTalkingGateway;
 use App\Sms\LogGateway;
 use App\Sms\SmsGateway;
+use App\Support\BusinessDate;
 use App\Support\Settings;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
@@ -59,6 +62,14 @@ class AppServiceProvider extends ServiceProvider
         foreach (array_keys(Staff::ABILITIES) as $ability) {
             Gate::define($ability, fn (User $user): bool => Staff::permits($user, $ability));
         }
+
+        // Last sign-in on the Staff page (password, two-factor and passkey sign-ins all fire Login). A
+        // query update with an explicit offset: no activity-log entry, no session-timezone ambiguity.
+        Event::listen(Login::class, function (Login $event): void {
+            if ($event->user instanceof User) {
+                User::query()->whereKey($event->user->getKey())->update(['last_login_at' => BusinessDate::instant(now())]);
+            }
+        });
 
         /*
          * Development-only SQL performance logging.

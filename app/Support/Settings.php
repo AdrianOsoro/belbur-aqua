@@ -167,7 +167,8 @@ final class Settings
                 $key = self::key($field);
                 $value = self::cast($key, $value);
                 $before = config($key);
-                if ($before === $value) {
+                // Compare in the setting's own form: config may hold '500' where the form saves '500.00'.
+                if ($before !== null && self::cast($key, $before) === $value) {
                     continue;
                 }
                 DB::table('settings')->updateOrInsert(['key' => $key], [

@@ -15,6 +15,10 @@ use Illuminate\Support\Facades\DB;
 
 class AccountService
 {
+    /**
+     * @param  numeric-string  $value
+     * @return numeric-string
+     */
     protected function nonNegative(string $value): string
     {
         return Decimal::compare($value, '0.00') < 0 ? '0.00' : $value;
@@ -160,6 +164,37 @@ class AccountService
         $fees = Decimal::add((string) $totals->reconnection_outstanding, (string) $totals->service_fee_outstanding);
 
         return $this->nonNegative(Decimal::subtract((string) $totals->account_balance, $fees));
+    }
+
+    /**
+     * waterArrears() for many customers at once (the reconnection list): the account balance less
+     * outstanding reconnection and new-service fees, never below zero. Same definition, one query each.
+     *
+     * @param  iterable<int>  $customerIds
+     * @return Collection<int, numeric-string>
+     */
+    public function waterArrearsFor(iterable $customerIds): Collection
+    {
+        $ids = collect($customerIds)->map(fn ($id) => (int) $id)->unique()->values();
+        if ($ids->isEmpty()) {
+            return collect();
+        }
+        $balances = $this->accountBalances($ids);
+        $serviceFees = DB::query()->fromSub($this->serviceFeeBalances($ids->all()), 'service_fee_balances')
+            ->groupBy('customer_id')->selectRaw('customer_id, COALESCE(SUM(GREATEST(charged - paid, 0)), 0) AS outstanding')
+            ->pluck('outstanding', 'customer_id');
+        $perRequest = DB::table('reconnection_requests')
+            ->leftJoin('payment_allocations', 'payment_allocations.reconnection_request_id', '=', 'reconnection_requests.id')
+            ->whereIntegerInRaw('reconnection_requests.customer_id', $ids->all())
+            ->groupBy('reconnection_requests.id', 'reconnection_requests.customer_id', 'reconnection_requests.fee_amount')
+            ->selectRaw('reconnection_requests.customer_id, GREATEST(reconnection_requests.fee_amount - COALESCE(SUM(payment_allocations.amount), 0), 0) AS outstanding');
+        $reconnections = DB::query()->fromSub($perRequest, 'r')->groupBy('customer_id')
+            ->selectRaw('customer_id, SUM(outstanding) AS outstanding')->pluck('outstanding', 'customer_id');
+
+        return $ids->mapWithKeys(fn (int $id) => [$id => $this->nonNegative(Decimal::subtract(
+            (string) $balances->get($id, '0.00'),
+            Decimal::add((string) ($reconnections->get($id) ?? '0'), (string) ($serviceFees->get($id) ?? '0')),
+        ))]);
     }
 
     /**

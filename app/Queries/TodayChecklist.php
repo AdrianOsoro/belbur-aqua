@@ -139,11 +139,16 @@ final class TodayChecklist
      */
     public function readyToReconnect(): Builder
     {
+        // Paid up = no water bills owed, as on Reconnections ("Paid up, ready"): new-service and
+        // reconnection fees are not water debt and do not stop a reconnection being started.
+        $disconnected = DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id');
+        $paidUp = $this->accounts->waterArrearsFor($disconnected)
+            ->filter(fn (string $arrears) => Decimal::compare($arrears, '0') <= 0)->keys()->all();
+
         return DB::table('connections as c')
             ->join('customers', 'customers.id', '=', 'c.customer_id')
-            ->leftJoinSub($this->accounts->balanceQuery(array_map('intval', DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id')->all())), 'bal', 'bal.customer_id', '=', 'c.customer_id')
             ->where('c.status', 'DISCONNECTED')->where('customers.status', 'ACTIVE')
-            ->whereRaw('COALESCE(bal.balance, 0) <= 0')
+            ->whereIntegerInRaw('c.customer_id', $paidUp)
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('reconnection_requests as r')
                 ->whereColumn('r.connection_id', 'c.id')->whereIn('r.status', ['PENDING', 'APPROVED']))
             ->select('c.id', 'c.connection_number', 'customers.id as customer_id', 'customers.name', 'customers.customer_number');

@@ -121,7 +121,7 @@ new class extends CustomerEditingComponent
         $onPlan ? ['blue', 'calendar', 'On a payment plan: no reminders or disconnection while it is kept.'] : null,
         $onHold ? ['blue', 'pause-circle', 'Collections paused until '.$onHold->until->format('j M Y').': '.$onHold->reason] : null,
         ! $onPlan && ! $onHold && \App\Support\Decimal::compare($overdue, '0') > 0 && $overdueDays >= (int) config('billing.collections.disconnect_after_days', 30) && \App\Support\Decimal::compare($overdue, (string) config('billing.collections.disconnect_min_arrears', '1000.00')) >= 0 && $active->isNotEmpty()
-            ? ['red', 'exclamation-triangle', 'Due for disconnection: '.number_format((float) $overdue, 2).' overdue for '.$overdueDays.' days.'] : null,
+            ? ['red', 'exclamation-triangle', 'Due for disconnection: KES '.\App\Support\Decimal::format($overdue).' overdue for '.$overdueDays.' days.'] : null,
         $estimated ? ['amber', 'calculator', 'The last bill used an estimated reading. Read the meter on the next round.'] : null,
         ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,
         \App\Support\Decimal::compare($serviceFeeOutstanding, '0') > 0 ? ['blue', 'wrench-screwdriver', 'New service fee still due: KES '.\App\Support\Decimal::format($serviceFeeOutstanding).'.'] : null,

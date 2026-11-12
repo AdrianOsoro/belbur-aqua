@@ -60,6 +60,7 @@
         <nav class="ba-nav" aria-label="Main navigation">
             @php
                 $navBadges = \App\Support\AdminNavigation::badges();
+                $navBadgeTitles = \App\Support\AdminNavigation::badgeTitles();
             @endphp
             @foreach (\App\Support\AdminNavigation::groups() as $group)
                 @php
@@ -79,7 +80,7 @@
                             <flux:icon :name="$item['icon']" class="size-5" />
                             <span>{{ $item['label'] }}</span>
                             @if ($navBadges[$item['route']] ?? 0)
-                                <em class="ba-navbadge" title="{{ $navBadges[$item['route']] }} waiting">{{ $navBadges[$item['route']] > 99 ? '99+' : $navBadges[$item['route']] }}<span class="sr-only"> waiting</span></em>
+                                <em class="ba-navbadge" title="{{ $navBadgeTitles[$item['route']] ?? $navBadges[$item['route']].' waiting' }}">{{ $navBadges[$item['route']] > 99 ? '99+' : $navBadges[$item['route']] }}<span class="sr-only"> waiting</span></em>
                             @endif
                         </a>
                     @endforeach
@@ -163,7 +164,7 @@
 
             <div class="ba-header-right">
 
-                <time id="ba-local-date"></time>
+                <time id="ba-local-date">{{ \App\Support\BusinessDate::today()->format('j M Y') }}</time>
 
 
                 <span class="ba-avatar">
@@ -213,6 +214,9 @@
                         day: 'numeric',
                         month: 'short',
                         year: 'numeric',
+                        // The business day, not the device's: a phone or laptop set to another
+                        // time zone must not show tomorrow's (or yesterday's) date.
+                        timeZone: @js(\App\Support\BusinessDate::timezone()),
                     }).format(now);
             }
 

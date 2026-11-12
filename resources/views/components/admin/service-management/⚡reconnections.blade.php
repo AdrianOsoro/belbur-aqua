@@ -17,6 +17,9 @@ use Livewire\Component;
 
 new class extends Component
 {
+    /** Most disconnected connections listed at once; a notice shows if there are ever more. */
+    private const LIST_LIMIT = 5000;
+
     #[\Livewire\Attributes\Url]
     public string $search = '';
     /** all | ready (paid up, nothing started) | started (fee assessed or approved) */
@@ -210,22 +213,29 @@ new class extends Component
      */
     private function rows(ConnectionSearch $search): array
     {
-        $connections = $search->find($this->search, status: 'DISCONNECTED', with: ['customer', 'latestDisconnection']);
-        // What each still owes and how far its reconnection has got, for the list and its filters.
-        $balances = app(AccountService::class)->accountBalances($connections->pluck('customer_id'));
+        // Every disconnected connection (the search's default 50 silently cut the list short).
+        $connections = $search->find($this->search, status: 'DISCONNECTED', limit: self::LIST_LIMIT, with: ['customer', 'latestDisconnection']);
+        // Water bills still owed (what approval checks): new-service and reconnection fees are not water debt.
+        $accounts = app(AccountService::class);
+        $arrears = $accounts->waterArrearsFor($connections->pluck('customer_id'));
+        $balances = $accounts->accountBalances($connections->pluck('customer_id'));
         $requests = ReconnectionRequest::query()->whereIn('connection_id', $connections->modelKeys())->whereIn('status', ['PENDING', 'APPROVED'])
             ->latest('id')->get()->unique('connection_id')->keyBy('connection_id');
-        $connections->each(function (Connection $connection) use ($balances, $requests) {
+        $connections->each(function (Connection $connection) use ($arrears, $balances, $requests) {
+            $connection->setAttribute('water_arrears', $arrears->get($connection->customer_id, '0.00'));
             $connection->setAttribute('balance', $balances->get($connection->customer_id, '0.00'));
             $connection->setAttribute('open_request', $requests->get($connection->id));
         });
+        // Paid up and nothing started, for an open account (as on the dashboard): a closed account is not reconnected.
+        $ready = fn ($c) => $c->open_request === null && $c->customer?->status === 'ACTIVE'
+            && \App\Support\Decimal::compare((string) $c->water_arrears, '0') <= 0;
         $counts = [
             'all' => $connections->count(),
-            'ready' => $connections->filter(fn ($c) => $c->open_request === null && \App\Support\Decimal::compare((string) $c->balance, '0') <= 0)->count(),
+            'ready' => $connections->filter($ready)->count(),
             'started' => $connections->filter(fn ($c) => $c->open_request !== null)->count(),
         ];
         $filtered = match ($this->show) {
-            'ready' => $connections->filter(fn ($c) => $c->open_request === null && \App\Support\Decimal::compare((string) $c->balance, '0') <= 0)->values(),
+            'ready' => $connections->filter($ready)->values(),
             'started' => $connections->filter(fn ($c) => $c->open_request !== null)->values(),
             default => $connections,
         };
@@ -310,10 +320,13 @@ new class extends Component
         </div>
     </div>
 
+    @if ($counts['all'] >= 5000)
+        <x-ui.notice variant="warning">Showing the first 5,000 disconnected connections. Search to find others.</x-ui.notice>
+    @endif
     <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
         <table class="ba-table ba-table-stack w-full text-sm">
             <caption class="sr-only">Disconnected connections</caption>
-            <thead><tr><th scope="col">Customer</th><th scope="col">Connection</th><th scope="col">Off since</th><th scope="col">Reason</th><th scope="col" class="text-right">Balance</th><th scope="col">Reconnection</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+            <thead><tr><th scope="col">Customer</th><th scope="col">Connection</th><th scope="col">Off since</th><th scope="col">Reason</th><th scope="col" class="text-right">Water bills owed</th><th scope="col">Reconnection</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
             <tbody>
                 @forelse ($connections as $connection)
                     <tr wire:key="reconnect-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-zinc-50">
@@ -321,11 +334,14 @@ new class extends Component
                         <td data-label="Connection">{{ $connection->connection_number }}@if ($connection->zone)<span class="block text-xs text-zinc-500">{{ $connection->zone }}</span>@endif</td>
                         <td data-label="Off since" class="whitespace-nowrap">{{ $connection->latestDisconnection?->effective_date->format('d M Y') ?? '—' }}</td>
                         <td data-label="Reason" class="text-zinc-600">{{ Str::limit((string) $connection->latestDisconnection?->reason, 40) ?: '—' }}</td>
-                        <td data-label="Balance" class="whitespace-nowrap text-right">
-                            @if (\App\Support\Decimal::compare((string) $connection->balance, '0') > 0)
-                                <span class="font-medium text-red-700"><x-ui.money :amount="(string) $connection->balance" /></span>
+                        <td data-label="Water bills owed" class="whitespace-nowrap text-right">
+                            @if (\App\Support\Decimal::compare((string) $connection->water_arrears, '0') > 0)
+                                <span class="font-medium text-red-700"><x-ui.money :amount="(string) $connection->water_arrears" /></span>
                             @else
                                 <span class="font-medium text-green-700">Paid up</span>
+                            @endif
+                            @if (\App\Support\Decimal::compare((string) $connection->balance, (string) $connection->water_arrears) > 0)
+                                <span class="block text-xs font-normal text-zinc-500">Account balance <x-ui.money :amount="(string) $connection->balance" /> incl. fees</span>
                             @endif
                         </td>
                         <td data-label="Reconnection">
