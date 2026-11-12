@@ -3,7 +3,7 @@ import { expect, expectContentHeading, livewireUpdate, test } from './helpers.js
 
 async function selectFeeConnection(page, fixtures) {
     const main = page.locator('main');
-    await expectContentHeading(main, 'New service fees');
+    await expectContentHeading(main, 'New connections');
     await livewireUpdate(page, () => page.getByLabel('Search connections', { exact: true }).fill(fixtures.customers.fee.connection.number), { property: 'search' });
     const connection = main.getByRole('button').filter({ hasText: fixtures.customers.fee.connection.number });
     await expect(connection).toHaveCount(1);

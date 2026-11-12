@@ -32,10 +32,10 @@ final class BackupStatus
                 .($lastOk ? ' Last good one: '.self::when($lastOk).'.' : ' There has never been a good one.');
         }
         if ($lastOk === null) {
-            return 'No '.$what.' has ever been reported. Set up deploy/backup (DEPLOYMENT.md §8).';
+            return 'No '.$what.' has ever been reported. Ask your system administrator to set up the nightly backup.';
         }
         if ($lastOk->finished_at->lt($since)) {
-            return 'No '.$what.' since '.self::when($lastOk).'. Check the backup cron job on the server.';
+            return 'No '.$what.' since '.self::when($lastOk).'. Ask your system administrator to check the backup on the server.';
         }
 
         return null;

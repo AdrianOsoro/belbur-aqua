@@ -71,6 +71,11 @@ new class extends Component
     public ?array $bulkResult = null;
 
     /** @return list<int> the due list being worked through, in order */
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     private function queue(): array
     {
         return app(CollectionsWorklist::class)->queue($this->dueFilter === 'unsent');

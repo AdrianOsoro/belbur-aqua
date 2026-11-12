@@ -385,7 +385,7 @@ new class extends Component
 
                                     <tr>
                                         <td class="px-5 py-3">
-                                            {{ \App\Support\Decimal::format((string) $bracket->min_consumption, 4) }}
+                                            {{ \App\Support\Decimal::quantity((string) $bracket->min_consumption) }}
                                             m³
                                         </td>
 
@@ -393,8 +393,7 @@ new class extends Component
 
                                             @if ($bracket->max_consumption !== null)
 
-                                                {{ \App\Support\Decimal::format((string) $bracket->max_consumption, 4) }}
-                                                m³
+                                                {{ ucfirst(\App\Models\TariffSchedule::bandLimit((string) $bracket->max_consumption)) }}
 
                                             @else
 
@@ -658,7 +657,7 @@ new class extends Component
                     @php($m3 = fn ($value) => str_contains((string) $value, '.') ? rtrim(rtrim((string) $value, '0'), '.') : (string) $value)
                     @foreach ($brackets as $bracket)
                         <tr>
-                            <td class="py-1">{{ $m3($bracket['min_consumption']) }}{{ ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null ? ' m³ and above' : '–'.$m3($bracket['max_consumption']).' m³' }}</td>
+                            <td class="py-1">{{ $m3($bracket['min_consumption']) }}{{ ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null ? ' m³ and above' : ' to '.(is_numeric($bracket['max_consumption']) ? \App\Models\TariffSchedule::bandLimit((string) $bracket['max_consumption']) : $bracket['max_consumption']) }}</td>
                             <td class="py-1 text-right">KES {{ \App\Support\Decimal::format(\App\Support\Decimal::normalize(is_numeric($bracket['rate_per_m3']) ? (string) $bracket['rate_per_m3'] : '0')) }} per m³</td>
                         </tr>
                     @endforeach

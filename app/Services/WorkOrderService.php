@@ -41,6 +41,8 @@ class WorkOrderService
      */
     public function raise(string $source, array $data, User $actor): WorkOrder
     {
+        // Any active staff member: a meter agent's field report raises a meter-fault job.
+        $actor = Staff::readingRecorder($actor);
         $existing = WorkOrder::query()->open()->where('source', $source)->first();
         if ($existing) {
             return $existing;

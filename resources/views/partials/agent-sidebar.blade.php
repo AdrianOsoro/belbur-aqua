@@ -52,8 +52,8 @@
 
                     <flux:menu.separator />
 
-                    <flux:menu.item :href="route('profile.edit')" icon="cog" wire:navigate>
-                        {{ __('Settings') }}
+                    <flux:menu.item :href="route('profile.edit')" icon="user-circle" wire:navigate>
+                        {{ __('Your account') }}
                     </flux:menu.item>
 
                     <flux:menu.separator />

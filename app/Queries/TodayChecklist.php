@@ -25,13 +25,19 @@ use Illuminate\Support\Facades\DB;
  */
 final class TodayChecklist
 {
+    /** @var list<int>|null disconnected customers with no water bills owed, once worked out */
+    private ?array $paidUpCustomerIds = null;
+
     public function __construct(private BillingRun $billingRun, private CollectionsWorklist $collections, private AccountService $accounts) {}
 
     /** How many records each alert lists on the dashboard, most urgent first. */
     public const ROWS = 10;
 
-    /** @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}> */
-    public function items(): array
+    /**
+     * @param  int|null  $missingReadings  this month's unread meters, when the caller already has the billing-run summary
+     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
+     */
+    public function items(?int $missingReadings = null): array
     {
         $today = BusinessDate::today();
         $month = $today->startOfMonth();
@@ -111,7 +117,7 @@ final class TodayChecklist
                 ->map(fn (PaymentArrangement $plan) => ['label' => $plan->customer->name, 'detail' => trim($plan->customer->customer_number.' · '.($plan->customer->phone ?? '').' · '.$plan->end_reason), 'url' => route('admin.billing.accounts.show', ['customer' => $plan->customer_id, 'list' => ['flag' => 'broken_plan']])])->all());
 
         // Month end: read or estimate the rest before closing.
-        $missing = $this->billingRun->summary($month)['missing_readings'];
+        $missing = $missingReadings ?? $this->billingRun->summary($month)['missing_readings'];
         $daysLeft = (int) $today->diffInDays($month->endOfMonth()->startOfDay());
         $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in '.$month->format('F').'. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
             fn () => collect($this->billingRun->missingReadings($month, self::ROWS)->items())
@@ -141,9 +147,10 @@ final class TodayChecklist
     {
         // Paid up = no water bills owed, as on Reconnections ("Paid up, ready"): new-service and
         // reconnection fees are not water debt and do not stop a reconnection being started.
-        $disconnected = DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id');
-        $paidUp = $this->accounts->waterArrearsFor($disconnected)
-            ->filter(fn (string $arrears) => Decimal::compare($arrears, '0') <= 0)->keys()->all();
+        // Worked out once per checklist: the dashboard counts and lists these from the same instance.
+        $paidUp = $this->paidUpCustomerIds ??= array_values($this->accounts->waterArrearsFor(
+            DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id'),
+        )->filter(fn (string $arrears) => Decimal::compare($arrears, '0') <= 0)->keys()->all());
 
         return DB::table('connections as c')
             ->join('customers', 'customers.id', '=', 'c.customer_id')

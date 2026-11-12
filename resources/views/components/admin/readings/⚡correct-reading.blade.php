@@ -213,6 +213,9 @@ new class extends Component
                 valid: ! Validator::make($filters, $this->filterRules())->fails(),
             ),
             'selectedReading' => $this->readingId === null ? null : $readings->forCorrection($this->readingId),
+            // Readings in a closed month cannot be corrected until the month is reopened.
+            'closedMonths' => \App\Models\BillingPeriod::query()->where('status', 'CLOSED')->pluck('period')
+                ->map(fn ($period) => \Carbon\CarbonImmutable::parse($period)->format('Y-m'))->all(),
         ];
     }
 };
@@ -801,6 +804,10 @@ new class extends Component
                                 <td data-label="Reading (m³)" class="text-right">
                                     <span class="font-medium tabular-nums text-zinc-900">{{ \App\Support\Decimal::format((string) $reading->reading_value, 4) }}</span>
                                     <small>{{ $isCheck ? 'Check only' : 'Monthly bill · '.$reading->billing_period->format('M Y') }}</small>
+                                    @if ($reading->is_estimated)<flux:badge size="sm" color="amber" class="mt-1">Estimated</flux:badge>@endif
+                                    @if (! $isCheck && in_array($reading->billing_period->format('Y-m'), $closedMonths, true))
+                                        <flux:badge size="sm" color="zinc" class="mt-1" title="Reopen the month on Billing run to correct this reading">Month closed</flux:badge>
+                                    @endif
                                 </td>
                                 <td data-label="Bill">
                                     @if ($reading->bill)

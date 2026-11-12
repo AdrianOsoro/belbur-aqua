@@ -36,7 +36,7 @@ new #[Title('Backups')] class extends Component
 
     @if (! $reporting)
         <x-ui.notice variant="warning">
-            <strong>Backups are not reporting here.</strong> Whoever runs the server sets <code>BACKUP_REPORT_TOKEN</code> and installs the backup script (DEPLOYMENT.md §8).
+            <strong>Backups are not reporting here.</strong> Ask your system administrator to set up the nightly backup on the server.
         </x-ui.notice>
     @endif
     @foreach (array_filter([$backupProblem, $checkProblem]) as $problem)

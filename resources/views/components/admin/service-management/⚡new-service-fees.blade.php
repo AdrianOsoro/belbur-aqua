@@ -236,7 +236,7 @@ new class extends Component
 
 <div class="space-y-6">
 
-    <x-ui.page-header title="New service fees" description="Manage initial service fees and installment payments for customer connections." />
+    <x-ui.page-header title="New connections" description="The one-off new-service fee for each new connection (standard fee plus piping), and what has been paid towards it." />
 
 
     {{-- Success --}}
@@ -498,7 +498,7 @@ new class extends Component
                             </flux:heading>
 
                             <flux:text class="mt-1">
-                                No New Service Fee has been recorded for this connection.
+                                No new-service fee has been recorded for this connection.
                             </flux:text>
 
 

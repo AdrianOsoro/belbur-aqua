@@ -19,6 +19,8 @@
         'resources/css/admin.css',
         'resources/js/app.js'
     ])
+
+    @include('partials.force-light')
 </head>
 
 

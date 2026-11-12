@@ -142,7 +142,13 @@ new class extends Component
     public function estimate(int $connectionId, EstimationService $estimates): void
     {
         $this->resetValidation();
-        $bill = $estimates->estimate(Connection::query()->findOrFail($connectionId), $this->period(), Auth::user());
+        try {
+            $bill = $estimates->estimate(Connection::query()->findOrFail($connectionId), $this->period(), Auth::user());
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            // The row clicked may be far down the list: say why where the admin is looking, too.
+            $this->dispatch('toast', type: 'error', message: 'Not estimated: '.collect($exception->errors())->flatten()->first());
+            throw $exception;
+        }
         $this->dispatch('toast', type: 'warning', message: 'Bill '.$bill->bill_number.' issued on an ESTIMATED reading. The next actual reading will settle the difference.');
     }
 

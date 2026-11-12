@@ -94,8 +94,8 @@ final class AdminOverview
             'reconnections' => ReconnectionRequest::query()->where('status', 'APPROVED')
                 ->with('connection.customer')->oldest('updated_at')->limit(self::WORKLIST_SIZE)->get(),
             'pendingReconnections' => ReconnectionRequest::query()->where('status', 'PENDING')->count(),
-            'readyToReconnect' => app(TodayChecklist::class)->readyToReconnect()->count(),
-            'checklist' => app(TodayChecklist::class)->items(),
+            'readyToReconnect' => ($checklist = app(TodayChecklist::class))->readyToReconnect()->count(),
+            'checklist' => $checklist->items($run['missing_readings']),
             'interruptions' => ServiceInterruption::query()->unresolved()->where('starts_at', '<=', BusinessDate::instant(now()->addDays(7)))->orderBy('starts_at')->get(),
             'jobs' => [
                 'open' => WorkOrder::query()->open()->count(),

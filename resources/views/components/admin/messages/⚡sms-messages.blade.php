@@ -97,7 +97,7 @@ new #[Title('Messages')] class extends Component
 
     @if (! $sending)
         <x-ui.notice variant="warning">
-            <strong>Messages are not being sent yet.</strong> No SMS provider is set up, so messages are recorded here as "Logged" instead. Whoever runs the server can add Africa's Talking credentials (see DEPLOYMENT.md) to start sending.
+            <strong>Messages are not being sent yet.</strong> No SMS provider is set up, so messages are recorded here as "Logged" instead. Ask your system administrator to connect the Africa's Talking account to start sending.
         </x-ui.notice>
     @endif
 

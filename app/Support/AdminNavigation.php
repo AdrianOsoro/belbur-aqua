@@ -179,7 +179,7 @@ final class AdminNavigation
         }
 
         // Pages reached from the account menu rather than the sidebar.
-        foreach (['profile.edit' => 'Profile', 'security.edit' => 'Security', 'appearance.edit' => 'Appearance'] as $route => $label) {
+        foreach (['profile.edit' => 'Profile', 'security.edit' => 'Security'] as $route => $label) {
             if (request()->routeIs($route)) {
                 return ['group' => 'Your account', 'label' => $label];
             }
