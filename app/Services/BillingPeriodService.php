@@ -6,6 +6,7 @@ use App\Models\BillingPeriod;
 use App\Models\User;
 use App\Queries\BillingRun;
 use App\Support\BusinessDate;
+use App\Support\ReadingRound;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -32,9 +33,12 @@ class BillingPeriodService
     public function close(CarbonInterface $month, User $actor, ?string $reason = null): BillingPeriod
     {
         $period = $this->month($month);
-        if ($period->greaterThan(BusinessDate::today()->startOfMonth())) {
+        // Compare calendar months, not instants: $period is midnight UTC, the business month starts at
+        // midnight Nairobi time (3 hours earlier), so an instant comparison called this month "future".
+        if ($period->format('Y-m') > BusinessDate::today()->format('Y-m')) {
             throw ValidationException::withMessages(['month' => 'A future month cannot be closed.']);
         }
+        ReadingRound::assertDone($period, 'closing');
 
         return DB::transaction(function () use ($period, $actor, $reason) {
             $actor = Staff::admin($actor);

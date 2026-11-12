@@ -27,7 +27,7 @@ new class extends Component
     public function send(Messenger $messenger, AccountService $accounts): void
     {
         $actor = Staff::admin(Auth::user());
-        $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]], ['body.required' => 'Write the message first.']);
+        $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS)]], ['body.required' => 'Write the message first.']);
         $customer = Customer::query()->findOrFail($this->customerId);
         $message = $messenger->sendFromStaff($customer, MessageTemplate::render(trim($this->body), $customer, $accounts->accountBalance($customer)), $actor);
         $this->reset('body');

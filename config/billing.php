@@ -6,6 +6,10 @@ return [
     // Estimated billing for meters that could not be read (Billing run → Estimate). The estimate is
     // the meter's average use over its last `history_bills` bills from actual readings; a meter may be
     // estimated at most `max_consecutive` months in a row before it must be read.
+    // Day of the month from which that month's meter-reading round counts as done: from then on its
+    // missing readings can be estimated all at once and the month can be closed (app/Support/ReadingRound.php).
+    'reading_cutoff_day' => (int) env('BILLING_READING_CUTOFF_DAY', 25),
+
     'estimation' => [
         'history_bills' => (int) env('BILLING_ESTIMATE_HISTORY_BILLS', 3),
         'max_consecutive' => (int) env('BILLING_ESTIMATE_MAX_CONSECUTIVE', 2),

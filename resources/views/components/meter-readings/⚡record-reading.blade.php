@@ -175,11 +175,28 @@ new class extends Component
         return [$this->selectedConnectionId, $this->selectedInstallationId, $this->readingPurpose, $this->billingPeriod, $this->readingDate, $this->currentReading, $this->operationalContext, $this->notes];
     }
 
+    /**
+     * A meter agent only records this month's billing reading, read today: one mis-tap must not save a
+     * check-only reading (no bill) or bill the wrong month. Enforced here, whatever the browser sends.
+     */
+    private function applyAgentDefaults(): void
+    {
+        if (Gate::allows('manage')) {
+            return;
+        }
+        $today = \App\Support\BusinessDate::today();
+        $this->readingPurpose = 'BILLING';
+        $this->billingPeriod = $today->startOfMonth()->toDateString();
+        $this->readingDate = $today->toDateString();
+        $this->operationalContext = '';
+    }
+
     private function saveReading(ReadingService $readingService, ?int $confirmedReadingId = null): void
     {
         $this->successMessage = null;
         $this->billNumber = null;
         $this->resetValidation();
+        $this->applyAgentDefaults();
         $this->validate([
             'selectedConnectionId' => ['required', 'integer'],
             'readingPurpose' => ['required', 'in:BILLING,MONITORING'],
@@ -544,6 +561,10 @@ new class extends Component
         </x-ui.notice>
     @endif
 
+    @cannot('manage')
+        {{-- Agents always record this month's billing reading, read today (enforced on save). --}}
+        <flux:text>Monthly bill for <strong>{{ \App\Support\BusinessDate::today()->format('F Y') }}</strong> · read today, {{ \App\Support\BusinessDate::today()->format('j M') }}</flux:text>
+    @else
     <flux:radio.group wire:model.live="readingPurpose" label="What is this reading for?" variant="segmented">
         <flux:radio value="BILLING" label="Monthly bill" />
         <flux:radio value="MONITORING" label="Check only (no bill)" />
@@ -571,6 +592,7 @@ new class extends Component
             label="Date read"
         />
     </div>
+    @endcannot
     @error('billingPeriod')<flux:text class="-mt-3 text-red-600">{{ $message }}</flux:text>@enderror
 
     <flux:input

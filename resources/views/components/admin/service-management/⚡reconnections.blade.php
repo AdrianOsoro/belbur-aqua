@@ -122,22 +122,43 @@ new class extends Component
             $request = $service->request(Connection::findOrFail($this->selectedConnectionId), Auth::user(), $this->notes ?: null, $this->selectedDisconnectionId, $this->requestOperationKey);
             $this->selectedRequestId = $request->id;
             $connection = $request->connection()->firstOrFail();
-            $this->successMessage = "Fee request recorded. Current service status: {$connection->status}.";
+            $this->successMessage = 'Reconnection fee of KES '.\App\Support\Decimal::format((string) $request->fee_amount)." charged. Current service status: {$connection->status}.";
+            Flux::modal('confirm-reconnection-fee')->close();
         });
+    }
+
+    /** Check the exception fields, then show what approving will mean before doing it. */
+    public function reviewApproval(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+        $this->resetValidation();
+        if ($this->approvalIsValid()) {
+            Flux::modal('confirm-approval')->show();
+        }
+    }
+
+    private function approvalIsValid(): bool
+    {
+        $this->validate(['approvalReason' => [
+            $this->allowWaterArrears || $this->allowUnpaidFee ? 'required' : 'nullable', 'string', 'max:2000',
+        ]], ['approvalReason.required' => 'An exception reason is required.']);
+        if (($this->allowWaterArrears || $this->allowUnpaidFee) && trim($this->approvalReason) === '') {
+            $this->addError('approvalReason', 'An exception reason is required.');
+
+            return false;
+        }
+
+        return true;
     }
 
     public function approve(ReconnectionService $service): void
     {
-        $this->validate(['approvalReason' => [
-            $this->allowWaterArrears || $this->allowUnpaidFee ? 'required' : 'nullable', 'string', 'max:2000',
-        ]]);
-        if (($this->allowWaterArrears || $this->allowUnpaidFee) && trim($this->approvalReason) === '') {
-            $this->addError('approvalReason', 'An exception reason is required.');
-
+        if (! $this->approvalIsValid()) {
             return;
         }
         $this->perform(function () use ($service) {
             $service->approve($this->selectedRequest(), Auth::user(), $this->allowWaterArrears, $this->allowUnpaidFee, $this->approvalReason ?: null);
+            Flux::modal('confirm-approval')->close();
             $this->successMessage = 'Approval recorded. Service remains disconnected until actual reconnection is confirmed.';
         });
     }
@@ -257,6 +278,8 @@ new class extends Component
             'request' => $request,
             'waterArrears' => $selectedConnection ? app(AccountService::class)->waterArrears($selectedConnection->customer) : '0.00',
             'feeOutstanding' => $request ? app(ReconnectionService::class)->feeOutstanding($request) : null,
+            'onPlan' => $selectedConnection !== null && \App\Models\PaymentArrangement::query()
+                ->where('customer_id', $selectedConnection->customer_id)->where('status', 'ACTIVE')->exists(),
         ];
     }
 };
@@ -375,17 +398,38 @@ new class extends Component
                 <div class="space-y-4 border-t border-zinc-100 pt-5">
                     @if (! $request)
                         <flux:text>Step 1. The reconnection fee is <x-ui.money :amount="(string) config('billing.reconnection_fee')" />. Assessing it does not turn service back on.</flux:text>
-                        <flux:button wire:click="requestFee" wire:loading.attr="disabled">Assess reconnection fee</flux:button>
+                        <flux:modal.trigger name="confirm-reconnection-fee">
+                            <flux:button>Assess reconnection fee</flux:button>
+                        </flux:modal.trigger>
+                        <x-ui.confirm name="confirm-reconnection-fee" title="Charge the reconnection fee?" action="requestFee" confirmLabel="Charge {{ 'KES '.\App\Support\Decimal::format((string) config('billing.reconnection_fee')) }}">
+                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is charged <strong><x-ui.money :amount="(string) config('billing.reconnection_fee')" /></strong> now. Any credit on the account pays it straight away.</p>
+                            <p>Water stays off. Taking the charge back later needs an account adjustment.</p>
+                        </x-ui.confirm>
                     @endif
 
                     <flux:textarea wire:model="notes" label="Notes" rows="2" />
 
                     @if ($request?->status === 'PENDING')
                         <flux:text>Step 2. Approve once the fee is paid and water bills are settled, or record an exception below.</flux:text>
+                        @if ($onPlan)
+                            <x-ui.notice variant="info">This customer has an active payment plan, so the water-bills exception below is ticked and its reason filled in. Untick it if the plan should not cover reconnection.</x-ui.notice>
+                        @endif
                         <flux:checkbox wire:model="allowWaterArrears" label="Allow reconnection with water bills still owed" />
                         <flux:checkbox wire:model="allowUnpaidFee" label="Authorise an unpaid fee (this is not a payment)" />
                         <flux:textarea wire:model="approvalReason" label="Reason for the exception" rows="2" />
-                        <flux:button wire:click="approve" wire:loading.attr="disabled" variant="primary">Approve — service stays off</flux:button>
+                        <flux:button wire:click="reviewApproval" wire:loading.attr="disabled" variant="primary">Approve — service stays off</flux:button>
+                        <x-ui.confirm name="confirm-approval" title="Approve reconnection?" action="approve" confirmLabel="Approve">
+                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is approved for reconnection. Water stays off until you confirm it is flowing.</p>
+                            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                                <dt class="text-zinc-500">Water bills owed</dt>
+                                <dd><x-ui.money :amount="$waterArrears" />@if ($allowWaterArrears && \App\Support\Decimal::compare($waterArrears, '0') > 0) <strong class="text-amber-700">— reconnecting anyway</strong>@endif</dd>
+                                <dt class="text-zinc-500">Fee outstanding</dt>
+                                <dd><x-ui.money :amount="$feeOutstanding" />@if ($allowUnpaidFee && \App\Support\Decimal::compare($feeOutstanding, '0') > 0) <strong class="text-amber-700">— authorised unpaid (not a payment)</strong>@endif</dd>
+                            </dl>
+                            @if ($allowWaterArrears || $allowUnpaidFee)
+                                <p>Exception reason: {{ $approvalReason }}</p>
+                            @endif
+                        </x-ui.confirm>
                     @endif
 
                     @if ($request?->status === 'APPROVED')

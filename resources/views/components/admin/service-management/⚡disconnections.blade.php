@@ -7,6 +7,7 @@ use App\Services\ConnectionStatusService;
 use Carbon\Carbon;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -355,6 +356,13 @@ new class extends Component
             'queuePosition' => $selectedConnection ? array_search($selectedConnection->id, $queueIds, true) : false,
             'selectedBalance' => $selectedConnection === null ? '0.00'
                 : ($balances->get($selectedConnection->customer_id) ?? $accounts->accountBalance($selectedConnection->customer)),
+            // Whether the customer meets the disconnection rule, and when they were warned (null: not due).
+            'selectedDue' => $selectedConnection === null ? null
+                : DB::query()->fromSub($worklist->dueForDisconnection(), 'due')->where('id', $selectedConnection->customer_id)->first(),
+            // The ticked customers, for the bulk confirmation: names, overdue amounts and warnings.
+            'bulkRows' => $this->selected === [] ? collect()
+                : DB::query()->fromSub($worklist->dueForDisconnection(), 'due')->whereIn('connection_id', $this->selectedIds())
+                    ->orderByDesc('overdue')->get(['name', 'customer_number', 'overdue', 'warned_at']),
         ];
     }
 };
@@ -490,6 +498,28 @@ new class extends Component
             <form wire:submit="disconnectSelected" class="space-y-4">
                 <flux:heading size="lg">Disconnect {{ count($selected) }} {{ Str::plural('connection', count($selected)) }}?</flux:heading>
                 <flux:text>Record this only for connections whose water has actually been turned off. Each is recorded on its own; any that cannot be (for example, already disconnected) are listed afterwards and the rest still go through.</flux:text>
+                @if ($bulkRows->isNotEmpty())
+                    <div class="max-h-56 overflow-y-auto rounded-lg border text-sm">
+                        <table class="w-full text-left">
+                            <tbody class="divide-y">
+                                @foreach ($bulkRows as $row)
+                                    <tr>
+                                        <td class="p-2">{{ $row->name }} <span class="text-xs text-zinc-500">{{ $row->customer_number }}</span>
+                                            @if ($row->warned_at === null)<span class="block text-xs font-medium text-amber-700">Not warned yet</span>@endif
+                                        </td>
+                                        <td class="p-2 text-right whitespace-nowrap"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                            <tfoot class="border-t font-semibold">
+                                <tr><td class="p-2">Total overdue</td><td class="p-2 text-right whitespace-nowrap"><x-ui.money :amount="\App\Support\Decimal::normalize((string) $bulkRows->reduce(fn ($sum, $row) => bcadd($sum, (string) $row->overdue, 2), '0'))" /></td></tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                    @if (($unwarned = $bulkRows->whereNull('warned_at')->count()) > 0)
+                        <p role="alert" class="text-sm font-medium text-amber-800">{{ $unwarned }} of them {{ $unwarned === 1 ? 'has' : 'have' }} not been sent a disconnection warning yet.</p>
+                    @endif
+                @endif
                 <div class="grid gap-3 sm:grid-cols-2">
                     <flux:input wire:model="bulkDate" type="date" label="Disconnection date" />
                     <flux:select wire:model="bulkReason" label="Reason">
@@ -655,6 +685,15 @@ new class extends Component
                             <dt class="text-zinc-500">Reason</dt><dd>{{ $reason }}</dd>
                             <dt class="text-zinc-500">Balance</dt><dd><x-ui.money :amount="$selectedBalance" balance /></dd>
                         </dl>
+                        @if ($selectedDue === null)
+                            <p role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 font-medium text-amber-900">
+                                Not due for disconnection: overdue water bills are under <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" />, less than {{ config('billing.collections.disconnect_after_days') }} days overdue, or covered by a payment plan or hold. Only continue for another reason, such as the customer asking.
+                            </p>
+                        @elseif ($selectedDue->warned_at === null)
+                            <p role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 font-medium text-amber-900">
+                                Not warned yet: no disconnection warning text has been sent for this debt.
+                            </p>
+                        @endif
                         <p>Service stops from this date and the event is kept permanently in the connection history.</p>
                     </x-ui.confirm>
 

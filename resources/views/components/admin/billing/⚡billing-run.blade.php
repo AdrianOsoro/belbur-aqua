@@ -9,6 +9,7 @@ use App\Models\Connection;
 use App\Services\BillingPeriodService;
 use App\Services\EstimationService;
 use App\Support\BusinessDate;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
@@ -41,8 +42,23 @@ new class extends Component
     public function mount(): void
     {
         if (! $this->validMonth($this->month)) {
-            $this->month = BusinessDate::today()->format('Y-m');
+            $this->month = $this->defaultMonth();
         }
+    }
+
+    /**
+     * Until this month's reading day, the month still being finished is last month (while it is open);
+     * after it, this month.
+     */
+    private function defaultMonth(): string
+    {
+        $today = BusinessDate::today();
+        $previous = $today->startOfMonth()->subMonth();
+        if (! ReadingRound::isDone($today) && \App\Models\BillingPeriod::query()->whereDate('period', $previous->toDateString())->where('status', 'CLOSED')->doesntExist()) {
+            return $previous->format('Y-m');
+        }
+
+        return $today->format('Y-m');
     }
 
     public function updatedMonth(): void
@@ -167,6 +183,13 @@ new class extends Component
                 ->distinct()->orderBy('connections.zone')->pluck('connections.zone'),
             'events' => $summary['billing_period']?->events()->with('actedBy:id,name')->limit(10)->get() ?? collect(),
             'periodLabel' => $period->format('F Y'),
+            'roundDone' => ReadingRound::isDone($period),
+            'tariffGaps' => app(\App\Queries\TariffCoverage::class)->gaps($period),
+            'periodDate' => $period,
+            'roundNotice' => [
+                'estimate' => ReadingRound::notDoneMessage($period, 'estimating all missing readings for'),
+                'close' => ReadingRound::notDoneMessage($period, 'closing'),
+            ],
             'readingDate' => $readingDate->toDateString(),
             'maxMonth' => BusinessDate::today()->format('Y-m'),
         ];
@@ -228,6 +251,8 @@ new class extends Component
         </section>
     @endif
 
+    <x-ui.tariff-gaps :gaps="$tariffGaps" :month="$periodDate" />
+
     @error('estimate')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
     @if ($estimateResult)
         <div role="status" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -247,7 +272,9 @@ new class extends Component
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
         @else
             <flux:text>Active connections with a meter installed this month but no billing reading yet. Recording one issues its bill. A meter that cannot be read can be billed on an estimate (its recent average), clearly marked as estimated.</flux:text>
-            @if ($summary['status'] !== 'CLOSED')
+            @if ($summary['status'] !== 'CLOSED' && ! $roundDone)
+                <x-ui.notice variant="info">{{ $roundNotice['estimate'] }}</x-ui.notice>
+            @elseif ($summary['status'] !== 'CLOSED')
                 <flux:modal.trigger name="confirm-estimate-all">
                     <flux:button size="sm" icon="calculator">Estimate all {{ number_format($missing->total()) }} missing</flux:button>
                 </flux:modal.trigger>
@@ -380,12 +407,16 @@ new class extends Component
         @else
             <flux:heading id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
             <flux:text>After closing, no new bills can be issued for this month and readings that would change its bills cannot be corrected. Corrections then belong in an account adjustment in an open month.</flux:text>
-            @if ($summary['missing_readings'] > 0)
+            @if (! $roundDone)
+                <x-ui.notice variant="info">{{ $roundNotice['close'] }}</x-ui.notice>
+            @elseif ($summary['missing_readings'] > 0)
                 <flux:textarea wire:model="reason" label="Reason for closing with {{ $summary['missing_readings'] }} missing reading(s)" rows="2" />
             @endif
+            @if ($roundDone)
             <flux:modal.trigger name="confirm-close-month">
                 <flux:button variant="primary">Close month</flux:button>
             </flux:modal.trigger>
+            @endif
             <x-ui.confirm name="confirm-close-month" title="Close {{ $periodLabel }}?" action="closeMonth" confirmLabel="Close month">
                 <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                     <dt class="text-zinc-500">Bills issued</dt><dd>{{ number_format($summary['bills']) }}, totalling <x-ui.money :amount="$summary['total_charges']" /></dd>

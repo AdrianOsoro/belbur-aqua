@@ -1,0 +1,92 @@
+<?php
+
+use App\Models\BillingPeriod;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use App\Services\BillingPeriodService;
+use App\Services\EstimationService;
+use App\Services\ReadingService;
+use App\Support\ReadingRound;
+use App\Support\Settings;
+use Carbon\Carbon;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-11-13 09:00:00', 'Africa/Nairobi'));
+    config(['billing.reading_cutoff_day' => 25]);
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $tariff = TariffSchedule::create(['name' => 'Round', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 50]);
+    $customer = Customer::create(['customer_number' => 'RR-1', 'name' => 'Round Customer', 'status' => 'ACTIVE']);
+    $this->connection = Connection::create(['connection_number' => 'RR-CON-1', 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+    $installation = MeterInstallation::create([
+        'connection_id' => $this->connection->id, 'meter_id' => Meter::create(['meter_number' => 'RR-M-1', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+    ]);
+    foreach (['2026-07-01' => '10', '2026-08-01' => '20', '2026-09-01' => '30'] as $month => $value) {
+        app(ReadingService::class)->record($installation, Carbon::parse($month), Carbon::parse($month)->addDays(20), $value, $this->admin);
+    }
+});
+
+it('counts a month as read from its reading day, and earlier months as done', function () {
+    expect(ReadingRound::isDone(Carbon::parse('2026-11-01')))->toBeFalse()
+        ->and(ReadingRound::isDone(Carbon::parse('2026-10-01')))->toBeTrue()
+        ->and(ReadingRound::isDone(Carbon::parse('2026-12-01')))->toBeFalse();
+
+    $this->travelTo(Carbon::parse('2026-11-25 08:00:00', 'Africa/Nairobi'));
+    expect(ReadingRound::isDone(Carbon::parse('2026-11-01')))->toBeTrue();
+});
+
+it('refuses to estimate all or close the current month before the reading day', function () {
+    $november = Carbon::parse('2026-11-01');
+
+    expect(fn () => app(EstimationService::class)->estimateMissing($november, $this->admin))
+        ->toThrow(ValidationException::class, 'allowed from 25 November')
+        ->and(fn () => app(BillingPeriodService::class)->close($november, $this->admin, 'Early'))
+        ->toThrow(ValidationException::class, 'allowed from 25 November');
+
+    // A single meter can still be estimated on purpose (a locked gate).
+    $this->travelTo(Carbon::parse('2026-10-13 09:00:00', 'Africa/Nairobi'));
+    expect(app(EstimationService::class)->estimate($this->connection, Carbon::parse('2026-10-01'), $this->admin)->meterReading->is_estimated)->toBeTrue();
+});
+
+it('allows both once the reading day comes, and always for earlier months', function () {
+    expect(app(EstimationService::class)->estimateMissing(Carbon::parse('2026-10-01'), $this->admin)['estimated'])->toBe(['RR-CON-1']);
+    expect(app(BillingPeriodService::class)->close(Carbon::parse('2026-10-01'), $this->admin)->isClosed())->toBeTrue();
+
+    $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
+    expect(app(EstimationService::class)->estimateMissing(Carbon::parse('2026-11-01'), $this->admin)['estimated'])->toBe(['RR-CON-1']);
+    // Regression: the current month used to be refused as "a future month" (UTC vs Nairobi midnight).
+    expect(app(BillingPeriodService::class)->close(Carbon::parse('2026-11-01'), $this->admin)->isClosed())->toBeTrue()
+        ->and(fn () => app(BillingPeriodService::class)->close(Carbon::parse('2026-12-01'), $this->admin, 'x'))->toThrow(ValidationException::class, 'future');
+});
+
+it('follows the reading day set on Settings', function () {
+    Settings::save(['billing.reading_cutoff_day' => 10], $this->admin);
+
+    expect(ReadingRound::isDone(Carbon::parse('2026-11-01')))->toBeTrue();
+    expect(fn () => Settings::save(['billing.reading_cutoff_day' => 31], $this->admin))->toThrow(ValidationException::class);
+});
+
+it('opens on last month while it is unfinished, explains the reading day, and hides the early buttons', function () {
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-10')
+        ->assertSee('Estimate all 1 missing')->assertSee('Close month');
+
+    Livewire::test('admin.billing.billing-run')->set('month', '2026-11')
+        ->assertDontSee('Estimate all')
+        ->assertSee('Estimating all missing readings for November 2026 is allowed from 25 November')
+        ->assertSee('Closing November 2026 is allowed from 25 November');
+
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now()]);
+    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-11');
+
+    $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
+    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-11')->assertSee('Estimate all 1 missing');
+});

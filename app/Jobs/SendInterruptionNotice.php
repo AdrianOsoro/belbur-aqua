@@ -27,15 +27,27 @@ class SendInterruptionNotice implements ShouldQueue
     public function handle(CustomerNotifications $notify): void
     {
         $interruption = ServiceInterruption::query()->findOrFail($this->interruptionId);
-        Customer::query()->where('status', 'ACTIVE')
-            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('connections.customer_id', 'customers.id')
-                ->where('connections.status', 'ACTIVE')
-                ->when($interruption->zones !== [], fn (Builder $q) => $q->whereIn('connections.zone', $interruption->zones)))
+        self::recipients($interruption->zones)
             ->orderBy('id')->chunkById(200, function ($customers) use ($notify, $interruption) {
                 foreach ($customers as $customer) {
                     $this->stage === 'restored' ? $notify->supplyRestored($customer, $interruption) : $notify->interruptionNotice($customer, $interruption);
                 }
             });
         $interruption->forceFill([$this->stage === 'restored' ? 'restored_sent_at' : 'notice_sent_at' => now()])->save();
+    }
+
+    /**
+     * Customers texted about an interruption: active customers with an active connection in the zones
+     * (every zone when the list is empty, i.e. the whole network). Also counted on the confirmation.
+     *
+     * @param  list<string>  $zones
+     * @return \Illuminate\Database\Eloquent\Builder<Customer>
+     */
+    public static function recipients(array $zones): \Illuminate\Database\Eloquent\Builder
+    {
+        return Customer::query()->where('status', 'ACTIVE')
+            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('connections.customer_id', 'customers.id')
+                ->where('connections.status', 'ACTIVE')
+                ->when($zones !== [], fn (Builder $q) => $q->whereIn('connections.zone', $zones)));
     }
 }

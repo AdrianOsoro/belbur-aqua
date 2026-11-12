@@ -107,9 +107,23 @@ new class extends Component
     }
 
 
+    /** Check the tariff, then show its rates and start date before they apply to every future bill. */
+    public function reviewTariff(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+        $this->validateTariff();
+        \Flux\Flux::modal('confirm-tariff')->show();
+    }
+
     public function createTariff(
         TariffService $service
     ): void {
+        $this->validateTariff();
+        $this->saveTariff($service);
+    }
+
+    private function validateTariff(): void
+    {
         $this->validate([
             'name' => [
                 'required',
@@ -167,8 +181,10 @@ new class extends Component
                 'min:0',
             ],
         ]);
+    }
 
-
+    private function saveTariff(TariffService $service): void
+    {
         $normalisedBrackets =
             collect($this->brackets)
                 ->map(function ($bracket) {
@@ -209,6 +225,7 @@ new class extends Component
         $this->successMessage =
             "{$tariff->name} was created successfully.";
 
+        \Flux\Flux::modal('confirm-tariff')->close();
         \Flux\Flux::modal('tariff-form')->close();
 
 
@@ -237,8 +254,12 @@ new class extends Component
             ->get();
 
 
+        $month = \App\Support\BusinessDate::today()->startOfMonth();
+
         return [
             'tariffs' => $tariffs,
+            'gapMonth' => $month,
+            'gaps' => app(\App\Queries\TariffCoverage::class)->gaps($month),
         ];
     }
 };
@@ -258,6 +279,8 @@ new class extends Component
             </flux:modal.trigger>
         </x-slot:actions>
     </x-ui.page-header>
+
+    <x-ui.tariff-gaps :gaps="$gaps" :month="$gapMonth" :link="false" />
 
 
     @if ($successMessage)
@@ -429,7 +452,7 @@ new class extends Component
 
 
                 <form
-                    wire:submit="createTariff"
+                    wire:submit="reviewTariff"
                     class="mt-5 space-y-5"
                 >
 
@@ -616,6 +639,33 @@ new class extends Component
             </div>
 
         </flux:modal>
+
+        @php($superseded = $supersedeId !== '' ? \App\Models\TariffSchedule::query()->find($supersedeId) : null)
+        <x-ui.confirm name="confirm-tariff" :title="$superseded ? 'Replace '.$superseded->name.'?' : 'Create this tariff?'" action="createTariff" :confirmLabel="$superseded ? 'Replace tariff' : 'Create tariff'">
+            <p>
+                Every <strong>{{ \App\Models\TariffSchedule::CATEGORIES[$superseded->category ?? $category] ?? ($superseded->category ?? $category) }}</strong> bill for a month starting on or after
+                <strong>{{ $effectiveFrom !== '' ? \Carbon\CarbonImmutable::parse($effectiveFrom)->format('j F Y') : '—' }}</strong> uses these rates{{ $effectiveTo !== '' ? ', until '.\Carbon\CarbonImmutable::parse($effectiveTo)->format('j F Y') : '' }}.
+                @if ($superseded) {{ $superseded->name }} stops applying from then. @endif
+            </p>
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                <dt class="text-zinc-500">Name</dt><dd>{{ $name }}</dd>
+                <dt class="text-zinc-500">Standing fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standingFee) ? (string) $standingFee : '0')" /> a month</dd>
+                <dt class="text-zinc-500">Payment due</dt><dd>{{ $dueDays }} days after the bill</dd>
+            </dl>
+            <table class="w-full text-left">
+                <thead class="text-zinc-500"><tr><th class="py-1 font-normal">Water used</th><th class="py-1 text-right font-normal">Rate</th></tr></thead>
+                <tbody>
+                    @php($m3 = fn ($value) => str_contains((string) $value, '.') ? rtrim(rtrim((string) $value, '0'), '.') : (string) $value)
+                    @foreach ($brackets as $bracket)
+                        <tr>
+                            <td class="py-1">{{ $m3($bracket['min_consumption']) }}{{ ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null ? ' m³ and above' : '–'.$m3($bracket['max_consumption']).' m³' }}</td>
+                            <td class="py-1 text-right">KES {{ \App\Support\Decimal::format(\App\Support\Decimal::normalize(is_numeric($bracket['rate_per_m3']) ? (string) $bracket['rate_per_m3'] : '0')) }} per m³</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+            <p>Bills already issued do not change.</p>
+        </x-ui.confirm>
 
     </div>
 

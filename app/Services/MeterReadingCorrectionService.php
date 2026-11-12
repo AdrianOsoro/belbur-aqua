@@ -238,6 +238,60 @@ class MeterReadingCorrectionService
         return $bill->only(['bill_number', 'tariff_schedule_id', 'billing_period', 'previous_reading', 'current_reading', 'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'total_charges', 'due_date', 'status']);
     }
 
+    /**
+     * What a correction would do to the bills, without changing anything: this reading's bill and the
+     * next month's, each before and after, using the same baselines and tariff calculation as apply().
+     * Empty for a monitoring reading or a value the correction would refuse (apply() explains why).
+     *
+     * @return list<array{bill_number: string, month: string, before: string, after: string}>
+     */
+    public function previewBills(MeterReading $reading, string $correctedValue): array
+    {
+        if (($reading->reading_purpose ?? 'BILLING') !== 'BILLING' || ! is_numeric($correctedValue)) {
+            return [];
+        }
+        try {
+            $newValue = Decimal::nonNegative($correctedValue, 4);
+            $installation = MeterInstallation::query()->findOrFail($reading->meter_installation_id);
+            $previous = $this->neighbour($reading, previous: true);
+            $next = $this->neighbour($reading, previous: false);
+            $bills = Bill::query()->whereIn('meter_reading_id', array_filter([$reading->id, $next?->id]))->get()->keyBy('meter_reading_id');
+            $changes = [];
+            if ($bill = $bills->get($reading->id)) {
+                $changes[] = $this->billChange($bill, (string) ($previous->reading_value ?? $installation->initial_reading), $newValue);
+            }
+            if ($next && ($nextBill = $bills->get($next->id))) {
+                $changes[] = $this->billChange($nextBill, $newValue, (string) $next->reading_value);
+            }
+
+            return $changes;
+        } catch (ValidationException|InvalidArgumentException) {
+            return [];
+        }
+    }
+
+    /** @return array{bill_number: string, month: string, before: string, after: string} */
+    private function billChange(Bill $bill, string $previous, string $current): array
+    {
+        $tariff = TariffSchedule::query()->findOrFail($bill->tariff_schedule_id);
+
+        return [
+            'bill_number' => (string) $bill->bill_number,
+            'month' => $bill->billing_period->format('F Y'),
+            'before' => (string) $bill->total_charges,
+            'after' => $this->billingService->calculateForTariff($tariff, $previous, $current, (string) $bill->standing_fee)['total_charges'],
+        ];
+    }
+
+    /** The billing reading before or after this one on the same meter, read without locking (previews only). */
+    private function neighbour(MeterReading $reading, bool $previous): ?MeterReading
+    {
+        return MeterReading::query()->where('meter_installation_id', $reading->meter_installation_id)
+            ->where('reading_purpose', 'BILLING')
+            ->where('billing_period', $previous ? '<' : '>', $reading->billing_period->toDateString())
+            ->orderBy('billing_period', $previous ? 'desc' : 'asc')->first();
+    }
+
     private function adjacentBillingReading(MeterReading $reading, bool $previous): ?MeterReading
     {
         return MeterReading::query()->where('meter_installation_id', $reading->meter_installation_id)

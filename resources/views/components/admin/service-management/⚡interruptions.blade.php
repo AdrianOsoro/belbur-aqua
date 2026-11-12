@@ -1,6 +1,9 @@
 <?php
 
+use App\Jobs\SendInterruptionNotice;
 use App\Models\ServiceInterruption;
+use Flux\Flux;
+use Illuminate\Support\Str;
 use App\Models\Zone;
 use App\Services\InterruptionService;
 use App\Support\BusinessDate;
@@ -51,18 +54,35 @@ new #[Title('Interruptions')] class extends Component
         $this->showForm = true;
     }
 
-    public function announce(InterruptionService $service): void
+    /** Check the form, then show who loses water and how many customers will be texted before logging it. */
+    public function review(): void
+    {
+        $this->validateForm();
+        $this->recipients = $this->notify ? SendInterruptionNotice::recipients($this->wholeNetwork ? [] : array_values($this->zones))->count() : 0;
+        Flux::modal('confirm-interruption')->show();
+    }
+
+    private function validateForm(): void
     {
         $this->validate([
             'startsAt' => ['required', 'date'], 'expectedEnd' => ['nullable', 'date'],
             'zones' => [$this->wholeNetwork ? 'nullable' : 'required', 'array'],
         ], ['zones.required' => 'Choose the zones affected, or tick the whole network.']);
+    }
+
+    /** Customers the notice will text, counted when the form is reviewed. */
+    public int $recipients = 0;
+
+    public function announce(InterruptionService $service): void
+    {
+        $this->validateForm();
         $tz = BusinessDate::timezone();
         $service->announce($this->kind, $this->cause, $this->wholeNetwork ? [] : $this->zones,
             CarbonImmutable::parse($this->startsAt, $tz), $this->expectedEnd !== '' ? CarbonImmutable::parse($this->expectedEnd, $tz) : null,
             $this->notify, Auth::user(), $this->wholeNetwork);
+        Flux::modal('confirm-interruption')->close();
         $this->showForm = false;
-        $this->dispatch('toast', message: $this->notify ? 'Interruption logged. Affected customers are being texted.' : 'Interruption logged.', type: 'success');
+        $this->dispatch('toast', message: $this->notify ? 'Interruption logged. '.number_format($this->recipients).' affected '.Str::plural('customer', $this->recipients).' are being texted.' : 'Interruption logged.', type: 'success');
     }
 
     public function startEnd(int $id): void
@@ -106,7 +126,7 @@ new #[Title('Interruptions')] class extends Component
     </x-ui.page-header>
 
     @if ($showForm)
-        <form wire:submit="announce" class="ba-card max-w-3xl space-y-4 p-5">
+        <form wire:submit="review" class="ba-card max-w-3xl space-y-4 p-5">
             <div class="grid gap-3 sm:grid-cols-2">
                 <flux:select wire:model="kind" label="Kind">
                     <flux:select.option value="UNPLANNED">Unplanned (burst, power cut)</flux:select.option>
@@ -136,6 +156,18 @@ new #[Title('Interruptions')] class extends Component
                 <flux:button variant="ghost" wire:click="$set('showForm', false)">Cancel</flux:button>
             </div>
         </form>
+        <x-ui.confirm name="confirm-interruption" title="Log this interruption?" action="announce" confirmLabel="{{ $notify ? 'Log and text '.number_format($recipients).' '.Str::plural('customer', $recipients) : 'Log interruption' }}">
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                <dt class="text-zinc-500">Where</dt><dd>{{ $wholeNetwork ? 'The whole network' : implode(', ', $zones) }}</dd>
+                <dt class="text-zinc-500">From</dt><dd>{{ $startsAt !== '' ? \Carbon\CarbonImmutable::parse($startsAt)->format('j M Y, g:ia') : '' }}{{ $expectedEnd !== '' ? ' until about '.\Carbon\CarbonImmutable::parse($expectedEnd)->format('j M g:ia') : '' }}</dd>
+                <dt class="text-zinc-500">Cause</dt><dd>{{ $cause !== '' ? $cause : '—' }}</dd>
+            </dl>
+            @if ($notify)
+                <p class="font-medium text-amber-800">{{ number_format($recipients) }} {{ Str::plural('customer', $recipients) }} will be texted now, and again when supply is restored.</p>
+            @else
+                <p>No texts will be sent.</p>
+            @endif
+        </x-ui.confirm>
     @endif
 
     <section class="space-y-3" aria-labelledby="current-heading">
