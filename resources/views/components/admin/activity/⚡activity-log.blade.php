@@ -61,7 +61,7 @@ new #[Title('Activity log')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-ui.page-header title="Activity log" description="Who added or changed customers, connections, meters, tariffs, fees and staff accounts. Payments, bills and corrections keep their own detailed history on each account." />
+    <x-ui.page-header title="Activity log" description="Who did what: customers, connections, meters, tariffs, fees, staff, settings, payment plans, reversed or moved payments, cash banked and texts sent again. Bills and reading corrections keep their own detailed history on each account." />
 
     <div class="flex flex-wrap items-end gap-4">
         <flux:input wire:model.live.debounce.300ms="search" label="Search" placeholder="Customer number, name, meter…" class="w-64" />
@@ -94,9 +94,10 @@ new #[Title('Activity log')] class extends Component
                             @if ($entry->changes)
                                 <ul class="space-y-0.5 text-xs">
                                     @foreach ($entry->changes as $field => [$before, $after])
-                                        <li><span class="text-zinc-500">{{ \Illuminate\Support\Str::headline($field) }}:</span>
-                                            @if ($entry->action !== 'created')<span class="line-through decoration-zinc-400">{{ is_scalar($before) ? $before : json_encode($before) }}</span> → @endif
-                                            {{ is_bool($after) ? ($after ? 'yes' : 'no') : (is_scalar($after) ? $after : json_encode($after)) }}</li>
+                                        @continue(in_array($field, \App\Support\ActivityPresenter::HIDDEN, true))
+                                        <li><span class="text-zinc-500">{{ \App\Support\ActivityPresenter::field((string) $field) }}:</span>
+                                            @if ($entry->action !== 'created')<span class="line-through decoration-zinc-400">{{ \App\Support\ActivityPresenter::value((string) $field, $before) }}</span> → @endif
+                                            {{ \App\Support\ActivityPresenter::value((string) $field, $after) }}</li>
                                     @endforeach
                                 </ul>
                             @endif

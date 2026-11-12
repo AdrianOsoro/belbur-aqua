@@ -79,7 +79,7 @@ new #[Title('Financial reports')] class extends Component
 <div class="space-y-6">
     <x-ui.page-header title="Financial reports" description="Who owes what and for how long, and how much of each month's billing is being collected." />
 
-    <div class="flex gap-2" role="tablist">
+    <div class="flex flex-wrap gap-2" role="tablist">
         <flux:button :variant="$tab === 'aged' ? 'primary' : 'ghost'" wire:click="$set('tab', 'aged')" role="tab" aria-selected="{{ $tab === 'aged' ? 'true' : 'false' }}">Aged debt</flux:button>
         <flux:button :variant="$tab === 'collections' ? 'primary' : 'ghost'" wire:click="$set('tab', 'collections')" role="tab" aria-selected="{{ $tab === 'collections' ? 'true' : 'false' }}">Billing and collections</flux:button>
         <flux:button :variant="$tab === 'cashup' ? 'primary' : 'ghost'" wire:click="$set('tab', 'cashup')" role="tab" aria-selected="{{ $tab === 'cashup' ? 'true' : 'false' }}">Cash-up</flux:button>
@@ -106,17 +106,18 @@ new #[Title('Financial reports')] class extends Component
             <flux:button icon="arrow-down-tray" wire:click="exportAged">Export CSV</flux:button>
         </div>
         <div class="overflow-x-auto rounded-xl border">
-            <table class="min-w-full text-right text-sm">
-                <thead class="bg-zinc-50"><tr><th class="p-3 text-left">Customer</th>@foreach ($bands as [$label])<th class="p-3">{{ $label }}</th>@endforeach<th class="p-3">Total owed</th><th class="p-3">Balance</th></tr></thead>
+            <table class="ba-table-stack min-w-full text-right text-sm">
+                <thead class="bg-zinc-50"><tr><th class="p-3 text-left">Customer</th><th class="p-3">Total owed</th>@foreach ($bands as [$label])<th class="p-3">{{ $label }}</th>@endforeach<th class="p-3">Balance</th></tr></thead>
                 <tbody class="divide-y">
                     @forelse ($aged as $row)
                         <tr wire:key="aged-{{ $row->id }}">
-                            <td class="p-3 text-left"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
-                            @foreach (array_keys($bands) as $band)
-                                <td @class(['p-3 tabular-nums', 'text-zinc-400' => (float) $row->{$band} === 0.0, 'text-red-700' => $band === 'days_90_plus' && (float) $row->{$band} > 0])>{{ number_format((float) $row->{$band}, 2) }}</td>
+                            <td data-label="Customer" class="p-3 text-left"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
+                            <td data-label="Total owed" class="p-3 font-semibold tabular-nums">{{ number_format((float) $row->total, 2) }}</td>
+                            @foreach ($bands as $band => [$label])
+                                {{-- On a phone only the bands with money in them are listed. --}}
+                                <td data-label="{{ $label }}" @class(['p-3 tabular-nums', 'text-zinc-400 max-sm:hidden' => (float) $row->{$band} === 0.0, 'text-red-700' => $band === 'days_90_plus' && (float) $row->{$band} > 0])>{{ number_format((float) $row->{$band}, 2) }}</td>
                             @endforeach
-                            <td class="p-3 font-semibold tabular-nums">{{ number_format((float) $row->total, 2) }}</td>
-                            <td class="p-3 tabular-nums"><x-ui.money :amount="(string) $row->balance" balance /></td>
+                            <td data-label="Balance" class="p-3 tabular-nums"><x-ui.money :amount="(string) $row->balance" balance /></td>
                         </tr>
                     @empty
                         <tr><td colspan="8" class="p-0 text-left"><div class="ba-empty"><strong>Nobody owes money.</strong><span>Every charge is paid.</span></div></td></tr>

@@ -5,6 +5,8 @@ use App\Queries\ConnectionSearch;
 use App\Queries\ServiceFeeWorkspace;
 use App\Services\ServiceFeeService;
 use Carbon\Carbon;
+use Flux\Flux;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -108,9 +110,54 @@ new class extends Component
     |--------------------------------------------------------------------------
     */
 
+    /** Check the fee, then show the customer and the total that will be charged before creating it. */
+    public function reviewServiceFee(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+        $this->validateFee();
+        Flux::modal('confirm-service-fee')->show();
+    }
+
     public function createServiceFee(
         ServiceFeeService $service
     ): void {
+        $this->validateFee();
+
+
+        $connection = Connection::query()
+            ->with('customer:id,name')
+            ->findOrFail($this->selectedConnectionId);
+
+
+        $service->create(
+            $connection,
+            $this->standardFee,
+            $this->pipingFee,
+            Carbon::parse($this->assessedAt),
+            Auth::user(),
+            $this->feeNotes ?: null,
+        );
+
+
+        $this->successMessage =
+            'New service fee of KES '.\App\Support\Decimal::format($this->feeTotal()).' charged to '.$connection->customer->name.'.';
+
+        Flux::modal('confirm-service-fee')->close();
+
+        $this->resetFeeForm();
+    }
+
+    /** Standard plus piping fee, as entered. */
+    private function feeTotal(): string
+    {
+        return \App\Support\Decimal::add(
+            \App\Support\Decimal::normalize(is_numeric($this->standardFee) ? (string) $this->standardFee : '0'),
+            \App\Support\Decimal::normalize(is_numeric($this->pipingFee) ? (string) $this->pipingFee : '0'),
+        );
+    }
+
+    private function validateFee(): void
+    {
         $this->validate([
             'selectedConnectionId' => [
                 'required',
@@ -141,27 +188,6 @@ new class extends Component
                 'max:2000',
             ],
         ]);
-
-
-        $connection = Connection::query()
-            ->findOrFail($this->selectedConnectionId);
-
-
-        $service->create(
-            $connection,
-            $this->standardFee,
-            $this->pipingFee,
-            Carbon::parse($this->assessedAt),
-            Auth::user(),
-            $this->feeNotes ?: null,
-        );
-
-
-        $this->successMessage =
-            'New Service Fee created successfully.';
-
-
-        $this->resetFeeForm();
     }
 
 
@@ -196,6 +222,7 @@ new class extends Component
             : ['selectedConnection' => null, 'serviceFee' => null, 'required' => '0.00', 'paid' => '0.00', 'balance' => '0.00', 'status' => null, 'payments' => collect()];
 
         return [
+            'feeTotal' => $this->feeTotal(),
             'connections' => $search->find($this->search, limit: 20, with: ['customer', 'serviceFee'], requireTerm: true),
             // With no connection selected the page is a worklist of fees still owed (fully paid fees excluded).
             'serviceFeeAttention' => $this->selectedConnectionId === null ? $workspace->attention(view: in_array($this->attentionView, ['owed', 'unset', 'all'], true) ? $this->attentionView : 'owed') : collect(),
@@ -209,7 +236,7 @@ new class extends Component
 
 <div class="space-y-6">
 
-    <x-ui.page-header title="New service fees" description="Manage initial service fees and installment payments for customer connections." />
+    <x-ui.page-header title="New connections" description="The one-off new-service fee for each new connection (standard fee plus piping), and what has been paid towards it." />
 
 
     {{-- Success --}}
@@ -471,12 +498,12 @@ new class extends Component
                             </flux:heading>
 
                             <flux:text class="mt-1">
-                                No New Service Fee has been recorded for this connection.
+                                No new-service fee has been recorded for this connection.
                             </flux:text>
 
 
                             <form
-                                wire:submit="createServiceFee"
+                                wire:submit="reviewServiceFee"
                                 class="mt-5 space-y-4"
                             >
 
@@ -527,6 +554,16 @@ new class extends Component
                                 </div>
 
                             </form>
+
+                            <x-ui.confirm name="confirm-service-fee" title="Charge the new service fee?" action="createServiceFee" confirmLabel="Charge {{ 'KES '.\App\Support\Decimal::format($feeTotal) }}">
+                                <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is charged now:</p>
+                                <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                                    <dt class="text-zinc-500">Standard fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standardFee) ? (string) $standardFee : '0')" /></dd>
+                                    <dt class="text-zinc-500">Piping fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($pipingFee) ? (string) $pipingFee : '0')" /></dd>
+                                    <dt class="font-medium">Total</dt><dd class="font-semibold"><x-ui.money :amount="$feeTotal" /></dd>
+                                </dl>
+                                <p>Any credit on the account pays it straight away. Taking it back later needs an account adjustment.</p>
+                            </x-ui.confirm>
 
                         </div>
 

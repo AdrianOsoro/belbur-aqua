@@ -79,7 +79,8 @@ final class CustomerTimeline
             ->each(fn ($message) => $events->push($this->event("sms-{$message->id}", CarbonImmutable::parse($message->created_at, 'UTC')->setTimezone($tz),
                 'message', 'chat-bubble-left', $message->status === 'FAILED' ? 'red' : 'sky',
                 'Text '.match ($message->status) {
-                    'SENT', 'DELIVERED' => 'sent', 'FAILED' => 'failed', 'HELD' => 'waiting for review', default => 'queued'
+                    'SENT', 'DELIVERED' => 'sent', 'FAILED' => 'failed', 'HELD' => 'waiting for review', 'UNCONFIRMED' => 'not confirmed',
+                    'PAUSED' => 'paused', 'LOGGED' => 'logged (not sent)', 'SKIPPED' => 'skipped', default => 'queued'
                 }
                 .' · '.str_replace('_', ' ', (string) $message->kind),
                 Str::limit((string) $message->body, 140), null, $message->by)));

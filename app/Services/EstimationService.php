@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Queries\BillingRun;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -99,6 +100,7 @@ class EstimationService
     public function estimateMissing(CarbonInterface $month, User $actor): array
     {
         Staff::admin($actor);
+        ReadingRound::assertDone($month, 'estimating all missing readings for');
         $estimated = [];
         $skipped = [];
         $connections = Connection::query()->whereIn('id', $this->run->missingConnectionIds($month))->orderBy('connection_number')->get();

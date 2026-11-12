@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
  * @property int $attempts
  * @property Carbon|null $sent_at
  * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
  */
 class SmsMessage extends Model
 {
@@ -27,7 +28,22 @@ class SmsMessage extends Model
 
     public const QUEUED = 'QUEUED';
 
+    /** Claimed by one queue worker and being handed to Africa's Talking right now. */
+    public const SENDING = 'SENDING';
+
     public const SENT = 'SENT';
+
+    /**
+     * Africa's Talking gave no clear answer (for example the connection dropped mid-request), so the text
+     * may have reached the customer. Never re-sent automatically; an administrator decides.
+     */
+    public const UNCONFIRMED = 'UNCONFIRMED';
+
+    /** Held back by the pause switch or the daily limit; an administrator sends it from Messages. */
+    public const PAUSED = 'PAUSED';
+
+    /** A SENDING message untouched this long was interrupted (a worker crash) and counts as unconfirmed. */
+    public const STALE_SENDING_MINUTES = 10;
 
     /** Africa's Talking confirmed it reached the phone. */
     public const DELIVERED = 'DELIVERED';
@@ -54,6 +70,27 @@ class SmsMessage extends Model
     {
         return [
             'delivered_at' => 'datetime', 'sent_at' => 'datetime', 'edited_at' => 'datetime', 'attempts' => 'integer'];
+    }
+
+    /** Statuses with labels, in the order administrators see them. */
+    public const STATUSES = [
+        self::HELD => 'Waiting for approval',
+        self::QUEUED => 'Waiting',
+        self::SENDING => 'Sending',
+        self::SENT => 'Sent',
+        self::DELIVERED => 'Delivered',
+        self::UNCONFIRMED => 'Not confirmed',
+        self::PAUSED => 'Paused',
+        self::LOGGED => 'Logged',
+        self::FAILED => 'Failed',
+        self::SKIPPED => 'Skipped',
+    ];
+
+    /** Whether the text may have gone out without the app knowing: unconfirmed, or a send that was interrupted. */
+    public function maybeSent(): bool
+    {
+        return $this->status === self::UNCONFIRMED
+            || ($this->status === self::SENDING && $this->updated_at !== null && $this->updated_at->lt(now()->subMinutes(self::STALE_SENDING_MINUTES)));
     }
 
     /** @return BelongsTo<User, $this> */

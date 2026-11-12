@@ -9,6 +9,7 @@ use App\Models\Connection;
 use App\Services\BillingPeriodService;
 use App\Services\EstimationService;
 use App\Support\BusinessDate;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
@@ -41,8 +42,23 @@ new class extends Component
     public function mount(): void
     {
         if (! $this->validMonth($this->month)) {
-            $this->month = BusinessDate::today()->format('Y-m');
+            $this->month = $this->defaultMonth();
         }
+    }
+
+    /**
+     * Until this month's reading day, the month still being finished is last month (while it is open);
+     * after it, this month.
+     */
+    private function defaultMonth(): string
+    {
+        $today = BusinessDate::today();
+        $previous = $today->startOfMonth()->subMonth();
+        if (! ReadingRound::isDone($today) && \App\Models\BillingPeriod::query()->whereDate('period', $previous->toDateString())->where('status', 'CLOSED')->doesntExist()) {
+            return $previous->format('Y-m');
+        }
+
+        return $today->format('Y-m');
     }
 
     public function updatedMonth(): void
@@ -126,7 +142,13 @@ new class extends Component
     public function estimate(int $connectionId, EstimationService $estimates): void
     {
         $this->resetValidation();
-        $bill = $estimates->estimate(Connection::query()->findOrFail($connectionId), $this->period(), Auth::user());
+        try {
+            $bill = $estimates->estimate(Connection::query()->findOrFail($connectionId), $this->period(), Auth::user());
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            // The row clicked may be far down the list: say why where the admin is looking, too.
+            $this->dispatch('toast', type: 'error', message: 'Not estimated: '.collect($exception->errors())->flatten()->first());
+            throw $exception;
+        }
         $this->dispatch('toast', type: 'warning', message: 'Bill '.$bill->bill_number.' issued on an ESTIMATED reading. The next actual reading will settle the difference.');
     }
 
@@ -167,6 +189,13 @@ new class extends Component
                 ->distinct()->orderBy('connections.zone')->pluck('connections.zone'),
             'events' => $summary['billing_period']?->events()->with('actedBy:id,name')->limit(10)->get() ?? collect(),
             'periodLabel' => $period->format('F Y'),
+            'roundDone' => ReadingRound::isDone($period),
+            'tariffGaps' => app(\App\Queries\TariffCoverage::class)->gaps($period),
+            'periodDate' => $period,
+            'roundNotice' => [
+                'estimate' => ReadingRound::notDoneMessage($period, 'estimating all missing readings for'),
+                'close' => ReadingRound::notDoneMessage($period, 'closing'),
+            ],
             'readingDate' => $readingDate->toDateString(),
             'maxMonth' => BusinessDate::today()->format('Y-m'),
         ];
@@ -228,6 +257,8 @@ new class extends Component
         </section>
     @endif
 
+    <x-ui.tariff-gaps :gaps="$tariffGaps" :month="$periodDate" />
+
     @error('estimate')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
     @if ($estimateResult)
         <div role="status" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -247,7 +278,9 @@ new class extends Component
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
         @else
             <flux:text>Active connections with a meter installed this month but no billing reading yet. Recording one issues its bill. A meter that cannot be read can be billed on an estimate (its recent average), clearly marked as estimated.</flux:text>
-            @if ($summary['status'] !== 'CLOSED')
+            @if ($summary['status'] !== 'CLOSED' && ! $roundDone)
+                <x-ui.notice variant="info">{{ $roundNotice['estimate'] }}</x-ui.notice>
+            @elseif ($summary['status'] !== 'CLOSED')
                 <flux:modal.trigger name="confirm-estimate-all">
                     <flux:button size="sm" icon="calculator">Estimate all {{ number_format($missing->total()) }} missing</flux:button>
                 </flux:modal.trigger>
@@ -258,17 +291,17 @@ new class extends Component
                 </x-ui.confirm>
             @endif
             <div class="overflow-x-auto rounded-lg border">
-                <table class="min-w-full text-left text-sm">
+                <table class="ba-table-stack min-w-full text-left text-sm">
                     <thead class="bg-zinc-50 dark:bg-zinc-800">
-                        <tr><th class="p-2">Connection</th><th class="p-2">Zone</th><th class="p-2">Customer</th><th class="p-2">Why not read</th><th class="p-2"></th></tr>
+                        <tr><th class="p-2">Customer</th><th class="p-2">Connection</th><th class="p-2">Zone</th><th class="p-2">Why not read</th><th class="p-2"><span class="sr-only">Actions</span></th></tr>
                     </thead>
                     <tbody>
                         @foreach ($missing as $connection)
                             <tr class="border-t" wire:key="missing-{{ $connection->id }}">
-                                <td class="p-2 tabular-nums">{{ $connection->connection_number }}</td>
-                                <td class="p-2">{{ $connection->zone ?? '—' }}</td>
-                                <td class="p-2">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
-                                <td class="p-2">
+                                <td data-label="Customer" class="p-2">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
+                                <td data-label="Connection" class="p-2 tabular-nums">{{ $connection->connection_number }}</td>
+                                <td data-label="Zone" class="p-2">{{ $connection->zone ?? '—' }}</td>
+                                <td data-label="Why not read" class="p-2">
                                     @if ($connection->missed_reason)
                                         <span @class(['font-medium', 'text-red-700' => in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true), 'text-amber-700' => ! in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true)])>{{ \App\Models\MissedReading::label($connection->missed_reason) }}</span>
                                         @if ($connection->missed_notes)<span class="block text-xs text-zinc-500">{{ Str::limit($connection->missed_notes, 80) }}</span>@endif
@@ -277,9 +310,9 @@ new class extends Component
                                         <span class="text-zinc-400">Not reported</span>
                                     @endif
                                 </td>
-                                <td class="p-2 text-right">
+                                <td class="ba-table-actions p-2 text-right">
                                     @if ($summary['status'] !== 'CLOSED')
-                                        <div class="flex justify-end gap-2">
+                                        <div class="flex flex-wrap justify-end gap-2">
                                             <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id, 'readingDate' => $readingDate])">Record reading</flux:button>
                                             <flux:button size="sm" variant="ghost" wire:click="estimate({{ $connection->id }})" wire:confirm="Bill this connection on an ESTIMATED reading (its recent average)?">Estimate</flux:button>
                                         </div>
@@ -310,13 +343,13 @@ new class extends Component
                 <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
             </x-ui.confirm>
             <div class="overflow-x-auto rounded-lg border">
-                <table class="min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Message</th><th class="p-2">Size</th><th class="p-2"></th></tr></thead>
+                <table class="ba-table-stack min-w-full text-left text-sm">
+                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Message</th><th class="p-2">Size</th><th class="p-2"><span class="sr-only">Actions</span></th></tr></thead>
                     <tbody>
                         @foreach ($heldTexts as $text)
                             <tr class="border-t align-top" wire:key="held-{{ $text->id }}">
-                                <td class="p-2 whitespace-nowrap">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
-                                <td class="p-2">
+                                <td data-label="Customer" class="p-2 whitespace-nowrap">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
+                                <td class="p-2 max-sm:!block max-sm:!text-left">
                                     @if ($editingTextId === $text->id)
                                         <form wire:submit="saveText" class="space-y-2">
                                             <flux:textarea wire:model="textBody" rows="6" />
@@ -327,8 +360,8 @@ new class extends Component
                                         @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>@endif
                                     @endif
                                 </td>
-                                <td class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
-                                <td class="p-2 whitespace-nowrap space-x-2">
+                                <td data-label="Size" class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
+                                <td class="ba-table-actions p-2 whitespace-nowrap space-x-4">
                                     <button type="button" class="text-xs underline" wire:click="editText({{ $text->id }})">Edit</button>
                                     <button type="button" class="text-xs underline" wire:click="skipText({{ $text->id }})">Skip</button>
                                 </td>
@@ -346,16 +379,16 @@ new class extends Component
             <flux:heading id="estimated-bills" size="lg">Bills on estimated readings · {{ $periodLabel }}</flux:heading>
             <flux:text>These meters were not read; their bills use an estimate. Read them next month: the actual reading settles the difference, and an estimate that was too high is lowered automatically.</flux:text>
             <div class="overflow-x-auto rounded-lg border">
-                <table class="min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Bill</th><th class="p-2">Connection</th><th class="p-2">Customer</th><th class="p-2">Estimated use</th><th class="p-2">Basis</th></tr></thead>
+                <table class="ba-table-stack min-w-full text-left text-sm">
+                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Bill</th><th class="p-2">Connection</th><th class="p-2">Estimated use</th><th class="p-2">Basis</th></tr></thead>
                     <tbody>
                         @foreach ($estimatedBills as $bill)
                             <tr class="border-t" wire:key="estimated-{{ $bill->id }}">
-                                <td class="p-2"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
-                                <td class="p-2 tabular-nums">{{ $bill->connection_number }}</td>
-                                <td class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
-                                <td class="p-2 tabular-nums">{{ number_format((float) $bill->consumption, 2) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
-                                <td class="p-2 text-zinc-600">{{ $bill->estimate_basis }}</td>
+                                <td data-label="Customer" class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
+                                <td data-label="Bill" class="p-2"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
+                                <td data-label="Connection" class="p-2 tabular-nums">{{ $bill->connection_number }}</td>
+                                <td data-label="Estimated use" class="p-2 tabular-nums">{{ number_format((float) $bill->consumption, 2) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
+                                <td data-label="Basis" class="p-2 text-zinc-600">{{ $bill->estimate_basis }}</td>
                             </tr>
                         @endforeach
                     </tbody>
@@ -380,12 +413,16 @@ new class extends Component
         @else
             <flux:heading id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
             <flux:text>After closing, no new bills can be issued for this month and readings that would change its bills cannot be corrected. Corrections then belong in an account adjustment in an open month.</flux:text>
-            @if ($summary['missing_readings'] > 0)
+            @if (! $roundDone)
+                <x-ui.notice variant="info">{{ $roundNotice['close'] }}</x-ui.notice>
+            @elseif ($summary['missing_readings'] > 0)
                 <flux:textarea wire:model="reason" label="Reason for closing with {{ $summary['missing_readings'] }} missing reading(s)" rows="2" />
             @endif
+            @if ($roundDone)
             <flux:modal.trigger name="confirm-close-month">
                 <flux:button variant="primary">Close month</flux:button>
             </flux:modal.trigger>
+            @endif
             <x-ui.confirm name="confirm-close-month" title="Close {{ $periodLabel }}?" action="closeMonth" confirmLabel="Close month">
                 <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                     <dt class="text-zinc-500">Bills issued</dt><dd>{{ number_format($summary['bills']) }}, totalling <x-ui.money :amount="$summary['total_charges']" /></dd>

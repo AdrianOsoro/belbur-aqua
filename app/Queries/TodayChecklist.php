@@ -11,6 +11,7 @@ use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Sms\SmsGateway;
+use App\Support\BackupStatus;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -24,13 +25,19 @@ use Illuminate\Support\Facades\DB;
  */
 final class TodayChecklist
 {
+    /** @var list<int>|null disconnected customers with no water bills owed, once worked out */
+    private ?array $paidUpCustomerIds = null;
+
     public function __construct(private BillingRun $billingRun, private CollectionsWorklist $collections, private AccountService $accounts) {}
 
     /** How many records each alert lists on the dashboard, most urgent first. */
     public const ROWS = 10;
 
-    /** @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}> */
-    public function items(): array
+    /**
+     * @param  int|null  $missingReadings  this month's unread meters, when the caller already has the billing-run summary
+     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
+     */
+    public function items(?int $missingReadings = null): array
     {
         $today = BusinessDate::today();
         $month = $today->startOfMonth();
@@ -56,6 +63,12 @@ final class TodayChecklist
                 ->orderByRaw("CASE priority WHEN 'URGENT' THEN 0 ELSE 1 END")->orderByRaw('due_on NULLS LAST')->limit(self::ROWS)->get()
                 ->map(fn (WorkOrder $job) => ['label' => $job->title, 'detail' => trim($job->number().' · '.($job->customer->name ?? $job->zone ?? '').($job->due_on ? ' · by '.$job->due_on->format('j M') : '')), 'url' => route('admin.jobs.index', ['show' => 'urgent', 'job' => $job->id])])->all());
 
+        // Backups: reported by the backup tool on the server (config/backup.php).
+        $backup = BackupStatus::backupProblem();
+        $add('backup', $backup !== null, 'red', 'circle-stack', (string) $backup, 'Backups', route('admin.backups.index'));
+        $restoreCheck = BackupStatus::restoreCheckProblem();
+        $add('restore-check', $restoreCheck !== null, 'amber', 'circle-stack', (string) $restoreCheck, 'Backups', route('admin.backups.index'));
+
         // Texts: credit running out, and texts that did not reach the customer this week.
         $credit = Cache::remember('sms-credit', 1800, fn () => app(SmsGateway::class)->balance());
         $add('sms-credit', $credit !== null && Decimal::compare($credit, (string) config('sms.low_balance', '500')) < 0, 'red', 'exclamation-triangle',
@@ -64,6 +77,14 @@ final class TodayChecklist
         $add('sms-failed', $failed > 0, 'amber', 'chat-bubble-left-right', $failed.' '.($failed > 1 ? 'texts' : 'text').' did not reach the customer this week.', 'See which', route('admin.messages.index', ['status' => 'FAILED']),
             fn () => SmsMessage::query()->with('customer:id,name')->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->latest('updated_at')->limit(self::ROWS)->get()
                 ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim(str_replace('_', ' ', $m->kind).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
+
+        $unconfirmed = SmsMessage::query()->where(fn ($q) => $q->where('status', SmsMessage::UNCONFIRMED)
+            ->orWhere(fn ($q) => $q->where('status', SmsMessage::SENDING)->where('updated_at', '<', now()->subMinutes(SmsMessage::STALE_SENDING_MINUTES))))
+            ->where('updated_at', '>=', now()->subDays(7))->count();
+        $add('sms-unconfirmed', $unconfirmed > 0, 'amber', 'question-mark-circle', $unconfirmed.' '.($unconfirmed > 1 ? 'texts' : 'text').' may or may not have gone out. Check Africa\'s Talking before sending again.', 'See which', route('admin.messages.index', ['status' => SmsMessage::UNCONFIRMED]));
+
+        $paused = SmsMessage::query()->where('status', SmsMessage::PAUSED)->count();
+        $add('sms-paused', $paused > 0, 'amber', 'pause-circle', $paused.' '.($paused > 1 ? 'texts are' : 'text is').' paused and not yet sent.', 'Messages', route('admin.messages.index', ['status' => SmsMessage::PAUSED]));
 
         $mpesa = MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)->count();
         $add('mpesa', $mpesa > 0, 'amber', 'device-phone-mobile', $mpesa.' M-Pesa '.($mpesa > 1 ? 'payments' : 'payment').' could not be matched to a customer.', 'Work through them', route('admin.payments.mpesa', ['start' => 1]).'#queue-heading',
@@ -96,7 +117,7 @@ final class TodayChecklist
                 ->map(fn (PaymentArrangement $plan) => ['label' => $plan->customer->name, 'detail' => trim($plan->customer->customer_number.' · '.($plan->customer->phone ?? '').' · '.$plan->end_reason), 'url' => route('admin.billing.accounts.show', ['customer' => $plan->customer_id, 'list' => ['flag' => 'broken_plan']])])->all());
 
         // Month end: read or estimate the rest before closing.
-        $missing = $this->billingRun->summary($month)['missing_readings'];
+        $missing = $missingReadings ?? $this->billingRun->summary($month)['missing_readings'];
         $daysLeft = (int) $today->diffInDays($month->endOfMonth()->startOfDay());
         $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in '.$month->format('F').'. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
             fn () => collect($this->billingRun->missingReadings($month, self::ROWS)->items())
@@ -124,11 +145,17 @@ final class TodayChecklist
      */
     public function readyToReconnect(): Builder
     {
+        // Paid up = no water bills owed, as on Reconnections ("Paid up, ready"): new-service and
+        // reconnection fees are not water debt and do not stop a reconnection being started.
+        // Worked out once per checklist: the dashboard counts and lists these from the same instance.
+        $paidUp = $this->paidUpCustomerIds ??= array_values($this->accounts->waterArrearsFor(
+            DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id'),
+        )->filter(fn (string $arrears) => Decimal::compare($arrears, '0') <= 0)->keys()->all());
+
         return DB::table('connections as c')
             ->join('customers', 'customers.id', '=', 'c.customer_id')
-            ->leftJoinSub($this->accounts->balanceQuery(array_map('intval', DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id')->all())), 'bal', 'bal.customer_id', '=', 'c.customer_id')
             ->where('c.status', 'DISCONNECTED')->where('customers.status', 'ACTIVE')
-            ->whereRaw('COALESCE(bal.balance, 0) <= 0')
+            ->whereIntegerInRaw('c.customer_id', $paidUp)
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('reconnection_requests as r')
                 ->whereColumn('r.connection_id', 'c.id')->whereIn('r.status', ['PENDING', 'APPROVED']))
             ->select('c.id', 'c.connection_number', 'customers.id as customer_id', 'customers.name', 'customers.customer_number');

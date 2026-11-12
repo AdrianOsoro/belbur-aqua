@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use App\Support\Decimal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
@@ -27,6 +28,20 @@ class TariffSchedule extends Model
     ];
 
     /** Customer categories with their own tariff. A connection is billed on its category's tariff. */
+    /**
+     * A band's upper limit in words. Bands join at 0.0001 m³ steps, so a limit such as 3.9999 means
+     * "under 4": shown that way rather than as 3.9999 (or as 3, which would hide that 3.5 is in this band).
+     */
+    public static function bandLimit(string $max): string
+    {
+        $max = Decimal::normalize($max, 4);
+        if (str_ends_with($max, '.9999')) {
+            return 'under '.Decimal::quantity(Decimal::add($max, '0.0001', 4)).' m³';
+        }
+
+        return 'up to '.Decimal::quantity($max).' m³';
+    }
+
     public const CATEGORIES = [
         'DOMESTIC' => 'Domestic',
         'COMMERCIAL' => 'Commercial',

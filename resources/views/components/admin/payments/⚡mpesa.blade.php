@@ -251,7 +251,7 @@ new #[Title('M-Pesa payments')] class extends Component
         @if ($automatic)
             Safaricom sends each Paybill payment here as it happens. {{ $autoRecord ? 'Payments that match a customer are recorded straight away.' : 'Matched payments wait below for you to record.' }}
         @else
-            Payments arrive by statement upload for now. Automatic notifications from Safaricom are ready to switch on once the Paybill is linked to a Daraja app (see DEPLOYMENT.md).
+            Payments arrive by statement upload for now. Automatic notifications from Safaricom can be switched on by your system administrator once the Paybill is linked to Safaricom's Daraja service.
         @endif
     </x-ui.notice>
 

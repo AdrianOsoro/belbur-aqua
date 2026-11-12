@@ -13,7 +13,7 @@ final class ActivityLog
     private const SECRET = ['password', 'two_factor_secret', 'two_factor_recovery_codes'];
 
     /** Bookkeeping fields that change on every write and say nothing. */
-    private const NOISE = ['created_at', 'updated_at', 'last_login_at', 'remember_token'];
+    private const NOISE = ['created_at', 'updated_at', 'last_login_at', 'remember_token', 'email_verified_at'];
 
     /** @param  array<string, array{0: mixed, 1: mixed}>  $changes */
     public static function record(string $action, ?Model $subject, array $changes = [], ?string $description = null): Activity

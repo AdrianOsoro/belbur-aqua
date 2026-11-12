@@ -89,6 +89,8 @@ new class extends Component
     $nrw = $s['nrw'];
     $nrwLevel = match (true) {
         $nrw === null => null,
+        // Below zero means more was billed than pumped: wrong readings, not a good month.
+        $nrw < 0 => ['label' => 'Check readings', 'color' => 'red'],
         $nrw <= 25 => ['label' => 'Good', 'color' => 'green'],
         $nrw <= 40 => ['label' => 'Needs attention', 'color' => 'amber'],
         default => ['label' => 'High', 'color' => 'red'],
@@ -125,6 +127,9 @@ new class extends Component
         </x-ui.notice>
     @elseif (! $s['complete'])
         <x-ui.notice variant="warning">The borehole meter has no reading for {{ $period->format('F Y') }}, so water loss for this month cannot be worked out yet.</x-ui.notice>
+    @endif
+    @if (! \App\Support\ReadingRound::isDone($period))
+        <x-ui.notice variant="info">{{ $period->format('F Y') }} is still being read (the round is done from {{ \App\Support\ReadingRound::doneFrom($period)->format('j F') }}), so its figures are incomplete.</x-ui.notice>
     @endif
     @foreach ($s['warnings'] as $warning)
         <x-ui.notice variant="warning">{{ $warning }}</x-ui.notice>

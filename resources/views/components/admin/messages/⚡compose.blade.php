@@ -47,19 +47,31 @@ new #[Title('New message')] class extends Component
         return MessageAudience::selectedIds(['customer_ids' => explode(',', $this->customerIds)]);
     }
 
-    public function review(MessageAudience $audiences): void
+    /** The message filled in for one real customer in the group, shown on the confirmation. */
+    public string $preview = '';
+
+    public function review(MessageAudience $audiences, \App\Services\AccountService $accounts): void
     {
-        $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]], ['body.required' => 'Write the message first.']);
+        $this->validate(['body' => self::bodyRules()], ['body.required' => 'Write the message first.']);
         if ($audiences->count($this->audience, $this->options())['recipients'] === 0) {
             throw ValidationException::withMessages(['audience' => 'Nobody in this group can be reached.']);
         }
+        $sample = \App\Models\Customer::query()->whereIn('id', $audiences->query($this->audience, $this->options()))
+            ->whereNotNull('phone')->orderBy('name')->first();
+        $this->preview = $sample === null ? '' : MessageTemplate::render(trim($this->body), $sample, $accounts->accountBalance($sample));
         Flux::modal('confirm-campaign')->show();
+    }
+
+    /** @return list<mixed> */
+    private static function bodyRules(): array
+    {
+        return ['required', 'string', 'max:'.Messenger::MAX_LENGTH, new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS)];
     }
 
     public function send(MessageAudience $audiences): void
     {
         $actor = Staff::admin(Auth::user());
-        $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]]);
+        $this->validate(['body' => self::bodyRules()]);
         $audiences->count($this->audience, $this->options()); // validates the group
         $campaign = SmsCampaign::query()->create([
             'body' => trim($this->body), 'audience' => $this->audience, 'audience_options' => $this->options(),
@@ -150,7 +162,12 @@ new #[Title('New message')] class extends Component
 
     <x-ui.confirm name="confirm-campaign" title="Send this announcement?" action="send" confirmLabel="Send to {{ number_format($count['recipients'] ?? 0) }}">
         <p><strong>{{ $label }}</strong>: {{ number_format($count['recipients'] ?? 0) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients'] ?? 0) }}, about {{ number_format(($count['recipients'] ?? 0) * $parts) }} SMS parts in all.</p>
-        <p class="rounded-lg bg-zinc-50 p-3">{{ $body }}</p>
+        @if ($preview !== '')
+            <p class="text-xs font-medium text-zinc-500">How it reads for one of them:</p>
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $preview }}</p>
+        @else
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $body }}</p>
+        @endif
         <p>Texts cannot be recalled once sent.</p>
     </x-ui.confirm>
 

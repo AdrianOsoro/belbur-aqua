@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\BackupReportController;
 use App\Http\Controllers\CustomerLookupController;
 use App\Http\Controllers\InboundSmsController;
 use App\Http\Controllers\MpesaCallbackController;
@@ -19,6 +20,8 @@ Route::withoutMiddleware([ValidateCsrfToken::class])->middleware('throttle:120,1
     Route::post('/sms/inbound/{token}', InboundSmsController::class)->name('sms.inbound');
     Route::post('/sms/delivery/{token}', SmsDeliveryReportController::class)->name('sms.delivery');
     Route::post('/mpesa/c2b/{token}/confirmation', [MpesaCallbackController::class, 'confirmation'])->name('mpesa.c2b.confirmation');
+    // The backup tool reporting each run (deploy/backup/); guarded by BACKUP_REPORT_TOKEN.
+    Route::post('/backups/report/{token}', BackupReportController::class)->name('backups.report');
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {
@@ -164,6 +167,7 @@ Route::middleware([
     Route::get('/jobs/{order}/photo', [PrintableDocumentController::class, 'jobPhoto'])->name('jobs.photo');
     Route::livewire('/staff', 'admin.staff.manage-staff')->name('staff.index');
     Route::livewire('/activity', 'admin.activity.activity-log')->name('activity.index');
+    Route::livewire('/backups', 'admin.backups.backups')->name('backups.index');
     Route::livewire('/messages', 'admin.messages.sms-messages')->name('messages.index');
     Route::livewire('/messages/new', 'admin.messages.compose')->name('messages.compose');
     Route::livewire('/messages/bill-texts', 'admin.messages.bill-texts')->name('messages.bills');

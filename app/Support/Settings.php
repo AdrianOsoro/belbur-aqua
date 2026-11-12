@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\User;
+use App\Rules\KnownPlaceholders;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -44,9 +45,19 @@ final class Settings
         'billing.collections.disconnect_min_arrears' => ['group' => 'collections', 'label' => 'Minimum overdue amount for disconnection (KES)', 'type' => 'money', 'rules' => ['required', 'numeric', 'min:0', 'max:1000000']],
         'billing.collections.auto_field_after_days' => ['group' => 'collections', 'label' => 'Put customers on the field list this many days after their disconnection warning (0 = never, do it by hand)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:0', 'max:60']],
         'billing.reconnection_fee' => ['group' => 'collections', 'label' => 'Reconnection fee (KES)', 'type' => 'money', 'rules' => ['required', 'numeric', 'min:0', 'max:1000000']],
+        'billing.reading_cutoff_day' => ['group' => 'collections', 'label' => 'Reading round is done from this day of the month', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:28'],
+            'help' => 'From this day, Billing run can estimate all missing readings and close the month. Before it, only single meters can be estimated.'],
         'billing.estimation.history_bills' => ['group' => 'collections', 'label' => 'Estimates use the average of the last (bills)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:12']],
         'billing.estimation.max_consecutive' => ['group' => 'collections', 'label' => 'Most estimates in a row before a meter must be read', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:6']],
 
+        'sms.paused' => ['group' => 'messages', 'label' => 'Pause all texts', 'type' => 'boolean', 'rules' => ['boolean'],
+            'help' => 'Nothing is sent while this is on; texts wait as "Paused". Turn it off, then send them from Messages.'],
+        'sms.daily_limit' => ['group' => 'messages', 'label' => 'Most texts to send in one day (0 = no limit)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:0', 'max:100000'],
+            'help' => 'A safety ceiling against a mistake texting everyone. Texts over the limit wait as "Paused".'],
+        'sms.test_mode' => ['group' => 'messages', 'label' => 'Test mode: send real texts only to the staff phones below', 'type' => 'boolean', 'rules' => ['boolean'],
+            'help' => 'Every other text is recorded as "Logged" and not sent. Use it when first connecting Africa\'s Talking.'],
+        'sms.test_numbers' => ['group' => 'messages', 'label' => 'Staff phones for test mode', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:500', 'regex:/^[0-9+\s,;]*$/'],
+            'help' => 'Separate with commas, e.g. 0712 345 678, 0722 000 111.'],
         'sms.low_balance' => ['group' => 'messages', 'label' => 'Warn when SMS credit falls below (KES)', 'type' => 'money', 'rules' => ['required', 'numeric', 'min:0', 'max:1000000']],
         'sms.bill_review' => ['group' => 'messages', 'label' => 'Hold bill texts for review on the billing run before sending', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.bill_issued' => ['group' => 'messages', 'label' => 'Text each customer their bill', 'type' => 'boolean', 'rules' => ['boolean']],
@@ -141,6 +152,9 @@ final class Settings
         foreach ($values as $key => $value) {
             $field = self::field($key);
             $rules[$field] = self::DEFINITIONS[$key]['rules'];
+            if (self::DEFINITIONS[$key]['type'] === 'template') {
+                $rules[$field][] = new KnownPlaceholders(array_merge(self::COMMON_PLACEHOLDERS, self::DEFINITIONS[$key]['placeholders']));
+            }
             $data[$field] = is_string($value) ? trim($value) : $value;
         }
         $attributes = collect($values)->mapWithKeys(fn ($v, $key) => [self::field($key) => strtolower(self::DEFINITIONS[$key]['label'])])->all();
@@ -153,7 +167,8 @@ final class Settings
                 $key = self::key($field);
                 $value = self::cast($key, $value);
                 $before = config($key);
-                if ($before === $value) {
+                // Compare in the setting's own form: config may hold '500' where the form saves '500.00'.
+                if ($before !== null && self::cast($key, $before) === $value) {
                     continue;
                 }
                 DB::table('settings')->updateOrInsert(['key' => $key], [

@@ -1478,7 +1478,8 @@
         text-align: left;
     }
 
-    .ba-table-stack td[data-label="Customer"] {
+    .ba-table-stack td[data-label="Customer"],
+    .ba-admin .ba-table-stack td.ba-stack-title {
         display: block;
         text-align: left;
         font-size: 15px;
@@ -1805,5 +1806,29 @@
 @media (max-width: 640px) {
     .ba-breadcrumb:has(.ba-section-tabs) > span {
         display: none;
+    }
+}
+
+/* Phones: page tabs wrap onto another line instead of scrolling out of sight (the strip hid its
+   scrollbar, so "New message" or "M-Pesa payments" were simply cut off). */
+@media (max-width: 640px) {
+    .ba-header:has(.ba-section-tabs) {
+        height: auto;
+        min-height: 70px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+    }
+
+    .ba-breadcrumb:has(.ba-section-tabs) {
+        white-space: normal;
+    }
+
+    .ba-breadcrumb:has(.ba-section-tabs) > span {
+        display: none;
+    }
+
+    .ba-section-tabs {
+        flex-wrap: wrap;
+        overflow: visible;
     }
 }

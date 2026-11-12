@@ -72,6 +72,17 @@ final class Decimal
     }
 
     /** Thousands-separated display string ("1,234.50", "-808.45") without a float round trip. */
+    /**
+     * A quantity such as a meter reading, grouped and without trailing zeros: 22107.0000 → "22,107",
+     * 0.1000 → "0.1", 44.4665 → "44.4665". Money keeps format() with its two decimals.
+     */
+    public static function quantity(string $value, int $maxScale = 4): string
+    {
+        $formatted = self::format($value, $maxScale);
+
+        return str_contains($formatted, '.') ? rtrim(rtrim($formatted, '0'), '.') : $formatted;
+    }
+
     public static function format(string $value, int $scale = 2): string
     {
         $normalized = self::normalize($value === '' ? '0' : $value, $scale);

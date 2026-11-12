@@ -231,14 +231,14 @@ new class extends Component
                     </div>
                     @if ($row['existing'])
                         <div class="rounded-md bg-zinc-50 px-3 py-2 text-sm">
-                            Recorded for {{ $periodLabel }}: <strong class="tabular-nums">{{ Decimal::format((string) $row['existing']->reading_value, 4) }}</strong>
+                            Recorded for {{ $periodLabel }}: <strong class="tabular-nums">{{ Decimal::quantity((string) $row['existing']->reading_value) }}</strong>
                         </div>
                     @elseif ($row['notYetInstalled'])
                         <div class="rounded-md bg-zinc-50 px-3 py-2 text-sm text-zinc-500">Installed {{ $meter->installed_on->format('F Y') }}; no reading for {{ $periodLabel }}.</div>
                     @else
                         <flux:input wire:model="values.{{ $code }}" x-on:input="value = $event.target.value" type="number" inputmode="decimal" step="0.0001" min="0"
                             :label="$meter->name.' reading (m³)'" placeholder="Number on the meter" />
-                        <div class="text-xs text-zinc-500">{{ $row['baselineLabel'] }}: <span class="tabular-nums">{{ Decimal::format((string) $row['baseline'], 4) }}</span></div>
+                        <div class="text-xs text-zinc-500">{{ $row['baselineLabel'] }}: <span class="tabular-nums">{{ Decimal::quantity((string) $row['baseline']) }}</span></div>
                         <div x-show="value !== '' && !isNaN(parseFloat(value))" x-cloak aria-live="polite" class="text-sm">
                             <span x-show="parseFloat(value) >= base" class="text-zinc-700">Used this month: <strong class="tabular-nums" x-text="(Math.round((parseFloat(value) - base) * 10000) / 10000).toLocaleString() + ' m³'"></strong></span>
                             <span x-show="parseFloat(value) < base" class="block rounded-md bg-red-50 px-2 py-1 text-red-800">Lower than the last reading. Meter readings only go up; check the number.</span>
@@ -259,8 +259,8 @@ new class extends Component
             @foreach ($rows as $row)
                 @if (trim((string) ($values[$row['meter']->code] ?? '')) !== '' && is_numeric($values[$row['meter']->code]))
                     <dt class="text-zinc-500">{{ $row['meter']->name }}</dt>
-                    <dd class="tabular-nums">{{ Decimal::format((string) $values[$row['meter']->code], 4) }}
-                        <span class="text-zinc-500">· used {{ Decimal::format(Decimal::subtract(Decimal::normalize((string) $values[$row['meter']->code], 4), Decimal::normalize((string) $row['baseline'], 4), 4), 4) }} m³</span></dd>
+                    <dd class="tabular-nums">{{ Decimal::quantity((string) $values[$row['meter']->code]) }}
+                        <span class="text-zinc-500">· used {{ Decimal::quantity(Decimal::subtract(Decimal::normalize((string) $values[$row['meter']->code], 4), Decimal::normalize((string) $row['baseline'], 4), 4)) }} m³</span></dd>
                 @endif
             @endforeach
         </dl>
@@ -320,7 +320,7 @@ new class extends Component
             <form wire:submit="saveCorrection" class="space-y-4">
                 <flux:heading size="lg">Correct {{ $correcting?->meter->name }} reading</flux:heading>
                 @if ($correcting)
-                    <flux:text>{{ $correcting->period->format('F Y') }} · currently {{ Decimal::format((string) $correcting->reading_value, 4) }}@if ($correcting->original_value) · first recorded as {{ Decimal::format((string) $correcting->original_value, 4) }}@endif</flux:text>
+                    <flux:text>{{ $correcting->period->format('F Y') }} · currently {{ Decimal::quantity((string) $correcting->reading_value) }}@if ($correcting->original_value) · first recorded as {{ Decimal::quantity((string) $correcting->original_value) }}@endif</flux:text>
                 @endif
                 <flux:input wire:model="correctValue" type="number" step="0.0001" min="0" label="Corrected reading (m³)" />
                 <flux:textarea wire:model="correctReason" label="Reason" rows="2" />

@@ -166,7 +166,7 @@
 
         <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="reconnect-heading">
             <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <flux:heading id="reconnect-heading" size="lg">Reconnections to confirm</flux:heading>
+                <flux:heading id="reconnect-heading" size="lg">Reconnections</flux:heading>
                 <a href="{{ route('admin.reconnections.index') }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">Reconnections</a>
             </div>
             <ul class="divide-y divide-zinc-100">
@@ -179,12 +179,18 @@
                         <flux:button size="sm" :href="route('admin.reconnections.index', ['connection' => $request->connection_id])" wire:navigate>Confirm</flux:button>
                     </li>
                 @empty
-                    <li class="px-5 py-8 text-center text-sm text-zinc-500">No approved reconnections waiting.</li>
+                    <li class="px-5 py-6 text-center text-sm text-zinc-500">None approved and waiting to be turned back on.</li>
                 @endforelse
             </ul>
-            @if ($pendingReconnections > 0)
-                <div class="border-t border-zinc-100 px-5 py-3 text-xs text-zinc-500">{{ $pendingReconnections }} more {{ Str::plural('request', $pendingReconnections) }} waiting for fee payment or approval.</div>
-            @endif
+            {{-- The other two stages, so this panel and the Today list tell one story. --}}
+            <div class="space-y-1 border-t border-zinc-100 px-5 py-3 text-xs text-zinc-500">
+                @if ($pendingReconnections > 0)
+                    <p>{{ $pendingReconnections }} {{ Str::plural('request', $pendingReconnections) }} started, waiting for fee payment or approval.</p>
+                @endif
+                @if ($readyToReconnect > 0)
+                    <p><a href="{{ route('admin.reconnections.index', ['show' => 'ready']) }}" wire:navigate class="underline">{{ $readyToReconnect }} paid up</a>, reconnection not started yet.</p>
+                @endif
+            </div>
         </section>
     </div>
 </div>

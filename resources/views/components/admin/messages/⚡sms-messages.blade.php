@@ -2,7 +2,9 @@
 
 use App\Models\SmsMessage;
 use App\Sms\Messenger;
+use App\Sms\SendingControls;
 use App\Support\Staff;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Title;
@@ -36,8 +38,28 @@ new #[Title('Messages')] class extends Component
     public function retry(int $messageId, Messenger $messenger): void
     {
         Staff::admin(Auth::user());
-        $messenger->retry(SmsMessage::query()->findOrFail($messageId));
-        $this->dispatch('toast', type: 'success', message: 'Message queued to send again.');
+        $queued = $messenger->retry(SmsMessage::query()->findOrFail($messageId));
+        $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
+    }
+
+    /** Re-send a text that may already have reached the customer, after the administrator has checked. */
+    public function sendAnyway(int $messageId, Messenger $messenger): void
+    {
+        $user = Staff::admin(Auth::user());
+        $queued = $messenger->retry(SmsMessage::query()->findOrFail($messageId), $user);
+        $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
+    }
+
+    public function resumePaused(Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        if (SendingControls::holdReason() !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
+
+            return;
+        }
+        $resumed = $messenger->resumePaused();
+        $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.');
     }
 
     public function with(): array
@@ -46,7 +68,7 @@ new #[Title('Messages')] class extends Component
         if (array_key_exists($this->kind, SmsMessage::KINDS)) {
             $messages->where('kind', $this->kind);
         }
-        if (in_array($this->status, [SmsMessage::HELD, SmsMessage::QUEUED, SmsMessage::SENT, SmsMessage::DELIVERED, SmsMessage::LOGGED, SmsMessage::FAILED, SmsMessage::SKIPPED], true)) {
+        if (array_key_exists($this->status, SmsMessage::STATUSES)) {
             $messages->where('status', $this->status);
         }
         if (($search = trim($this->search)) !== '') {
@@ -58,6 +80,10 @@ new #[Title('Messages')] class extends Component
             'messages' => $messages->paginate(50),
             'sending' => config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key')),
             'counts' => SmsMessage::query()->where('created_at', '>=', now()->subDays(30))->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status'),
+            'paused' => SmsMessage::query()->where('status', SmsMessage::PAUSED)->count(),
+            'holdReason' => SendingControls::holdReason(),
+            'testMode' => (bool) config('sms.test_mode'),
+            'testNumbers' => SendingControls::testNumbers(),
         ];
     }
 };
@@ -71,12 +97,38 @@ new #[Title('Messages')] class extends Component
 
     @if (! $sending)
         <x-ui.notice variant="warning">
-            <strong>Messages are not being sent yet.</strong> No SMS provider is set up, so messages are recorded here as "Logged" instead. Whoever runs the server can add Africa's Talking credentials (see DEPLOYMENT.md) to start sending.
+            <strong>Messages are not being sent yet.</strong> No SMS provider is set up, so messages are recorded here as "Logged" instead. Ask your system administrator to connect the Africa's Talking account to start sending.
+        </x-ui.notice>
+    @endif
+
+    @if ($testMode)
+        <x-ui.notice variant="warning">
+            <strong>Test mode is on.</strong>
+            @if ($testNumbers === [])
+                No staff phones are set, so no text is sent to anyone; every text is recorded as "Logged".
+            @else
+                Real texts go only to {{ implode(', ', $testNumbers) }}. Texts to customers are recorded as "Logged" and not sent.
+            @endif
+            Turn it off on <a class="underline" href="{{ route('admin.settings.index') }}" wire:navigate>Settings → Text messages</a>.
+        </x-ui.notice>
+    @endif
+
+    @if ($holdReason !== null || $paused > 0)
+        <x-ui.notice :variant="$holdReason !== null ? 'warning' : 'info'">
+            @if ($holdReason !== null)
+                <strong>Texts are not going out.</strong> {{ Str::after($holdReason, 'Held: ') }}
+            @endif
+            @if ($paused > 0)
+                {{ number_format($paused) }} paused {{ Str::plural('text', $paused) }} waiting.
+                @if ($holdReason === null)
+                    <flux:button size="sm" class="ml-2" wire:click="resumePaused" wire:confirm="Send {{ $paused }} paused {{ Str::plural('text', $paused) }} now?">Send paused texts</flux:button>
+                @endif
+            @endif
         </x-ui.notice>
     @endif
 
     <flux:text>Last 30 days:
-        @foreach (['HELD' => 'waiting for approval (Bill texts to approve)', 'SENT' => 'sent', 'DELIVERED' => 'delivered', 'LOGGED' => 'logged (not sent)', 'QUEUED' => 'waiting', 'FAILED' => 'failed', 'SKIPPED' => 'skipped'] as $key => $label)
+        @foreach (['HELD' => 'waiting for approval (Bill texts to approve)', 'SENT' => 'sent', 'DELIVERED' => 'delivered', 'UNCONFIRMED' => 'not confirmed', 'PAUSED' => 'paused', 'LOGGED' => 'logged (not sent)', 'QUEUED' => 'waiting', 'FAILED' => 'failed', 'SKIPPED' => 'skipped'] as $key => $label)
             {{ number_format((int) ($counts[$key] ?? 0)) }} {{ $label }}@if (! $loop->last) · @endif
         @endforeach
     </flux:text>
@@ -89,32 +141,40 @@ new #[Title('Messages')] class extends Component
         </flux:select>
         <flux:select wire:model.live="status" label="Status" class="w-48">
             <flux:select.option value="">All</flux:select.option>
-            @foreach (['HELD' => 'Waiting for approval', 'SENT' => 'Sent', 'DELIVERED' => 'Delivered', 'LOGGED' => 'Logged', 'QUEUED' => 'Waiting', 'FAILED' => 'Failed', 'SKIPPED' => 'Skipped'] as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+            @foreach (\App\Models\SmsMessage::STATUSES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
         </flux:select>
     </div>
 
     <div class="overflow-x-auto rounded-xl border">
-        <table class="min-w-full text-left text-sm">
-            <thead class="bg-zinc-50"><tr><th class="p-3">When</th><th class="p-3">Customer</th><th class="p-3">Message</th><th class="p-3">Status</th></tr></thead>
+        <table class="ba-table-stack min-w-full text-left text-sm">
+            <thead class="bg-zinc-50"><tr><th class="p-3">Customer</th><th class="p-3">When</th><th class="p-3">Message</th><th class="p-3">Status</th></tr></thead>
             <tbody class="divide-y">
                 @forelse ($messages as $message)
                     <tr wire:key="sms-{{ $message->id }}" class="align-top">
-                        <td class="p-3 whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                        <td class="p-3">
+                        <td data-label="Customer" class="p-3">
                             @if ($message->customer)
                                 <a class="underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
                                 <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}</div>
                             @endif
                         </td>
-                        <td class="p-3 max-w-xl">
+                        <td data-label="When" class="p-3 whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
+                        <td class="p-3 max-w-xl max-sm:!block max-sm:!text-left">
                             <div class="text-xs font-medium text-zinc-500">{{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}</div>
                             <div>{{ $message->body }}</div>
                         </td>
-                        <td class="p-3">
-                            <flux:badge size="sm" :color="match ($message->status) { 'SENT' => 'green', 'DELIVERED' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', 'HELD' => 'sky', default => 'amber' }">{{ $message->status === 'HELD' ? 'Waiting for approval' : ucfirst(strtolower($message->status)) }}</flux:badge>
-                            @if ($message->error)<div class="mt-1 text-xs text-zinc-600">{{ $message->error }}</div>@endif
+                        <td data-label="Status" class="p-3 max-sm:!block max-sm:!text-left">
+                            @php($maybeSent = $message->maybeSent())
+                            <flux:badge size="sm" :color="$maybeSent ? 'orange' : match ($message->status) { 'SENT' => 'green', 'DELIVERED' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', 'HELD' => 'sky', default => 'amber' }">{{ $maybeSent ? 'Not confirmed' : (\App\Models\SmsMessage::STATUSES[$message->status] ?? $message->status) }}</flux:badge>
+                            @if ($message->error)
+                                <div class="mt-1 text-xs text-zinc-600">{{ $message->error }}</div>
+                            @elseif ($maybeSent)
+                                <div class="mt-1 text-xs text-zinc-600">Sending was interrupted, so this text may have reached the customer. Check the Africa's Talking dashboard before sending it again.</div>
+                            @endif
                             @if ($message->status === 'FAILED' && $message->phone)
                                 <button type="button" class="mt-1 block text-xs underline" wire:click="retry({{ $message->id }})">Try again</button>
+                            @elseif ($maybeSent && $message->phone)
+                                <button type="button" class="mt-1 block text-xs underline" wire:click="sendAnyway({{ $message->id }})"
+                                    wire:confirm="This text may already have reached the customer. Check the Africa's Talking dashboard first: sending again could text them twice. Send it again?">Send again anyway</button>
                             @endif
                         </td>
                     </tr>

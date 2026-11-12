@@ -70,6 +70,7 @@ final class AdminNavigation
                     ['admin.customers.cutover', 'Go-live checklist'],
                 ]),
                 self::item('admin.activity.index', 'Activity log', 'clock'),
+                self::item('admin.backups.index', 'Backups', 'circle-stack'),
             ]],
         ];
     }
@@ -119,6 +120,32 @@ final class AdminNavigation
     }
 
     /**
+     * What each badge adds up, for its tooltip: e.g. "28 Disconnections, 3 Reconnections" behind 31.
+     *
+     * @return array<string, string>
+     */
+    public static function badgeTitles(): array
+    {
+        $counts = self::routeCounts();
+        $titles = [];
+        foreach (self::groups() as $group) {
+            foreach ($group['items'] as $item) {
+                $parts = [];
+                foreach ($item['tabs'] ?? [] as $tab) {
+                    if (($counts[$tab['route']] ?? 0) > 0) {
+                        $parts[] = $counts[$tab['route']].' '.$tab['label'];
+                    }
+                }
+                if (count($parts) > 1) {
+                    $titles[$item['route']] = implode(', ', $parts);
+                }
+            }
+        }
+
+        return $titles;
+    }
+
+    /**
      * Work waiting on each page, by route (cached for a minute).
      *
      * @return array<string, int>
@@ -152,7 +179,7 @@ final class AdminNavigation
         }
 
         // Pages reached from the account menu rather than the sidebar.
-        foreach (['profile.edit' => 'Profile', 'security.edit' => 'Security', 'appearance.edit' => 'Appearance'] as $route => $label) {
+        foreach (['profile.edit' => 'Profile', 'security.edit' => 'Security'] as $route => $label) {
             if (request()->routeIs($route)) {
                 return ['group' => 'Your account', 'label' => $label];
             }

@@ -27,7 +27,7 @@
                     :current="request()->routeIs('readings.record')"
                     wire:navigate
                 >
-                    <span class="max-sm:sr-only">{{ __('Record reading') }}</span>
+                    <span class="sm:hidden">{{ __('Readings') }}</span><span class="max-sm:hidden">{{ __('Record reading') }}</span>
                 </flux:navbar.item>
                 <flux:navbar.item
                     icon="arrow-up-circle"
@@ -35,7 +35,7 @@
                     :current="request()->routeIs('readings.source')"
                     wire:navigate
                 >
-                    <span class="max-sm:sr-only">{{ __('Source meters') }}</span>
+                    <span class="sm:hidden">{{ __('Source') }}</span><span class="max-sm:hidden">{{ __('Source meters') }}</span>
                 </flux:navbar.item>
             </flux:navbar>
 
@@ -52,8 +52,8 @@
 
                     <flux:menu.separator />
 
-                    <flux:menu.item :href="route('profile.edit')" icon="cog" wire:navigate>
-                        {{ __('Settings') }}
+                    <flux:menu.item :href="route('profile.edit')" icon="user-circle" wire:navigate>
+                        {{ __('Your account') }}
                     </flux:menu.item>
 
                     <flux:menu.separator />
@@ -67,6 +67,8 @@
                 </flux:menu>
             </flux:dropdown>
         </flux:header>
+
+        @include('partials.offline-banner')
 
         <main id="main-content" tabindex="-1">
             {{ $slot }}

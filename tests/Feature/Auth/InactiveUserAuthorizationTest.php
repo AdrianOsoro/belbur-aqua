@@ -31,7 +31,7 @@ test('inactive sessions cannot access application or authenticated Fortify endpo
 
     $this->actingAs($user)->get($path)->assertForbidden();
 })->with([
-    '/dashboard', '/settings', '/settings/profile', '/settings/appearance',
+    '/dashboard', '/settings', '/settings/profile',
     '/settings/security', '/admin/customers', '/admin/payments', '/readings',
     '/user/confirm-password', '/user/passkeys/options', '/passkeys/confirm/options',
 ]);

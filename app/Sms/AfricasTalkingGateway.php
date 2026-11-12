@@ -2,12 +2,16 @@
 
 namespace App\Sms;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
 /** Africa's Talking bulk SMS API (https://developers.africastalking.com/docs/sms/sending). */
 final class AfricasTalkingGateway implements SmsGateway
 {
+    /** Per-recipient statuses for a temporary fault on Africa's Talking's side: nothing was sent, try again. */
+    private const TEMPORARY = ['InternalServerError', 'GatewayError'];
+
     public function __construct(
         private string $username,
         private string $apiKey,
@@ -21,21 +25,41 @@ final class AfricasTalkingGateway implements SmsGateway
             ? 'https://api.sandbox.africastalking.com/version1/messaging'
             : 'https://api.africastalking.com/version1/messaging';
         try {
-            $response = Http::asForm()->acceptJson()->timeout(20)
+            // A short connect timeout tells "never reached them" (safe to retry) apart from
+            // "reached them but the answer never came back" (the text may have gone out).
+            $response = Http::asForm()->acceptJson()->connectTimeout(5)->timeout(20)
                 ->withHeaders(['apiKey' => $this->apiKey])
                 ->post($url, array_filter(['username' => $this->username, 'to' => $phone, 'message' => $message, 'from' => $this->from]));
+        } catch (ConnectionException $exception) {
+            return self::neverConnected($exception)
+                ? ['status' => 'RETRY', 'error' => 'Could not reach Africa\'s Talking: '.self::short($exception->getMessage())]
+                : self::unconfirmed($exception->getMessage());
         } catch (Throwable $exception) {
-            return ['status' => 'FAILED', 'error' => 'Could not reach Africa\'s Talking: '.$exception->getMessage()];
-        }
-        $recipient = $response->json('SMSMessageData.Recipients.0');
-        if (! $response->successful() || ! is_array($recipient)) {
-            return ['status' => 'FAILED', 'error' => 'Africa\'s Talking replied '.$response->status().': '.mb_substr((string) ($response->json('SMSMessageData.Message') ?? $response->body()), 0, 300)];
-        }
-        if (($recipient['status'] ?? null) !== 'Success') {
-            return ['status' => 'FAILED', 'error' => (string) ($recipient['status'] ?? 'Rejected'), 'provider_message_id' => $recipient['messageId'] ?? null];
+            return self::unconfirmed($exception->getMessage());
         }
 
-        return ['status' => 'SENT', 'provider_message_id' => $recipient['messageId'] ?? null];
+        $status = $response->status();
+        if ($status === 429 || $status === 503) {
+            return ['status' => 'RETRY', 'error' => 'Africa\'s Talking was busy (HTTP '.$status.').'];
+        }
+        if ($response->serverError()) {
+            // A 500/502/504 can come after the request was processed; do not risk texting twice.
+            return self::unconfirmed('Africa\'s Talking replied HTTP '.$status);
+        }
+
+        $recipient = $response->json('SMSMessageData.Recipients.0');
+        if (! $response->successful() || ! is_array($recipient)) {
+            return ['status' => 'FAILED', 'error' => 'Africa\'s Talking replied '.$status.': '.self::short((string) ($response->json('SMSMessageData.Message') ?? $response->body()))];
+        }
+        $recipientStatus = (string) ($recipient['status'] ?? 'Rejected');
+        if ($recipientStatus === 'Success') {
+            return ['status' => 'SENT', 'provider_message_id' => $recipient['messageId'] ?? null];
+        }
+        if (in_array($recipientStatus, self::TEMPORARY, true)) {
+            return ['status' => 'RETRY', 'error' => 'Africa\'s Talking had a temporary fault ('.$recipientStatus.').'];
+        }
+
+        return ['status' => 'FAILED', 'error' => $recipientStatus, 'provider_message_id' => $recipient['messageId'] ?? null];
     }
 
     /** Account credit from the user data API, e.g. "KES 1234.5000" → "1234.50". */
@@ -53,5 +77,26 @@ final class AfricasTalkingGateway implements SmsGateway
         }
 
         return number_format((float) $match[1], 2, '.', '');
+    }
+
+    /**
+     * Whether the request certainly never reached Africa's Talking: the name did not resolve, the
+     * connection was refused, or connecting timed out. Any other failure happened after the request
+     * may have been received.
+     */
+    private static function neverConnected(ConnectionException $exception): bool
+    {
+        return preg_match('/cURL error (6|7):|cURL error 28: (Connection|Resolving) timed out/', $exception->getMessage()) === 1;
+    }
+
+    /** @return array{status: 'UNCONFIRMED', error: string} */
+    private static function unconfirmed(string $detail): array
+    {
+        return ['status' => 'UNCONFIRMED', 'error' => 'No clear answer from Africa\'s Talking, so this text may have reached the customer ('.self::short($detail).'). Check the Africa\'s Talking dashboard before sending it again.'];
+    }
+
+    private static function short(string $text): string
+    {
+        return mb_substr(trim($text), 0, 200);
     }
 }

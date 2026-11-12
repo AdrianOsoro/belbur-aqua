@@ -22,7 +22,7 @@ test('critical admin workspaces and customer account navigation keep the same Li
         ['Record reading', '/readings', 'Record meter reading'],
         ['Billing run', '/admin/billing/run', 'Billing run'],
         ['Payments', '/admin/payments', 'Record payment'],
-        ['New connections', '/admin/service-management/new-service-fees', 'New service fees'],
+        ['New connections', '/admin/service-management/new-service-fees', 'New connections'],
         ['Collections', '/admin/service-management/disconnections', 'Disconnections'],
         ['Jobs', '/admin/jobs', 'Jobs'],
         ['Water network', '/admin/service-management/interruptions', 'Interruptions'],

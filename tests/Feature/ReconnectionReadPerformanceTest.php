@@ -140,13 +140,14 @@ it('keeps connections without disconnection history eligible and renders empty h
     'only reconnection events' => [true],
 ]);
 
-it('preserves status eligibility search fields the trimmed threshold ordering and the fifty row limit', function () {
+it('preserves status eligibility search fields and the trimmed threshold ordering, listing every disconnected connection', function () {
     $ids = [];
     for ($index = 51; $index >= 0; $index--) {
         $ids[$index] = ($this->makeConnection)(sprintf('WORK-%03d', $index))->id;
     }
     ksort($ids);
-    $firstFifty = array_slice(array_values($ids), 0, 50);
+    // Every one of the 52, in order: the list used to stop at 50 without saying so.
+    $all = array_values($ids);
 
     $target = ($this->makeConnection)('ZZ-SEARCH', customerStatus: 'INACTIVE');
     $target->update(['zone' => 'Needle Sector']);
@@ -161,10 +162,13 @@ it('preserves status eligibility search fields the trimmed threshold ordering an
         ($this->mixedHistory)($excluded);
     }
 
+    // The search target sorts last (ZZ-…) and is disconnected too, so it is listed after the 52.
+    $all[] = $target->id;
+
     $component = Livewire::test('admin.service-management.reconnections')
-        ->assertViewHas('connections', fn ($rows) => $rows->modelKeys() === $firstFifty)
+        ->assertViewHas('connections', fn ($rows) => $rows->modelKeys() === $all)
         ->set('search', ' x ')
-        ->assertViewHas('connections', fn ($rows) => $rows->modelKeys() === $firstFifty)
+        ->assertViewHas('connections', fn ($rows) => $rows->modelKeys() === $all)
         ->set('search', ' excluded ')
         ->assertViewHas('connections', fn ($rows) => $rows->isEmpty())
         ->set('search', ' no matching connection ')
@@ -180,12 +184,6 @@ it('preserves a server-selected review outside the worklist after search or exte
     $status = in_array($scenario, ['ACTIVE', 'PENDING', 'CLOSED'], true) ? $scenario : 'DISCONNECTED';
     $connection = ($this->makeConnection)('ZZ-SELECTED');
     $latest = ($this->mixedHistory)($connection);
-
-    if ($scenario === 'limit') {
-        for ($index = 0; $index < 50; $index++) {
-            ($this->makeConnection)(sprintf('AA-%03d', $index));
-        }
-    }
 
     $component = Livewire::test('admin.service-management.reconnections')
         ->call('selectConnection', $connection->id);
@@ -211,7 +209,7 @@ it('preserves a server-selected review outside the worklist after search or exte
 
     expect($component->viewData('lastDisconnection'))
         ->toBe($component->viewData('selectedConnection')->latestDisconnection);
-})->with(['search', 'limit', 'ACTIVE', 'PENDING', 'CLOSED']);
+})->with(['search', 'ACTIVE', 'PENDING', 'CLOSED']);
 
 it('rejects selection of a missing connection and client tampering with the locked selection', function () {
     $connection = ($this->makeConnection)('REMOVED');

@@ -64,7 +64,11 @@ final class BillingRun
 
         return $this->missingReadingsQuery($period)
             ->join('customers', 'customers.id', '=', 'connections.customer_id')
-            ->select('connections.id', 'connections.connection_number', 'connections.zone', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
+            ->select('connections.id', 'connections.connection_number', 'connections.zone', 'connections.address', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
+            // The installed meter's number: what the agent finds on the plot.
+            ->selectSub(DB::table('meter_installations')->join('meters', 'meters.id', '=', 'meter_installations.meter_id')
+                ->whereColumn('meter_installations.connection_id', 'connections.id')->whereNull('meter_installations.removed_at')
+                ->orderByDesc('meter_installations.id')->limit(1)->select('meters.meter_number'), 'meter_number')
             ->selectSub((clone $missed)->select('missed_readings.reason'), 'missed_reason')
             ->selectSub((clone $missed)->select('missed_readings.notes'), 'missed_notes')
             ->leftJoin('zones', 'zones.name', '=', 'connections.zone')

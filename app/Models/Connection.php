@@ -69,6 +69,17 @@ class Connection extends Model
         });
     }
 
+    /**
+     * The address as directions for a person, or null when it is a placeholder left by the import
+     * ("0.0", "N/A", "oo", "-"): shown on the field walk list and reading form.
+     */
+    public static function usableAddress(?string $address): ?string
+    {
+        $address = trim((string) $address);
+
+        return $address === '' || preg_match('/\A(0+(\.0+)?|n\/?a|none|nil|null|-+|o{1,3})\z/i', $address) === 1 ? null : $address;
+    }
+
     /** @return BelongsTo<Customer, $this> */
     public function customer(): BelongsTo
     {

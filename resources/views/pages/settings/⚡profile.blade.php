@@ -49,11 +49,21 @@ new #[Title('Profile settings')] class extends Component {
 
         $user->fill($validated);
 
+        // The current password was checked above, so the new address counts as verified, the same as
+        // when an administrator sets it on the Staff page. Clearing it would lock the user out: every
+        // page needs a verified email, and this app does not send verification emails.
+        $oldEmail = $user->getOriginal('email');
         if ($user->isDirty('email')) {
-            $user->email_verified_at = null;
+            $user->email_verified_at = now();
         }
 
-        $user->save();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($user, $oldEmail) {
+            $emailChanged = $user->isDirty('email');
+            $user->save();
+            if ($emailChanged) {
+                \App\Support\ActivityLog::record('email changed', $user, ['email' => [$oldEmail, $user->email]], 'Changed their own sign-in email.');
+            }
+        });
 
         Flux::toast(variant: 'success', text: __('Profile updated.'));
     }

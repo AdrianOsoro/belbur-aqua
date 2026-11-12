@@ -226,6 +226,8 @@ final class AccountSnapshotFixture
             DB::table('meter_readings')->whereIn('meter_installation_id', $this->installations)->delete();
             DB::table('meter_installations')->whereIn('id', $this->installations)->delete();
             DB::table('connections')->whereIn('customer_id', $this->customerIds)->delete();
+            // Payment receipts queue a text per payment; without this they outlived the fixture.
+            DB::table('sms_messages')->whereIn('customer_id', $this->customerIds)->delete();
             DB::table('customers')->whereIn('id', $this->customerIds)->delete();
             DB::table('meters')->whereIn('id', $this->meters)->delete();
             DB::table('tariff_schedules')->where('id', $this->tariff)->where('name', $this->marker)->delete();

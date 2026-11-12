@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Activity;
 use App\Models\User;
 use Livewire\Livewire;
 use Livewire\Mechanisms\HandleRequests\HandleRequests;
@@ -27,7 +28,10 @@ test('profile information can be updated', function () {
 
     expect($user->name)->toEqual('Test User');
     expect($user->email)->toEqual('test@example.com');
-    expect($user->email_verified_at)->toBeNull();
+    // Still verified: the current password was checked, and clearing it would lock the user out.
+    expect($user->email_verified_at)->not->toBeNull();
+    expect(Activity::query()->where('action', 'email changed')->where('subject_id', (string) $user->id)->exists())->toBeTrue();
+    expect($this->get(route('dashboard'))->isRedirect(route('verification.notice')))->toBeFalse();
 });
 
 test('email changes require the correct current password', function (string $password, string $rule) {
@@ -101,7 +105,7 @@ test('signed Livewire HTTP email updates enforce the current password check', fu
 
     expect($user->name)->toBe($authorized ? 'Changed name' : $originalName);
     expect($user->email)->toBe($authorized ? 'changed@example.com' : $originalEmail);
-    expect($user->email_verified_at)->toEqual($authorized ? null : $verifiedAt);
+    expect($user->email_verified_at !== null)->toBeTrue();
 })->with([
     'missing password' => ['', false],
     'incorrect password' => ['wrong-password', false],

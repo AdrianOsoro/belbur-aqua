@@ -104,13 +104,23 @@ new class extends Component
 
 
     /** Validate, then show what will change and ask for confirmation. */
-    public function review(): void
+    public function review(\App\Services\MeterReadingCorrectionService $service): void
     {
         $this->successMessage = '';
         $this->errorMessage = '';
         $this->validateCorrection();
+        $reading = \App\Models\MeterReading::query()->find($this->readingId);
+        $this->billChanges = $reading === null ? [] : $service->previewBills($reading, (string) $this->correctedValue);
         Flux::modal('confirm-correction')->show();
     }
+
+    /**
+     * Bills the correction would change, before and after, shown on the confirmation (display only).
+     *
+     * @var list<array{bill_number: string, month: string, before: string, after: string}>
+     */
+    #[\Livewire\Attributes\Locked]
+    public array $billChanges = [];
 
     /** @return array<string, mixed> */
     private function validateCorrection(): array
@@ -203,6 +213,9 @@ new class extends Component
                 valid: ! Validator::make($filters, $this->filterRules())->fails(),
             ),
             'selectedReading' => $this->readingId === null ? null : $readings->forCorrection($this->readingId),
+            // Readings in a closed month cannot be corrected until the month is reopened.
+            'closedMonths' => \App\Models\BillingPeriod::query()->where('status', 'CLOSED')->pluck('period')
+                ->map(fn ($period) => \Carbon\CarbonImmutable::parse($period)->format('Y-m'))->all(),
         ];
     }
 };
@@ -467,17 +480,14 @@ new class extends Component
                             </div>
 
                             <div class="mt-2">
-                                If the corrected bill becomes lower
-                                than the amount already allocated,
-                                the excess payment will become
-                                unallocated customer credit.
+                                If the corrected bill is lower, the money freed first pays
+                                the customer's other unpaid charges, oldest first; only what
+                                is left stays as credit.
                             </div>
 
                             <div class="mt-1">
-                                If the corrected bill becomes higher,
-                                existing allocations will remain
-                                unchanged and the difference will
-                                become outstanding.
+                                If the corrected bill is higher, any credit the customer
+                                already has pays it first; the rest is owed.
                             </div>
                         </div>
                     @endif
@@ -573,7 +583,21 @@ new class extends Component
                 @if ($isMonitoring)
                     <p>This is a monitoring reading. No bill or payment changes.</p>
                 @else
-                    <p>Its bill and the next month's bill (if there is one) will be recalculated, and payments on them reallocated. The old value is kept in the correction history.</p>
+                    @if ($billChanges !== [])
+                        <table class="w-full text-left">
+                            <thead class="text-zinc-500"><tr><th class="py-1 font-normal">Bill</th><th class="py-1 text-right font-normal">Now</th><th class="py-1 text-right font-normal">After</th></tr></thead>
+                            <tbody>
+                                @foreach ($billChanges as $change)
+                                    <tr>
+                                        <td class="py-1">{{ $change['month'] }} <span class="text-xs text-zinc-500">{{ $change['bill_number'] }}</span></td>
+                                        <td class="py-1 text-right"><x-ui.money :amount="$change['before']" /></td>
+                                        <td @class(['py-1 text-right font-semibold', 'text-amber-700' => \App\Support\Decimal::compare($change['after'], $change['before']) > 0, 'text-green-700' => \App\Support\Decimal::compare($change['after'], $change['before']) < 0])><x-ui.money :amount="$change['after']" /></td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    @endif
+                    <p>Money freed by a lower bill first pays the customer's other unpaid charges, oldest first; only what is left stays as credit. A higher bill is first covered by any credit the customer already has. The old value is kept in the correction history.</p>
                 @endif
             </x-ui.confirm>
 
@@ -780,6 +804,10 @@ new class extends Component
                                 <td data-label="Reading (m³)" class="text-right">
                                     <span class="font-medium tabular-nums text-zinc-900">{{ \App\Support\Decimal::format((string) $reading->reading_value, 4) }}</span>
                                     <small>{{ $isCheck ? 'Check only' : 'Monthly bill · '.$reading->billing_period->format('M Y') }}</small>
+                                    @if ($reading->is_estimated)<flux:badge size="sm" color="amber" class="mt-1">Estimated</flux:badge>@endif
+                                    @if (! $isCheck && in_array($reading->billing_period->format('Y-m'), $closedMonths, true))
+                                        <flux:badge size="sm" color="zinc" class="mt-1" title="Reopen the month on Billing run to correct this reading">Month closed</flux:badge>
+                                    @endif
                                 </td>
                                 <td data-label="Bill">
                                     @if ($reading->bill)
