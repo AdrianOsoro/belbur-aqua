@@ -31,7 +31,11 @@ final class AdminNavigation
                     ['admin.payments.mpesa', 'M-Pesa payments'],
                 ]),
                 self::item('admin.jobs.index', 'Jobs', 'wrench', ['admin.jobs.*']),
-                self::item('admin.messages.index', 'Messages', 'chat-bubble-left-right', ['admin.messages.*']),
+                self::hub('Messages', 'chat-bubble-left-right', [
+                    ['admin.messages.index', 'All messages'],
+                    ['admin.messages.bills', 'Bill texts to approve'],
+                    ['admin.messages.compose', 'New message'],
+                ]),
             ]],
             ['label' => 'Billing', 'items' => [
                 self::hub('Billing run', 'calendar-days', [
@@ -124,7 +128,7 @@ final class AdminNavigation
         return Cache::remember('admin-navigation-badges', 60, fn () => array_filter([
             'admin.jobs.index' => WorkOrder::query()->open()->count(),
             'admin.payments.mpesa' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW])->count(),
-            'admin.billing.run' => SmsMessage::query()->where('status', SmsMessage::HELD)->count(),
+            'admin.messages.bills' => SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->count(),
             'admin.reconnections.index' => DB::table('reconnection_requests')->where('status', 'PENDING')->count(),
             'admin.disconnections.index' => DB::query()->fromSub(app(CollectionsWorklist::class)->dueForDisconnection(), 'due')->count(),
         ]));

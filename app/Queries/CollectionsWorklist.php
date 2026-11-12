@@ -3,8 +3,10 @@
 namespace App\Queries;
 
 use App\Models\Bill;
+use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
+use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
@@ -37,15 +39,20 @@ final class CollectionsWorklist
         // credit, a write-off) reduce the balance without settling bills.
         $owed = 'LEAST(o.overdue, COALESCE(balances.balance, 0))';
 
+        // Balances only for customers with overdue bills, not every account (keeps the dashboard fast).
+        $candidates = array_map('intval', (clone $overdue)->pluck('c.customer_id')->all());
+
         return DB::query()->fromSub($overdue, 'o')
             ->join('customers', 'customers.id', '=', 'o.customer_id')
-            ->leftJoinSub(app(AccountService::class)->balanceQuery(), 'balances', 'balances.customer_id', '=', 'o.customer_id')
+            ->leftJoinSub(app(AccountService::class)->balanceQuery($candidates), 'balances', 'balances.customer_id', '=', 'o.customer_id')
             ->where('customers.status', 'ACTIVE')
             ->whereRaw("{$owed} >= ?", [$min])
             ->select('customers.id', 'customers.name', 'customers.customer_number', 'customers.phone', 'o.since')
             ->selectRaw("{$owed} AS overdue")
             ->selectSub(DB::table('connections')->select('id')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE')->orderBy('id')->limit(1), 'connection_id')
-            ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning'), 'warned_at')
+            // Only a warning about this debt counts: one sent before its oldest bill fell due was about an earlier debt.
+            ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
+                ->whereColumn('created_at', '>=', 'o.since'), 'warned_at')
             ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
             // Customers on an agreed payment plan or a collections hold are left alone on purpose.
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));
@@ -94,6 +101,37 @@ final class CollectionsWorklist
             ->pluck('connection_id')->map(fn ($id) => (int) $id)->all());
     }
 
+    /** Whether a customer currently meets the disconnection rule (and is not on a plan or hold). */
+    public function isDue(int $customerId): bool
+    {
+        return DB::query()->fromSub($this->dueForDisconnection(), 'due')->where('id', $customerId)->exists();
+    }
+
+    /**
+     * Close the disconnection jobs raised by collections for customers who no longer qualify (paid up,
+     * on a payment plan or a hold), so the field list never sends a crew to someone who has paid.
+     * Returns how many were closed.
+     */
+    public function cancelStaleDisconnectionJobs(?int $customerId = null): int
+    {
+        $jobs = WorkOrder::query()->open()->where('type', 'DISCONNECTION')->where('source', 'like', 'disconnection:%')
+            ->when($customerId !== null, fn ($q) => $q->where('customer_id', $customerId))->get();
+        if ($jobs->isEmpty()) {
+            return 0;
+        }
+        $due = DB::query()->fromSub($this->dueForDisconnection(), 'due')->whereIn('id', $jobs->pluck('customer_id')->filter()->unique())->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $closed = 0;
+        foreach ($jobs as $job) {
+            if ($job->customer_id !== null && ! in_array((int) $job->customer_id, $due, true)) {
+                $job->update(['status' => 'CANCELLED', 'outcome' => 'No longer due for disconnection (paid, on a payment plan or on hold).', 'completed_at' => now()]);
+                ActivityLog::record('cancelled', $job, [], $job->number().' cancelled automatically: no longer due for disconnection');
+                $closed++;
+            }
+        }
+
+        return $closed;
+    }
+
     /** Customers due for disconnection with no open disconnection job yet. */
     public function unsentCount(): int
     {
@@ -134,7 +172,8 @@ final class CollectionsWorklist
             ->where('customers.status', 'ACTIVE')
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q))
             // Nobody is reminded who owes nothing overall (credit adjustments do not settle bills).
-            ->joinSub(app(AccountService::class)->balanceQuery(), 'bal', 'bal.customer_id', '=', 'customers.id')
+            ->joinSub(app(AccountService::class)->balanceQuery(array_map('intval', DB::table('bills as cb')->join('connections as cc', 'cc.id', '=', 'cb.connection_id')
+                ->whereIn('cb.status', Bill::OPEN_STATUSES)->where('cb.due_date', '<=', $cutoff)->where('cb.due_date', '>', $oldest)->distinct()->pluck('cc.customer_id')->all())), 'bal', 'bal.customer_id', '=', 'customers.id')
             ->where('bal.balance', '>', 0)
             ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<=', $cutoff)->where('b.due_date', '>', $oldest)
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')

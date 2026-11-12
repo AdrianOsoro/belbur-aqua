@@ -16,8 +16,8 @@ use Illuminate\Validation\ValidationException;
 /** Announces and ends interruptions to supply. Administrators only. */
 class InterruptionService
 {
-    /** @param  list<string>  $zones  empty for the whole network */
-    public function announce(string $kind, string $cause, array $zones, CarbonInterface $startsAt, ?CarbonInterface $expectedEnd, bool $notify, User $actor): ServiceInterruption
+    /** @param  list<string>  $zones  the zones affected; ignored when $wholeNetwork */
+    public function announce(string $kind, string $cause, array $zones, CarbonInterface $startsAt, ?CarbonInterface $expectedEnd, bool $notify, User $actor, bool $wholeNetwork = false): ServiceInterruption
     {
         if (! in_array($kind, ['PLANNED', 'UNPLANNED'], true)) {
             throw ValidationException::withMessages(['kind' => 'Choose planned or unplanned.']);
@@ -26,8 +26,16 @@ class InterruptionService
         if (mb_strlen($cause) < 3 || mb_strlen($cause) > 200) {
             throw ValidationException::withMessages(['cause' => 'Say briefly why (3 to 200 characters), e.g. "pipe repair on the main line".']);
         }
+        // The whole network only when asked for: an unknown zone (renamed or mistyped) is an error, never "everyone".
         $known = Zone::names();
-        $zones = array_values(array_unique(array_filter($zones, fn ($zone) => in_array($zone, $known, true))));
+        $zones = $wholeNetwork ? [] : array_values(array_unique($zones));
+        $unknown = array_values(array_diff($zones, $known));
+        if ($unknown !== []) {
+            throw ValidationException::withMessages(['zones' => 'Unknown zone: '.implode(', ', $unknown).'. Reload the page; it may have been renamed.']);
+        }
+        if (! $wholeNetwork && $zones === []) {
+            throw ValidationException::withMessages(['zones' => 'Choose the zones affected, or tick the whole network.']);
+        }
         if ($expectedEnd !== null && $expectedEnd->lessThanOrEqualTo($startsAt)) {
             throw ValidationException::withMessages(['expectedEnd' => 'The expected end must be after the start.']);
         }

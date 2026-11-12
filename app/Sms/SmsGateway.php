@@ -10,4 +10,7 @@ interface SmsGateway
      * @return array{status: 'SENT'|'LOGGED'|'FAILED', provider_message_id?: string|null, error?: string|null}
      */
     public function send(string $phone, string $message): array;
+
+    /** The SMS credit left in KES, or null when the provider cannot say (or none is configured). */
+    public function balance(): ?string;
 }

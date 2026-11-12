@@ -40,7 +40,7 @@ final class SelfService
             $body = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true)
                 ? $this->balanceText($customer).$phoneLine
                 : 'Belbur Aqua: text BAL to get your water balance.'.$phoneLine;
-            $this->messenger->queue($customer, 'self_service', $body);
+            $this->messenger->queue($customer, 'self_service', $body, toPhone: $phone);
         }
     }
 

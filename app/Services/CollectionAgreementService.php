@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
 use App\Models\User;
+use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
@@ -86,6 +87,7 @@ class CollectionAgreementService
                 ]);
             }
             ActivityLog::record('plan agreed', $customer, [], 'Payment plan agreed: KES '.Decimal::format($total).' in '.$count.' '.strtolower($frequency).' instalments');
+            app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
 
             return $plan;
         });
@@ -249,6 +251,7 @@ class CollectionAgreementService
             $this->activeHolds()->where('customer_id', $customer->id)->update(['released_at' => now(), 'released_by' => $actor->id, 'updated_at' => now()]);
             $hold = CollectionHold::query()->create(['customer_id' => $customer->id, 'until' => $until->toDateString(), 'reason' => $reason, 'created_by' => $actor->id]);
             ActivityLog::record('collections held', $customer, [], 'Collections on hold until '.$until->format('j M Y').': '.$reason);
+            app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
 
             return $hold;
         });

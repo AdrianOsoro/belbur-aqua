@@ -299,7 +299,8 @@ new class extends Component
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <flux:heading id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
-                    <flux:text class="mt-1">Check the wording, edit or skip any, then send. Texts you have not edited are refreshed with each account's latest balance when sent.</flux:text>
+                    <flux:text class="mt-1">Check the wording, edit or skip any, then send. Texts you have not edited are refreshed with each account's latest balance when sent.
+                        <a class="font-medium text-teal-700 underline" href="{{ route('admin.messages.bills', ['month' => $month]) }}" wire:navigate>Open the approval inbox</a>, which shows each reading next to the meter's usual use and marks the ones to check.</flux:text>
                 </div>
                 <flux:modal.trigger name="confirm-send-texts">
                     <flux:button variant="primary" icon="paper-airplane">Send all {{ number_format($heldTexts->total()) }}</flux:button>

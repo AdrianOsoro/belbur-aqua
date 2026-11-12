@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Livewire\Livewire;
@@ -44,7 +45,9 @@ class AppServiceProvider extends ServiceProvider
         $this->configureDefaults();
 
         // Business details, collection rules and message wording changed on Administration → Settings.
+        Settings::flushDefaults();
         Settings::apply();
+        Queue::before(fn () => Settings::apply());
 
         Auth::provider('active-eloquent', fn ($app, array $config) => new ActiveUserProvider($app['hash'], $config['model']));
 

@@ -5,6 +5,7 @@ use App\Http\Controllers\InboundSmsController;
 use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\PrintableDocumentController;
 use App\Http\Controllers\ReadingPhotoController;
+use App\Http\Controllers\SmsDeliveryReportController;
 use App\Queries\AdminOverview;
 use App\Support\Staff;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
@@ -16,6 +17,7 @@ Route::redirect('/', '/dashboard')->name('home');
 Route::withoutMiddleware([ValidateCsrfToken::class])->middleware('throttle:120,1')->group(function () {
     Route::post('/mpesa/c2b/{token}/validation', [MpesaCallbackController::class, 'validation'])->name('mpesa.c2b.validation');
     Route::post('/sms/inbound/{token}', InboundSmsController::class)->name('sms.inbound');
+    Route::post('/sms/delivery/{token}', SmsDeliveryReportController::class)->name('sms.delivery');
     Route::post('/mpesa/c2b/{token}/confirmation', [MpesaCallbackController::class, 'confirmation'])->name('mpesa.c2b.confirmation');
 });
 
@@ -164,6 +166,7 @@ Route::middleware([
     Route::livewire('/activity', 'admin.activity.activity-log')->name('activity.index');
     Route::livewire('/messages', 'admin.messages.sms-messages')->name('messages.index');
     Route::livewire('/messages/new', 'admin.messages.compose')->name('messages.compose');
+    Route::livewire('/messages/bill-texts', 'admin.messages.bill-texts')->name('messages.bills');
 
 });
 

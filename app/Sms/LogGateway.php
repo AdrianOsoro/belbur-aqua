@@ -13,4 +13,9 @@ final class LogGateway implements SmsGateway
 
         return ['status' => 'LOGGED'];
     }
+
+    public function balance(): ?string
+    {
+        return null;
+    }
 }

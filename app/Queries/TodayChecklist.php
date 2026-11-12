@@ -10,10 +10,12 @@ use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
+use App\Sms\SmsGateway;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -54,13 +56,22 @@ final class TodayChecklist
                 ->orderByRaw("CASE priority WHEN 'URGENT' THEN 0 ELSE 1 END")->orderByRaw('due_on NULLS LAST')->limit(self::ROWS)->get()
                 ->map(fn (WorkOrder $job) => ['label' => $job->title, 'detail' => trim($job->number().' · '.($job->customer->name ?? $job->zone ?? '').($job->due_on ? ' · by '.$job->due_on->format('j M') : '')), 'url' => route('admin.jobs.index', ['show' => 'urgent', 'job' => $job->id])])->all());
 
+        // Texts: credit running out, and texts that did not reach the customer this week.
+        $credit = Cache::remember('sms-credit', 1800, fn () => app(SmsGateway::class)->balance());
+        $add('sms-credit', $credit !== null && Decimal::compare($credit, (string) config('sms.low_balance', '500')) < 0, 'red', 'exclamation-triangle',
+            'SMS credit is low: KES '.Decimal::format((string) $credit).' left. Top up Africa\'s Talking before texts stop.', 'Messages', route('admin.messages.index'));
+        $failed = SmsMessage::query()->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->count();
+        $add('sms-failed', $failed > 0, 'amber', 'chat-bubble-left-right', $failed.' '.($failed > 1 ? 'texts' : 'text').' did not reach the customer this week.', 'See which', route('admin.messages.index', ['status' => 'FAILED']),
+            fn () => SmsMessage::query()->with('customer:id,name')->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->latest('updated_at')->limit(self::ROWS)->get()
+                ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim(str_replace('_', ' ', $m->kind).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
+
         $mpesa = MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)->count();
         $add('mpesa', $mpesa > 0, 'amber', 'device-phone-mobile', $mpesa.' M-Pesa '.($mpesa > 1 ? 'payments' : 'payment').' could not be matched to a customer.', 'Work through them', route('admin.payments.mpesa', ['start' => 1]).'#queue-heading',
             fn () => MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)->orderByDesc('amount')->limit(self::ROWS)->get()
                 ->map(fn (MpesaTransaction $t) => ['label' => $money($t->amount).' · '.$t->trans_id, 'detail' => trim(($t->payer ?? '').($t->account_reference ? ' · typed "'.$t->account_reference.'"' : '')), 'url' => route('admin.payments.mpesa', ['start' => 1]).'#queue-heading'])->all());
 
         $held = SmsMessage::query()->where('status', SmsMessage::HELD)->count();
-        $add('held', $held > 0, 'amber', 'chat-bubble-left-right', $held.' bill '.($held > 1 ? 'texts are' : 'text is').' waiting for you to check and send.', 'Review texts', route('admin.billing.run').'#bill-texts');
+        $add('held', $held > 0, 'amber', 'chat-bubble-left-right', $held.' bill '.($held > 1 ? 'texts are' : 'text is').' waiting for you to approve. Check the readings, then send.', 'Approve texts', route('admin.messages.bills'));
 
         $ready = $this->readyToReconnect()->count();
         $add('reconnect', $ready > 0, 'green', 'arrow-path', $ready.' disconnected '.($ready > 1 ? 'customers have' : 'customer has').' paid up and can be reconnected.', 'Work through the list', route('admin.reconnections.index', ['show' => 'ready', 'start' => 1]),
@@ -115,7 +126,7 @@ final class TodayChecklist
     {
         return DB::table('connections as c')
             ->join('customers', 'customers.id', '=', 'c.customer_id')
-            ->leftJoinSub($this->accounts->balanceQuery(), 'bal', 'bal.customer_id', '=', 'c.customer_id')
+            ->leftJoinSub($this->accounts->balanceQuery(array_map('intval', DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id')->all())), 'bal', 'bal.customer_id', '=', 'c.customer_id')
             ->where('c.status', 'DISCONNECTED')->where('customers.status', 'ACTIVE')
             ->whereRaw('COALESCE(bal.balance, 0) <= 0')
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('reconnection_requests as r')

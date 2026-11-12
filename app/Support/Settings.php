@@ -47,6 +47,7 @@ final class Settings
         'billing.estimation.history_bills' => ['group' => 'collections', 'label' => 'Estimates use the average of the last (bills)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:12']],
         'billing.estimation.max_consecutive' => ['group' => 'collections', 'label' => 'Most estimates in a row before a meter must be read', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:6']],
 
+        'sms.low_balance' => ['group' => 'messages', 'label' => 'Warn when SMS credit falls below (KES)', 'type' => 'money', 'rules' => ['required', 'numeric', 'min:0', 'max:1000000']],
         'sms.bill_review' => ['group' => 'messages', 'label' => 'Hold bill texts for review on the billing run before sending', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.bill_issued' => ['group' => 'messages', 'label' => 'Text each customer their bill', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.payment_received' => ['group' => 'messages', 'label' => 'Text a receipt when a payment is recorded', 'type' => 'boolean', 'rules' => ['boolean']],
@@ -77,14 +78,35 @@ final class Settings
             'placeholders' => ['{amount}', '{due}']],
     ];
 
-    /** Apply saved settings on top of config. Called once per request from AppServiceProvider. */
+    /** @var array<string, mixed> the config value each overridden key had before its saved value was applied */
+    private static array $originals = [];
+
+    /**
+     * Apply saved settings on top of config. Called at boot and before every queued job, so a long-running
+     * queue worker picks up a change, or a setting returned to its default, without restarting. Keys that
+     * were never saved are left exactly as config has them.
+     */
     public static function apply(): void
     {
-        foreach (self::saved() as $key => $value) {
-            if (array_key_exists($key, self::DEFINITIONS)) {
-                config([$key => $value]);
+        $saved = array_intersect_key(self::saved(), self::DEFINITIONS);
+        foreach (self::$originals as $key => $original) {
+            if (! array_key_exists($key, $saved)) {
+                config([$key => $original]);
+                unset(self::$originals[$key]);
             }
         }
+        foreach ($saved as $key => $value) {
+            if (! array_key_exists($key, self::$originals)) {
+                self::$originals[$key] = config($key);
+            }
+            config([$key => $value]);
+        }
+    }
+
+    /** Forget what was overridden (a fresh application in tests). */
+    public static function flushDefaults(): void
+    {
+        self::$originals = [];
     }
 
     /** @return array<string, mixed> saved values by key */
@@ -166,6 +188,7 @@ final class Settings
             ActivityLog::record('setting reset', null, [], 'Setting returned to default: '.self::DEFINITIONS[$key]['label']);
         });
         Cache::forget(self::CACHE_KEY);
+        self::apply();
     }
 
     /** Livewire-safe field name for a config key (dots would nest). */

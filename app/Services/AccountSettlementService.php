@@ -5,8 +5,10 @@ namespace App\Services;
 use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\User;
+use App\Queries\CollectionsWorklist;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -21,31 +23,42 @@ class AccountSettlementService
     public function refundCredit(Customer $customer, string $amount, string $method, string $reference, string $reason, User $actor, ?string $operationKey = null): AccountAdjustment
     {
         $amount = $this->amount($amount);
-        $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
-        if (Decimal::compare($amount, $credit) > 0) {
-            throw ValidationException::withMessages(['amount' => 'The customer only has KES '.Decimal::format(Decimal::compare($credit, '0') > 0 ? $credit : '0.00').' in credit.']);
-        }
         if (trim($reference) === '') {
             throw ValidationException::withMessages(['reference' => 'Enter the M-Pesa or bank reference of the refund.']);
         }
 
-        return $this->adjustments->record($customer, 'DEBIT_ADJUSTMENT', $amount, BusinessDate::today(), $actor,
-            'Credit refunded by '.$method.': '.trim($reason), reference: trim($reference), operationKey: $operationKey, category: 'REFUND');
+        // The customer is locked before the credit is read, so two refunds at once cannot both pass.
+        return DB::transaction(function () use ($customer, $amount, $method, $reference, $reason, $actor, $operationKey) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
+            if (Decimal::compare($amount, $credit) > 0) {
+                throw ValidationException::withMessages(['amount' => 'The customer only has KES '.Decimal::format(Decimal::compare($credit, '0') > 0 ? $credit : '0.00').' in credit.']);
+            }
+
+            return $this->adjustments->record($customer, 'DEBIT_ADJUSTMENT', $amount, BusinessDate::today(), $actor,
+                'Credit refunded by '.$method.': '.trim($reason), reference: trim($reference), operationKey: $operationKey, category: 'REFUND');
+        });
     }
 
     public function writeOff(Customer $customer, string $amount, string $reason, User $actor, ?string $operationKey = null): AccountAdjustment
     {
         $amount = $this->amount($amount);
-        $owed = $this->accounts->accountBalance($customer);
-        if (Decimal::compare($amount, $owed) > 0) {
-            throw ValidationException::withMessages(['amount' => 'The customer owes KES '.Decimal::format(Decimal::compare($owed, '0') > 0 ? $owed : '0.00').'; you cannot write off more.']);
-        }
         if (mb_strlen(trim($reason)) < 10) {
             throw ValidationException::withMessages(['reason' => 'Explain why this debt will not be collected (at least 10 characters).']);
         }
 
-        return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', $amount, BusinessDate::today(), $actor,
-            'Written off: '.trim($reason), operationKey: $operationKey, category: 'WRITE_OFF');
+        return DB::transaction(function () use ($customer, $amount, $reason, $actor, $operationKey) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $owed = $this->accounts->accountBalance($customer);
+            if (Decimal::compare($amount, $owed) > 0) {
+                throw ValidationException::withMessages(['amount' => 'The customer owes KES '.Decimal::format(Decimal::compare($owed, '0') > 0 ? $owed : '0.00').'; you cannot write off more.']);
+            }
+            $adjustment = $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', $amount, BusinessDate::today(), $actor,
+                'Written off: '.trim($reason), operationKey: $operationKey, category: 'WRITE_OFF');
+            app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
+
+            return $adjustment;
+        });
     }
 
     private function amount(string $amount): string

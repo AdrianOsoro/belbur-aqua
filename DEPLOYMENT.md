@@ -271,6 +271,10 @@ Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer
 
 ## 13. Text messages
 
+**Delivery reports.** In the Africa's Talking dashboard set the delivery-reports callback to `https://<your site>/sms/delivery/<SMS_INBOUND_TOKEN>` (the same secret). Each text then shows *Delivered*, or *Failed* with the reason in plain words (phone off, blocked promotional texts, no credit), and texts that did not arrive this week appear on the dashboard's Today list. The dashboard also warns when the credit falls below `SMS_LOW_BALANCE` (default KES 500, also on Settings → Text messages).
+
+**Bill texts wait for approval.** With `SMS_BILL_REVIEW=true` (the default) no bill is texted until an administrator approves it on *Messages → Bill texts to approve*, which shows each reading next to the meter's usual use and marks the ones to check. Correcting a reading updates its waiting text.
+
 **Customers texting in.** Set `SMS_INBOUND_TOKEN` to a random secret of at least 32 characters and, in the Africa's Talking dashboard, set the incoming-messages callback to `https://<your site>/sms/inbound/<that token>`. A customer who texts `BAL` gets their balance and payment details back; any other text gets a short help reply. One reply per number every ten minutes; numbers on no account get no reply.
 
 Belbur already has an Africa's Talking account: put its username and API key in `.env` (`AFRICASTALKING_USERNAME`, `AFRICASTALKING_API_KEY`, `AFRICASTALKING_SANDBOX=false`). Ask Africa's Talking for a registered sender ID for transactional messages; customers who blocked promotional texts ("UserInBlacklist") are otherwise not reached. Bill texts wait on the billing run for review (`SMS_BILL_REVIEW=true`); wording is in `config/sms.php` → `templates`, kept to plain characters so each SMS part holds 160 characters.

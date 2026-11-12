@@ -37,4 +37,21 @@ final class AfricasTalkingGateway implements SmsGateway
 
         return ['status' => 'SENT', 'provider_message_id' => $recipient['messageId'] ?? null];
     }
+
+    /** Account credit from the user data API, e.g. "KES 1234.5000" → "1234.50". */
+    public function balance(): ?string
+    {
+        $url = $this->sandbox ? 'https://api.sandbox.africastalking.com/version1/user' : 'https://api.africastalking.com/version1/user';
+        try {
+            $response = Http::acceptJson()->timeout(10)->withHeaders(['apiKey' => $this->apiKey])->get($url, ['username' => $this->username]);
+        } catch (Throwable) {
+            return null;
+        }
+        $balance = (string) $response->json('UserData.balance', '');
+        if (! $response->successful() || preg_match('/(-?\d+(?:\.\d+)?)/', $balance, $match) !== 1) {
+            return null;
+        }
+
+        return number_format((float) $match[1], 2, '.', '');
+    }
 }
