@@ -17,6 +17,7 @@ final class DataHealth
         Issues\UnusualConsumption::class,
         Issues\ZeroConsumption::class,
         Issues\EstimatedReading::class,
+        Issues\MeterAccessProblem::class,
         Issues\MonthNotClosed::class,
         Issues\GoLiveIncomplete::class,
         Issues\ConnectionWithoutMeter::class,

@@ -1,0 +1,88 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\PlantLogEntry;
+use App\Models\User;
+use App\Queries\WaterBalance;
+use App\Support\BusinessDate;
+use App\Support\Decimal;
+use App\Support\Staff;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/** The plant log, and what running the scheme costs per cubic metre. */
+class PlantLogService
+{
+    public function __construct(private WaterBalance $balance, private WorkOrderService $jobs) {}
+
+    public function record(CarbonInterface $date, string $measure, string $value, User $actor, ?int $sourceMeterId = null, ?string $notes = null): PlantLogEntry
+    {
+        if (! array_key_exists($measure, PlantLogEntry::MEASURES)) {
+            throw ValidationException::withMessages(['measure' => 'Choose what you are logging.']);
+        }
+        try {
+            $value = Decimal::nonNegative(trim($value), 4);
+        } catch (\InvalidArgumentException) {
+            throw ValidationException::withMessages(['value' => 'Enter a number of zero or more.']);
+        }
+        if (BusinessDate::isFuture($date)) {
+            throw ValidationException::withMessages(['loggedOn' => 'The date cannot be in the future.']);
+        }
+
+        return DB::transaction(function () use ($date, $measure, $value, $actor, $sourceMeterId, $notes) {
+            $actor = Staff::admin($actor);
+            $entry = PlantLogEntry::query()->create([
+                'logged_on' => $date->toDateString(), 'measure' => $measure, 'value' => $value,
+                'source_meter_id' => $sourceMeterId, 'notes' => filled($notes) ? mb_substr(trim((string) $notes), 0, 500) : null, 'recorded_by' => $actor->id,
+            ]);
+            // A failed water test needs action: raise an urgent job once per day and measure.
+            if ($entry->outOfRange()) {
+                $definition = PlantLogEntry::definition($measure) ?? ['label' => $measure, 'unit' => '', 'group' => 'quality'];
+                $range = (array_key_exists('min', $definition) ? $definition['min'].' to ' : 'up to ').($definition['max'] ?? '');
+                $this->jobs->raise('water-quality:'.$measure.':'.$date->toDateString(), [
+                    'type' => 'MAINTENANCE', 'priority' => 'URGENT',
+                    'title' => $definition['label'].' out of range: '.Decimal::format($value, 2).' '.$definition['unit'],
+                    'description' => 'Test on '.$date->format('j M Y').'. Acceptable: '.$range.' '.$definition['unit'].'. Check dosing and retest.',
+                ], $actor);
+            }
+
+            return $entry;
+        });
+    }
+
+    /**
+     * Monthly running costs against water pumped and billed.
+     *
+     * @return list<array{period: CarbonImmutable, cost: string, extracted: string|null, billed: string, perExtracted: string|null, perBilled: string|null, pumpHours: string, kwh: string}>
+     */
+    public function monthlyCosts(int $months = 12): array
+    {
+        $to = BusinessDate::today()->startOfMonth();
+        $from = $to->subMonths($months - 1);
+        $costMeasures = array_keys(array_filter(PlantLogEntry::MEASURES, fn ($m) => $m['group'] === 'cost'));
+        $rows = DB::table('plant_log_entries')->where('logged_on', '>=', $from->toDateString())
+            ->groupByRaw("date_trunc('month', logged_on)::date")
+            ->selectRaw("date_trunc('month', logged_on)::date AS month")
+            ->selectRaw('COALESCE(SUM(value) FILTER (WHERE measure IN ('.implode(',', array_fill(0, count($costMeasures), '?')).')), 0) AS cost', $costMeasures)
+            ->selectRaw("COALESCE(SUM(value) FILTER (WHERE measure = 'PUMP_HOURS'), 0) AS pump_hours")
+            ->selectRaw("COALESCE(SUM(value) FILTER (WHERE measure = 'POWER_KWH'), 0) AS kwh")
+            ->get()->keyBy(fn ($row) => CarbonImmutable::parse($row->month)->toDateString());
+
+        $result = [];
+        foreach ($this->balance->months($from, $to) as $month) {
+            $row = $rows[$month['period']->toDateString()] ?? null;
+            $cost = Decimal::normalize((string) ($row->cost ?? '0'));
+            $per = fn (?string $m3): ?string => $m3 !== null && Decimal::compare($m3, '0', 4) > 0 && Decimal::compare($cost, '0') > 0 ? Decimal::normalize(bcdiv($cost, $m3, 2)) : null;
+            $result[] = [
+                'period' => $month['period'], 'cost' => $cost, 'extracted' => $month['extracted'], 'billed' => $month['billed'],
+                'perExtracted' => $per($month['extracted']), 'perBilled' => $month['hasBills'] ? $per($month['billed']) : null,
+                'pumpHours' => Decimal::normalize((string) ($row->pump_hours ?? '0'), 1), 'kwh' => Decimal::normalize((string) ($row->kwh ?? '0'), 1),
+            ];
+        }
+
+        return $result;
+    }
+}

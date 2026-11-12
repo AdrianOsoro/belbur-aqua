@@ -1,0 +1,302 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\CollectionHold;
+use App\Models\Customer;
+use App\Models\PaymentArrangement;
+use App\Models\PaymentArrangementInstalment;
+use App\Models\User;
+use App\Sms\CustomerNotifications;
+use App\Support\ActivityLog;
+use App\Support\BusinessDate;
+use App\Support\Decimal;
+use App\Support\Staff;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Payment plans and collection holds: the two ways a customer is kept out of reminders and the
+ * disconnection list on purpose.
+ *
+ * A plan's instalments are on top of new bills. It stays on track while the customer's payments since
+ * the plan was agreed cover every instalment due (allowing GRACE_DAYS) plus every bill issued since and
+ * already due. It is COMPLETED once those payments cover all instalments and the new bills issued so far,
+ * and BROKEN when they fall short.
+ */
+class CollectionAgreementService
+{
+    public const GRACE_DAYS = 3;
+
+    public const MAX_INSTALMENTS = 24;
+
+    /**
+     * Agree a plan of equal instalments (the last one takes the rounding).
+     */
+    public function createPlan(Customer $customer, string $total, int $count, CarbonInterface $firstDue, string $frequency, User $actor, ?string $notes = null, bool $notify = true): PaymentArrangement
+    {
+        try {
+            $total = Decimal::nonNegative($total, 2);
+        } catch (\InvalidArgumentException) {
+            throw ValidationException::withMessages(['planTotal' => 'Enter the amount the plan clears.']);
+        }
+        if (Decimal::compare($total, '0') <= 0) {
+            throw ValidationException::withMessages(['planTotal' => 'The plan must clear more than zero.']);
+        }
+        if ($count < 1 || $count > self::MAX_INSTALMENTS) {
+            throw ValidationException::withMessages(['planCount' => 'Choose between 1 and '.self::MAX_INSTALMENTS.' instalments.']);
+        }
+        if (! in_array($frequency, ['WEEKLY', 'FORTNIGHTLY', 'MONTHLY'], true)) {
+            throw ValidationException::withMessages(['planFrequency' => 'Choose how often the customer pays.']);
+        }
+        $firstDue = CarbonImmutable::parse($firstDue->toDateString());
+        if ($firstDue->toDateString() < BusinessDate::today()->toDateString()) {
+            throw ValidationException::withMessages(['planFirstDue' => 'The first instalment cannot be in the past.']);
+        }
+
+        $plan = DB::transaction(function () use ($customer, $total, $count, $firstDue, $frequency, $actor, $notes) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $actor = Staff::admin($actor);
+            if ($customer->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['planTotal' => 'Plans are for active customers.']);
+            }
+            if (PaymentArrangement::query()->where('customer_id', $customer->id)->where('status', PaymentArrangement::ACTIVE)->exists()) {
+                throw ValidationException::withMessages(['planTotal' => 'This customer already has an active payment plan. End it before agreeing a new one.']);
+            }
+            $plan = PaymentArrangement::query()->create([
+                'customer_id' => $customer->id, 'total_amount' => $total, 'status' => PaymentArrangement::ACTIVE,
+                'notes' => filled($notes) ? trim((string) $notes) : null, 'created_by' => $actor->id,
+            ]);
+            $each = Decimal::normalize(bcdiv($total, (string) $count, 2));
+            $remaining = $total;
+            for ($i = 0; $i < $count; $i++) {
+                $amount = $i === $count - 1 ? $remaining : $each;
+                $remaining = Decimal::subtract($remaining, $amount);
+                $plan->instalments()->create([
+                    'sequence' => $i + 1,
+                    'due_date' => (match ($frequency) {
+                        'WEEKLY' => $firstDue->addWeeks($i),
+                        'FORTNIGHTLY' => $firstDue->addWeeks($i * 2),
+                        default => $firstDue->addMonthsNoOverflow($i),
+                    })->toDateString(),
+                    'amount' => $amount,
+                ]);
+            }
+            ActivityLog::record('plan agreed', $customer, [], 'Payment plan agreed: KES '.Decimal::format($total).' in '.$count.' '.strtolower($frequency).' instalments');
+
+            return $plan;
+        });
+
+        if ($notify) {
+            app(CustomerNotifications::class)->arrangementAgreed($plan->load('instalments', 'customer'));
+        }
+
+        return $plan;
+    }
+
+    public function cancelPlan(PaymentArrangement $plan, User $actor, string $reason): PaymentArrangement
+    {
+        $reason = $this->reason($reason, 'endReason');
+
+        return DB::transaction(function () use ($plan, $actor, $reason) {
+            Customer::query()->lockForUpdate()->findOrFail($plan->customer_id);
+            $actor = Staff::admin($actor);
+            $plan = PaymentArrangement::query()->lockForUpdate()->findOrFail($plan->id);
+            if ($plan->status !== PaymentArrangement::ACTIVE) {
+                throw ValidationException::withMessages(['endReason' => 'This plan has already ended.']);
+            }
+            $plan->update(['status' => PaymentArrangement::CANCELLED, 'ended_at' => now(), 'ended_by' => $actor->id, 'end_reason' => $reason]);
+            ActivityLog::record('plan cancelled', $plan->customer, [], 'Payment plan cancelled: '.$reason);
+
+            return $plan;
+        });
+    }
+
+    /**
+     * Where a plan stands today.
+     *
+     * @return array{paid: string, expected: string, required: string, newBills: string, nextDue: ?PaymentArrangementInstalment, onTrack: bool, complete: bool, shortfall: string}
+     */
+    public function progress(PaymentArrangement $plan, ?CarbonInterface $on = null): array
+    {
+        $on = CarbonImmutable::parse(($on ?? BusinessDate::today())->toDateString());
+        $graceCutoff = $on->subDays(self::GRACE_DAYS)->toDateString();
+        $start = $plan->created_at->copy()->utc();
+
+        $paid = (string) DB::table('payments')->where('customer_id', $plan->customer_id)->whereNull('reversed_at')
+            ->where('paid_at', '>=', BusinessDate::instant($start))->sum('amount');
+        $newBills = DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->where('connections.customer_id', $plan->customer_id)->where('bills.status', '<>', 'VOID')->where('bills.created_at', '>', $start);
+        $newBillsTotal = (string) (clone $newBills)->sum('bills.total_charges');
+        $newBillsDue = (string) (clone $newBills)->where('bills.due_date', '<=', $graceCutoff)->sum('bills.total_charges');
+        $instalments = $plan->instalments()->get();
+        $instalmentsDue = $instalments->filter(fn (PaymentArrangementInstalment $i) => $i->due_date->toDateString() <= $graceCutoff)
+            ->reduce(fn (string $sum, PaymentArrangementInstalment $i) => Decimal::add($sum, (string) $i->amount), '0.00');
+
+        $expected = Decimal::add($instalmentsDue, $newBillsDue);
+        $required = Decimal::add((string) $plan->total_amount, $newBillsTotal);
+        $shortfall = Decimal::subtract($expected, $paid);
+
+        // The next instalment the customer still has to cover.
+        $covered = Decimal::subtract($paid, $newBillsTotal);
+        $running = '0.00';
+        $next = null;
+        foreach ($instalments as $instalment) {
+            $running = Decimal::add($running, (string) $instalment->amount);
+            if (Decimal::compare($covered, $running) < 0) {
+                $next = $instalment;
+                break;
+            }
+        }
+
+        return [
+            'paid' => Decimal::normalize($paid),
+            'expected' => $expected,
+            'required' => $required,
+            'newBills' => Decimal::normalize($newBillsTotal),
+            'nextDue' => $next,
+            'onTrack' => Decimal::compare($paid, $expected) >= 0,
+            'complete' => Decimal::compare($paid, $required) >= 0,
+            'shortfall' => Decimal::compare($shortfall, '0') > 0 ? $shortfall : '0.00',
+        ];
+    }
+
+    /**
+     * Mark plans completed or broken. Run daily before the collection texts.
+     *
+     * @return array{completed: int, broken: int}
+     */
+    public function reviewAll(?CarbonInterface $on = null): array
+    {
+        $result = ['completed' => 0, 'broken' => 0];
+        PaymentArrangement::query()->where('status', PaymentArrangement::ACTIVE)->orderBy('id')
+            ->each(function (PaymentArrangement $plan) use ($on, &$result) {
+                $outcome = $this->review($plan, $on);
+                if ($outcome !== null) {
+                    $result[$outcome]++;
+                }
+            });
+
+        return $result;
+    }
+
+    /** @return 'completed'|'broken'|null */
+    public function review(PaymentArrangement $plan, ?CarbonInterface $on = null): ?string
+    {
+        return DB::transaction(function () use ($plan, $on) {
+            $plan = PaymentArrangement::query()->lockForUpdate()->findOrFail($plan->id);
+            if ($plan->status !== PaymentArrangement::ACTIVE) {
+                return null;
+            }
+            $progress = $this->progress($plan, $on);
+            if ($progress['complete']) {
+                $plan->update(['status' => PaymentArrangement::COMPLETED, 'ended_at' => now(), 'end_reason' => 'Paid in full']);
+                ActivityLog::record('plan completed', $plan->customer, [], 'Payment plan completed');
+
+                return 'completed';
+            }
+            if (! $progress['onTrack']) {
+                $plan->update(['status' => PaymentArrangement::BROKEN, 'ended_at' => now(), 'end_reason' => 'Instalment missed: KES '.Decimal::format($progress['shortfall']).' behind']);
+                ActivityLog::record('plan broken', $plan->customer, [], 'Payment plan broken: KES '.Decimal::format($progress['shortfall']).' behind');
+
+                return 'broken';
+            }
+
+            return null;
+        });
+    }
+
+    /** Text customers whose next instalment falls due in the next two days. Returns how many were texted. */
+    public function remindUpcoming(?CarbonInterface $on = null): int
+    {
+        $on = CarbonImmutable::parse(($on ?? BusinessDate::today())->toDateString());
+        $sent = 0;
+        PaymentArrangement::query()->where('status', PaymentArrangement::ACTIVE)->with('customer')->orderBy('id')
+            ->each(function (PaymentArrangement $plan) use ($on, &$sent) {
+                $next = $this->progress($plan, $on)['nextDue'];
+                if ($next === null || $next->reminded_at !== null) {
+                    return;
+                }
+                $due = $next->due_date->toDateString();
+                if ($due >= $on->toDateString() && $due <= $on->addDays(2)->toDateString()) {
+                    app(CustomerNotifications::class)->instalmentReminder($plan->customer, $next);
+                    $next->update(['reminded_at' => now()]);
+                    $sent++;
+                }
+            });
+
+        return $sent;
+    }
+
+    public function hold(Customer $customer, CarbonInterface $until, string $reason, User $actor): CollectionHold
+    {
+        $reason = $this->reason($reason, 'holdReason');
+        $until = CarbonImmutable::parse($until->toDateString());
+        $today = BusinessDate::today();
+        if ($until->toDateString() < $today->toDateString()) {
+            throw ValidationException::withMessages(['holdUntil' => 'The hold must last until today or later.']);
+        }
+        if ($until->toDateString() > $today->addDays(90)->toDateString()) {
+            throw ValidationException::withMessages(['holdUntil' => 'Hold collections for at most 90 days at a time.']);
+        }
+
+        return DB::transaction(function () use ($customer, $until, $reason, $actor) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $actor = Staff::admin($actor);
+            $this->activeHolds()->where('customer_id', $customer->id)->update(['released_at' => now(), 'released_by' => $actor->id, 'updated_at' => now()]);
+            $hold = CollectionHold::query()->create(['customer_id' => $customer->id, 'until' => $until->toDateString(), 'reason' => $reason, 'created_by' => $actor->id]);
+            ActivityLog::record('collections held', $customer, [], 'Collections on hold until '.$until->format('j M Y').': '.$reason);
+
+            return $hold;
+        });
+    }
+
+    public function releaseHold(CollectionHold $hold, User $actor): void
+    {
+        DB::transaction(function () use ($hold, $actor) {
+            $actor = Staff::admin($actor);
+            $hold = CollectionHold::query()->lockForUpdate()->findOrFail($hold->id);
+            if ($hold->released_at === null) {
+                $hold->update(['released_at' => now(), 'released_by' => $actor->id]);
+                ActivityLog::record('collections resumed', $hold->customer, [], 'Collections hold lifted');
+            }
+        });
+    }
+
+    /**
+     * Holds still in force today.
+     *
+     * @return \Illuminate\Database\Eloquent\Builder<CollectionHold>
+     */
+    public function activeHolds(): \Illuminate\Database\Eloquent\Builder
+    {
+        return CollectionHold::query()->whereNull('released_at')->where('until', '>=', BusinessDate::today()->toDateString());
+    }
+
+    /**
+     * Restrict a customers query (customers.id in scope) to those NOT on an active plan or hold.
+     */
+    public static function excludeProtected(Builder $query, string $customerIdColumn = 'customers.id'): Builder
+    {
+        $today = BusinessDate::today()->toDateString();
+
+        return $query
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('payment_arrangements as pa')
+                ->whereColumn('pa.customer_id', $customerIdColumn)->where('pa.status', PaymentArrangement::ACTIVE))
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('collection_holds as ch')
+                ->whereColumn('ch.customer_id', $customerIdColumn)->whereNull('ch.released_at')->where('ch.until', '>=', $today));
+    }
+
+    private function reason(string $reason, string $field): string
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < 3 || mb_strlen($reason) > 500) {
+            throw ValidationException::withMessages([$field => 'Give a short reason (3 to 500 characters).']);
+        }
+
+        return $reason;
+    }
+}

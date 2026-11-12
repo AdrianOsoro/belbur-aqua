@@ -55,11 +55,11 @@ class AccountService
         $billTotals = DB::query()->fromSub($billBalances, 'bill_balances')
             ->selectRaw('COALESCE(SUM(total_charges), 0) AS total_billed, COALESCE(SUM(outstanding), 0) AS total_outstanding');
         $paymentTotals = DB::table('payments')
-            ->where('customer_id', $customer->id)
+            ->where('customer_id', $customer->id)->whereNull('reversed_at')
             ->selectRaw('COALESCE(SUM(amount), 0) AS total_payments_received');
         $allocationTotals = DB::table('payment_allocations')
             ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
-            ->where('payments.customer_id', $customer->id)
+            ->where('payments.customer_id', $customer->id)->whereNull('payments.reversed_at')
             ->selectRaw('COALESCE(SUM(payment_allocations.amount), 0) AS total_allocated');
         $feeTotals = DB::query()->fromSub($this->reconnectionBalances($customer), 'fee_balances')
             ->selectRaw('COALESCE(SUM(outstanding), 0) AS reconnection_outstanding');
@@ -123,7 +123,7 @@ class AccountService
             (SELECT COALESCE(SUM(f.standard_fee + f.piping_fee), 0) FROM service_fees f JOIN connections c ON c.id = f.connection_id WHERE c.customer_id = ?) AS service_fees,
             (SELECT COALESCE(SUM(amount), 0) FROM account_adjustments WHERE customer_id = ? AND type IN ('OPENING_BALANCE', 'DEBIT_ADJUSTMENT')) AS debit_adjustments,
             (SELECT COALESCE(SUM(amount), 0) FROM account_adjustments WHERE customer_id = ? AND type = 'CREDIT_ADJUSTMENT') AS credit_adjustments,
-            (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE customer_id = ?) AS payments
+            (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE customer_id = ? AND reversed_at IS NULL) AS payments
             SQL, [$id, $id, $id, $id, $id, $id])->first();
 
         $total = fn (string $key): string => Decimal::normalize((string) $row->{$key});
@@ -225,7 +225,7 @@ class AccountService
     ): LengthAwarePaginator {
         return Payment::query()
             ->where('customer_id', $customer->id)
-            ->with('connection:id,connection_number')
+            ->with(['connection:id,connection_number', 'reversedBy:id,name', 'transferredTo.customer:id,customer_number,name', 'transferredFrom.customer:id,customer_number,name'])
             ->orderByDesc('paid_at')
             ->orderByDesc('id')
             ->paginate(
@@ -336,7 +336,7 @@ class AccountService
                 $customer->id
             )
             ->selectRaw(
-                "account_adjustments.id AS entry_id, account_adjustments.adjustment_date AS entry_date, account_adjustments.created_at AS sort_time, 3 AS entry_order, account_adjustments.type AS type, COALESCE(account_adjustments.reference, CONCAT('ADJ-', account_adjustments.id)) AS reference, connections.connection_number AS connection, CASE WHEN account_adjustments.type = 'CREDIT_ADJUSTMENT' THEN CAST(0 AS DECIMAL(12, 2)) ELSE account_adjustments.amount END AS debit, CASE WHEN account_adjustments.type = 'CREDIT_ADJUSTMENT' THEN account_adjustments.amount ELSE CAST(0 AS DECIMAL(12, 2)) END AS credit"
+                "account_adjustments.id AS entry_id, account_adjustments.adjustment_date AS entry_date, account_adjustments.created_at AS sort_time, 3 AS entry_order, COALESCE(account_adjustments.category, account_adjustments.type) AS type, COALESCE(account_adjustments.reference, CONCAT('ADJ-', account_adjustments.id)) AS reference, connections.connection_number AS connection, CASE WHEN account_adjustments.type = 'CREDIT_ADJUSTMENT' THEN CAST(0 AS DECIMAL(12, 2)) ELSE account_adjustments.amount END AS debit, CASE WHEN account_adjustments.type = 'CREDIT_ADJUSTMENT' THEN account_adjustments.amount ELSE CAST(0 AS DECIMAL(12, 2)) END AS credit"
             );
 
         $fees = DB::table('reconnection_requests')
@@ -354,8 +354,18 @@ class AccountService
                 "service_fees.id AS entry_id, service_fees.assessed_at AS entry_date, service_fees.created_at AT TIME ZONE 'UTC' AS sort_time, 5 AS entry_order, 'SERVICE_FEE' AS type, CONCAT('SF-', service_fees.id) AS reference, connections.connection_number AS connection, service_fees.standard_fee + service_fees.piping_fee AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit"
             );
 
+        // A reversal is a debit on the day it was made, so earlier statements stay as they were printed.
+        $reversals = DB::table('payments')
+            ->leftJoin('connections', 'connections.id', '=', 'payments.connection_id')
+            ->where('payments.customer_id', $customer->id)
+            ->whereNotNull('payments.reversed_at')
+            ->selectRaw(
+                "payments.id AS entry_id, CAST(payments.reversed_at AT TIME ZONE 'UTC' AS DATE) AS entry_date, payments.reversed_at AT TIME ZONE 'UTC' AS sort_time, 6 AS entry_order, CASE WHEN payments.transferred_to_payment_id IS NULL THEN 'PAYMENT_REVERSAL' ELSE 'PAYMENT_TRANSFER' END AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, payments.amount AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit"
+            );
+
         return $bills
             ->unionAll($payments)
+            ->unionAll($reversals)
             ->unionAll($adjustments)
             ->unionAll($fees)
             ->unionAll($serviceFees);
@@ -378,7 +388,8 @@ class AccountService
         $billed = $scope(DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id'), 'connections.customer_id')
             ->selectRaw('connections.customer_id, SUM(bills.total_charges) AS amount')
             ->groupBy('connections.customer_id');
-        $payments = $scope(DB::table('payments'), 'customer_id')
+        // A reversed payment shows on the statement as received and then reversed: net nothing.
+        $payments = $scope(DB::table('payments'), 'customer_id')->whereNull('reversed_at')
             ->selectRaw('customer_id, -SUM(amount) AS amount')
             ->groupBy('customer_id');
         $adjustments = $scope(DB::table('account_adjustments'), 'customer_id')

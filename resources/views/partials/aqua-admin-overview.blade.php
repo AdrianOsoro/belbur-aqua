@@ -22,6 +22,52 @@
         </div>
     </div>
 
+    {{-- Everything waiting on the administrator, most urgent first. --}}
+    <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="today-heading">
+        <div class="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
+            <flux:heading id="today-heading" size="lg">Today</flux:heading>
+            <span class="text-sm text-zinc-500">{{ $checklist === [] ? 'Nothing waiting' : count($checklist).' to do' }}</span>
+        </div>
+        @if ($checklist === [])
+            <p class="px-4 py-4 text-sm text-zinc-600">Nothing needs you right now. Readings, payments and texts are up to date.</p>
+        @else
+            <ul class="divide-y divide-zinc-100">
+                @foreach ($checklist as $item)
+                    @php
+                        $tone = ['red' => 'text-red-600', 'amber' => 'text-amber-600', 'green' => 'text-green-600', 'blue' => 'text-blue-600'][$item['tone']];
+                    @endphp
+                    <li class="text-sm">
+                        @if ($item['rows'] === [])
+                            <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                                <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ $item['text'] }}</span></span>
+                                <a href="{{ $item['url'] }}" wire:navigate class="font-medium text-teal-700 hover:underline">{{ $item['action'] }}</a>
+                            </div>
+                        @else
+                            {{-- Click to see exactly who: the most urgent records, each one click from being dealt with. --}}
+                            <details class="group">
+                                <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-50">
+                                    <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ $item['text'] }}</span></span>
+                                    <span class="flex items-center gap-1 font-medium text-teal-700"><span class="group-open:hidden">Show who</span><span class="hidden group-open:inline">Hide</span><flux:icon name="chevron-down" variant="micro" class="size-4 transition group-open:rotate-180" /></span>
+                                </summary>
+                                <ol class="mx-4 mb-3 divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
+                                    @foreach ($item['rows'] as $row)
+                                        <li>
+                                            <a href="{{ $row['url'] }}" wire:navigate class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 hover:bg-teal-50">
+                                                <span class="min-w-0"><span class="font-medium text-zinc-900">{{ $row['label'] }}</span><span class="block text-xs text-zinc-500">{{ $row['detail'] }}</span></span>
+                                                <flux:icon name="chevron-right" variant="micro" class="size-4 shrink-0 text-zinc-400" />
+                                            </a>
+                                        </li>
+                                    @endforeach
+                                </ol>
+                                <div class="px-4 pb-3 text-right"><a href="{{ $item['url'] }}" wire:navigate class="font-medium text-teal-700 hover:underline">{{ $item['action'] }}</a></div>
+                            </details>
+                        @endif
+                    </li>
+                @endforeach
+            </ul>
+        @endif
+    </section>
+
     @if ($health['integrityFailures'] > 0 || $health['openIssues'] > 0)
         <a href="{{ route('admin.reports.data-health') }}" wire:navigate @class([
             'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-5 py-3 text-sm transition',

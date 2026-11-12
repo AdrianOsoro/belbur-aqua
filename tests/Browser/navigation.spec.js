@@ -20,11 +20,13 @@ test('critical admin workspaces and customer account navigation keep the same Li
 
     for (const [label, pathname, heading] of [
         ['Record reading', '/readings', 'Record meter reading'],
-        ['Reading corrections', '/admin/readings/corrections', 'Meter reading corrections'],
-        ['Record payment', '/admin/payments', 'Record payment'],
-        ['New service fees', '/admin/service-management/new-service-fees', 'New service fees'],
-        ['Disconnections', '/admin/service-management/disconnections', 'Disconnections'],
-        ['Reconnections', '/admin/service-management/reconnections', 'Reconnections'],
+        ['Billing run', '/admin/billing/run', 'Billing run'],
+        ['Payments', '/admin/payments', 'Record payment'],
+        ['New connections', '/admin/service-management/new-service-fees', 'New service fees'],
+        ['Collections', '/admin/service-management/disconnections', 'Disconnections'],
+        ['Jobs', '/admin/jobs', 'Jobs'],
+        ['Water network', '/admin/service-management/interruptions', 'Interruptions'],
+        ['Settings', '/admin/settings', 'Settings'],
         ['Tariffs', '/admin/billing/tariffs', 'Tariffs'],
         ['Data health', '/admin/reports/data-health', 'Data health'],
         ['Financial reports', '/admin/reports/finance', 'Financial reports'],

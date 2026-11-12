@@ -127,10 +127,11 @@ it('rejects future connection creation with no partial writes', function () {
 });
 
 it('rolls back connection creation if the meter write fails', function () {
-    Meter::create(['meter_number' => $this->creation['meterNumber'], 'status' => 'AVAILABLE']);
+    // A meter number already in use (here: faulty, so not installable) fails after the connection row.
+    Meter::create(['meter_number' => $this->creation['meterNumber'], 'status' => 'FAULTY']);
     $count = Connection::count();
     expect(fn () => $this->lifecycle->createConnectionWithMeter($this->customer->id, $this->creation, $this->admin))
-        ->toThrow(QueryException::class);
+        ->toThrow(ValidationException::class);
     expect(Connection::count())->toBe($count);
 });
 

@@ -12,6 +12,28 @@
         <flux:input wire:model="phone" label="Phone" placeholder="e.g. 0720 550 358" inputmode="tel"
             description="Bills, receipts and reminders are texted to this number." />
 
+        <details class="rounded-lg border border-zinc-200 p-3" @if ($details['id_number'] || $details['alt_phone'] || $details['email'] || $details['landlord_name']) open @endif>
+            <summary class="cursor-pointer text-sm font-medium">More details (optional)</summary>
+            <div class="mt-3 space-y-3">
+                <flux:radio.group wire:model="details.kind" label="This customer is" variant="segmented">
+                    <flux:radio value="PERSON" label="A person" />
+                    <flux:radio value="BUSINESS" label="A business" />
+                    <flux:radio value="INSTITUTION" label="An institution" />
+                </flux:radio.group>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <flux:input wire:model="details.id_number" label="ID or registration no." />
+                    <flux:input wire:model="details.kra_pin" label="KRA PIN" />
+                    <flux:input wire:model="details.alt_phone" label="Second phone" inputmode="tel" />
+                    <flux:input wire:model="details.email" label="Email" type="email" />
+                </div>
+                <flux:text class="text-xs">If the customer rents: the property owner, to call about arrears or a change of tenant.</flux:text>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <flux:input wire:model="details.landlord_name" label="Landlord" />
+                    <flux:input wire:model="details.landlord_phone" label="Landlord phone" inputmode="tel" />
+                </div>
+            </div>
+        </details>
+
         <flux:radio.group wire:model="status" label="Status" variant="segmented">
             <flux:radio value="ACTIVE" label="Active" />
             <flux:radio value="INACTIVE" label="Inactive" />

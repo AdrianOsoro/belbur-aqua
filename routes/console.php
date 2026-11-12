@@ -7,9 +7,12 @@ use App\Models\Customer;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
 use App\Queries\CollectionsWorklist;
+use App\Services\CollectionAgreementService;
 use App\Services\PaymentService;
+use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
+use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
@@ -73,6 +76,34 @@ Artisan::command('sms:collections', function (CollectionsWorklist $worklist, Cus
     return 0;
 })->purpose('Queue overdue reminders and disconnection warnings');
 
+// Payment plans: mark completed or broken plans, and remind customers of instalments due in two days.
+// Runs before the collection texts so a broken plan's customer is reminded the same morning.
+Artisan::command('collections:review-plans', function (CollectionAgreementService $agreements, CollectionsWorklist $worklist) {
+    $result = $agreements->reviewAll();
+    $reminded = $agreements->remindUpcoming();
+    $this->info("Plans completed: {$result['completed']}, broken: {$result['broken']}. Instalment reminders: {$reminded}.");
+
+    // Customers still due for disconnection some days after their warning go onto the field list.
+    $days = (int) config('billing.collections.auto_field_after_days', 0);
+    $system = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first();
+    if ($days > 0 && $system !== null) {
+        $sent = 0;
+        foreach ($worklist->dueForDisconnection()->get() as $row) {
+            if ($row->connection_id && $row->warned_at && CarbonImmutable::parse($row->warned_at)->lte(now()->subDays($days))) {
+                $job = app(WorkOrderService::class)->raise('disconnection:'.$row->connection_id, [
+                    'type' => 'DISCONNECTION', 'connection_id' => (int) $row->connection_id,
+                    'title' => 'Disconnect for arrears (warned '.CarbonImmutable::parse($row->warned_at)->format('j M').')',
+                    'description' => 'Added automatically: KES '.Decimal::format((string) $row->overdue).' overdue since '.CarbonImmutable::parse($row->since)->format('j M Y').'. Record the disconnection once the water is off.',
+                ], $system);
+                $job->wasRecentlyCreated && $sent++;
+            }
+        }
+        $this->info("Sent to the field list: {$sent}.");
+    }
+
+    return 0;
+})->purpose('Review payment plans and remind customers of upcoming instalments');
+
 // The account automatic M-Pesa payments are recorded as. It cannot be signed in to (unknown password,
 // undeliverable address) and is shown as "M-Pesa (automatic)" on payments and in the activity log.
 Artisan::command('mpesa:system-user', function () {
@@ -103,4 +134,5 @@ Artisan::command('mpesa:register-urls', function (DarajaClient $daraja) {
 
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();

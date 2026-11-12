@@ -22,6 +22,9 @@ new class extends Component
 
     public string $supersedeId = '';
 
+    /** Which customers this tariff charges (a superseding tariff keeps its predecessor's). */
+    public string $category = 'DOMESTIC';
+
     public ?string $successMessage = null;
 
 
@@ -199,12 +202,14 @@ new class extends Component
             Auth::user(),
         ];
         $tariff = $this->supersedeId === ''
-            ? $service->create(...$arguments)
+            ? $service->create(...[...$arguments, $this->category])
             : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...$arguments);
 
 
         $this->successMessage =
             "{$tariff->name} was created successfully.";
+
+        \Flux\Flux::modal('tariff-form')->close();
 
 
         $this->name = '';
@@ -227,6 +232,7 @@ new class extends Component
                     );
                 },
             ])
+            ->orderByRaw("CASE category WHEN 'DOMESTIC' THEN 0 WHEN 'COMMERCIAL' THEN 1 WHEN 'INSTITUTION' THEN 2 ELSE 3 END")
             ->orderByDesc('effective_from')
             ->get();
 
@@ -245,7 +251,13 @@ new class extends Component
          HEADER
     ============================================================== --}}
 
-    <x-ui.page-header title="Tariffs" description="Manage water consumption rates, standing fees and billing terms." />
+    <x-ui.page-header title="Tariffs" description="Water rates, standing fees and payment terms for each customer category. Each bill uses the tariff in force on the first day of its month.">
+        <x-slot:actions>
+            <flux:modal.trigger name="tariff-form">
+                <flux:button variant="primary" icon="plus">New tariff</flux:button>
+            </flux:modal.trigger>
+        </x-slot:actions>
+    </x-ui.page-header>
 
 
     @if ($successMessage)
@@ -253,9 +265,7 @@ new class extends Component
     @endif
 
 
-    <div
-        class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_440px]"
-    >
+    <div class="space-y-6">
 
         {{-- =========================================================
              EXISTING TARIFFS
@@ -281,6 +291,7 @@ new class extends Component
                         <div>
                             <flux:heading size="lg">
                                 {{ $tariff->name }}
+                                <span class="ml-1 rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-700">{{ \App\Models\TariffSchedule::CATEGORIES[$tariff->category] ?? $tariff->category }}</span>
                             </flux:heading>
 
                             <flux:text class="mt-1">
@@ -400,14 +411,12 @@ new class extends Component
 
 
         {{-- =========================================================
-             CREATE TARIFF
+             CREATE TARIFF (in a window, so the history keeps the full width)
         ========================================================== --}}
 
-        <div>
+        <flux:modal name="tariff-form" variant="flyout" class="w-full max-w-xl">
 
-            <div
-                class="rounded-xl border bg-white p-5 dark:bg-zinc-900"
-            >
+            <div>
 
                 <flux:heading size="lg">
                     Create new tariff
@@ -427,9 +436,17 @@ new class extends Component
                     <flux:select wire:model.live="supersedeId" label="Create independently or supersede an ongoing tariff">
                         <flux:select.option value="">Create an independent schedule</flux:select.option>
                         @foreach ($tariffs->whereNull('effective_to') as $ongoing)
-                            <flux:select.option value="{{ $ongoing->id }}">Supersede {{ $ongoing->name }}</flux:select.option>
+                            <flux:select.option value="{{ $ongoing->id }}">Supersede {{ $ongoing->name }} ({{ \App\Models\TariffSchedule::CATEGORIES[$ongoing->category] ?? $ongoing->category }})</flux:select.option>
                         @endforeach
                     </flux:select>
+
+                    @if ($supersedeId === '')
+                        <flux:select wire:model="category" label="Charges these connections">
+                            @foreach (\App\Models\TariffSchedule::CATEGORIES as $value => $label)
+                                <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+                            @endforeach
+                        </flux:select>
+                    @endif
 
                     <flux:input
                         wire:model="name"
@@ -598,7 +615,7 @@ new class extends Component
 
             </div>
 
-        </div>
+        </flux:modal>
 
     </div>
 

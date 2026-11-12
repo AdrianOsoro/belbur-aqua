@@ -6,6 +6,7 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Staff;
@@ -101,10 +102,7 @@ class CustomerConnectionLifecycleService
                 'connected_at' => $attributes['connectedAt'],
                 'status' => 'ACTIVE',
             ]);
-            $meter = Meter::create([
-                'meter_number' => trim($attributes['meterNumber']),
-                'status' => 'INSTALLED',
-            ]);
+            $meter = Meter::takeForInstall((string) $attributes['meterNumber']);
             MeterInstallation::create([
                 'connection_id' => $connection->id,
                 'meter_id' => $meter->id,
@@ -112,6 +110,21 @@ class CustomerConnectionLifecycleService
                 'initial_reading' => $attributes['initialReading'],
                 'created_by' => $actor->id,
             ]);
+
+            return $connection;
+        });
+    }
+
+    /** Change where a connection is: its zone and premises. */
+    public function updateConnectionDetails(Connection $connection, ?string $zone, ?string $address, User $actor, ?string $tariffCategory = null): Connection
+    {
+        return $this->withLockedConnection($connection, function (Connection $connection) use ($zone, $address, $actor, $tariffCategory) {
+            Staff::admin($actor);
+            if ($tariffCategory !== null && ! array_key_exists($tariffCategory, TariffSchedule::CATEGORIES)) {
+                throw ValidationException::withMessages(['editCategory' => 'Choose a tariff.']);
+            }
+            $connection->update(['zone' => $zone, 'address' => filled($address) ? trim((string) $address) : null]
+                + ($tariffCategory !== null ? ['tariff_category' => $tariffCategory] : []));
 
             return $connection;
         });

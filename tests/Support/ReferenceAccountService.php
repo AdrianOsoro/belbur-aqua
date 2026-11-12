@@ -57,6 +57,7 @@ final class ReferenceAccountService extends AccountService
                 'customer_id',
                 $customer->id
             )
+            ->whereNull('reversed_at')
             ->with([
                 'connection',
                 'allocations',
@@ -203,8 +204,8 @@ final class ReferenceAccountService extends AccountService
         $bills =
             $this->bills($customer);
 
-        $payments =
-            $this->payments($customer);
+        // The statement lists reversed payments too, each followed by its reversal.
+        $payments = Payment::query()->where('customer_id', $customer->id)->with('connection')->orderByDesc('paid_at')->get();
 
         $adjustments =
             $this->adjustments($customer);
@@ -285,6 +286,19 @@ final class ReferenceAccountService extends AccountService
                 }
             );
 
+        $reversalEntries = $payments->filter(fn (Payment $payment) => $payment->reversed_at !== null)->map(function (Payment $payment) {
+            $at = $payment->reversed_at->copy()->utc();
+
+            return [
+                'date' => $at, 'entry_date' => $at->toDateString(), 'sort_time_null' => 0, 'sort_time' => $at,
+                'entry_order' => 6, 'entry_id' => $payment->id,
+                'type' => $payment->transferred_to_payment_id === null ? 'PAYMENT_REVERSAL' : 'PAYMENT_TRANSFER',
+                'reference' => $payment->transaction_reference ?? $payment->payment_number,
+                'connection' => $payment->connection?->connection_number,
+                'debit' => Decimal::normalize((string) $payment->amount), 'credit' => '0.00',
+            ];
+        });
+
         /*
          * Convert account adjustments into
          * ledger entries.
@@ -323,7 +337,7 @@ final class ReferenceAccountService extends AccountService
                         'entry_order' => 3,
                         'entry_id' => $adjustment->id,
 
-                        'type' => $adjustment->type,
+                        'type' => $adjustment->category ?? $adjustment->type,
 
                         'reference' => $adjustment->reference
                             ?? 'ADJ-'
@@ -394,6 +408,7 @@ final class ReferenceAccountService extends AccountService
         $entries =
             $billEntries
                 ->concat($paymentEntries)
+                ->concat($reversalEntries)
                 ->concat($adjustmentEntries)
                 ->concat($feeEntries)
                 ->concat($serviceFeeEntries)

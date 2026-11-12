@@ -1,0 +1,203 @@
+<?php
+
+use App\Models\ServiceInterruption;
+use App\Models\Zone;
+use App\Services\InterruptionService;
+use App\Support\BusinessDate;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new #[Title('Interruptions')] class extends Component
+{
+    use WithPagination;
+
+    public bool $showForm = false;
+
+    public string $kind = 'UNPLANNED';
+
+    public string $cause = '';
+
+    /** @var list<string> */
+    public array $zones = [];
+
+    public bool $wholeNetwork = false;
+
+    public string $startsAt = '';
+
+    public string $expectedEnd = '';
+
+    public bool $notify = true;
+
+    public ?int $endingId = null;
+
+    public string $endedAt = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function startNew(): void
+    {
+        $this->resetValidation();
+        $this->reset('cause', 'zones', 'wholeNetwork', 'expectedEnd');
+        $this->kind = 'UNPLANNED';
+        $this->notify = true;
+        $this->startsAt = now(BusinessDate::timezone())->format('Y-m-d\TH:i');
+        $this->showForm = true;
+    }
+
+    public function announce(InterruptionService $service): void
+    {
+        $this->validate([
+            'startsAt' => ['required', 'date'], 'expectedEnd' => ['nullable', 'date'],
+            'zones' => [$this->wholeNetwork ? 'nullable' : 'required', 'array'],
+        ], ['zones.required' => 'Choose the zones affected, or tick the whole network.']);
+        $tz = BusinessDate::timezone();
+        $service->announce($this->kind, $this->cause, $this->wholeNetwork ? [] : $this->zones,
+            CarbonImmutable::parse($this->startsAt, $tz), $this->expectedEnd !== '' ? CarbonImmutable::parse($this->expectedEnd, $tz) : null,
+            $this->notify, Auth::user());
+        $this->showForm = false;
+        $this->dispatch('toast', message: $this->notify ? 'Interruption logged. Affected customers are being texted.' : 'Interruption logged.', type: 'success');
+    }
+
+    public function startEnd(int $id): void
+    {
+        $this->endingId = $id;
+        $this->endedAt = now(BusinessDate::timezone())->format('Y-m-d\TH:i');
+    }
+
+    public function end(InterruptionService $service): void
+    {
+        $this->validate(['endedAt' => ['required', 'date']]);
+        $service->end(ServiceInterruption::query()->findOrFail($this->endingId), CarbonImmutable::parse($this->endedAt, BusinessDate::timezone()), Auth::user());
+        $this->endingId = null;
+        $this->dispatch('toast', message: 'Supply restored.', type: 'success');
+    }
+
+    public function with(InterruptionService $service): array
+    {
+        $since = now()->subMonths(12);
+        $past = ServiceInterruption::query()->whereNotNull('ended_at')->latest('starts_at')->paginate(15);
+        // Hours without water in the last twelve months, by zone (whole-network outages count for every zone).
+        $hours = [];
+        foreach (ServiceInterruption::query()->where('starts_at', '>=', \App\Support\BusinessDate::instant($since))->get() as $interruption) {
+            foreach ($interruption->zones === [] ? ['Whole network'] : $interruption->zones as $zone) {
+                $hours[$zone] = ($hours[$zone] ?? 0) + $interruption->hours();
+            }
+        }
+        arsort($hours);
+
+        return ['unresolved' => $service->unresolved(), 'past' => $past, 'zoneOptions' => Zone::names(), 'hours' => $hours, 'tz' => BusinessDate::timezone()];
+    }
+};
+
+?>
+
+<div class="space-y-6">
+    <x-ui.page-header title="Interruptions" description="Planned maintenance and outages: who loses water, and for how long. Customers in the affected zones are texted when you log it and when supply is back.">
+        <x-slot:actions>
+            <flux:button variant="primary" icon="plus" wire:click="startNew">Log interruption</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
+
+    @if ($showForm)
+        <form wire:submit="announce" class="ba-card max-w-3xl space-y-4 p-5">
+            <div class="grid gap-3 sm:grid-cols-2">
+                <flux:select wire:model="kind" label="Kind">
+                    <flux:select.option value="UNPLANNED">Unplanned (burst, power cut)</flux:select.option>
+                    <flux:select.option value="PLANNED">Planned maintenance</flux:select.option>
+                </flux:select>
+                <flux:input wire:model="cause" label="Cause (used in the text)" placeholder="e.g. repairs to the main line" />
+                <flux:input wire:model="startsAt" type="datetime-local" label="Starts" />
+                <flux:input wire:model="expectedEnd" type="datetime-local" label="Expected back (optional)" />
+            </div>
+            <flux:error name="cause" />
+            <flux:error name="expectedEnd" />
+            <fieldset class="space-y-2">
+                <legend class="text-sm font-medium">Zones affected</legend>
+                <flux:checkbox wire:model.live="wholeNetwork" label="The whole network" />
+                @unless ($wholeNetwork)
+                    <div class="grid gap-1 sm:grid-cols-3">
+                        @foreach ($zoneOptions as $option)
+                            <flux:checkbox wire:model="zones" :value="$option" :label="$option" />
+                        @endforeach
+                    </div>
+                @endunless
+                <flux:error name="zones" />
+            </fieldset>
+            <flux:checkbox wire:model="notify" label="Text the affected customers now, and again when supply is restored" />
+            <div class="flex gap-2">
+                <flux:button type="submit" variant="primary">Log interruption</flux:button>
+                <flux:button variant="ghost" wire:click="$set('showForm', false)">Cancel</flux:button>
+            </div>
+        </form>
+    @endif
+
+    <section class="space-y-3" aria-labelledby="current-heading">
+        <flux:heading id="current-heading" size="lg">Current and upcoming</flux:heading>
+        @forelse ($unresolved as $interruption)
+            <div wire:key="int-{{ $interruption->id }}" @class(['rounded-xl border p-4', 'border-red-200 bg-red-50' => $interruption->hasStarted(), 'border-amber-200 bg-amber-50' => ! $interruption->hasStarted()])>
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="text-sm">
+                        <p class="font-semibold">{{ $interruption->hasStarted() ? 'No water' : 'Planned' }}: {{ $interruption->zonesLabel() }}</p>
+                        <p>{{ ucfirst($interruption->cause) }} · from {{ $interruption->starts_at->timezone($tz)->format('j M g:ia') }}@if ($interruption->expected_end_at), expected back {{ $interruption->expected_end_at->timezone($tz)->format('j M g:ia') }}@endif</p>
+                        <p class="text-xs text-zinc-600">{{ $interruption->notify ? ($interruption->notice_sent_at ? 'Customers texted '.$interruption->notice_sent_at->timezone($tz)->format('j M g:ia') : 'Texts being sent') : 'No texts' }}</p>
+                    </div>
+                    @if ($endingId === $interruption->id)
+                        <form wire:submit="end" class="flex items-end gap-2">
+                            <flux:input wire:model="endedAt" type="datetime-local" label="Restored at" size="sm" />
+                            <flux:button size="sm" type="submit" variant="primary">Confirm</flux:button>
+                        </form>
+                    @else
+                        <flux:button size="sm" wire:click="startEnd({{ $interruption->id }})">Supply restored</flux:button>
+                    @endif
+                </div>
+                <flux:error name="endedAt" />
+            </div>
+        @empty
+            <flux:text>No interruptions right now.</flux:text>
+        @endforelse
+    </section>
+
+    @if ($hours !== [])
+        <section class="space-y-2" aria-labelledby="hours-heading">
+            <flux:heading id="hours-heading" size="lg">Hours without water, last 12 months</flux:heading>
+            <div class="max-w-md overflow-hidden rounded-xl border bg-white">
+                <table class="ba-table w-full text-sm">
+                    <tbody>
+                        @foreach ($hours as $zone => $total)
+                            <tr><td>{{ $zone }}</td><td class="text-right tabular-nums">{{ number_format($total, 1) }} h</td></tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    @endif
+
+    <section class="space-y-2" aria-labelledby="past-heading">
+        <flux:heading id="past-heading" size="lg">Past interruptions</flux:heading>
+        <div class="overflow-x-auto rounded-xl border bg-white">
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <thead><tr><th>When</th><th>Zones</th><th>Cause</th><th class="text-right">Hours</th></tr></thead>
+                <tbody>
+                    @forelse ($past as $interruption)
+                        <tr>
+                            <td data-label="When">{{ $interruption->starts_at->timezone($tz)->format('j M Y g:ia') }}</td>
+                            <td data-label="Zones">{{ $interruption->zonesLabel() }}</td>
+                            <td data-label="Cause">{{ $interruption->kind === 'PLANNED' ? 'Planned: ' : '' }}{{ $interruption->cause }}</td>
+                            <td data-label="Hours" class="text-right tabular-nums">{{ number_format($interruption->hours(), 1) }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="4" class="p-6 text-center text-zinc-500">None recorded yet.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        {{ $past->links() }}
+    </section>
+</div>

@@ -42,6 +42,7 @@ final class CreditNotApplied extends Check
     {
         $credit = DB::table('payments as p')
             ->select('p.customer_id')
+            ->whereNull('p.reversed_at')
             ->selectRaw('SUM(p.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.payment_id = p.id), 0)) AS credit')
             ->groupBy('p.customer_id')
             ->havingRaw('SUM(p.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.payment_id = p.id), 0)) > 0');

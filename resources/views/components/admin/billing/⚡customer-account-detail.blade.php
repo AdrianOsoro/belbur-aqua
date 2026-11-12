@@ -89,6 +89,10 @@ new class extends CustomerEditingComponent
             'lastPayment' => $directory->lastPayments([$this->customer->id])->get($this->customer->id),
             'pinned' => CustomerNote::query()->where('customer_id', $this->customer->id)->where('pinned', true)->latest('id')->limit(2)->get(),
             'estimated' => $directory->flagged('estimated')->where('customer_id', $this->customer->id)->exists(),
+            'interruptions' => \App\Models\ServiceInterruption::query()->unresolved()->where('starts_at', '<=', \App\Support\BusinessDate::instant(now()->addDays(7)))->get(),
+            'openJobs' => \App\Models\WorkOrder::query()->open()->where('customer_id', $this->customer->id)->latest('id')->limit(5)->get(),
+            'onPlan' => \App\Models\PaymentArrangement::query()->where('customer_id', $this->customer->id)->where('status', 'ACTIVE')->exists(),
+            'onHold' => app(\App\Services\CollectionAgreementService::class)->activeHolds()->where('customer_id', $this->customer->id)->first(),
         ];
     }
 };
@@ -113,7 +117,10 @@ new class extends CustomerEditingComponent
     ];
     $flags = array_filter([
         $disconnected->isNotEmpty() ? ['red', 'no-symbol', $disconnected->pluck('connection_number')->join(', ', ' and ').' '.($disconnected->count() === 1 ? 'is' : 'are').' disconnected. Water is off until a reconnection is confirmed.'] : null,
-        \App\Support\Decimal::compare($overdue, '0') > 0 && $overdueDays >= (int) config('billing.collections.disconnect_after_days', 30) && \App\Support\Decimal::compare($overdue, (string) config('billing.collections.disconnect_min_arrears', '1000.00')) >= 0 && $active->isNotEmpty()
+        ($outage = $interruptions->first(fn ($i) => $connections->contains(fn ($c) => $i->affects($c->zone)))) ? ['red', 'bolt-slash', ($outage->hasStarted() ? 'No water in ' : 'Interruption planned for ').$outage->zonesLabel().': '.$outage->cause.'.'] : null,
+        $onPlan ? ['blue', 'calendar', 'On a payment plan: no reminders or disconnection while it is kept.'] : null,
+        $onHold ? ['blue', 'pause-circle', 'Collections paused until '.$onHold->until->format('j M Y').': '.$onHold->reason] : null,
+        ! $onPlan && ! $onHold && \App\Support\Decimal::compare($overdue, '0') > 0 && $overdueDays >= (int) config('billing.collections.disconnect_after_days', 30) && \App\Support\Decimal::compare($overdue, (string) config('billing.collections.disconnect_min_arrears', '1000.00')) >= 0 && $active->isNotEmpty()
             ? ['red', 'exclamation-triangle', 'Due for disconnection: '.number_format((float) $overdue, 2).' overdue for '.$overdueDays.' days.'] : null,
         $estimated ? ['amber', 'calculator', 'The last bill used an estimated reading. Read the meter on the next round.'] : null,
         ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,
@@ -172,6 +179,11 @@ new class extends CustomerEditingComponent
                     @if ($addresses !== '')<div><dt class="sr-only">Address</dt><dd>{{ $addresses }}</dd></div>@endif
                     <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->format('M Y') }}</dd></div>
                     @if ($customer->legacy_customer_id)<div><dt class="sr-only">Spreadsheet ID</dt><dd>Sheet ID {{ $customer->legacy_customer_id }}</dd></div>@endif
+                    @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="font-medium text-teal-700 hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
+                    @if ($customer->kind !== 'PERSON')<div><dt class="sr-only">Kind</dt><dd>{{ $customer->kind === 'BUSINESS' ? 'Business' : 'Institution' }}</dd></div>@endif
+                    @if ($customer->id_number)<div><dt class="sr-only">ID</dt><dd>ID {{ $customer->id_number }}</dd></div>@endif
+                    @if ($customer->email)<div><dt class="sr-only">Email</dt><dd><a class="hover:underline" href="mailto:{{ $customer->email }}">{{ $customer->email }}</a></dd></div>@endif
+                    @if ($customer->landlord_name || $customer->landlord_phone)<div><dt class="sr-only">Landlord</dt><dd>Landlord: {{ $customer->landlord_name }}@if ($customer->landlord_phone) · <a class="font-medium text-teal-700 hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->landlord_phone) }}">{{ $customer->landlord_phone }}</a>@endif</dd></div>@endif
                 </dl>
                 @php
                     $payTo = \App\Support\PaymentInstructions::text($customer);
@@ -244,6 +256,12 @@ new class extends CustomerEditingComponent
             <flux:button icon="ellipsis-horizontal" icon:trailing="chevron-down">More</flux:button>
             <flux:menu>
                 <flux:menu.item icon="printer" :href="route('admin.customers.statement.print', $customer)" target="_blank">Print statement</flux:menu.item>
+                <flux:menu.item icon="wrench" :href="route('admin.jobs.index', ['new' => 1, 'customer' => $customer->id])" wire:navigate>Log a job or complaint</flux:menu.item>
+                @if (\App\Support\Decimal::compare($balance, '0') < 0)
+                    <flux:menu.item icon="arrow-uturn-left" x-on:click="$dispatch('open-settlement', { mode: 'refund' })">Refund credit</flux:menu.item>
+                @elseif (\App\Support\Decimal::compare($balance, '0') > 0)
+                    <flux:menu.item icon="archive-box-x-mark" x-on:click="$dispatch('open-settlement', { mode: 'writeoff' })">Write off debt</flux:menu.item>
+                @endif
                 @if ($feeConnectionId)
                     <flux:menu.item icon="wrench-screwdriver" :href="route('admin.service-fees.index', ['connection' => $feeConnectionId])" wire:navigate>New service fee</flux:menu.item>
                 @endif
@@ -254,6 +272,13 @@ new class extends CustomerEditingComponent
                             :variant="$action['label'] === 'Disconnect' ? 'danger' : 'default'">{{ $action['label'] }}{{ $action['list']->count() > 1 ? ' '.$connection->connection_number : '' }}</flux:menu.item>
                     @endforeach
                 @endforeach
+                @if ($customer->status === 'ACTIVE')
+                    <flux:menu.separator />
+                    @unless ($onPlan)
+                        <flux:menu.item icon="calendar" x-on:click="$dispatch('open-collections', { what: 'plan' })">Agree a payment plan</flux:menu.item>
+                    @endunless
+                    <flux:menu.item icon="pause-circle" x-on:click="$dispatch('open-collections', { what: 'hold' })">Pause collections</flux:menu.item>
+                @endif
                 <flux:menu.separator />
                 @if ($customer->status === 'ACTIVE')
                     <flux:menu.item icon="archive-box" variant="danger" wire:click="requestDeactivateCustomer({{ $customer->id }})">Deactivate customer</flux:menu.item>
@@ -317,6 +342,22 @@ new class extends CustomerEditingComponent
             <div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
                 <livewire:admin.customers.customer-overview :customer-id="$customer->id" :key="'customer-overview-'.$customer->id" />
                 <div class="space-y-5">
+                    @if ($openJobs->isNotEmpty())
+                        <section class="ba-card space-y-2 p-4" aria-labelledby="side-jobs-heading">
+                            <div class="flex items-center justify-between">
+                                <h3 id="side-jobs-heading" class="text-sm font-semibold text-zinc-900">Open jobs</h3>
+                                <a class="text-xs font-medium text-teal-700 hover:underline" href="{{ route('admin.jobs.index', ['search' => $customer->customer_number, 'show' => 'all']) }}" wire:navigate>All</a>
+                            </div>
+                            @foreach ($openJobs as $job)
+                                <a href="{{ route('admin.jobs.index', ['job' => $job->id]) }}" wire:navigate class="block text-sm hover:underline">
+                                    <span class="font-medium">{{ $job->title }}</span>
+                                    <span class="block text-xs text-zinc-500">{{ $job->number() }} · {{ \App\Models\WorkOrder::STATUSES[$job->status] }}@if ($job->due_on) · by {{ $job->due_on->format('j M') }}@endif</span>
+                                </a>
+                            @endforeach
+                        </section>
+                    @endif
+                    <livewire:admin.customers.account-settlement :customer-id="$customer->id" :key="'account-settlement-'.$customer->id" />
+                    <livewire:admin.customers.customer-collections :customer-id="$customer->id" :key="'customer-collections-'.$customer->id" />
                     <livewire:admin.customers.customer-notes :customer-id="$customer->id" :key="'customer-notes-'.$customer->id" />
                     <section class="ba-card space-y-3 p-4" aria-labelledby="side-connections-heading">
                         <div class="flex items-center justify-between">

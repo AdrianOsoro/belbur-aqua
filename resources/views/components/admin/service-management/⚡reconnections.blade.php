@@ -17,7 +17,42 @@ use Livewire\Component;
 
 new class extends Component
 {
+    #[\Livewire\Attributes\Url]
     public string $search = '';
+    /** all | ready (paid up, nothing started) | started (fee assessed or approved) */
+    #[\Livewire\Attributes\Url]
+    public string $show = 'all';
+    /** The review window is open. */
+    public bool $showDetail = false;
+    /** What was just done, shown as a green banner (in the window, or on the page once the list is finished). */
+    public ?string $doneMessage = null;
+
+    /**
+     * After finishing a record: open the next one in the list, or close the window when there is none.
+     *
+     * @param  list<int>  $queue  the list before the action
+     */
+    private function finishAndAdvance(array $queue, int|false $position, string $done): void
+    {
+        $remaining = $this->queue();
+        $next = null;
+        if ($position !== false) {
+            foreach (array_slice($queue, $position + 1) as $candidate) {
+                if (in_array($candidate, $remaining, true)) {
+                    $next = $candidate;
+                    break;
+                }
+            }
+        }
+        if ($next !== null) {
+            $this->selectConnection($next);
+            $this->doneMessage = $done.' Now showing the next one ('.(array_search($next, $remaining, true) + 1).' of '.count($remaining).').';
+        } else {
+            $this->clearSelection();
+            $this->doneMessage = $done.($position !== false ? ' All done: nothing left in this list.' : '');
+        }
+        $this->dispatch('toast', message: $this->doneMessage, type: 'success');
+    }
     #[Locked]
     public ?int $selectedConnectionId = null;
     #[Locked]
@@ -46,23 +81,34 @@ new class extends Component
                 // Not eligible on this screen (for example, already disconnected): start with a search.
             }
         }
+        if ($this->selectedConnectionId === null && request()->boolean('start')) {
+            $this->startQueue();
+        }
     }
 
     public function selectConnection(int $connectionId): void
     {
         $connection = Connection::query()->where('status', 'DISCONNECTED')->findOrFail($connectionId);
         $this->clearSelection();
+        $this->doneMessage = null;
         $this->selectedConnectionId = $connection->id;
         $this->selectedDisconnectionId = $connection->statusEvents()
             ->where('event_type', 'DISCONNECTION')->orderByDesc('id')->value('id');
         $this->requestOperationKey = (string) Str::uuid();
+        $this->showDetail = true;
         $this->selectedRequestId = ReconnectionRequest::query()->where('connection_id', $connection->id)
             ->whereIn('status', ['PENDING', 'APPROVED'])->latest('id')->value('id');
+        // A customer keeping an agreed payment plan may be reconnected with the plan's arrears still owed.
+        $plan = \App\Models\PaymentArrangement::query()->where('customer_id', $connection->customer_id)->where('status', 'ACTIVE')->first();
+        if ($plan) {
+            $this->allowWaterArrears = true;
+            $this->approvalReason = 'On payment plan agreed '.$plan->created_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y').' (KES '.\App\Support\Decimal::format((string) $plan->total_amount).').';
+        }
     }
 
     public function clearSelection(): void
     {
-        $this->reset('selectedConnectionId', 'selectedRequestId', 'selectedDisconnectionId', 'requestOperationKey', 'notes', 'allowWaterArrears', 'allowUnpaidFee', 'approvalReason', 'successMessage');
+        $this->reset('selectedConnectionId', 'selectedRequestId', 'selectedDisconnectionId', 'requestOperationKey', 'notes', 'allowWaterArrears', 'allowUnpaidFee', 'approvalReason', 'successMessage', 'showDetail');
         $this->effectiveDate = \App\Support\BusinessDate::today()->toDateString();
         $this->resetValidation();
     }
@@ -100,6 +146,8 @@ new class extends Component
     {
         $this->validate(['effectiveDate' => ['required', 'date']]);
         $this->perform(function () use ($service) {
+            $queue = $this->queue();
+            $position = array_search($this->selectedConnectionId, $queue, true);
             $event = $service->confirm($this->selectedRequest(), Carbon::parse($this->effectiveDate), Auth::user(), $this->notes ?: null);
             $connection = Connection::findOrFail($this->selectedConnectionId);
             $latestEventId = $connection->statusEvents()->orderByDesc('id')->value('id');
@@ -107,6 +155,9 @@ new class extends Component
                 ? 'Actual reconnection confirmed. Service is now active.'
                 : "Reconnection recorded, but service state has since changed. Current status: {$connection->status}. Refresh before continuing.";
             Flux::modal('confirm-reconnection')->close();
+            if ($connection->status === 'ACTIVE' && $latestEventId === $event->id) {
+                $this->finishAndAdvance($queue, $position, 'Reconnected '.$connection->customer->name.' ('.$connection->connection_number.'): water is on.');
+            }
         });
     }
 
@@ -131,9 +182,65 @@ new class extends Component
         }
     }
 
-    public function with(ConnectionSearch $search): array
+    /**
+     * The disconnected connections for the list and its filters, with balance and open request.
+     *
+     * @return array{0: \Illuminate\Database\Eloquent\Collection<int, Connection>, 1: array<string, int>}
+     */
+    private function rows(ConnectionSearch $search): array
     {
         $connections = $search->find($this->search, status: 'DISCONNECTED', with: ['customer', 'latestDisconnection']);
+        // What each still owes and how far its reconnection has got, for the list and its filters.
+        $balances = app(AccountService::class)->accountBalances($connections->pluck('customer_id'));
+        $requests = ReconnectionRequest::query()->whereIn('connection_id', $connections->modelKeys())->whereIn('status', ['PENDING', 'APPROVED'])
+            ->latest('id')->get()->unique('connection_id')->keyBy('connection_id');
+        $connections->each(function (Connection $connection) use ($balances, $requests) {
+            $connection->setAttribute('balance', $balances->get($connection->customer_id, '0.00'));
+            $connection->setAttribute('open_request', $requests->get($connection->id));
+        });
+        $counts = [
+            'all' => $connections->count(),
+            'ready' => $connections->filter(fn ($c) => $c->open_request === null && \App\Support\Decimal::compare((string) $c->balance, '0') <= 0)->count(),
+            'started' => $connections->filter(fn ($c) => $c->open_request !== null)->count(),
+        ];
+        $filtered = match ($this->show) {
+            'ready' => $connections->filter(fn ($c) => $c->open_request === null && \App\Support\Decimal::compare((string) $c->balance, '0') <= 0)->values(),
+            'started' => $connections->filter(fn ($c) => $c->open_request !== null)->values(),
+            default => $connections,
+        };
+
+
+        return [$filtered, $counts];
+    }
+
+    /** @return list<int> the list being worked through, in order */
+    private function queue(): array
+    {
+        return array_values($this->rows(app(ConnectionSearch::class))[0]->modelKeys());
+    }
+
+    /** Open the first in the list (from the dashboard: ?start=1). */
+    public function startQueue(): void
+    {
+        $first = $this->queue()[0] ?? null;
+        if ($first !== null) {
+            $this->selectConnection($first);
+        }
+    }
+
+    public function step(int $direction): void
+    {
+        $queue = $this->queue();
+        $index = array_search($this->selectedConnectionId, $queue, true);
+        $target = $index === false ? ($queue[0] ?? null) : ($queue[$index + $direction] ?? null);
+        if ($target !== null) {
+            $this->selectConnection($target);
+        }
+    }
+
+    public function with(ConnectionSearch $search): array
+    {
+        [$connections, $counts] = $this->rows($search);
         $selectedConnection = $this->selectedConnectionId
             ? ($connections->find($this->selectedConnectionId) ?? Connection::with(['customer', 'latestDisconnection'])->find($this->selectedConnectionId))
             : null;
@@ -144,6 +251,7 @@ new class extends Component
 
         return [
             'connections' => $connections,
+            'counts' => $counts,
             'selectedConnection' => $selectedConnection,
             'lastDisconnection' => $selectedConnection?->latestDisconnection,
             'request' => $request,
@@ -161,44 +269,72 @@ new class extends Component
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
-    <div class="max-w-md">
-        <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, customer number, phone, connection or zone" />
+    @if ($doneMessage && ! $showDetail)
+        <div role="status" class="flex items-start gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm font-medium text-green-900">
+            <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-5 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
+        </div>
+    @endif
+
+    <div class="flex flex-wrap items-end gap-3">
+        <div class="min-w-64 flex-1">
+            <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, customer number, phone, connection or zone" />
+        </div>
+        <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
+            @foreach (['all' => 'All disconnected', 'ready' => 'Paid up, ready', 'started' => 'Reconnection started'] as $value => $label)
+                <button type="button" wire:click="$set('show', '{{ $value }}')" aria-pressed="{{ $show === $value ? 'true' : 'false' }}"
+                    @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-teal-700 text-white' => $show === $value, 'text-zinc-600 hover:bg-zinc-100' => $show !== $value])>{{ $label }} <span class="opacity-75">{{ $counts[$value] }}</span></button>
+            @endforeach
+        </div>
     </div>
 
-    <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div class="self-start overflow-hidden rounded-xl border border-zinc-200 bg-white">
-            <p class="border-b border-zinc-100 px-4 py-2 text-xs font-medium text-zinc-500">
-                {{ $connections->count() }} disconnected {{ Str::plural('connection', $connections->count()) }}{{ trim($search) !== '' ? ' match' : '' }}@if ($connections->count() >= 50) · showing the first 50, search to narrow @endif
-            </p>
-            <ul class="max-h-[70vh] divide-y divide-zinc-100 overflow-y-auto" aria-label="Disconnected connections">
+    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Disconnected connections</caption>
+            <thead><tr><th scope="col">Customer</th><th scope="col">Connection</th><th scope="col">Off since</th><th scope="col">Reason</th><th scope="col" class="text-right">Balance</th><th scope="col">Reconnection</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+            <tbody>
                 @forelse ($connections as $connection)
-                    @php
-                        $open = $selectedConnection?->id === $connection->id;
-                    @endphp
-                    <li wire:key="reconnect-{{ $connection->id }}">
-                        <button type="button" wire:click="selectConnection({{ $connection->id }})" aria-current="{{ $open ? 'true' : 'false' }}"
-                            @class(['flex w-full items-start justify-between gap-3 px-4 py-3 text-left transition', 'bg-teal-50' => $open, 'hover:bg-zinc-50' => ! $open])>
-                            <span class="min-w-0">
-                                <span class="block font-semibold text-zinc-900">{{ $connection->customer->name }}</span>
-                                <span class="block text-xs text-zinc-500">{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</span>
-                            </span>
-                            <span class="shrink-0 text-right text-xs text-zinc-500">
-                                @if ($connection->latestDisconnection)
-                                    Off since {{ $connection->latestDisconnection->effective_date->format('d M Y') }}
-                                    @if ($connection->latestDisconnection->reason)<span class="block">{{ Str::limit($connection->latestDisconnection->reason, 28) }}</span>@endif
-                                @else
-                                    Off since —
-                                @endif
-                            </span>
-                        </button>
-                    </li>
+                    <tr wire:key="reconnect-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-zinc-50">
+                        <td data-label="Customer"><span class="font-semibold text-zinc-900">{{ $connection->customer->name }}</span><span class="block text-xs text-zinc-500">{{ $connection->customer->customer_number }}</span></td>
+                        <td data-label="Connection">{{ $connection->connection_number }}@if ($connection->zone)<span class="block text-xs text-zinc-500">{{ $connection->zone }}</span>@endif</td>
+                        <td data-label="Off since" class="whitespace-nowrap">{{ $connection->latestDisconnection?->effective_date->format('d M Y') ?? '—' }}</td>
+                        <td data-label="Reason" class="text-zinc-600">{{ Str::limit((string) $connection->latestDisconnection?->reason, 40) ?: '—' }}</td>
+                        <td data-label="Balance" class="whitespace-nowrap text-right">
+                            @if (\App\Support\Decimal::compare((string) $connection->balance, '0') > 0)
+                                <span class="font-medium text-red-700"><x-ui.money :amount="(string) $connection->balance" /></span>
+                            @else
+                                <span class="font-medium text-green-700">Paid up</span>
+                            @endif
+                        </td>
+                        <td data-label="Reconnection">
+                            @if ($connection->open_request)<x-ui.status-badge :status="$connection->open_request->status" />@else<span class="text-zinc-400">Not started</span>@endif
+                        </td>
+                        <td class="ba-table-actions text-right"><flux:button size="sm" wire:click.stop="selectConnection({{ $connection->id }})">Open</flux:button></td>
+                    </tr>
                 @empty
-                    <li class="p-6 text-center text-sm text-zinc-500">{{ trim($search) !== '' ? 'No disconnected connection matches.' : 'No disconnected connections.' }}</li>
+                    <tr><td colspan="7" class="p-6 text-center text-zinc-500">{{ trim($search) !== '' ? 'No disconnected connection matches.' : ($show === 'all' ? 'No disconnected connections.' : 'None in this list.') }}</td></tr>
                 @endforelse
-            </ul>
-        </div>
+            </tbody>
+        </table>
+    </div>
 
-        <section class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5 lg:sticky lg:top-4 lg:self-start" aria-live="polite">
+    <flux:modal name="reconnection-detail" variant="flyout" class="w-full max-w-2xl" wire:model.self="showDetail" wire:close="clearSelection">
+        <section class="space-y-5" aria-live="polite">
+            @if ($doneMessage)
+                <div role="status" class="flex items-start gap-2 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-sm font-medium text-green-900">
+                    <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-4 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
+                </div>
+            @endif
+            @php($queuePosition = $selectedConnection ? $connections->search(fn ($c) => $c->id === $selectedConnection->id) : false)
+            @if ($queuePosition !== false)
+                <div class="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                    <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$queuePosition === 0">Previous</flux:button>
+                    <span class="font-medium">{{ $queuePosition + 1 }} of {{ $connections->count() }}</span>
+                    <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$queuePosition >= $connections->count() - 1">Next</flux:button>
+                </div>
+            @endif
+            @if ($successMessage)
+                <x-ui.notice>{{ $successMessage }}</x-ui.notice>
+            @endif
             @if ($selectedConnection)
                 <div class="flex items-start justify-between gap-3">
                     <div>
@@ -207,7 +343,6 @@ new class extends Component
                             {{ $selectedConnection->connection_number }} <x-ui.status-badge :status="$selectedConnection->status" />
                         </div>
                     </div>
-                    <flux:button variant="ghost" size="sm" wire:click="clearSelection">Close</flux:button>
                 </div>
 
                 <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
@@ -269,9 +404,7 @@ new class extends Component
                 @if ($errors->any())
                     <x-ui.notice variant="error">@foreach ($errors->all() as $message)<p>{{ $message }}</p>@endforeach</x-ui.notice>
                 @endif
-            @else
-                <div class="py-10 text-center text-sm text-zinc-500">Choose a disconnected connection to review.</div>
             @endif
         </section>
-    </div>
+    </flux:modal>
 </div>

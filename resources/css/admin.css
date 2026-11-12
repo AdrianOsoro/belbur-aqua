@@ -1736,3 +1736,74 @@
     outline: 2px solid var(--ba-accent);
     outline-offset: -2px;
 }
+
+
+/* ============================================================
+   SECTION TABS (pages grouped under one menu item)
+   Shown in the header bar beside the group name, as a compact
+   segmented switch, so the page below keeps the full width.
+============================================================ */
+
+.ba-section-tabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--ba-bg);
+    border: 1px solid var(--ba-line);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.ba-section-tab {
+    white-space: nowrap;
+    padding: 5px 12px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--ba-muted);
+    text-decoration: none;
+    transition: background-color 120ms, color 120ms;
+}
+
+.ba-section-tab:hover {
+    color: var(--ba-ink);
+    background: var(--ba-card);
+}
+
+.ba-section-tab.is-active {
+    background: var(--ba-card);
+    color: var(--ba-accent);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 42, 68, 0.12);
+}
+
+.ba-section-tab:focus-visible {
+    outline: 2px solid var(--ba-accent);
+    outline-offset: 1px;
+}
+
+.ba-breadcrumb:has(.ba-section-tabs) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow: visible;
+}
+
+.ba-section-count {
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #fde68a;
+    color: #78350f;
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 600;
+}
+
+@media (max-width: 640px) {
+    .ba-breadcrumb:has(.ba-section-tabs) > span {
+        display: none;
+    }
+}

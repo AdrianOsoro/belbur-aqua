@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Sms\AfricasTalkingGateway;
 use App\Sms\LogGateway;
 use App\Sms\SmsGateway;
+use App\Support\Settings;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
@@ -41,6 +42,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+
+        // Business details, collection rules and message wording changed on Administration → Settings.
+        Settings::apply();
 
         Auth::provider('active-eloquent', fn ($app, array $config) => new ActiveUserProvider($app['hash'], $config['model']));
 

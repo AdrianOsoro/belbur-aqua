@@ -96,7 +96,8 @@ it('requires independent exceptions and a reason while activation waits for conf
         ->assertSee('Yes — not a payment');
     expect($this->connection->fresh()->status)->toBe('DISCONNECTED')
         ->and($this->request->fresh()->status)->toBe('APPROVED');
-    $ui->call('confirm')->assertHasNoErrors()->call('confirm')->assertHasNoErrors();
+    // The window closes once done (nothing else to reconnect), so a second click has nothing to press.
+    $ui->call('confirm')->assertHasNoErrors()->assertSet('showDetail', false)->assertSee('All done');
     expect($this->connection->fresh()->status)->toBe('ACTIVE')
         ->and($this->request->fresh()->status)->toBe('CONFIRMED')
         ->and($this->connection->statusEvents()->where('event_type', 'RECONNECTION')->count())->toBe(1);

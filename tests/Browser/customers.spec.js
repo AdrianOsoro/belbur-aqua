@@ -10,7 +10,7 @@ for (const entry of ['fresh load', 'wire:navigate away and back']) {
         await page.goto('/admin/customers');
         await expectContentHeading(page.locator('main'), 'Customers');
         if (entry !== 'fresh load') {
-            await navigateSidebar(page, 'Record payment', '/admin/payments', 'Record payment');
+            await navigateSidebar(page, 'Payments', '/admin/payments', 'Record payment');
             await navigateSidebar(page, 'Customers', '/admin/customers', 'Customers');
         }
 

@@ -100,6 +100,11 @@ class ReconnectionService
                 'reason' => $reason, 'approved_at' => now(),
             ]);
             $request->update(['status' => 'APPROVED']);
+            app(WorkOrderService::class)->raise('reconnection:'.$request->id, [
+                'type' => 'RECONNECTION', 'connection_id' => $connection->id, 'priority' => 'URGENT',
+                'title' => 'Reconnect '.$connection->connection_number,
+                'description' => 'Approved reconnection '.$request->request_number.'. Confirm it on Reconnections once the water is back on.',
+            ], $actor);
 
             return $request;
         });
@@ -138,6 +143,7 @@ class ReconnectionService
                 'status' => 'CONFIRMED', 'confirmed_at' => now(), 'confirmed_by' => $actor->id,
                 'status_event_id' => $event->id,
             ]);
+            app(WorkOrderService::class)->closeFor($connection->id, 'RECONNECTION', 'Reconnection confirmed for '.$effectiveDate->format('j M Y').'.', $actor);
 
             return $event;
         });

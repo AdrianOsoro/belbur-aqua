@@ -7,6 +7,8 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\ReconnectionRequest;
+use App\Models\ServiceInterruption;
+use App\Models\WorkOrder;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -36,12 +38,15 @@ final class AdminOverview
      *     collected: string,
      *     activeCustomers: int,
      *     disconnected: int,
-     *     toRead: Collection<int, object>,
+     *     toRead: Collection<int, \stdClass>,
      *     overdueAccounts: Collection<int, \stdClass>,
      *     overdueCount: int,
      *     overdueTotal: string,
      *     reconnections: Collection<int, ReconnectionRequest>,
      *     pendingReconnections: int,
+     *     checklist: list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>,
+     *     interruptions: \Illuminate\Database\Eloquent\Collection<int, ServiceInterruption>,
+     *     jobs: array{open: int, urgent: int, overdue: int},
      *     health: array{openIssues: int, urgentIssues: int, newIssues: int, integrityFailures: int}
      * }
      */
@@ -52,9 +57,9 @@ final class AdminOverview
         $run = $this->billingRun->summary($month);
 
         // Payment instants are stored in UTC; the month boundaries are Nairobi midnights.
-        $collected = Payment::query()
-            ->where('paid_at', '>=', $month->utc())
-            ->where('paid_at', '<', $month->addMonth()->utc())
+        $collected = Payment::query()->counted()
+            ->where('paid_at', '>=', BusinessDate::instant($month))
+            ->where('paid_at', '<', BusinessDate::instant($month->addMonth()))
             ->sum('amount');
 
         // The worklist rows carry the full count and total (window functions run before LIMIT),
@@ -88,6 +93,13 @@ final class AdminOverview
             'reconnections' => ReconnectionRequest::query()->where('status', 'APPROVED')
                 ->with('connection.customer')->oldest('updated_at')->limit(self::WORKLIST_SIZE)->get(),
             'pendingReconnections' => ReconnectionRequest::query()->where('status', 'PENDING')->count(),
+            'checklist' => app(TodayChecklist::class)->items(),
+            'interruptions' => ServiceInterruption::query()->unresolved()->where('starts_at', '<=', BusinessDate::instant(now()->addDays(7)))->orderBy('starts_at')->get(),
+            'jobs' => [
+                'open' => WorkOrder::query()->open()->count(),
+                'urgent' => WorkOrder::query()->open()->where('priority', 'URGENT')->count(),
+                'overdue' => WorkOrder::query()->open()->where('due_on', '<', $today->toDateString())->count(),
+            ],
             'health' => array_intersect_key($this->health->summary(), array_flip(['openIssues', 'urgentIssues', 'newIssues', 'integrityFailures'])),
         ];
     }

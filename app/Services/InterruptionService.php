@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Services;
+
+use App\Jobs\SendInterruptionNotice;
+use App\Models\ServiceInterruption;
+use App\Models\User;
+use App\Models\Zone;
+use App\Support\ActivityLog;
+use App\Support\Staff;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/** Announces and ends interruptions to supply. Administrators only. */
+class InterruptionService
+{
+    /** @param  list<string>  $zones  empty for the whole network */
+    public function announce(string $kind, string $cause, array $zones, CarbonInterface $startsAt, ?CarbonInterface $expectedEnd, bool $notify, User $actor): ServiceInterruption
+    {
+        if (! in_array($kind, ['PLANNED', 'UNPLANNED'], true)) {
+            throw ValidationException::withMessages(['kind' => 'Choose planned or unplanned.']);
+        }
+        $cause = trim($cause);
+        if (mb_strlen($cause) < 3 || mb_strlen($cause) > 200) {
+            throw ValidationException::withMessages(['cause' => 'Say briefly why (3 to 200 characters), e.g. "pipe repair on the main line".']);
+        }
+        $known = Zone::names();
+        $zones = array_values(array_unique(array_filter($zones, fn ($zone) => in_array($zone, $known, true))));
+        if ($expectedEnd !== null && $expectedEnd->lessThanOrEqualTo($startsAt)) {
+            throw ValidationException::withMessages(['expectedEnd' => 'The expected end must be after the start.']);
+        }
+
+        $interruption = DB::transaction(function () use ($kind, $cause, $zones, $startsAt, $expectedEnd, $notify, $actor) {
+            $actor = Staff::admin($actor);
+            $interruption = ServiceInterruption::query()->create([
+                'kind' => $kind, 'cause' => $cause, 'zones' => $zones, 'starts_at' => $startsAt, 'expected_end_at' => $expectedEnd,
+                'notify' => $notify, 'created_by' => $actor->id,
+            ]);
+            ActivityLog::record('announced', $interruption, [], ucfirst(strtolower($kind)).' interruption for '.$interruption->zonesLabel().': '.$cause);
+
+            return $interruption;
+        });
+        if ($notify) {
+            SendInterruptionNotice::dispatch($interruption->id, 'notice')->afterCommit();
+        }
+
+        return $interruption;
+    }
+
+    public function end(ServiceInterruption $interruption, CarbonInterface $endedAt, User $actor, bool $notify = true): ServiceInterruption
+    {
+        $interruption = DB::transaction(function () use ($interruption, $endedAt, $actor) {
+            $actor = Staff::admin($actor);
+            $interruption = ServiceInterruption::query()->lockForUpdate()->findOrFail($interruption->id);
+            if ($interruption->ended_at !== null) {
+                throw ValidationException::withMessages(['endedAt' => 'This interruption has already ended.']);
+            }
+            if ($endedAt->lessThan($interruption->starts_at)) {
+                throw ValidationException::withMessages(['endedAt' => 'Supply cannot be restored before the interruption started.']);
+            }
+            $interruption->update(['ended_at' => $endedAt, 'ended_by' => $actor->id]);
+            ActivityLog::record('restored', $interruption, [], 'Supply restored to '.$interruption->zonesLabel());
+
+            return $interruption;
+        });
+        if ($notify && $interruption->notify) {
+            SendInterruptionNotice::dispatch($interruption->id, 'restored')->afterCommit();
+        }
+
+        return $interruption;
+    }
+
+    /** @return Collection<int, ServiceInterruption> current and upcoming, soonest first */
+    public function unresolved(): Collection
+    {
+        return ServiceInterruption::query()->unresolved()->orderBy('starts_at')->get();
+    }
+}

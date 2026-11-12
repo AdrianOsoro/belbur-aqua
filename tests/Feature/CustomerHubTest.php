@@ -65,3 +65,19 @@ it('opens each screen with the connection already chosen', function () {
     Livewire::withQueryParams(['connection' => 'x1'])
         ->test('admin.service-management.disconnections')->assertSet('selectedConnectionId', null);
 });
+
+it('keeps fuller contact details for a customer and shows them on their page', function () {
+    $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->actingAs($admin);
+    $customer = Customer::create(['customer_number' => 'DET-1', 'name' => 'Detail Customer', 'status' => 'ACTIVE']);
+
+    Livewire::test('admin.billing.customer-account-detail', ['customer' => $customer])
+        ->call('editCustomer', $customer->id)
+        ->set('details.kind', 'BUSINESS')->set('details.id_number', 'PVT-123')->set('details.alt_phone', '0733 000 111')
+        ->set('details.landlord_name', 'Mama Wanjiku')->set('details.landlord_phone', '0722 111 222')
+        ->call('saveCustomer')
+        ->assertHasNoErrors()
+        ->assertSee('Landlord: Mama Wanjiku')->assertSee('ID PVT-123')->assertSee('Business');
+
+    expect($customer->fresh())->alt_phone->toBe('0733 000 111')->kind->toBe('BUSINESS');
+});

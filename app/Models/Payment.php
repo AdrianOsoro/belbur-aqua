@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,6 +14,11 @@ use Illuminate\Support\Carbon;
  * @property Carbon $paid_at
  * @property string|null $operation_key
  * @property string|null $operation_payload_hash
+ * @property Carbon|null $reversed_at
+ * @property int|null $reversed_by
+ * @property string|null $reversal_reason
+ * @property int|null $transferred_to_payment_id
+ * @property int|null $transferred_from_payment_id
  */
 class Payment extends Model
 {
@@ -48,7 +54,16 @@ class Payment extends Model
             'reference_shared' => 'boolean',
             'amount' => 'decimal:2',
             'paid_at' => 'datetime',
+            'reversed_at' => 'datetime',
         ];
+    }
+
+    /** @return Attribute<Carbon|null, mixed> */
+    protected function reversedAt(): Attribute
+    {
+        return Attribute::make(
+            set: fn ($value) => empty($value) ? $value : $this->asDateTime($value)->format('Y-m-d H:i:sP'),
+        )->withoutObjectCaching();
     }
 
     /** @return Attribute<Carbon, mixed> */
@@ -58,6 +73,39 @@ class Payment extends Model
         return Attribute::make(
             set: fn ($value) => empty($value) ? $value : $this->asDateTime($value)->format('Y-m-d H:i:sP'),
         )->withoutObjectCaching();
+    }
+
+    public function isReversed(): bool
+    {
+        return $this->reversed_at !== null;
+    }
+
+    /**
+     * Payments that count: not reversed.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeCounted(Builder $query): void
+    {
+        $query->whereNull($query->qualifyColumn('reversed_at'));
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function reversedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reversed_by');
+    }
+
+    /** @return BelongsTo<self, $this> */
+    public function transferredTo(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'transferred_to_payment_id');
+    }
+
+    /** @return BelongsTo<self, $this> */
+    public function transferredFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'transferred_from_payment_id');
     }
 
     /** @return BelongsTo<Customer, $this> */

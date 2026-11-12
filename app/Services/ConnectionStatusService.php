@@ -59,6 +59,8 @@ class ConnectionStatusService
             $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
             $connection->update(['status' => 'DISCONNECTED']);
 
+            app(WorkOrderService::class)->closeFor($connection->id, 'DISCONNECTION', 'Disconnection recorded for '.$effectiveDate->format('j M Y').'.', $createdBy);
+
             return ConnectionStatusEvent::create([
                 'connection_id' => $connection->id,
                 'event_type' => 'DISCONNECTION',

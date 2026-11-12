@@ -47,7 +47,7 @@ new class extends Component
             'use' => $use,
             'peak' => max(1, ...array_map(fn ($month) => $month['consumption'], $use)),
             'average' => $billed === [] ? 0 : array_sum(array_column($billed, 'consumption')) / count($billed),
-            'kinds' => ['' => 'Everything', 'bill' => 'Bills', 'payment' => 'Payments', 'reading' => 'Readings', 'message' => 'Texts', 'note' => 'Notes', 'adjustment' => 'Adjustments', 'change' => 'Changes'],
+            'kinds' => ['' => 'Everything', 'bill' => 'Bills', 'payment' => 'Payments', 'reading' => 'Readings', 'message' => 'Texts', 'note' => 'Notes', 'job' => 'Jobs', 'adjustment' => 'Adjustments', 'change' => 'Changes'],
         ];
     }
 };

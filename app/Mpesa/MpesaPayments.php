@@ -161,7 +161,7 @@ final class MpesaPayments
                 $payments[] = $this->payments->recordAndAllocate(
                     $part['customer'], null, Decimal::normalize($part['amount']), 'MPESA', $transaction->paid_at, $actor, $transaction->trans_id,
                     notes: 'Part of M-Pesa '.$transaction->trans_id.' split between '.count($parts).' customers'.($transaction->payer ? ' · '.$transaction->payer : ''),
-                    operationKey: 'mpesa:'.$transaction->trans_id.':'.$part['customer']->id,
+                    operationKey: $this->operationKey('mpesa:'.$transaction->trans_id.':'.$part['customer']->id),
                     allowRepeatedReference: $index > 0,
                 );
             }
@@ -257,6 +257,18 @@ final class MpesaPayments
         return $ids->count() === 1 ? (int) $ids->first() : null;
     }
 
+    /**
+     * The retry key for recording a receipt. A receipt whose payment was reversed (wrong customer,
+     * duplicate) can be recorded again, so each later attempt gets a fresh key.
+     */
+    private function operationKey(string $base): string
+    {
+        $reversed = Payment::query()->whereNotNull('reversed_at')
+            ->where(fn ($query) => $query->where('operation_key', $base)->orWhere('operation_key', 'like', $base.':again-%'))->count();
+
+        return $reversed === 0 ? $base : $base.':again-'.$reversed;
+    }
+
     /** The account automatic payments are recorded as (php artisan mpesa:system-user), when set up. */
     public function systemUser(): ?User
     {
@@ -310,7 +322,7 @@ final class MpesaPayments
                 $actor,
                 $transaction->trans_id,
                 notes: trim('M-Pesa '.($transaction->source === 'C2B' ? 'payment notification' : 'statement').($transaction->payer ? ' · '.$transaction->payer : '').($transaction->account_reference ? ' · account '.$transaction->account_reference : '')),
-                operationKey: 'mpesa:'.$transaction->trans_id,
+                operationKey: $this->operationKey('mpesa:'.$transaction->trans_id),
                 reconnectionRequest: $target instanceof ReconnectionRequest ? $target : null,
                 allocationReason: $target !== null ? trim((string) $reason) : null,
                 accountAdjustment: $target instanceof AccountAdjustment ? $target : null,

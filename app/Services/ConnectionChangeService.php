@@ -1,0 +1,261 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Connection;
+use App\Models\ConnectionStatusEvent;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\MeterReading;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use App\Support\ActivityLog;
+use App\Support\BusinessDate;
+use App\Support\Decimal;
+use App\Support\Staff;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * The start and end of a connection's life, beyond connect / disconnect / reconnect:
+ *
+ * - apply: a PENDING connection with no meter, for a new applicant (fee assessed, installation to do);
+ * - install: put a meter on a pending connection and make it ACTIVE;
+ * - close: final reading and bill, meter taken off, connection CLOSED for good;
+ * - change owner: close for the outgoing customer (final bill stays theirs) and open a new connection
+ *   for the incoming one with the same meter, its first bill measured from the final reading.
+ *
+ * Bills belong to a customer through their connection, so a connection never changes customer:
+ * that would move the old owner's bills to the new owner.
+ */
+class ConnectionChangeService
+{
+    public function __construct(
+        private ReadingService $readings,
+        private ServiceFeeService $fees,
+        private WorkOrderService $jobs,
+    ) {}
+
+    public function apply(Customer $customer, ?string $zone, ?string $address, User $actor, ?string $notes = null, string $tariffCategory = 'DOMESTIC'): Connection
+    {
+        if (! array_key_exists($tariffCategory, TariffSchedule::CATEGORIES)) {
+            throw ValidationException::withMessages(['tariffCategory' => 'Choose a tariff.']);
+        }
+
+        return DB::transaction(function () use ($customer, $zone, $address, $actor, $notes, $tariffCategory) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $actor = Staff::admin($actor);
+            if ($customer->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['zone' => 'Applications are for active customers.']);
+            }
+            $connection = Connection::query()->create([
+                'customer_id' => $customer->id, 'zone' => $zone, 'address' => filled($address) ? trim((string) $address) : null,
+                'status' => 'PENDING', 'connected_at' => null, 'tariff_category' => $tariffCategory,
+            ]);
+            $this->jobs->raise('installation:'.$connection->id, [
+                'type' => 'INSTALLATION', 'connection_id' => $connection->id,
+                'title' => 'Install new connection '.$connection->connection_number,
+                'description' => trim('New connection applied for. Assess and collect the new service fee, then install the meter and record it under Install meter.'.($notes ? "\n".$notes : '')),
+            ], $actor);
+            ActivityLog::record('applied', $connection, [], 'New connection applied for: '.$connection->connection_number);
+
+            return $connection;
+        });
+    }
+
+    /**
+     * Install a meter on a pending connection. Refused while the connection's new service fee is unpaid,
+     * unless the administrator gives a reason.
+     */
+    public function install(Connection $connection, string $meterNumber, string $initialReading, CarbonInterface $date, User $actor, ?string $unpaidFeeReason = null): MeterInstallation
+    {
+        $meterNumber = trim($meterNumber);
+        $initialReading = $this->reading($initialReading, 'initialReading');
+        $this->notFuture($date, 'installedAt');
+
+        return DB::transaction(function () use ($connection, $meterNumber, $initialReading, $date, $actor, $unpaidFeeReason) {
+            [$customer, $connection] = $this->lock($connection);
+            $actor = Staff::admin($actor);
+            if ($connection->status !== 'PENDING') {
+                throw ValidationException::withMessages(['meterNumber' => 'Only a pending connection can be installed.']);
+            }
+            if ($meterNumber === '' || mb_strlen($meterNumber) > 50) {
+                throw ValidationException::withMessages(['meterNumber' => 'Enter the meter number.']);
+            }
+            $fee = $connection->serviceFee()->first();
+            if ($fee !== null && Decimal::compare($this->fees->balance($fee), '0') > 0 && trim((string) $unpaidFeeReason) === '') {
+                throw ValidationException::withMessages(['unpaidFeeReason' => 'The new service fee still has KES '.Decimal::format($this->fees->balance($fee)).' unpaid. Collect it first, or give a reason to install anyway.']);
+            }
+            $meter = Meter::takeForInstall($meterNumber);
+            $installation = MeterInstallation::query()->create([
+                'connection_id' => $connection->id, 'meter_id' => $meter->id, 'installed_at' => $date->toDateString(),
+                'initial_reading' => $initialReading, 'created_by' => $actor->id,
+            ]);
+            $connection->update(['status' => 'ACTIVE', 'connected_at' => $date->toDateString()]);
+            $this->jobs->closeFor($connection->id, 'INSTALLATION', 'Meter '.$meter->meter_number.' installed on '.$date->format('j M Y').'.', $actor);
+            ActivityLog::record('installed', $connection, [], 'Meter '.$meter->meter_number.' installed; connection active'.(filled($unpaidFeeReason) ? ' (fee unpaid: '.trim((string) $unpaidFeeReason).')' : ''));
+
+            return $installation;
+        });
+    }
+
+    /**
+     * Close a connection for good. An active connection gets a final reading and bill for the month of
+     * closing (unless the month is already billed, when the final reading must match that reading). The
+     * meter comes off and goes back into stock. The customer's balance is untouched.
+     */
+    public function close(Connection $connection, ?string $finalReading, CarbonInterface $date, string $reason, User $actor): ConnectionStatusEvent
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < 3) {
+            throw ValidationException::withMessages(['reason' => 'Say why the connection is closing.']);
+        }
+        $this->notFuture($date, 'closedAt');
+
+        return DB::transaction(function () use ($connection, $finalReading, $date, $reason, $actor) {
+            $event = $this->finish($connection, $finalReading, $date, $reason, $actor);
+            $this->jobs->closeFor($connection->id, 'DISCONNECTION', 'Connection closed.', $actor);
+
+            return $event;
+        });
+    }
+
+    /** @return Connection the new owner's connection */
+    public function changeOwner(Connection $connection, Customer $newOwner, string $finalReading, CarbonInterface $date, User $actor): Connection
+    {
+        $this->notFuture($date, 'closedAt');
+
+        return DB::transaction(function () use ($connection, $newOwner, $finalReading, $date, $actor) {
+            $oldOwnerId = (int) Connection::query()->whereKey($connection->id)->value('customer_id');
+            if ($oldOwnerId === $newOwner->id) {
+                throw ValidationException::withMessages(['newOwner' => 'Choose the new owner: this customer already has the connection.']);
+            }
+            // Customer locks in id order, so a change in the other direction cannot deadlock.
+            $owners = Customer::query()->whereIn('id', [$oldOwnerId, $newOwner->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $newOwner = $owners->get($newOwner->id) ?? throw ValidationException::withMessages(['newOwner' => 'That customer no longer exists.']);
+            if ($newOwner->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['newOwner' => 'The new owner must be an active customer.']);
+            }
+            $stored = Connection::query()->findOrFail($connection->id);
+            if ($stored->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['newOwner' => 'Only an active connection can change owner. Reconnect it first, or close it.']);
+            }
+            $installation = $stored->meterInstallations()->whereNull('removed_at')->first()
+                ?? throw ValidationException::withMessages(['newOwner' => 'This connection has no meter to hand over.']);
+
+            $oldOwner = $owners->get($oldOwnerId);
+            $this->finish($stored, $finalReading, $date, 'Change of owner to '.$newOwner->customer_number, $actor, keepMeterInstalled: true);
+            $final = (string) MeterInstallation::query()->whereKey($installation->id)->value('final_reading');
+
+            // The new owner's first bill is next month's, measured from the final reading: the month of the
+            // change is billed to the outgoing owner.
+            $next = CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth();
+            $new = Connection::query()->create([
+                'customer_id' => $newOwner->id, 'zone' => $stored->zone, 'address' => $stored->address, 'tariff_category' => $stored->tariff_category,
+                'status' => 'ACTIVE', 'connected_at' => $next->toDateString(),
+            ]);
+            MeterInstallation::query()->create([
+                'connection_id' => $new->id, 'meter_id' => $installation->meter_id, 'installed_at' => $date->toDateString(),
+                'initial_reading' => $final, 'created_by' => $actor->id,
+            ]);
+            ActivityLog::record('owner changed', $new, [], 'Took over '.$stored->connection_number.' from '.$oldOwner?->customer_number.' as '.$new->connection_number);
+
+            return $new;
+        });
+    }
+
+    /** Final reading/bill, meter off, CLOSED status and event. Locks customer then connection. */
+    private function finish(Connection $connection, ?string $finalReading, CarbonInterface $date, string $reason, User $actor, bool $keepMeterInstalled = false): ConnectionStatusEvent
+    {
+        [$customer, $connection] = $this->lock($connection);
+        $actor = Staff::admin($actor);
+        if (! in_array($connection->status, ['ACTIVE', 'DISCONNECTED', 'PENDING'], true)) {
+            throw ValidationException::withMessages(['reason' => 'This connection is already closed.']);
+        }
+        $latestEvent = $connection->statusEvents()->max('effective_date');
+        if ($latestEvent !== null && $date->toDateString() < CarbonImmutable::parse($latestEvent)->toDateString()) {
+            throw ValidationException::withMessages(['closedAt' => 'The closing date cannot be before the last disconnection or reconnection.']);
+        }
+
+        $installation = $connection->meterInstallations()->whereNull('removed_at')->lockForUpdate()->first();
+        if ($installation !== null) {
+            $final = $this->finalReading($installation, $connection, $finalReading, $date, $actor);
+            $installation->update(['removed_at' => $date->toDateString(), 'final_reading' => $final, 'removal_reason' => $reason]);
+            if (! $keepMeterInstalled) {
+                Meter::query()->whereKey($installation->meter_id)->update(['status' => 'AVAILABLE', 'updated_at' => now()]);
+            }
+        }
+        $connection->update(['status' => 'CLOSED']);
+        $event = ConnectionStatusEvent::query()->create([
+            'connection_id' => $connection->id, 'event_type' => 'CLOSURE', 'effective_date' => $date->toDateString(),
+            'reason' => mb_substr($reason, 0, 255), 'created_by' => $actor->id,
+        ]);
+        ActivityLog::record('closed', $connection, ['status' => [$connection->getOriginal('status'), 'CLOSED']], 'Connection closed: '.$reason);
+
+        return $event;
+    }
+
+    /** The final reading, billing it when the connection is active and the month is not yet billed. */
+    private function finalReading(MeterInstallation $installation, Connection $connection, ?string $value, CarbonInterface $date, User $actor): string
+    {
+        $last = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+            ->orderByDesc('billing_period')->orderByDesc('id')->first();
+        $baseline = (string) ($last->reading_value ?? $installation->initial_reading);
+        if ($connection->status !== 'ACTIVE' || $value === null || trim($value) === '') {
+            // Water was off (or no reading given): nothing more to bill.
+            if ($connection->status === 'ACTIVE') {
+                throw ValidationException::withMessages(['finalReading' => 'Enter the final meter reading.']);
+            }
+
+            return $value !== null && trim($value) !== '' ? $this->reading($value, 'finalReading') : $baseline;
+        }
+        $value = $this->reading($value, 'finalReading');
+        $month = CarbonImmutable::parse($date->toDateString())->startOfMonth();
+        if ($last !== null && $last->billing_period->toDateString() === $month->toDateString()) {
+            if (Decimal::compare($value, (string) $last->reading_value, 4) !== 0) {
+                throw ValidationException::withMessages(['finalReading' => $month->format('F').' is already billed at '.Decimal::format((string) $last->reading_value, 4).'. Use that as the final reading, or correct that reading first.']);
+            }
+
+            return $value;
+        }
+        if (Decimal::compare($value, $baseline, 4) < 0) {
+            throw ValidationException::withMessages(['finalReading' => 'The final reading cannot be lower than the last reading ('.Decimal::format($baseline, 4).').']);
+        }
+        // The final bill, through the normal reading path (tariff, credit, audit).
+        $this->readings->record($installation, $month, $date, $value, $actor, notes: 'Final reading on closing the connection.', expectedConnectionId: $connection->id);
+
+        return $value;
+    }
+
+    /** @return array{0: Customer, 1: Connection} */
+    private function lock(Connection $connection): array
+    {
+        $customerId = (int) Connection::query()->whereKey($connection->id)->value('customer_id');
+        $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+        $connection = Connection::query()->lockForUpdate()->findOrFail($connection->id);
+        if ($connection->customer_id !== $customer->id) {
+            throw ValidationException::withMessages(['connection' => 'Connection ownership changed. Reload and try again.']);
+        }
+
+        return [$customer, $connection];
+    }
+
+    private function reading(string $value, string $field): string
+    {
+        try {
+            return Decimal::nonNegative(trim($value), 4);
+        } catch (\InvalidArgumentException) {
+            throw ValidationException::withMessages([$field => 'Enter a meter reading of zero or more.']);
+        }
+    }
+
+    private function notFuture(CarbonInterface $date, string $field): void
+    {
+        if (BusinessDate::isFuture($date)) {
+            throw ValidationException::withMessages([$field => 'The date cannot be in the future.']);
+        }
+    }
+}

@@ -1,0 +1,151 @@
+<?php
+
+use App\Queries\CashUp;
+use App\Services\CashDepositService;
+use App\Support\BusinessDate;
+use App\Support\Decimal;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+new class extends Component
+{
+    #[Url(as: 'day')]
+    public string $day = '';
+
+    public string $depositAmount = '';
+
+    public string $depositReference = '';
+
+    public string $depositNotes = '';
+
+    public string $journalMonth = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function mount(): void
+    {
+        if ($this->day === '' || strtotime($this->day) === false) {
+            $this->day = BusinessDate::today()->toDateString();
+        }
+        $this->journalMonth = BusinessDate::today()->format('Y-m');
+    }
+
+    public function shift(int $days): void
+    {
+        $this->day = Carbon::parse($this->day)->addDays($days)->toDateString();
+    }
+
+    public function bank(CashDepositService $deposits): void
+    {
+        $this->resetValidation();
+        $deposits->record(Carbon::parse($this->day), $this->depositAmount, $this->depositReference, Auth::user(), $this->depositNotes);
+        $this->reset('depositAmount', 'depositReference', 'depositNotes');
+        $this->dispatch('toast', message: 'Deposit recorded.', type: 'success');
+    }
+
+    public function exportJournal(CashUp $cashUp): StreamedResponse
+    {
+        $month = Carbon::parse($this->journalMonth.'-01');
+
+        return response()->streamDownload(function () use ($cashUp, $month): void {
+            $out = fopen('php://output', 'wb');
+            fputcsv($out, ['date', 'item', 'amount_kes'], ',', '"', '');
+            foreach ($cashUp->monthJournal($month) as $row) {
+                fputcsv($out, [$row['date'], $row['kind'], $row['amount']], ',', '"', '');
+            }
+            fclose($out);
+        }, 'accounts-'.$month->format('Y-m').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function with(CashUp $cashUp): array
+    {
+        return ['data' => $cashUp->day(Carbon::parse($this->day)), 'isToday' => $this->day === BusinessDate::today()->toDateString()];
+    }
+};
+?>
+
+<div class="space-y-6">
+    <div class="flex flex-wrap items-end gap-2">
+        <flux:button icon="chevron-left" wire:click="shift(-1)" aria-label="Previous day" />
+        <flux:input type="date" wire:model.live="day" label="Day" :max="BusinessDate::today()->toDateString()" />
+        @unless ($isToday)<flux:button icon="chevron-right" wire:click="shift(1)" aria-label="Next day" />@endunless
+    </div>
+
+    <div class="grid gap-3 sm:grid-cols-3">
+        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Received {{ $isToday ? 'today' : 'this day' }}</div><div class="mt-1 text-xl font-semibold"><x-ui.money :amount="$data['total']" /></div><div class="text-xs text-zinc-500">{{ number_format($data['count']) }} {{ Str::plural('payment', $data['count']) }}</div></div>
+        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Cash not yet banked (end of day)</div><div @class(['mt-1 text-xl font-semibold', 'text-amber-700' => Decimal::compare($data['cashOnHand'], '0') > 0, 'text-red-700' => Decimal::compare($data['cashOnHand'], '0') < 0])><x-ui.money :amount="$data['cashOnHand']" /></div><div class="text-xs text-zinc-500">Cash received <x-ui.money :amount="$data['cashReceived']" /> less banked <x-ui.money :amount="$data['cashBanked']" /></div></div>
+        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Reversed {{ $isToday ? 'today' : 'this day' }}</div><div class="mt-1 text-xl font-semibold">{{ $data['reversals']->count() }}</div></div>
+    </div>
+
+    <div class="grid gap-5 lg:grid-cols-2">
+        <section class="space-y-2">
+            <flux:heading size="lg">By method</flux:heading>
+            <div class="overflow-hidden rounded-xl border bg-white">
+                <table class="ba-table w-full text-sm">
+                    <tbody>
+                        @forelse ($data['byMethod'] as $row)
+                            <tr><td>{{ $row->label }}</td><td class="text-right">{{ $row->count }}</td><td class="text-right"><x-ui.money :amount="(string) $row->total" /></td></tr>
+                        @empty
+                            <tr><td class="p-4 text-center text-zinc-500">Nothing received.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <section class="space-y-2">
+            <flux:heading size="lg">By who recorded it</flux:heading>
+            <div class="overflow-hidden rounded-xl border bg-white">
+                <table class="ba-table w-full text-sm">
+                    <tbody>
+                        @forelse ($data['byRecorder'] as $row)
+                            <tr><td>{{ $row->recorder ?? '—' }}</td><td class="text-right">{{ $row->count }}</td><td class="text-right"><x-ui.money :amount="(string) $row->total" /></td></tr>
+                        @empty
+                            <tr><td class="p-4 text-center text-zinc-500">Nothing received.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    @if ($data['reversals']->isNotEmpty())
+        <section class="space-y-2">
+            <flux:heading size="lg">Reversed or moved</flux:heading>
+            <ul class="divide-y rounded-xl border bg-white text-sm">
+                @foreach ($data['reversals'] as $row)
+                    <li class="flex justify-between gap-2 px-3 py-2"><span>{{ $row->payment_number }} · {{ $row->customer_number }} · {{ $row->transferred_to_payment_id ? 'moved' : 'reversed' }}: {{ $row->reversal_reason }}</span><x-ui.money :amount="(string) $row->amount" /></li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
+
+    <section class="space-y-3">
+        <flux:heading size="lg">Cash banked</flux:heading>
+        @foreach ($data['deposits'] as $deposit)
+            <p class="text-sm"><x-ui.money :amount="(string) $deposit->amount" /> · {{ $deposit->bank_reference }} · {{ $deposit->by }}@if ($deposit->notes) · {{ $deposit->notes }}@endif</p>
+        @endforeach
+        <form wire:submit="bank" class="flex flex-wrap items-end gap-2">
+            <flux:input wire:model="depositAmount" type="number" step="0.01" min="0" label="Amount banked (KES)" />
+            <flux:input wire:model="depositReference" label="Deposit slip / reference" />
+            <flux:input wire:model="depositNotes" label="Notes (optional)" />
+            <flux:button type="submit">Record deposit</flux:button>
+        </form>
+        <flux:error name="depositAmount" /><flux:error name="depositReference" /><flux:error name="depositDate" />
+    </section>
+
+    <section class="space-y-2 border-t pt-4">
+        <flux:heading size="lg">For the accountant</flux:heading>
+        <flux:text>A month's charges and receipts by day, as a spreadsheet: water billed, fees, adjustments, write-offs, refunds, money received by method (net of reversals) and cash banked.</flux:text>
+        <div class="flex items-end gap-2">
+            <flux:input type="month" wire:model="journalMonth" label="Month" />
+            <flux:button icon="arrow-down-tray" wire:click="exportJournal">Download CSV</flux:button>
+        </div>
+    </section>
+</div>

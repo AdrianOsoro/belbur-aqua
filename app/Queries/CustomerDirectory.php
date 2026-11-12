@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Health\Checks\Issues\EstimatedReading;
+use App\Models\Zone;
 use App\Services\AccountService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -34,7 +35,7 @@ final class CustomerDirectory
     public function __construct(private AccountService $accounts) {}
 
     /** Shortcut filters for customers needing attention (see flagged()). */
-    public const FLAGS = ['due_disconnection', 'no_phone', 'estimated'];
+    public const FLAGS = ['due_disconnection', 'no_phone', 'estimated', 'broken_plan'];
 
     /** @return LengthAwarePaginator<int, object> */
     public function paginate(
@@ -150,8 +151,7 @@ final class CustomerDirectory
     /** @return list<string> every zone a connection is in, for the zone filter */
     public function zones(): array
     {
-        return array_values(DB::table('connections')->whereNotNull('zone')->whereRaw("TRIM(zone) <> ''")
-            ->distinct()->orderBy('zone')->pluck('zone')->map(fn ($zone) => trim((string) $zone))->unique()->values()->all());
+        return Zone::names();
     }
 
     /**
@@ -173,6 +173,7 @@ final class CustomerDirectory
             'no_phone' => DB::table('customers')->select('id')
                 ->whereRaw("LENGTH(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g')) < 9"),
             'estimated' => DB::query()->fromSub(app(EstimatedReading::class)->query(), 'estimated')->select('estimated.customer_id'),
+            'broken_plan' => DB::table('payment_arrangements')->select('customer_id')->where('status', 'BROKEN')->where('ended_at', '>=', now()->subDays(7)),
             default => DB::table('customers')->select('id')->whereRaw('1 = 0'),
         };
     }
@@ -189,7 +190,7 @@ final class CustomerDirectory
             return collect();
         }
 
-        return DB::table('payments')->whereIntegerInRaw('customer_id', $customerIds)
+        return DB::table('payments')->whereIntegerInRaw('customer_id', $customerIds)->whereNull('reversed_at')
             ->selectRaw('DISTINCT ON (customer_id) customer_id, amount, paid_at')
             ->orderBy('customer_id')->orderByDesc('paid_at')->orderByDesc('id')
             ->get()->keyBy('customer_id');

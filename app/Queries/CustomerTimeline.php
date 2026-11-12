@@ -6,6 +6,7 @@ use App\Models\Activity;
 use App\Models\Customer;
 use App\Models\CustomerNote;
 use App\Models\Payment;
+use App\Models\WorkOrder;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -52,11 +53,18 @@ final class CustomerTimeline
 
         DB::table('payments as p')->leftJoin('users as u', 'u.id', '=', 'p.recorded_by')->where('p.customer_id', $customer->id)
             ->latest('p.paid_at')->latest('p.id')->limit($limit)
-            ->get(['p.id', 'p.payment_number', 'p.amount', 'p.method', 'p.transaction_reference', 'p.paid_at', 'u.name as by'])
+            ->get(['p.id', 'p.payment_number', 'p.amount', 'p.method', 'p.transaction_reference', 'p.paid_at', 'p.reversed_at', 'u.name as by'])
             ->each(fn ($payment) => $events->push($this->event("payment-{$payment->id}", CarbonImmutable::parse($payment->paid_at, 'UTC')->setTimezone($tz),
-                'payment', 'banknotes', 'green', 'Payment received',
+                'payment', 'banknotes', $payment->reversed_at ? 'zinc' : 'green', $payment->reversed_at ? 'Payment received (later reversed)' : 'Payment received',
                 trim(Payment::methodLabel($payment->method).($payment->transaction_reference ? " · {$payment->transaction_reference}" : '')." · {$payment->payment_number}"),
                 (string) $payment->amount, $payment->by)));
+
+        DB::table('payments as p')->leftJoin('users as u', 'u.id', '=', 'p.reversed_by')->where('p.customer_id', $customer->id)->whereNotNull('p.reversed_at')
+            ->latest('p.reversed_at')->latest('p.id')->limit($limit)
+            ->get(['p.id', 'p.payment_number', 'p.amount', 'p.reversed_at', 'p.reversal_reason', 'p.transferred_to_payment_id', 'u.name as by'])
+            ->each(fn ($payment) => $events->push($this->event("reversal-{$payment->id}", CarbonImmutable::parse($payment->reversed_at, 'UTC')->setTimezone($tz),
+                'payment', 'arrow-uturn-left', 'red', $payment->transferred_to_payment_id ? 'Payment moved to another account' : 'Payment reversed',
+                $payment->payment_number.' · '.$payment->reversal_reason, (string) $payment->amount, $payment->by)));
 
         DB::table('account_adjustments as a')->leftJoin('users as u', 'u.id', '=', 'a.created_by')->where('a.customer_id', $customer->id)
             ->latest('a.adjustment_date')->latest('a.id')->limit($limit)
@@ -75,6 +83,11 @@ final class CustomerTimeline
                 }
                 .' · '.str_replace('_', ' ', (string) $message->kind),
                 Str::limit((string) $message->body, 140), null, $message->by)));
+
+        WorkOrder::query()->with('creator:id,name')->where('customer_id', $customer->id)->latest('id')->limit($limit)->get()
+            ->each(fn (WorkOrder $job) => $events->push($this->event("job-{$job->id}", CarbonImmutable::parse($job->created_at)->setTimezone($tz),
+                'job', 'wrench', $job->isOpen() ? 'amber' : 'zinc', 'Job: '.$job->title,
+                $job->number().' · '.WorkOrder::STATUSES[$job->status].($job->outcome ? ' · '.$job->outcome : ''), null, $job->creator?->name)));
 
         CustomerNote::query()->with('author:id,name')->where('customer_id', $customer->id)->latest('id')->limit($limit)->get()
             ->each(fn (CustomerNote $note) => $events->push($this->event("note-{$note->id}", CarbonImmutable::parse($note->created_at)->setTimezone($tz),

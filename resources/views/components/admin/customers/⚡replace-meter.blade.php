@@ -127,10 +127,7 @@ new class extends Component
                 'string',
                 'max:50',
 
-                Rule::unique(
-                    'meters',
-                    'meter_number'
-                ),
+                \App\Models\Meter::installableRule(),
             ],
 
             'newMeterInitialReading' => [

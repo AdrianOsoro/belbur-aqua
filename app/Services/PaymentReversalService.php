@@ -1,0 +1,166 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Bill;
+use App\Models\Customer;
+use App\Models\MpesaTransaction;
+use App\Models\Payment;
+use App\Models\PaymentAllocation;
+use App\Models\PaymentAllocationAdjustment;
+use App\Models\User;
+use App\Support\ActivityLog;
+use App\Support\Decimal;
+use App\Support\Staff;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Undoes a payment recorded by mistake, without deleting it.
+ *
+ * Reverse: the payment stays on the account for the audit trail, its allocations are released to
+ * zero (each with an allocation-adjustment row saying why), the charges it paid reopen, and it stops
+ * counting towards balances, credit and collections. The statement shows it as received and then
+ * reversed. Any other credit the customer holds is then applied, oldest charge first.
+ *
+ * Transfer: the same reversal, plus a new payment with the same amount, method, reference and date on
+ * the right customer, applied oldest charge first; the two are linked both ways.
+ */
+class PaymentReversalService
+{
+    public const MIN_REASON = 5;
+
+    public function __construct(private PaymentService $payments) {}
+
+    public function reverse(Payment $payment, User $actor, string $reason): Payment
+    {
+        $reason = $this->reason($reason);
+
+        return DB::transaction(function () use ($payment, $actor, $reason) {
+            $customerId = (int) Payment::query()->whereKey($payment->id)->value('customer_id');
+            $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+            $actor = Staff::admin($actor);
+            $payment = $this->release($payment, $customer, $actor, $reason);
+            $this->returnToMpesaReview($payment, $reason);
+            $this->payments->applyCustomerCredit($customer);
+            ActivityLog::record('reversed', $payment, ['reversal_reason' => [null, $reason]], 'Payment reversed: '.$reason);
+
+            return $payment;
+        });
+    }
+
+    /** @return Payment the new payment on the receiving customer */
+    public function transfer(Payment $payment, Customer $to, User $actor, string $reason): Payment
+    {
+        $reason = $this->reason($reason);
+
+        return DB::transaction(function () use ($payment, $to, $actor, $reason) {
+            $fromId = (int) Payment::query()->whereKey($payment->id)->value('customer_id');
+            if ($fromId === $to->id) {
+                throw ValidationException::withMessages(['transferTo' => 'Choose a different customer: the payment is already on this account.']);
+            }
+            // Customer locks are always taken in id order, so two opposite transfers cannot deadlock.
+            $locked = Customer::query()->whereIn('id', [$fromId, $to->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $from = $locked->get($fromId) ?? throw ValidationException::withMessages(['payment' => 'The payment no longer exists.']);
+            $to = $locked->get($to->id) ?? throw ValidationException::withMessages(['transferTo' => 'That customer no longer exists.']);
+            if ($to->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['transferTo' => 'Payments can only be moved to an active customer.']);
+            }
+            $actor = Staff::admin($actor);
+
+            $original = $this->release($payment, $from, $actor, 'Moved to '.$to->customer_number.': '.$reason);
+            $this->payments->applyCustomerCredit($from);
+
+            $moved = $this->payments->recordAndAllocate(
+                $to,
+                null,
+                (string) $original->amount,
+                $original->method,
+                $original->paid_at,
+                $actor,
+                $original->transaction_reference,
+                notes: trim('Moved from '.$from->customer_number.' ('.$original->payment_number.'): '.$reason),
+                operationKey: 'transfer:'.$original->id,
+            );
+            $moved->forceFill(['transferred_from_payment_id' => $original->id])->save();
+            $original->forceFill(['transferred_to_payment_id' => $moved->id])->save();
+
+            MpesaTransaction::query()->where('payment_id', $original->id)->update([
+                'payment_id' => $moved->id, 'customer_id' => $to->id,
+                'note' => 'Moved from '.$from->customer_number.' to '.$to->customer_number.': '.$reason,
+                'resolved_by' => $actor->id, 'resolved_at' => now(), 'updated_at' => now(),
+            ]);
+
+            ActivityLog::record('transferred', $original, ['customer' => [$from->customer_number, $to->customer_number]], 'Payment moved to '.$to->customer_number.' as '.$moved->payment_number.': '.$reason);
+
+            return $moved;
+        });
+    }
+
+    /** Mark the payment reversed and release its allocations. The customer must already be locked. */
+    private function release(Payment $payment, Customer $customer, User $actor, string $reason): Payment
+    {
+        $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+        if ($payment->customer_id !== $customer->id) {
+            throw ValidationException::withMessages(['payment' => 'The payment changed while it was being reversed. Please try again.']);
+        }
+        if ($payment->reversed_at !== null) {
+            throw ValidationException::withMessages(['payment' => 'This payment was already reversed on '.$payment->reversed_at->timezone(config('app.business_timezone'))->format('j M Y').'.']);
+        }
+
+        $allocations = PaymentAllocation::query()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
+        $billIds = [];
+        foreach ($allocations as $allocation) {
+            if (Decimal::compare((string) $allocation->amount, '0') === 0) {
+                continue;
+            }
+            PaymentAllocationAdjustment::create([
+                'payment_allocation_id' => $allocation->id,
+                'previous_amount' => (string) $allocation->amount,
+                'new_amount' => '0.00',
+                'reason' => 'Payment '.$payment->payment_number.' reversed: '.$reason,
+                'adjusted_by' => $actor->id,
+            ]);
+            $allocation->update(['amount' => '0.00']);
+            if ($allocation->bill_id !== null) {
+                $billIds[] = $allocation->bill_id;
+            }
+        }
+
+        foreach (Bill::query()->whereIn('id', array_unique($billIds))->orderBy('id')->lockForUpdate()->get() as $bill) {
+            $allocated = (string) $bill->paymentAllocations()->sum('amount');
+            $bill->update(['status' => match (true) {
+                Decimal::compare($allocated, (string) $bill->total_charges) >= 0 => 'PAID',
+                Decimal::compare($allocated, '0') > 0 => 'PARTIALLY_PAID',
+                default => 'UNPAID',
+            }]);
+        }
+
+        $payment->forceFill(['reversed_at' => now(), 'reversed_by' => $actor->id, 'reversal_reason' => $reason])->save();
+
+        return $payment;
+    }
+
+    /** M-Pesa money that really arrived must not vanish: a reversed M-Pesa payment goes back for review. */
+    private function returnToMpesaReview(Payment $payment, string $reason): void
+    {
+        MpesaTransaction::query()->where('payment_id', $payment->id)->update([
+            'status' => MpesaTransaction::NEEDS_REVIEW, 'payment_id' => null,
+            'note' => 'The payment recorded from this receipt was reversed ('.$reason.'). Assign it to the right customer, or ignore it if it was a duplicate.',
+            'resolved_by' => null, 'resolved_at' => null, 'updated_at' => now(),
+        ]);
+    }
+
+    private function reason(string $reason): string
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < self::MIN_REASON) {
+            throw ValidationException::withMessages(['reason' => 'Say why the payment is being reversed (at least '.self::MIN_REASON.' characters).']);
+        }
+        if (mb_strlen($reason) > 500) {
+            throw ValidationException::withMessages(['reason' => 'Keep the reason under 500 characters.']);
+        }
+
+        return $reason;
+    }
+}

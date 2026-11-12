@@ -98,14 +98,50 @@ new #[Title('M-Pesa payments')] class extends Component
         $this->reset('customerSearch', 'target');
     }
 
+    /** Unmatched payments in list order, for working through them. @return list<int> */
+    private function reviewQueue(): array
+    {
+        return array_values(array_map('intval', MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)
+            ->orderBy('paid_at')->orderBy('id')->limit(500)->pluck('id')->all()));
+    }
+
+    /** Open the next unmatched payment after one is dealt with (or the first, from the dashboard). */
+    private function openNext(?int $afterId = null): void
+    {
+        $queue = $this->reviewQueue();
+        $next = $queue[0] ?? null;
+        if ($afterId !== null) {
+            $later = array_values(array_filter($queue, fn (int $id) => $id > $afterId));
+            $next = $later[0] ?? ($queue[0] ?? null);
+        }
+        if ($next !== null) {
+            $this->startAssign($next);
+        } elseif ($afterId !== null) {
+            $this->dispatch('toast', message: 'All done: every M-Pesa payment is matched.', type: 'success');
+            $this->allDone = true;
+        }
+    }
+
+    /** Shown once the last unmatched payment is dealt with. */
+    public bool $allDone = false;
+
+    public function mount(): void
+    {
+        if (request()->boolean('start')) {
+            $this->openNext();
+        }
+    }
+
     public function assign(MpesaPayments $mpesa): void
     {
         $this->validate(['customerId' => ['required', 'integer']], ['customerId.required' => 'Choose the customer this payment is for.']);
         [$type, $id] = $this->target !== '' ? explode(':', $this->target) + [null, null] : [null, null];
         $transaction = $mpesa->assign(MpesaTransaction::query()->findOrFail($this->assigningId), Customer::query()->findOrFail($this->customerId), Auth::user(),
             $type, $id !== null ? (int) $id : null, $this->reason !== '' ? $this->reason : null);
+        $done = $this->assigningId;
         $this->reset('assigningId', 'customerId', 'customerSearch', 'target', 'reason');
-        $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'.');
+        $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'. Next one is open.');
+        $this->openNext($done);
     }
 
     public function startSplit(int $transactionId): void
@@ -151,6 +187,7 @@ new #[Title('M-Pesa payments')] class extends Component
     {
         $transaction = $mpesa->assign(MpesaTransaction::query()->findOrFail($transactionId), Customer::query()->findOrFail($customerId), Auth::user());
         $this->cancel();
+        $this->openNext($transactionId);
         $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'.');
     }
 
@@ -163,8 +200,10 @@ new #[Title('M-Pesa payments')] class extends Component
 
     public function ignore(MpesaPayments $mpesa): void
     {
+        $done = $this->ignoringId;
         $mpesa->ignore(MpesaTransaction::query()->findOrFail($this->ignoringId), Auth::user(), $this->reason);
         $this->reset('ignoringId', 'reason');
+        $this->openNext($done);
         $this->dispatch('toast', type: 'success', message: 'Marked as not a customer payment.');
     }
 
@@ -294,6 +333,12 @@ new #[Title('M-Pesa payments')] class extends Component
                 </details>
             @endif
         </section>
+    @endif
+
+    @if ($allDone)
+        <div role="status" class="flex items-start gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm font-medium text-green-900">
+            <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-5 shrink-0 text-green-600" /> <span>All done: every M-Pesa payment is matched to a customer.</span>
+        </div>
     @endif
 
     {{-- 3. Needs attention --}}

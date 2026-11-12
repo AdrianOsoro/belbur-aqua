@@ -1,0 +1,187 @@
+<?php
+
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Zone;
+use App\Queries\CustomerDirectory;
+use App\Services\ConnectionChangeService;
+use App\Support\BusinessDate;
+use Carbon\Carbon;
+use Flux\Flux;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
+use Livewire\Component;
+
+/** Apply for, install, close or hand over a connection. Opened by the open-connection-change event. */
+new class extends Component
+{
+    #[Locked]
+    public int $customerId;
+
+    #[Locked]
+    public ?int $connectionId = null;
+
+    public string $action = '';
+
+    public string $zone = '';
+
+    public string $address = '';
+
+    public string $notes = '';
+
+    public string $tariffCategory = 'DOMESTIC';
+
+    public string $meterNumber = '';
+
+    public string $reading = '';
+
+    public string $date = '';
+
+    public string $reason = '';
+
+    public string $unpaidFeeReason = '';
+
+    public string $ownerSearch = '';
+
+    public ?int $newOwnerId = null;
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    #[On('open-connection-change')]
+    public function open(string $action, ?int $connection = null): void
+    {
+        $this->resetValidation();
+        $this->reset('zone', 'address', 'notes', 'meterNumber', 'reading', 'reason', 'unpaidFeeReason', 'ownerSearch', 'newOwnerId');
+        $this->action = $action;
+        $this->connectionId = $connection !== null ? Connection::query()->where('customer_id', $this->customerId)->findOrFail($connection)->id : null;
+        $this->date = BusinessDate::today()->toDateString();
+        Flux::modal('connection-change')->show();
+    }
+
+    public function save(ConnectionChangeService $service): void
+    {
+        $actor = Auth::user();
+        $connection = $this->connectionId ? Connection::query()->where('customer_id', $this->customerId)->findOrFail($this->connectionId) : null;
+        $this->validate(['date' => [$this->action === 'apply' ? 'nullable' : 'required', 'date']]);
+        $message = match ($this->action) {
+            'apply' => 'Application recorded as '.$service->apply(Customer::query()->findOrFail($this->customerId), $this->zone, $this->address, $actor, $this->notes, $this->tariffCategory)->connection_number.'. An installation job is on the Jobs list.',
+            'install' => 'Meter '.$service->install($connection, $this->meterNumber, $this->reading, Carbon::parse($this->date), $actor, $this->unpaidFeeReason ?: null)->meter->meter_number.' installed; the connection is active.',
+            'close' => (function () use ($service, $connection, $actor) {
+                $service->close($connection, $this->reading, Carbon::parse($this->date), $this->reason, $actor);
+
+                return $connection->connection_number.' closed.';
+            })(),
+            'owner' => (function () use ($service, $connection, $actor) {
+                if ($this->newOwnerId === null) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['newOwner' => 'Choose the new owner.']);
+                }
+                $new = $service->changeOwner($connection, Customer::query()->findOrFail($this->newOwnerId), $this->reading, Carbon::parse($this->date), $actor);
+
+                return 'Handed over: the new owner has '.$new->connection_number.'. This customer keeps their balance and the final bill.';
+            })(),
+            default => abort(400),
+        };
+        Flux::modal('connection-change')->close();
+        $this->dispatch('toast', message: $message, type: 'success');
+        $this->dispatch('connection-created');
+        $this->dispatch('account-adjustment-recorded');
+    }
+
+    public function with(CustomerDirectory $directory): array
+    {
+        $connection = $this->connectionId ? Connection::query()->with(['serviceFee', 'meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter')])->find($this->connectionId) : null;
+
+        return [
+            'connection' => $connection,
+            'zoneOptions' => Zone::names(),
+            'matches' => $this->action === 'owner' && $this->newOwnerId === null ? $directory->quickSearch($this->ownerSearch, 6)->reject(fn ($row) => (int) $row->id === $this->customerId) : collect(),
+            'newOwner' => $this->newOwnerId ? Customer::query()->find($this->newOwnerId) : null,
+            'titles' => ['apply' => 'New connection application', 'install' => 'Install meter', 'close' => 'Close connection for good', 'owner' => 'Change of owner'],
+        ];
+    }
+};
+
+?>
+
+<div>
+    <flux:modal name="connection-change" class="w-full max-w-lg">
+        @if ($action !== '')
+            <form wire:submit="save" class="space-y-4">
+                <flux:heading size="lg">{{ $titles[$action] ?? '' }}@if ($connection) · {{ $connection->connection_number }}@endif</flux:heading>
+
+                @if ($action === 'apply')
+                    <flux:text>Records the application before anything is installed. Assess the new service fee on New service fees, then install the meter from this card. An installation job is added to Jobs.</flux:text>
+                    @if ($zoneOptions !== [])
+                        <flux:select wire:model="zone" label="Zone" placeholder="Choose a zone">
+                            @foreach ($zoneOptions as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
+                        </flux:select>
+                    @else
+                        <flux:input wire:model="zone" label="Zone" />
+                    @endif
+                    <flux:input wire:model="address" label="Premises / address" />
+                    <flux:select wire:model="tariffCategory" label="Tariff">
+                        @foreach (\App\Models\TariffSchedule::CATEGORIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+                    </flux:select>
+                    <flux:input wire:model="notes" label="Notes (optional)" placeholder="e.g. Needs 40 m of pipe from the road" />
+                @elseif ($action === 'install')
+                    @if ($connection?->serviceFee === null)
+                        <x-ui.notice variant="warning">No new service fee has been assessed for this connection.</x-ui.notice>
+                    @endif
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <flux:input wire:model="meterNumber" label="Meter number" />
+                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Reading on the dial" />
+                        <flux:input wire:model="date" type="date" label="Installed on" />
+                    </div>
+                    <flux:error name="installedAt" />
+                    @if ($errors->has('unpaidFeeReason') || $unpaidFeeReason !== '')
+                        <flux:input wire:model="unpaidFeeReason" label="Reason to install with the fee unpaid" />
+                    @endif
+                    <flux:error name="meterNumber" />
+                @elseif ($action === 'close')
+                    <flux:text>For a customer moving out or giving up the service. The final reading is billed for this month (when the water is on), the meter comes off and goes back into stock, and the connection cannot be reconnected. The customer's balance stays; refund credit or write off debt from the More menu.</flux:text>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading{{ $connection?->status === 'ACTIVE' ? '' : ' (optional)' }}" />
+                        <flux:input wire:model="date" type="date" label="Closing date" />
+                    </div>
+                    <flux:error name="closedAt" />
+                    <flux:input wire:model="reason" label="Reason" placeholder="e.g. Moved out of the plot" />
+                @elseif ($action === 'owner')
+                    <flux:text>For a sale or new tenant. This customer gets the final bill for this month and keeps their balance. The new owner gets a new connection with the same meter, first billed next month from the final reading.</flux:text>
+                    @if ($newOwner)
+                        <div class="flex items-center justify-between rounded-lg border bg-zinc-50 px-3 py-2 text-sm">
+                            <span><strong>{{ $newOwner->name }}</strong> · {{ $newOwner->customer_number }}</span>
+                            <flux:button size="xs" variant="ghost" wire:click="$set('newOwnerId', null)">Change</flux:button>
+                        </div>
+                    @else
+                        <flux:input wire:model.live.debounce.300ms="ownerSearch" label="New owner (add them as a customer first)" icon="magnifying-glass" />
+                        @if ($matches->isNotEmpty())
+                            <ul class="divide-y rounded-lg border">
+                                @foreach ($matches as $m)<li><button type="button" class="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" wire:click="$set('newOwnerId', {{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
+                            </ul>
+                        @endif
+                    @endif
+                    <flux:error name="newOwner" />
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading" />
+                        <flux:input wire:model="date" type="date" label="Handover date" />
+                    </div>
+                    <flux:error name="closedAt" />
+                @endif
+
+                <flux:error name="finalReading" />
+                <flux:error name="initialReading" />
+                <flux:error name="connection" />
+
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
+                    <flux:button type="submit" :variant="$action === 'close' ? 'danger' : 'primary'">{{ ['apply' => 'Record application', 'install' => 'Install', 'close' => 'Close connection', 'owner' => 'Hand over'][$action] }}</flux:button>
+                </div>
+            </form>
+        @endif
+    </flux:modal>
+</div>
