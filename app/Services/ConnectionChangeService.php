@@ -188,12 +188,13 @@ class ConnectionChangeService
                 Meter::query()->whereKey($installation->meter_id)->update(['status' => 'AVAILABLE', 'updated_at' => now()]);
             }
         }
+        $previousStatus = $connection->status;
         $connection->update(['status' => 'CLOSED']);
         $event = ConnectionStatusEvent::query()->create([
             'connection_id' => $connection->id, 'event_type' => 'CLOSURE', 'effective_date' => $date->toDateString(),
             'reason' => mb_substr($reason, 0, 255), 'created_by' => $actor->id,
         ]);
-        ActivityLog::record('closed', $connection, ['status' => [$connection->getOriginal('status'), 'CLOSED']], 'Connection closed: '.$reason);
+        ActivityLog::record('closed', $connection, ['status' => [$previousStatus, 'CLOSED']], 'Connection closed: '.$reason);
 
         return $event;
     }

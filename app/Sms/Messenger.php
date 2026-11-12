@@ -19,9 +19,10 @@ final class Messenger
     /**
      * @param  string|null  $subject  what the message is about ("bill:12"); a subject is messaged once per kind
      */
-    public function queue(Customer $customer, string $kind, string $body, ?string $subject = null, ?User $sentBy = null, bool $hold = false): ?SmsMessage
+    public function queue(Customer $customer, string $kind, string $body, ?string $subject = null, ?User $sentBy = null, bool $hold = false, ?string $toPhone = null): ?SmsMessage
     {
-        $phone = PhoneNumber::kenyan($customer->phone);
+        // Normally the customer's main phone; a reply goes back to the number that texted in.
+        $phone = PhoneNumber::kenyan($toPhone ?? $customer->phone);
         try {
             $message = DB::transaction(fn (): SmsMessage => SmsMessage::query()->create([
                 'customer_id' => $customer->id, 'kind' => $kind, 'subject' => $subject,

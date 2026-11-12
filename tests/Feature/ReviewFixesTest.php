@@ -1,0 +1,127 @@
+<?php
+
+use App\Models\Activity;
+use App\Models\Bill;
+use App\Models\Connection;
+use App\Models\Customer;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
+use App\Models\MeterReading;
+use App\Models\SmsMessage;
+use App\Models\TariffSchedule;
+use App\Models\User;
+use App\Models\WorkOrder;
+use App\Queries\CollectionsWorklist;
+use App\Services\AccountService;
+use App\Services\AccountSettlementService;
+use App\Services\CollectionAgreementService;
+use App\Services\ConnectionChangeService;
+use App\Services\PaymentReversalService;
+use App\Services\PaymentService;
+use App\Services\WorkOrderService;
+use App\Support\Settings;
+use Carbon\Carbon;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-11-15 09:00:00', 'Africa/Nairobi'));
+    config(['app.business_timezone' => 'Africa/Nairobi', 'sms.send.payment_received' => false,
+        'billing.collections.disconnect_after_days' => 30, 'billing.collections.disconnect_min_arrears' => '1000.00']);
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->actingAs($this->admin);
+    $this->tariff = TariffSchedule::create(['name' => 'T', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    $this->customer = Customer::create(['customer_number' => 'RF-1', 'name' => 'Review Fix', 'status' => 'ACTIVE', 'phone' => '0712000222', 'alt_phone' => '0733000444']);
+    $this->connection = Connection::create(['connection_number' => 'RF-CON', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+    $installation = MeterInstallation::create(['connection_id' => $this->connection->id, 'meter_id' => Meter::create(['meter_number' => 'RF-M', 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
+    $reading = MeterReading::create(['meter_installation_id' => $installation->id, 'billing_period' => '2026-09-01', 'reading_date' => '2026-09-05', 'reading_value' => '10', 'recorded_by' => $this->admin->id]);
+    $this->bill = Bill::create(['bill_number' => 'RF-B', 'connection_id' => $this->connection->id, 'meter_reading_id' => $reading->id, 'tariff_schedule_id' => $this->tariff->id,
+        'billing_period' => '2026-09-01', 'previous_reading' => '0', 'current_reading' => '10', 'consumption' => '10', 'rate_per_m3' => '300',
+        'consumption_charge' => '3000', 'standing_fee' => '0', 'total_charges' => '3000', 'due_date' => '2026-09-16', 'status' => 'UNPAID']);
+    $this->sendToField = fn () => Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id);
+    $this->openJobs = fn () => WorkOrder::query()->open()->where('type', 'DISCONNECTION')->count();
+});
+
+it('takes a customer off the field list when they pay up, agree a plan or are put on hold', function (string $how) {
+    ($this->sendToField)();
+    expect(($this->openJobs)())->toBe(1);
+
+    match ($how) {
+        'pays' => app(PaymentService::class)->recordAndAllocate($this->customer, null, '3000', 'CASH', now(), $this->admin, 'R1'),
+        'plan' => app(CollectionAgreementService::class)->createPlan($this->customer, '3000', 3, Carbon::parse('2026-11-20'), 'MONTHLY', $this->admin, notify: false),
+        'hold' => app(CollectionAgreementService::class)->hold($this->customer, Carbon::parse('2026-11-30'), 'Disputed bill', $this->admin),
+        'writeoff' => app(AccountSettlementService::class)->writeOff($this->customer, '3000', 'Agreed settlement of old dispute', $this->admin),
+    };
+
+    expect(($this->openJobs)())->toBe(0)
+        ->and(WorkOrder::query()->first())->status->toBe('CANCELLED')->outcome->toContain('No longer due');
+})->with(['pays', 'plan', 'hold', 'writeoff']);
+
+it('keeps a job open while the customer still owes, and leaves jobs raised by hand alone', function () {
+    ($this->sendToField)();
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '500', 'CASH', now(), $this->admin, 'R1');
+    $manual = app(WorkOrderService::class)->create(['type' => 'DISCONNECTION', 'connection_id' => $this->connection->id, 'title' => 'Illegal bypass'], $this->admin);
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '2500', 'CASH', now(), $this->admin, 'R2');
+
+    expect($manual->fresh()->status)->toBe('OPEN')->and(($this->openJobs)())->toBe(1);
+});
+
+it('only counts a disconnection warning sent about the current debt', function () {
+    SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:old', 'phone' => '+254712000222', 'body' => 'old', 'status' => 'SENT', 'created_at' => CarbonImmutable::parse('2026-03-01')]);
+    $row = app(CollectionsWorklist::class)->dueForDisconnection()->first();
+    expect($row->warned_at)->toBeNull();
+
+    config(['billing.collections.auto_field_after_days' => 7]);
+    $this->artisan('collections:review-plans')->assertSuccessful();
+    expect(WorkOrder::query()->count())->toBe(0);
+});
+
+it('refuses a second refund or write-off that would pass the limit', function () {
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '4000', 'CASH', now(), $this->admin, 'R1'); // KES 1,000 credit
+    $settle = app(AccountSettlementService::class);
+    $settle->refundCredit($this->customer, '1000', 'M-Pesa', 'QX1', 'Moving out', $this->admin);
+    expect(fn () => $settle->refundCredit($this->customer, '1000', 'M-Pesa', 'QX2', 'Moving out', $this->admin))->toThrow(ValidationException::class);
+    expect(app(AccountService::class)->accountBalance($this->customer))->toBe('0.00');
+});
+
+it('replies to BAL on the number that texted in', function () {
+    $token = str_repeat('t', 40);
+    config(['sms.inbound_token' => $token]);
+    $this->post('/sms/inbound/'.$token, ['from' => '+254733000444', 'text' => 'BAL'])->assertOk();
+
+    expect(SmsMessage::query()->where('kind', 'self_service')->value('phone'))->toBe('+254733000444');
+});
+
+it('applies a settings change to work done after it, and returns a reset setting to its default', function () {
+    config(['sms.templates.payment_received' => 'Default wording']);
+    Settings::save(['sms.templates.payment_received' => 'New wording'], $this->admin);
+    config(['sms.templates.payment_received' => 'Stale wording held by an old worker']);
+
+    Settings::apply();
+    expect(config('sms.templates.payment_received'))->toBe('New wording');
+
+    Settings::reset('sms.templates.payment_received', $this->admin);
+    expect(config('sms.templates.payment_received'))->toBe('Default wording');
+});
+
+it('leaves a void bill void when the payment on it is reversed', function () {
+    $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '3000', 'CASH', now(), $this->admin, 'R1');
+    DB::table('bills')->where('id', $this->bill->id)->update(['status' => 'VOID']);
+
+    app(PaymentReversalService::class)->reverse($payment, $this->admin, 'Entered twice');
+
+    expect($this->bill->fresh()->status)->toBe('VOID');
+});
+
+it('records the status a connection had before it was closed', function () {
+    $this->tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
+    app(ConnectionChangeService::class)->close($this->connection, '10', Carbon::parse('2026-11-15'), 'Moved out', $this->admin);
+
+    $entry = Activity::query()->where('action', 'closed')->latest('id')->first();
+    expect($entry->changes['status'])->toBe(['ACTIVE', 'CLOSED']);
+});

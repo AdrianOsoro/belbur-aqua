@@ -46,7 +46,7 @@ new #[Title('Messages')] class extends Component
         if (array_key_exists($this->kind, SmsMessage::KINDS)) {
             $messages->where('kind', $this->kind);
         }
-        if (in_array($this->status, [SmsMessage::HELD, SmsMessage::QUEUED, SmsMessage::SENT, SmsMessage::LOGGED, SmsMessage::FAILED, SmsMessage::SKIPPED], true)) {
+        if (in_array($this->status, [SmsMessage::HELD, SmsMessage::QUEUED, SmsMessage::SENT, SmsMessage::DELIVERED, SmsMessage::LOGGED, SmsMessage::FAILED, SmsMessage::SKIPPED], true)) {
             $messages->where('status', $this->status);
         }
         if (($search = trim($this->search)) !== '') {
@@ -76,7 +76,7 @@ new #[Title('Messages')] class extends Component
     @endif
 
     <flux:text>Last 30 days:
-        @foreach (['HELD' => 'held for review (Billing run)', 'SENT' => 'sent', 'LOGGED' => 'logged (not sent)', 'QUEUED' => 'waiting', 'FAILED' => 'failed', 'SKIPPED' => 'skipped'] as $key => $label)
+        @foreach (['HELD' => 'waiting for approval (Bill texts to approve)', 'SENT' => 'sent', 'DELIVERED' => 'delivered', 'LOGGED' => 'logged (not sent)', 'QUEUED' => 'waiting', 'FAILED' => 'failed', 'SKIPPED' => 'skipped'] as $key => $label)
             {{ number_format((int) ($counts[$key] ?? 0)) }} {{ $label }}@if (! $loop->last) · @endif
         @endforeach
     </flux:text>
@@ -89,7 +89,7 @@ new #[Title('Messages')] class extends Component
         </flux:select>
         <flux:select wire:model.live="status" label="Status" class="w-48">
             <flux:select.option value="">All</flux:select.option>
-            @foreach (['HELD' => 'Held for review', 'SENT' => 'Sent', 'LOGGED' => 'Logged', 'QUEUED' => 'Waiting', 'FAILED' => 'Failed', 'SKIPPED' => 'Skipped'] as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+            @foreach (['HELD' => 'Waiting for approval', 'SENT' => 'Sent', 'DELIVERED' => 'Delivered', 'LOGGED' => 'Logged', 'QUEUED' => 'Waiting', 'FAILED' => 'Failed', 'SKIPPED' => 'Skipped'] as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
         </flux:select>
     </div>
 
@@ -111,7 +111,7 @@ new #[Title('Messages')] class extends Component
                             <div>{{ $message->body }}</div>
                         </td>
                         <td class="p-3">
-                            <flux:badge size="sm" :color="match ($message->status) { 'SENT' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', 'HELD' => 'sky', default => 'amber' }">{{ $message->status === 'HELD' ? 'Held for review' : ucfirst(strtolower($message->status)) }}</flux:badge>
+                            <flux:badge size="sm" :color="match ($message->status) { 'SENT' => 'green', 'DELIVERED' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', 'HELD' => 'sky', default => 'amber' }">{{ $message->status === 'HELD' ? 'Waiting for approval' : ucfirst(strtolower($message->status)) }}</flux:badge>
                             @if ($message->error)<div class="mt-1 text-xs text-zinc-600">{{ $message->error }}</div>@endif
                             @if ($message->status === 'FAILED' && $message->phone)
                                 <button type="button" class="mt-1 block text-xs underline" wire:click="retry({{ $message->id }})">Try again</button>

@@ -127,7 +127,8 @@ class PaymentReversalService
             }
         }
 
-        foreach (Bill::query()->whereIn('id', array_unique($billIds))->orderBy('id')->lockForUpdate()->get() as $bill) {
+        // A void bill stays void; only live bills reopen.
+        foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', 'VOID')->orderBy('id')->lockForUpdate()->get() as $bill) {
             $allocated = (string) $bill->paymentAllocations()->sum('amount');
             $bill->update(['status' => match (true) {
                 Decimal::compare($allocated, (string) $bill->total_charges) >= 0 => 'PAID',

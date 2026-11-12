@@ -60,7 +60,7 @@ new #[Title('Interruptions')] class extends Component
         $tz = BusinessDate::timezone();
         $service->announce($this->kind, $this->cause, $this->wholeNetwork ? [] : $this->zones,
             CarbonImmutable::parse($this->startsAt, $tz), $this->expectedEnd !== '' ? CarbonImmutable::parse($this->expectedEnd, $tz) : null,
-            $this->notify, Auth::user());
+            $this->notify, Auth::user(), $this->wholeNetwork);
         $this->showForm = false;
         $this->dispatch('toast', message: $this->notify ? 'Interruption logged. Affected customers are being texted.' : 'Interruption logged.', type: 'success');
     }

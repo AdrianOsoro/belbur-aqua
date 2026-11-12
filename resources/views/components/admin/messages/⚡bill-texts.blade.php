@@ -1,0 +1,295 @@
+<?php
+
+use App\Models\SmsMessage;
+use App\Models\Zone;
+use App\Queries\BillTextInbox;
+use App\Sms\Messenger;
+use App\Support\Staff;
+use Flux\Flux;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+/**
+ * Bill texts waiting for approval. A meter agent may misread a dial, so no bill is texted until an
+ * administrator has looked at the reading behind it. Send one, tick several, or send them all.
+ */
+new #[Title('Bill texts to approve')] class extends Component
+{
+    use WithPagination;
+
+    #[Url]
+    public string $month = '';
+
+    #[Url]
+    public string $zone = '';
+
+    #[Url]
+    public string $search = '';
+
+    /** Only the readings that look wrong. */
+    #[Url]
+    public bool $flagged = false;
+
+    /** Ticked text ids. */
+    public array $selected = [];
+
+    public ?int $editingId = null;
+
+    public string $editBody = '';
+
+    /** What the confirmation is about to send: selected | normal | all */
+    public string $sending = '';
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['month', 'zone', 'search', 'flagged'], true)) {
+            $this->resetPage('inboxPage');
+            $this->selected = [];
+        }
+    }
+
+    private function held(): \Illuminate\Database\Eloquent\Builder
+    {
+        return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD);
+    }
+
+    public function sendOne(int $id, Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        $sent = $messenger->release($this->held()->whereKey($id)->get());
+        $this->selected = array_values(array_diff($this->selected, [(string) $id]));
+        $this->dispatch('toast', type: 'success', message: $sent === 1 ? 'Bill text approved and sent.' : 'That text was already dealt with.');
+    }
+
+    public function skip(int $id): void
+    {
+        $actor = Staff::admin(Auth::user());
+        $this->held()->findOrFail($id)->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: skipped by '.$actor->name.' when approving bill texts.']);
+        $this->selected = array_values(array_diff($this->selected, [(string) $id]));
+    }
+
+    public function edit(int $id): void
+    {
+        $message = $this->held()->findOrFail($id);
+        $this->editingId = $message->id;
+        $this->editBody = $message->body;
+        Flux::modal('edit-bill-text')->show();
+    }
+
+    public function saveEdit(): void
+    {
+        Staff::admin(Auth::user());
+        $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]]);
+        $this->held()->findOrFail($this->editingId)->update(['body' => trim($this->editBody), 'edited_at' => now()]);
+        $this->reset('editingId', 'editBody');
+        Flux::modal('edit-bill-text')->close();
+    }
+
+    public function selectPage(array $ids): void
+    {
+        $this->selected = array_values(array_unique(array_merge($this->selected, array_map('strval', $ids))));
+    }
+
+    public function confirmSend(string $what): void
+    {
+        if ($what === 'selected' && $this->selected === []) {
+            $this->addError('selected', 'Tick the texts to send first.');
+
+            return;
+        }
+        $this->sending = in_array($what, ['selected', 'normal', 'all'], true) ? $what : 'selected';
+        Flux::modal('confirm-send-bill-texts')->show();
+    }
+
+    public function send(Messenger $messenger, BillTextInbox $inbox): void
+    {
+        Staff::admin(Auth::user());
+        $ids = match ($this->sending) {
+            'normal' => $inbox->normalIds($this->month, $this->zone, $this->search),
+            'all' => $inbox->ids($this->month, $this->zone, $this->search),
+            default => array_map('intval', $this->selected),
+        };
+        $sent = $messenger->release($this->held()->whereIn('id', $ids)->orderBy('id')->get());
+        $this->selected = [];
+        $this->sending = '';
+        Flux::modal('confirm-send-bill-texts')->close();
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.');
+    }
+
+    public function with(BillTextInbox $inbox): array
+    {
+        $texts = $inbox->paginate($this->month, $this->zone, $this->search, $this->flagged);
+
+        return [
+            'texts' => $texts,
+            'total' => $this->held()->count(),
+            'inView' => count($inbox->ids($this->month, $this->zone, $this->search)),
+            'normal' => count($inbox->normalIds($this->month, $this->zone, $this->search)),
+            'months' => SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
+                ->join('bills', DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                ->selectRaw("DISTINCT TO_CHAR(bills.billing_period, 'YYYY-MM') AS month")->orderBy('month')->pluck('month')->all(),
+            'zones' => Zone::names(),
+        ];
+    }
+};
+?>
+
+@php
+    use App\Support\Decimal;
+    $countFor = ['selected' => count($selected), 'normal' => $normal, 'all' => $inView];
+@endphp
+<div class="space-y-6">
+    <x-ui.page-header title="Bill texts to approve" description="No bill is texted until you have checked the reading behind it. Fix a wrong reading first (the text updates itself), then send one, the ones you tick, or all that look right.">
+        @if ($inView > 0)
+            <x-slot:actions>
+                @if ($normal > 0)
+                    <flux:button wire:click="confirmSend('normal')" icon="check">Send {{ number_format($normal) }} that look right</flux:button>
+                @endif
+                <flux:button variant="primary" wire:click="confirmSend('all')" icon="paper-airplane">Send all {{ number_format($inView) }}</flux:button>
+            </x-slot:actions>
+        @endif
+    </x-ui.page-header>
+
+    @if (! config('sms.bill_review'))
+        <x-ui.notice variant="warning">Bill texts are currently sent straight away without approval. Turn on <strong>Hold bill texts for review</strong> on Settings → Text messages to approve them here first.</x-ui.notice>
+    @endif
+
+    <div class="flex flex-wrap items-end gap-3">
+        <div class="min-w-64 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Customer, connection or meter" /></div>
+        @if (count($months) > 1)
+            <flux:select wire:model.live="month" label="Bill month" class="w-44">
+                <flux:select.option value="">All months</flux:select.option>
+                @foreach ($months as $value)<flux:select.option :value="$value">{{ \Carbon\Carbon::parse($value.'-01')->format('F Y') }}</flux:select.option>@endforeach
+            </flux:select>
+        @endif
+        @if ($zones !== [])
+            <flux:select wire:model.live="zone" label="Zone" class="w-44">
+                <flux:select.option value="">All zones</flux:select.option>
+                @foreach ($zones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
+            </flux:select>
+        @endif
+        <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
+            <button type="button" wire:click="$set('flagged', false)" aria-pressed="{{ ! $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-teal-700 text-white' => ! $flagged, 'text-zinc-600 hover:bg-zinc-100' => $flagged])>All <span class="opacity-75">{{ $inView }}</span></button>
+            <button type="button" wire:click="$set('flagged', true)" aria-pressed="{{ $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-teal-700 text-white' => $flagged, 'text-zinc-600 hover:bg-zinc-100' => ! $flagged])>Check these first <span class="opacity-75">{{ $inView - $normal }}</span></button>
+        </div>
+    </div>
+
+    @if ($total === 0)
+        <div class="rounded-xl border border-green-300 bg-green-50 px-4 py-6 text-center text-sm font-medium text-green-900">All done: no bill texts are waiting for approval.</div>
+    @else
+        @if (count($selected) > 0)
+            <div class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2 text-sm">
+                <span class="font-medium">{{ count($selected) }} ticked</span>
+                <flux:button size="sm" variant="primary" wire:click="confirmSend('selected')">Send ticked</flux:button>
+                <flux:button size="sm" variant="ghost" wire:click="$set('selected', [])">Clear</flux:button>
+            </div>
+        @endif
+        <flux:error name="selected" />
+
+        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <caption class="sr-only">Bill texts waiting for approval</caption>
+                <thead>
+                    <tr>
+                        <th scope="col" class="w-10"><button type="button" class="text-xs font-medium text-teal-700 hover:underline" wire:click="selectPage({{ json_encode($texts->pluck('id')->all()) }})">All</button></th>
+                        <th scope="col">Customer</th>
+                        <th scope="col">Reading</th>
+                        <th scope="col" class="text-right">Used</th>
+                        <th scope="col" class="text-right">Bill</th>
+                        <th scope="col">Check</th>
+                        <th scope="col"><span class="sr-only">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($texts as $text)
+                        <tr wire:key="bill-text-{{ $text->id }}" @class(['bg-amber-50/60' => $text->warning])>
+                            <td><input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $text->id }}" aria-label="Tick {{ $text->customer_name }}"></td>
+                            <td data-label="Customer">
+                                <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $text->customer_id) }}" wire:navigate>{{ $text->customer_name }}</a>
+                                <span class="block text-xs text-zinc-500">{{ $text->customer_number }} · {{ $text->connection_number }}@if ($text->zone) · {{ $text->zone }}@endif</span>
+                            </td>
+                            <td data-label="Reading" class="whitespace-nowrap">
+                                {{ Decimal::format((string) $text->previous_reading, 2) }} → <strong>{{ Decimal::format((string) $text->current_reading, 2) }}</strong>
+                                <span class="block text-xs text-zinc-500">Meter {{ $text->meter_number }} · {{ \Carbon\Carbon::parse($text->reading_date)->format('j M') }}@if ($text->read_by) · {{ $text->read_by }}@endif</span>
+                                @if ($text->photo_path)<a class="text-xs text-teal-700 underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
+                            </td>
+                            <td data-label="Used" class="whitespace-nowrap text-right">
+                                <strong>{{ Decimal::format((string) $text->consumption, 1) }} m³</strong>
+                                <span class="block text-xs text-zinc-500">{{ $text->usual !== null ? 'usually '.Decimal::format((string) $text->usual, 1) : 'no history' }}</span>
+                            </td>
+                            <td data-label="Bill" class="whitespace-nowrap text-right"><x-ui.money :amount="(string) $text->total_charges" /><span class="block text-xs text-zinc-500">{{ \Carbon\Carbon::parse($text->billing_period)->format('M Y') }}</span></td>
+                            <td data-label="Check">
+                                @if ($text->warning)
+                                    <span class="text-xs font-medium text-amber-800">{{ $text->warning }}</span>
+                                @else
+                                    <span class="text-xs text-green-700">Looks right</span>
+                                @endif
+                                <details class="mt-1 text-xs">
+                                    <summary class="cursor-pointer text-teal-700">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
+                                    <p class="mt-1 max-w-md whitespace-pre-line rounded bg-zinc-50 p-2 text-zinc-700">{{ $text->body }}</p>
+                                </details>
+                            </td>
+                            <td class="ba-table-actions whitespace-nowrap text-right">
+                                <flux:button size="sm" variant="primary" wire:click="sendOne({{ $text->id }})">Send</flux:button>
+                                <flux:dropdown align="end">
+                                    <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $text->customer_name }}" />
+                                    <flux:menu>
+                                        <flux:menu.item icon="pencil-square" :href="route('admin.readings.corrections', ['search' => '#'.$text->reading_id])" wire:navigate>Correct the reading</flux:menu.item>
+                                        <flux:menu.item icon="chat-bubble-left-ellipsis" wire:click="edit({{ $text->id }})">Edit the text</flux:menu.item>
+                                        <flux:menu.item icon="x-mark" wire:click="skip({{ $text->id }})">Don't send</flux:menu.item>
+                                    </flux:menu>
+                                </flux:dropdown>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="7" class="p-6 text-center text-zinc-500">{{ $flagged ? 'Nothing here looks wrong.' : 'No texts match.' }}</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+            @if ($texts->hasPages())<div class="p-3">{{ $texts->links() }}</div>@endif
+        </div>
+    @endif
+
+    <flux:modal name="confirm-send-bill-texts" class="w-full max-w-md">
+        <div class="space-y-4">
+            <flux:heading size="lg">Send {{ number_format($countFor[$sending] ?? 0) }} bill {{ Str::plural('text', $countFor[$sending] ?? 0) }}?</flux:heading>
+            <flux:text>
+                @if ($sending === 'normal')
+                    Only the texts whose reading looks normal. Those marked to check stay here.
+                @elseif ($sending === 'all')
+                    Every text in this list, including {{ $inView - $normal }} marked to check.
+                @else
+                    The texts you ticked.
+                @endif
+                Each shows the account as it stands when sent.
+            </flux:text>
+            <div class="flex justify-end gap-2">
+                <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>
+                <flux:button variant="primary" wire:click="send">Send</flux:button>
+            </div>
+        </div>
+    </flux:modal>
+
+    <flux:modal name="edit-bill-text" class="w-full max-w-lg">
+        <form wire:submit="saveEdit" class="space-y-4">
+            <flux:heading size="lg">Edit bill text</flux:heading>
+            <flux:text>An edited text is sent exactly as written. To fix a wrong reading, correct the reading instead: the bill and an unedited text update themselves.</flux:text>
+            <flux:textarea wire:model="editBody" rows="7" />
+            <div class="flex justify-end gap-2">
+                <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
+                <flux:button type="submit" variant="primary">Save text</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+</div>

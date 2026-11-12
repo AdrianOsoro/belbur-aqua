@@ -43,7 +43,7 @@ it('texts every customer in the affected zones, including those who opted out of
 });
 
 it('covers the whole network when no zone is chosen, and can stay quiet', function () {
-    $this->service->announce('PLANNED', 'tank cleaning', [], CarbonImmutable::now()->addDay(), null, true, $this->admin);
+    $this->service->announce('PLANNED', 'tank cleaning', [], CarbonImmutable::now()->addDay(), null, true, $this->admin, wholeNetwork: true);
     expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(3);
 
     $this->service->announce('PLANNED', 'valve work', ['South'], CarbonImmutable::now()->addDay(), null, false, $this->admin);
@@ -68,4 +68,12 @@ it('logs and restores from the page and shows the outage on the dashboard and cu
     $id = ServiceInterruption::query()->value('id');
     Livewire::test('admin.service-management.interruptions')->call('startEnd', $id)->call('end')->assertHasNoErrors()->assertSee('No interruptions right now');
     expect(ServiceInterruption::query()->first()->ended_at)->not->toBeNull();
+});
+
+it('never texts the whole network because a zone was unknown or missing', function () {
+    expect(fn () => $this->service->announce('UNPLANNED', 'burst pipe', ['Renamed Zone'], CarbonImmutable::now(), null, true, $this->admin))
+        ->toThrow(ValidationException::class, 'Unknown zone');
+    expect(fn () => $this->service->announce('UNPLANNED', 'burst pipe', [], CarbonImmutable::now(), null, true, $this->admin))
+        ->toThrow(ValidationException::class);
+    expect(SmsMessage::query()->count())->toBe(0);
 });

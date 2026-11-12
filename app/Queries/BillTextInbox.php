@@ -1,0 +1,104 @@
+<?php
+
+namespace App\Queries;
+
+use App\Models\SmsMessage;
+use App\Support\Decimal;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Bill texts waiting for an administrator to approve, with what is needed to judge the reading behind
+ * each one: the reading, the water used, the meter's usual use, and a warning when it looks wrong
+ * (meter agents sometimes misread a dial). Approving sends the text; a wrong reading is corrected first.
+ */
+final class BillTextInbox
+{
+    /** Use this many times the meter's average (and at least SPIKE_MIN m³ more) is flagged as unusually high. */
+    public const SPIKE_FACTOR = 2;
+
+    public const SPIKE_MIN = 5;
+
+    /** The same rules as warning(), in SQL, on the inbox subquery (factor 2, at least 5 m³ more). */
+    private const FLAG_SQL = '(inbox.is_estimated OR inbox.usual IS NULL'
+        .' OR (inbox.usual > 0 AND inbox.consumption >= inbox.usual * 2 AND inbox.consumption - inbox.usual >= 5)'
+        .' OR (inbox.consumption = 0 AND inbox.usual > 0))';
+
+    /** Every held bill text with its bill, reading and the meter's average over its previous three bills. */
+    public function query(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false): Builder
+    {
+        $average = DB::table('bills as pb')
+            ->join('meter_readings as pr', 'pr.id', '=', 'pb.meter_reading_id')
+            ->whereColumn('pr.meter_installation_id', 'r.meter_installation_id')
+            ->whereColumn('pb.billing_period', '<', 'b.billing_period')
+            ->where('pr.is_estimated', false)
+            ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption');
+
+        $query = DB::table('sms_messages as m')
+            ->join('bills as b', DB::raw("CONCAT('bill:', b.id)"), '=', 'm.subject')
+            ->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
+            ->join('meter_installations as i', 'i.id', '=', 'r.meter_installation_id')
+            ->join('meters as mt', 'mt.id', '=', 'i.meter_id')
+            ->join('connections as c', 'c.id', '=', 'b.connection_id')
+            ->join('customers as cu', 'cu.id', '=', 'c.customer_id')
+            ->leftJoin('zones as z', 'z.name', '=', 'c.zone')
+            ->where('m.kind', 'bill_issued')->where('m.status', SmsMessage::HELD)
+            ->select('m.id', 'm.body', 'm.phone', 'm.edited_at', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
+                'b.consumption', 'b.total_charges', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
+                'c.connection_number', 'c.zone', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
+            ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption)'), 'usual')
+            ->selectRaw('(SELECT name FROM users WHERE users.id = r.recorded_by) AS read_by')
+            ->when($month !== '', fn (Builder $q) => $q->whereDate('b.billing_period', $month.'-01'))
+            ->when($zone !== '', fn (Builder $q) => $q->where('c.zone', $zone))
+            ->when(trim($search) !== '', function (Builder $q) use ($search) {
+                $like = '%'.addcslashes(trim($search), '%_\\').'%';
+                $q->where(fn (Builder $q) => $q->where('cu.name', 'ilike', $like)->orWhere('cu.customer_number', 'ilike', $like)
+                    ->orWhere('c.connection_number', 'ilike', $like)->orWhere('mt.meter_number', 'ilike', $like));
+            })
+            ->orderByRaw('z.sort_order NULLS LAST')->orderBy('c.zone')->orderBy('c.connection_number')->orderBy('m.id');
+
+        if (! $flaggedOnly) {
+            return $query;
+        }
+
+        return DB::query()->fromSub($query, 'inbox')->whereRaw(self::FLAG_SQL);
+    }
+
+    /** @return LengthAwarePaginator<int, \stdClass> */
+    public function paginate(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false, int $perPage = 50): LengthAwarePaginator
+    {
+        $page = $this->query($month, $zone, $search, $flaggedOnly)->paginate($perPage, pageName: 'inboxPage');
+        $page->getCollection()->each(fn (\stdClass $row) => $row->warning = $this->warning($row));
+
+        return $page;
+    }
+
+    /** @return list<int> held text ids that look normal (no warning), for "send all that look right" */
+    public function normalIds(string $month = '', string $zone = '', string $search = ''): array
+    {
+        return array_values(array_map('intval', DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')
+            ->whereRaw('NOT '.self::FLAG_SQL)->pluck('id')->all()));
+    }
+
+    /** @return list<int> */
+    public function ids(string $month = '', string $zone = '', string $search = ''): array
+    {
+        return array_values(array_map('intval', DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->pluck('id')->all()));
+    }
+
+    /** Why a reading should be checked before its bill is texted, or null when it looks normal. */
+    public function warning(\stdClass $row): ?string
+    {
+        $used = (float) $row->consumption;
+        $usual = $row->usual === null ? null : (float) $row->usual;
+
+        return match (true) {
+            (bool) $row->is_estimated => 'Estimated: the meter was not read.',
+            $usual !== null && $usual > 0 && $used >= $usual * self::SPIKE_FACTOR && $used - $usual >= self::SPIKE_MIN => 'Unusually high: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
+            $used == 0.0 && $usual !== null && $usual > 0 => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.',
+            $usual === null => 'First bill on this meter: no earlier use to compare with.',
+            default => null,
+        };
+    }
+}

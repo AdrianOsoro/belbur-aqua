@@ -10,8 +10,11 @@ use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\MeterReadingCorrection;
 use App\Models\PaymentAllocationAdjustment;
+use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Sms\CustomerNotifications;
+use App\Sms\Messenger;
 use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonInterface;
@@ -223,6 +226,10 @@ class MeterReadingCorrectionService
             'before' => $before,
             'after' => $this->snapshot($bill),
         ]);
+        // A bill text still waiting for approval shows the corrected bill straight away (unless it was edited by hand).
+        SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
+            ->where('subject', 'bill:'.$bill->id)->whereNull('edited_at')->get()
+            ->each(fn (SmsMessage $message) => $message->update(['body' => mb_substr(app(CustomerNotifications::class)->billBody($bill->fresh()), 0, Messenger::MAX_LENGTH)]));
     }
 
     /** @return array{bill_number: string, tariff_schedule_id: int, billing_period: CarbonInterface, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, due_date: CarbonInterface, status: string} */

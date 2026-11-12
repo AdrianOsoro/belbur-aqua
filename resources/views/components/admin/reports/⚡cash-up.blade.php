@@ -79,7 +79,7 @@ new class extends Component
     </div>
 
     <div class="grid gap-3 sm:grid-cols-3">
-        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Received {{ $isToday ? 'today' : 'this day' }}</div><div class="mt-1 text-xl font-semibold"><x-ui.money :amount="$data['total']" /></div><div class="text-xs text-zinc-500">{{ number_format($data['count']) }} {{ Str::plural('payment', $data['count']) }}</div></div>
+        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Received {{ $isToday ? 'today' : 'this day' }}</div><div class="mt-1 text-xl font-semibold"><x-ui.money :amount="$data['total']" /></div><div class="text-xs text-zinc-500">{{ number_format($data['count']) }} {{ Str::plural('payment', $data['count']) }} · <x-ui.money :amount="$data['received']" />@if (\App\Support\Decimal::compare($data['reversed'], '0') > 0) less <x-ui.money :amount="$data['reversed']" /> reversed today @endif</div></div>
         <div class="ba-card p-4"><div class="text-sm text-zinc-500">Cash not yet banked (end of day)</div><div @class(['mt-1 text-xl font-semibold', 'text-amber-700' => Decimal::compare($data['cashOnHand'], '0') > 0, 'text-red-700' => Decimal::compare($data['cashOnHand'], '0') < 0])><x-ui.money :amount="$data['cashOnHand']" /></div><div class="text-xs text-zinc-500">Cash received <x-ui.money :amount="$data['cashReceived']" /> less banked <x-ui.money :amount="$data['cashBanked']" /></div></div>
         <div class="ba-card p-4"><div class="text-sm text-zinc-500">Reversed {{ $isToday ? 'today' : 'this day' }}</div><div class="mt-1 text-xl font-semibold">{{ $data['reversals']->count() }}</div></div>
     </div>

@@ -41,6 +41,9 @@ return [
     // Off until set; then point Africa's Talking at https://<site>/sms/inbound/<token>.
     'inbound_token' => env('SMS_INBOUND_TOKEN'),
 
+    // Warn on the dashboard when the Africa's Talking credit falls below this (KES).
+    'low_balance' => env('SMS_LOW_BALANCE', '500'),
+
     // Which messages are sent automatically.
     'send' => [
         'bill_issued' => (bool) env('SMS_SEND_BILL_ISSUED', true),

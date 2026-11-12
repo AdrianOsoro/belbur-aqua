@@ -17,7 +17,11 @@ use Illuminate\Support\Facades\DB;
 final class CashUp
 {
     /**
-     * @return array{byMethod: Collection<int, \stdClass>, byRecorder: Collection<int, \stdClass>, total: string, count: int, reversals: Collection<int, \stdClass>, deposits: Collection<int, \stdClass>, cashReceived: string, cashBanked: string, cashOnHand: string}
+     * A closed day never changes afterwards: payments count on the day they were received, and a reversal
+     * is taken off on the day it is made (as the customer statement does). Moving a payment to the right
+     * customer is not money in or out, so neither side of a transfer counts.
+     *
+     * @return array{byMethod: Collection<int, \stdClass>, byRecorder: Collection<int, \stdClass>, received: string, reversed: string, total: string, count: int, reversals: Collection<int, \stdClass>, deposits: Collection<int, \stdClass>, cashReceived: string, cashBanked: string, cashOnHand: string}
      */
     public function day(CarbonInterface $day): array
     {
@@ -25,7 +29,9 @@ final class CashUp
         $start = CarbonImmutable::parse($day->toDateString(), $tz)->startOfDay()->utc();
         $end = $start->addDay();
         [$from, $to] = [BusinessDate::instant($start), BusinessDate::instant($end)];
-        $payments = DB::table('payments')->whereNull('reversed_at')->where('paid_at', '>=', $from)->where('paid_at', '<', $to);
+        $payments = DB::table('payments')->whereNull('transferred_from_payment_id')->where('paid_at', '>=', $from)->where('paid_at', '<', $to);
+        // Real reversals (not transfers) made this day.
+        $reversed = DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', $from)->where('reversed_at', '<', $to);
 
         $byMethod = (clone $payments)->groupBy('method')->orderBy('method')
             ->selectRaw('method, COUNT(*) AS count, SUM(amount) AS total')->get()
@@ -41,13 +47,18 @@ final class CashUp
             ->get(['cash_deposits.id', 'cash_deposits.amount', 'cash_deposits.bank_reference', 'cash_deposits.notes', 'users.name AS by']);
 
         // Cash on hand as at the end of the day.
-        $cashReceived = (string) DB::table('payments')->whereNull('reversed_at')->where('method', 'CASH')->where('paid_at', '<', $to)->sum('amount');
+        $cashReceived = Decimal::subtract(
+            (string) DB::table('payments')->whereNull('transferred_from_payment_id')->where('method', 'CASH')->where('paid_at', '<', $to)->sum('amount'),
+            (string) DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('method', 'CASH')->where('reversed_at', '<', $to)->sum('amount'),
+        );
         $cashBanked = (string) DB::table('cash_deposits')->where('deposited_on', '<=', $day->toDateString())->sum('amount');
 
         return [
             'byMethod' => $byMethod,
             'byRecorder' => $byRecorder,
-            'total' => Decimal::normalize((string) (clone $payments)->sum('amount')),
+            'received' => $received = Decimal::normalize((string) (clone $payments)->sum('amount')),
+            'reversed' => $reversedTotal = Decimal::normalize((string) (clone $reversed)->sum('amount')),
+            'total' => Decimal::subtract($received, $reversedTotal),
             'count' => (int) $byMethod->sum('count'),
             'reversals' => $reversals,
             'deposits' => $deposits,
@@ -79,17 +90,23 @@ final class CashUp
                 ->groupByRaw('adjustment_date, COALESCE(category, type)')
                 ->selectRaw("adjustment_date::date AS date, CASE COALESCE(category, type) WHEN 'OPENING_BALANCE' THEN 'Opening balances' WHEN 'DEBIT_ADJUSTMENT' THEN 'Debit adjustments' WHEN 'CREDIT_ADJUSTMENT' THEN 'Credit adjustments' WHEN 'REFUND' THEN 'Credit refunded' WHEN 'WRITE_OFF' THEN 'Debt written off' END AS kind, SUM(amount) AS amount")->get())
             // The local date is computed once in a subquery, so the time zone is bound a single time.
-            ->concat(DB::query()->fromSub(DB::table('payments')->whereNull('reversed_at')
+            ->concat(DB::query()->fromSub(DB::table('payments')->whereNull('transferred_from_payment_id')
                 ->selectRaw('(paid_at AT TIME ZONE ?)::date AS local_date, method, amount', [$tz]), 'p')
                 ->whereBetween('local_date', [$from->toDateString(), $to->toDateString()])
                 ->groupBy('local_date', 'method')
                 ->selectRaw("local_date AS date, CONCAT('Received: ', method) AS kind, SUM(amount) AS amount")->get())
+            // A reversal is booked on the day it was made, so months already sent to the accountant stay as they were.
+            ->concat(DB::query()->fromSub(DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')
+                ->selectRaw('(reversed_at AT TIME ZONE ?)::date AS local_date, method, -amount AS amount', [$tz]), 'r')
+                ->whereBetween('local_date', [$from->toDateString(), $to->toDateString()])
+                ->groupBy('local_date', 'method')
+                ->selectRaw("local_date AS date, CONCAT('Reversed: ', method) AS kind, SUM(amount) AS amount")->get())
             ->concat(DB::table('cash_deposits')->whereBetween('deposited_on', [$from->toDateString(), $to->toDateString()])
                 ->groupBy('deposited_on')->selectRaw("deposited_on::date AS date, 'Cash banked' AS kind, SUM(amount) AS amount")->get());
 
         return array_values($rows->map(fn ($row) => [
             'date' => CarbonImmutable::parse($row->date)->toDateString(),
-            'kind' => str_replace(['Received: MPESA', 'Received: CASH', 'Received: BANK', 'Received: OTHER'], ['Received: M-Pesa', 'Received: cash', 'Received: bank', 'Received: other'], (string) $row->kind),
+            'kind' => str_replace(['MPESA', 'CASH', 'BANK', 'OTHER'], ['M-Pesa', 'cash', 'bank', 'other'], (string) $row->kind),
             'amount' => Decimal::normalize((string) $row->amount),
         ])->sortBy(fn ($row) => $row['date'].$row['kind'])->all());
     }

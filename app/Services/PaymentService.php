@@ -11,6 +11,7 @@ use App\Models\PaymentAllocation;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Models\User;
+use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
 use App\Support\Decimal;
 use App\Support\Idempotency;
@@ -433,6 +434,8 @@ class PaymentService
                     $this->allocateToTarget($payment, $target, $column, $recordedBy, $allocationReason);
                 }
                 $this->applyCustomerCredit($customer);
+                // Paid enough to stop being due: take them off the field list straight away.
+                app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
                 // Sent after commit, and never blocks the payment.
                 app(CustomerNotifications::class)->paymentReceived($payment);
 

@@ -83,6 +83,10 @@ Artisan::command('collections:review-plans', function (CollectionAgreementServic
     $reminded = $agreements->remindUpcoming();
     $this->info("Plans completed: {$result['completed']}, broken: {$result['broken']}. Instalment reminders: {$reminded}.");
 
+    // Jobs for customers who paid or agreed a plan since being sent to the field are closed every morning too.
+    $stale = $worklist->cancelStaleDisconnectionJobs();
+    $this->info("Field-list disconnections no longer due: {$stale}.");
+
     // Customers still due for disconnection some days after their warning go onto the field list.
     $days = (int) config('billing.collections.auto_field_after_days', 0);
     $system = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first();

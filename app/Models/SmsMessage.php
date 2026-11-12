@@ -29,6 +29,9 @@ class SmsMessage extends Model
 
     public const SENT = 'SENT';
 
+    /** Africa's Talking confirmed it reached the phone. */
+    public const DELIVERED = 'DELIVERED';
+
     public const LOGGED = 'LOGGED';
 
     public const FAILED = 'FAILED';
@@ -49,7 +52,8 @@ class SmsMessage extends Model
 
     protected function casts(): array
     {
-        return ['sent_at' => 'datetime', 'edited_at' => 'datetime', 'attempts' => 'integer'];
+        return [
+            'delivered_at' => 'datetime', 'sent_at' => 'datetime', 'edited_at' => 'datetime', 'attempts' => 'integer'];
     }
 
     /** @return BelongsTo<User, $this> */
