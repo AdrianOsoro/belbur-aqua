@@ -19,6 +19,27 @@ final class PhoneNumber
     }
 
     /**
+     * Every Kenyan mobile in a typed list, as +2547…: separated by commas, semicolons or new lines, or by
+     * spaces between whole numbers ("0712 345 678" is one number written with spaces).
+     *
+     * @return list<string>
+     */
+    public static function list(string $typed): array
+    {
+        $phones = [];
+        foreach (preg_split('/[,;\r\n]+/', $typed) ?: [] as $chunk) {
+            $whole = self::kenyan(trim($chunk));
+            foreach ($whole !== null ? [$whole] : array_map(self::kenyan(...), preg_split('/\s+/', trim($chunk)) ?: []) as $phone) {
+                if ($phone !== null) {
+                    $phones[] = $phone;
+                }
+            }
+        }
+
+        return array_values(array_unique($phones));
+    }
+
+    /**
      * The digits to look for when a search looks like a phone number, without the 0 or +254 in front:
      * "+254712345678", "0712 345 678" and "712-345" all find a phone saved as 0712345678. Null when
      * the search is not phone-like (letters, or fewer than 4 digits).

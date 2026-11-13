@@ -2,6 +2,8 @@
 
 use App\Http\Middleware\EnsureUserCan;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\RequireAdminTwoFactor;
+use App\Support\SystemHealth;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -21,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->web(append: [
             EnsureUserIsActive::class,
+            RequireAdminTwoFactor::class,
         ]);
 
         $middleware->alias([
@@ -28,6 +31,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Also kept in the database, for the System health page and the staff alert text.
+        $exceptions->report(fn (Throwable $e) => SystemHealth::record($e));
+
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

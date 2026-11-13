@@ -317,3 +317,19 @@ Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer
 **Customers texting in.** Set `SMS_INBOUND_TOKEN` to a random secret of at least 32 characters and, in the Africa's Talking dashboard, set the incoming-messages callback to `https://<your site>/sms/inbound/<that token>`. A customer who texts `BAL` gets their balance and payment details back; any other text gets a short help reply. One reply per number every ten minutes; numbers on no account get no reply.
 
 Belbur already has an Africa's Talking account: put its username and API key in `.env` (`AFRICASTALKING_USERNAME`, `AFRICASTALKING_API_KEY`, `AFRICASTALKING_SANDBOX=false`). Ask Africa's Talking for a registered sender ID for transactional messages; customers who blocked promotional texts ("UserInBlacklist") are otherwise not reached. Bill texts wait on the billing run for review (`SMS_BILL_REVIEW=true`); wording is in `config/sms.php` → `templates`, kept to plain characters so each SMS part holds 160 characters.
+
+## 14. Knowing when something breaks
+
+*Administration → System health* shows server errors (each kind once, with how often it happened), background tasks that failed, and when the queue worker and the scheduler last ran. The same problems show on the dashboard's Today list.
+
+- **Alert texts.** Put the staff phones to text in *Settings → Text messages → Staff phones for system alerts*. Between 07:00 and 21:00 the scheduler checks every hour, and texts those phones when something needs attention. It texts at most once a day for the same problems; a new problem texts again. The text is sent directly, not through the queue, so it still goes out when the queue worker is what stopped. It follows the text-message switches: in test mode only the test phones get it, and while texts are paused it waits as Paused.
+- **Stopped worker or scheduler.** Both leave a sign of life every 5 minutes. After 15 minutes without one, it is reported. This needs the scheduler cron line (§7) and Supervisor (§6). It is checked in production only; set `MONITORING_EXPECTED=true` to check elsewhere.
+- **The whole site down.** Nothing on the server can report that, so add a free outside check. In UptimeRobot (or a similar service), create an HTTPS monitor for `https://<your site>/up` every 5 minutes. Point its alerts at the phone app or email of whoever looks after the server.
+- **Optional.** For full error details with stack traces, connect an error-reporting service such as Sentry. Server errors are still kept on the System health page and in `storage/logs/laravel.log`.
+
+## 15. Administrator sign-in
+
+In production, an administrator must add a second step to their sign-in before they can use any page other than *Security settings*: two-factor authentication with an authenticator app (Google Authenticator, Microsoft Authenticator), or a passkey. The meter agent is not asked.
+
+- **Before launch:** each administrator signs in once, turns it on under *Your account → Security*, and keeps the recovery codes somewhere safe (a password manager). For a lost phone with no recovery codes, run `php artisan staff:reset-two-factor <their email>` on the server; they set it up again at their next sign-in.
+- **To turn it off** (not recommended), set `ADMIN_TWO_FACTOR_REQUIRED=false` in `.env`, then run `php artisan config:cache`.

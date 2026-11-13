@@ -71,6 +71,7 @@ final class AdminNavigation
                 ]),
                 self::item('admin.activity.index', 'Activity log', 'clock'),
                 self::item('admin.backups.index', 'Backups', 'circle-stack'),
+                self::item('admin.system.index', 'System health', 'heart'),
             ]],
         ];
     }

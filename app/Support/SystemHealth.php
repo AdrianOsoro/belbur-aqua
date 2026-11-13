@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\ErrorReport;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * Knowing when something breaks, without reading log files on the server: server errors are recorded
+ * (one row per kind of error), failed background jobs are counted, and the queue worker and scheduler
+ * leave a heartbeat every few minutes. Problems show on the dashboard and the System health page, and
+ * are texted to the staff alert phones (system:alert).
+ */
+final class SystemHealth
+{
+    /** Record a server error. Never throws: reporting must not turn one error into two. */
+    public static function record(Throwable $exception): void
+    {
+        try {
+            $location = Str::after($exception->getFile(), base_path().DIRECTORY_SEPARATOR).':'.$exception->getLine();
+            // A page request has a route; anything else is background work (queue, scheduler, commands).
+            $request = request();
+            $where = $request->route() !== null
+                ? $request->method().' /'.ltrim($request->path(), '/')
+                : 'Background: '.Str::limit(implode(' ', array_slice((array) ($_SERVER['argv'] ?? []), 1)), 200);
+            $now = now();
+            self::connection()->statement(
+                'INSERT INTO error_reports (fingerprint, exception, message, location, url, occurrences, first_seen_at, last_seen_at)
+                 VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                 ON CONFLICT (fingerprint) DO UPDATE SET occurrences = error_reports.occurrences + 1, message = EXCLUDED.message,
+                     url = EXCLUDED.url, last_seen_at = EXCLUDED.last_seen_at, resolved_at = NULL',
+                [hash('sha256', $exception::class.'|'.$location), Str::limit($exception::class, 250, ''),
+                    Str::limit($exception->getMessage() !== '' ? $exception->getMessage() : '(no message)', 1000), Str::limit($location, 250, ''),
+                    Str::limit($where, 490, ''), $now, $now],
+            );
+        } catch (Throwable) {
+            // The database itself may be what failed; the error is still in the log file.
+        }
+    }
+
+    /** The queue worker or scheduler showing it is alive. */
+    public static function beat(string $what): void
+    {
+        Cache::forever('health:'.$what, now()->getTimestamp());
+    }
+
+    public static function lastBeat(string $what): ?CarbonImmutable
+    {
+        $at = Cache::get('health:'.$what);
+
+        return is_int($at) ? CarbonImmutable::createFromTimestamp($at) : null;
+    }
+
+    /**
+     * What needs attention, by key, in plain words. Empty when all is well.
+     *
+     * @return array<string, string>
+     */
+    public static function problems(): array
+    {
+        $problems = [];
+        $errors = ErrorReport::query()->whereNull('resolved_at')->where('last_seen_at', '>=', now()->subDays(7));
+        $count = (int) (clone $errors)->sum('occurrences');
+        if ($count > 0) {
+            $latest = (clone $errors)->latest('last_seen_at')->first();
+            $problems['errors'] = $count.' server '.Str::plural('error', $count).' in the last 7 days, the latest at '
+                .$latest?->last_seen_at->timezone(BusinessDate::timezone())->format('j M H:i').'.';
+        }
+        $failed = DB::table('failed_jobs')->count();
+        if ($failed > 0) {
+            $problems['failed-jobs'] = $failed.' background '.Str::plural('task', $failed).' failed (texts, imports or billing work) and did not finish.';
+        }
+        if ((bool) config('monitoring.expected')) {
+            $limit = now()->subMinutes(max(5, (int) config('monitoring.heartbeat_minutes', 15)));
+            foreach (['scheduler' => 'The scheduler (daily reminders, backups check, data health scan)', 'queue' => 'The queue worker (texts, imports, receipts)'] as $what => $label) {
+                $beat = self::lastBeat($what);
+                if ($beat === null || $beat->lt($limit)) {
+                    $problems[$what] = $label.' has not run '.($beat ? 'since '.$beat->timezone(BusinessDate::timezone())->format('j M H:i') : 'yet').'.';
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Errors are written on their own connection, so they are kept even when the work that failed is
+     * rolled back (and are not lost to a database transaction already aborted by the error). Tests use
+     * the normal connection, so nothing outlives a test.
+     */
+    private static function connection(): ConnectionInterface
+    {
+        if (app()->runningUnitTests()) {
+            return DB::connection();
+        }
+        $default = (string) config('database.default');
+        if (config('database.connections.monitoring') === null) {
+            config(['database.connections.monitoring' => config('database.connections.'.$default)]);
+        }
+
+        return DB::connection('monitoring');
+    }
+}

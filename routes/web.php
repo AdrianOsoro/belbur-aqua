@@ -168,6 +168,7 @@ Route::middleware([
     Route::livewire('/staff', 'admin.staff.manage-staff')->name('staff.index');
     Route::livewire('/activity', 'admin.activity.activity-log')->name('activity.index');
     Route::livewire('/backups', 'admin.backups.backups')->name('backups.index');
+    Route::livewire('/system', 'admin.system.system-health')->name('system.index');
     Route::livewire('/messages', 'admin.messages.sms-messages')->name('messages.index');
     Route::livewire('/messages/new', 'admin.messages.compose')->name('messages.compose');
     Route::livewire('/messages/bill-texts', 'admin.messages.bill-texts')->name('messages.bills');

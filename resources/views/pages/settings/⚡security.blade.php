@@ -181,6 +181,12 @@ new #[Title('Security settings')] class extends Component {
     <flux:heading level="2" class="sr-only">{{ __('Security settings') }}</flux:heading>
 
     <x-pages::settings.layout :heading="__('Update password')" :subheading="__('Ensure your account is using a long, random password to stay secure')">
+        @if (config('auth.admin_two_factor') && \App\Support\Staff::permits(auth()->user(), 'manage') && ! \App\Http\Middleware\RequireAdminTwoFactor::secured(auth()->user()))
+            {{-- Administrators are sent here until their account has a second step at sign-in. --}}
+            <x-ui.notice variant="warning" class="mb-6">
+                <span><strong>Add a second step to your sign-in before continuing.</strong> Administrators can move money and text every customer, so a password alone is not enough. Turn on two-factor authentication below (with an authenticator app such as Google Authenticator) or add a passkey, then the other pages open again.</span>
+            </x-ui.notice>
+        @endif
         <form method="POST" wire:submit="updatePassword" class="mt-6 space-y-6">
             <flux:input
                 wire:model="current_password"
