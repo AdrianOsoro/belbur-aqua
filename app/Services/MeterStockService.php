@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\User;
+use App\Support\BusinessDate;
 use App\Support\Staff;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -77,7 +78,7 @@ class MeterStockService
             if (MeterInstallation::query()->where('meter_id', $meter->id)->whereNull('removed_at')->exists()) {
                 throw ValidationException::withMessages(['status' => 'This meter is on a connection. Replace it from the customer\'s page first.']);
             }
-            $notes = trim(collect([$meter->notes, filled($note) ? now()->format('j M Y').': '.trim($note) : null])->filter()->implode("\n"));
+            $notes = trim(collect([$meter->notes, filled($note) ? BusinessDate::today()->format('j M Y').': '.trim($note) : null])->filter()->implode("\n"));
             $meter->update(['status' => $status, 'notes' => $notes !== '' ? $notes : null]);
 
             return $meter;

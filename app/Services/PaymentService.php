@@ -428,7 +428,9 @@ class PaymentService
         }
         // A bank or cash reference that is a known M-Pesa receipt code is most likely that M-Pesa payment keyed
         // under the wrong method (its notification would then be recorded a second time): confirm it first.
-        if ($method !== 'MPESA' && ! $allowRepeated && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->exists()) {
+        // (Also one already recorded as an M-Pesa payment, with no receipt row yet: the receipt paid twice.)
+        if ($method !== 'MPESA' && ! $allowRepeated && (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->exists()
+            || Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->exists())) {
             throw ValidationException::withMessages(['transactionReference' => strtoupper(trim($reference)).' is an M-Pesa receipt code. If this payment came by M-Pesa, choose M-Pesa; if it really is a different payment with the same reference, confirm it and save again.']);
         }
         // A reversed payment no longer holds its reference: the money can be recorded again correctly. Only the

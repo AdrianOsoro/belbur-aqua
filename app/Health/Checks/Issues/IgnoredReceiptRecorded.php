@@ -35,7 +35,7 @@ final class IgnoredReceiptRecorded extends Check
 
     public function query(): Builder
     {
-        $query = DB::table('payments as p')->whereNull('p.reversed_at')->where('p.method', 'MPESA')
+        $query = DB::table('payments as p')->whereNull('p.reversed_at') // any method: a bank or cash entry of a reversed receipt is the same money
             ->join('customers as customer', 'customer.id', '=', 'p.customer_id')
             ->join('mpesa_transactions as t', fn ($join) => $join->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(p.transaction_reference))')
                 ->where(fn ($q) => $q->where('t.status', 'IGNORED')->orWhereNotNull('t.mpesa_reversed_at')));

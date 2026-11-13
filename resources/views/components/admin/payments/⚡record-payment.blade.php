@@ -311,10 +311,27 @@ new class extends Component
         if ($existing->isEmpty()) {
             // A bank or cash reference that is a known M-Pesa receipt code: confirm it is a different payment
             // (the server asks; the screen offered no way to confirm).
-            if ($this->method !== 'MPESA' && \App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])->exists()) {
+            if ($this->method !== 'MPESA' && (\App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])->exists()
+                || Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->exists())) {
                 return ['label' => 'the M-Pesa receipt '.$key, 'same_customer' => false,
                     'message' => $key.' is an M-Pesa receipt code. If this money came by M-Pesa, choose M-Pesa; if it really is a different payment, tick the box below.',
                     'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa code already recorded as a bank or cash payment: most likely the same money (the server
+            // asks to confirm; the screen offered no box, so a different payment could never be recorded).
+            if ($this->method === 'MPESA' && ($other = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+                ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->first()) !== null) {
+                return ['label' => $other->payment_number, 'same_customer' => false,
+                    'message' => $key.' is already recorded as a '.strtolower((string) $other->method).' payment ('.$other->payment_number.' for '.$other->customer?->customer_number.'). If that was this M-Pesa money, it is recorded already; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa receipt waiting on the M-Pesa page for another customer: recording it here for this one
+            // put the money on the wrong account unseen.
+            if ($this->method === 'MPESA' && ($row = \App\Models\MpesaTransaction::query()->with('customer:id,customer_number')->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->whereIn('status', [\App\Models\MpesaTransaction::MATCHED])->whereNotNull('customer_id')->where('customer_id', '!=', $this->selectedCustomerId)->first()) !== null) {
+                return ['label' => $key, 'same_customer' => false,
+                    'message' => 'M-Pesa '.$key.' is waiting on the M-Pesa page, matched to '.$row->customer?->customer_number.' (the account number the payer typed). If it really is this customer\'s, tick the box below.',
+                    'confirm' => 'This really is this customer\'s payment'];
             }
             // An M-Pesa receipt set aside on the M-Pesa page as not a customer payment: recorded only once confirmed.
             if ($this->method === 'MPESA' && ($ignored = \App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])

@@ -408,7 +408,7 @@ new #[Title('M-Pesa payments')] class extends Component
                     <flux:button variant="primary" icon="banknotes">Record {{ number_format($toRecord->count()) }} {{ Str::plural('payment', $toRecord->count()) }}</flux:button>
                 </flux:modal.trigger>
                 <x-ui.confirm name="confirm-record-statement" title="Record these M-Pesa payments?" action="recordStatement" confirmLabel="Record payments">
-                    <p>{{ number_format($toRecord->count()) }} payments totalling <x-ui.money :amount="$toRecord->reduce(fn ($sum, $row) => Decimal::add($sum, (string) $row->amount), '0.00')" />, each for the customer shown and settling their oldest charges first. Each customer gets the usual receipt text.</p>
+                    <p>{{ number_format($toRecord->count()) }} {{ \Illuminate\Support\Str::plural('payment', $toRecord->count()) }} totalling <x-ui.money :amount="$toRecord->reduce(fn ($sum, $row) => Decimal::add($sum, (string) $row->amount), '0.00')" />, each for the customer shown and settling their oldest charges first. Each customer gets the usual receipt text.</p>
                     @if (count($hold))<p>{{ count($hold) }} held back for you to assign by hand.</p>@endif
                 </x-ui.confirm>
             @else

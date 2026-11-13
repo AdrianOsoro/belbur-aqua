@@ -370,7 +370,7 @@ new class extends Component
                     <flux:button variant="primary" icon="paper-airplane">Send all {{ number_format($heldTexts->total()) }}</flux:button>
                 </flux:modal.trigger>
             </div>
-            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill texts?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
+            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill {{ \Illuminate\Support\Str::plural('text', $heldTexts->total()) }}?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
                 <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
             </x-ui.confirm>
             <div class="overflow-x-auto rounded-lg border">

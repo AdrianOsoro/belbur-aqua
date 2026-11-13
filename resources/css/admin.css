@@ -1460,6 +1460,9 @@
         padding: 4px 0;
         border: 0;
         text-align: right;
+        /* Stacked on a phone, a long value wraps instead of running off the card. */
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 
     /* Cards, not rows: drop the pinned first column, hover tint and column dividers. */

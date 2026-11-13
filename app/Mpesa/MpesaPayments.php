@@ -106,7 +106,8 @@ final class MpesaPayments
                 // Kept as data (mpesa_reversed_at), not only in the note: a later move, repeat notification or
                 // correction rewrote the note, and the reversed receipt could then be recorded again.
                 $live = self::liveTotal($reversal['receipt']);
-                $recorded = Decimal::compare($live, '0') > 0;
+                // Money held under the code by any method (a bank or cash entry of it is the same money).
+                $recorded = Decimal::compare($live, '0') > 0 || Payment::query()->whereNull('reversed_at')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reversal['receipt']))])->exists();
                 $rows = MpesaTransaction::query()->where('trans_id', $reversal['receipt'])->lockForUpdate()->get();
                 foreach ($rows as $transaction) {
                     $summary['reversed']++;
@@ -245,7 +246,7 @@ final class MpesaPayments
                     $part['customer'], null, Decimal::normalize($part['amount']), 'MPESA', $transaction->paid_at, $actor, $transaction->trans_id,
                     notes: 'Part of M-Pesa '.$transaction->trans_id.' split between '.count($parts).' customers'.($transaction->payer ? ' · '.$transaction->payer : ''),
                     operationKey: $this->operationKey('mpesa:'.$transaction->trans_id.':'.$part['customer']->id.($ever > 0 ? ':after-'.$ever : '')),
-                    allowRepeatedReference: $index > 0 || Decimal::compare($live, '0') > 0,
+                    allowRepeatedReference: $index > 0 || Decimal::compare($live, '0') > 0 || str_starts_with((string) $transaction->note, 'This code is already recorded as a'),
                     receiptRemainder: Decimal::compare($live, '0') > 0,
                 );
             }
@@ -651,7 +652,8 @@ final class MpesaPayments
                 // The rest is keyed by how many payments the receipt ever had (a count that only grows): keyed by the
                 // live total, a rest after a reversal reused an earlier key and replayed that payment.
                 operationKey: $this->operationKey('mpesa:'.$transaction->trans_id.(($ever = self::paymentsEver($transaction->trans_id)) > 0 ? ':rest-after-'.$ever : '')),
-                allowRepeatedReference: Decimal::compare($live, '0') > 0,
+                // (Or assigned on purpose from the M-Pesa page after its note said a bank or cash entry uses the code.)
+                allowRepeatedReference: Decimal::compare($live, '0') > 0 || ($strict && str_starts_with((string) $transaction->note, 'This code is already recorded as a')),
                 receiptRemainder: Decimal::compare($live, '0') > 0,
                 reconnectionRequest: $target instanceof ReconnectionRequest ? $target : null,
                 allocationReason: $target !== null ? trim((string) $reason) : null,

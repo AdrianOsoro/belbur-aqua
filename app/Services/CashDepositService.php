@@ -22,6 +22,9 @@ class CashDepositService
      */
     public function record(CarbonInterface $date, string $amount, string $reference, User $actor, ?string $notes = null, bool $moreThanOnHand = false): int
     {
+        if (preg_match('/\.\d{3,}\s*\z/', trim($amount)) === 1) {
+            throw ValidationException::withMessages(['depositAmount' => 'Enter the amount in shillings and cents (at most 2 decimals).']);
+        }
         try {
             $amount = Decimal::nonNegative(trim($amount), 2);
         } catch (\InvalidArgumentException) {

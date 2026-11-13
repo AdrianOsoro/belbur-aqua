@@ -9,6 +9,7 @@ use App\Models\Zone;
 use App\Sms\MessageTemplate;
 use App\Sms\Messenger;
 use App\Support\ActivityLog;
+use App\Support\BusinessDate;
 use App\Support\Staff;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -48,6 +49,18 @@ class InterruptionService
 
         $interruption = DB::transaction(function () use ($kind, $cause, $zones, $startsAt, $expectedEnd, $notify, $actor) {
             $actor = Staff::admin($actor);
+            // One open interruption per zone at a time: two admins logging the same burst texted every customer
+            // twice (and twice again on restore).
+            DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-interruptions'))");
+            $open = ServiceInterruption::query()->whereNull('ended_at')->with('creator:id,name')->get()
+                // (The same cause on overlapping zones: a second planned job on another day is a different one.)
+                ->first(fn (ServiceInterruption $i) => mb_strtolower(trim((string) $i->cause)) === mb_strtolower(trim($cause))
+                    && ($zones === [] || (array) $i->zones === [] || array_intersect($zones, (array) $i->zones) !== []));
+            if ($open !== null) {
+                throw ValidationException::withMessages(['zones' => $open->zonesLabel().' already has an open interruption ("'.$open->cause.'", logged'
+                    .($open->creator ? ' by '.$open->creator->name : '').' at '.$open->created_at?->timezone(BusinessDate::timezone())->format('j M g:ia')
+                    .'). It is already logged; end it when supply is back.']);
+            }
             $interruption = ServiceInterruption::query()->create([
                 'kind' => $kind, 'cause' => $cause, 'zones' => $zones, 'starts_at' => $startsAt, 'expected_end_at' => $expectedEnd,
                 'notify' => $notify, 'created_by' => $actor->id,

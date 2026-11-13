@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\CutoverEvent;
 use App\Models\MeterInstallation;
@@ -107,11 +108,30 @@ class CutoverService
         return DB::transaction(function () use ($customer, $amount, $asOf, $actor, $reason) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
             $actor = Staff::admin($actor);
+            // A debt put on an inactive account is chased by nobody (and deactivating with a debt is refused).
+            if ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') > 0) {
+                throw ValidationException::withMessages(['openingBalance' => $customer->name.' is inactive: reactivate the customer first, or confirm 0 if nothing is owed.']);
+            }
             if (CutoverEvent::query()->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
                 throw ValidationException::withMessages(['openingBalance' => 'This customer\'s opening balance is already confirmed. Use an account adjustment for later changes.']);
             }
 
             $adjustment = null;
+            // An opening balance already typed on the adjustment form: confirmed by linking it when the amounts
+            // agree (the step could never complete, a second one being refused); otherwise said plainly.
+            $typed = AccountAdjustment::query()->where('customer_id', $customer->id)->where('type', 'OPENING_BALANCE')->first();
+            if ($typed !== null) {
+                if (Decimal::compare((string) $typed->amount, $amount) !== 0) {
+                    throw ValidationException::withMessages(['openingBalance' => 'An opening balance of KES '.Decimal::format((string) $typed->amount).' is already on this account (added by hand). '
+                        .'Confirm that amount, or change it with a debit or credit adjustment first.']);
+                }
+
+                return CutoverEvent::query()->create([
+                    'customer_id' => $customer->id, 'type' => CutoverEvent::OPENING_BALANCE,
+                    'confirmed_value' => $amount, 'account_adjustment_id' => $typed->id,
+                    'reason' => trim($reason), 'recorded_by' => $actor->id,
+                ]);
+            }
             if (Decimal::compare($amount, '0') !== 0) {
                 $negative = Decimal::compare($amount, '0') < 0;
                 $adjustment = $this->adjustments->record(

@@ -53,9 +53,13 @@ class AccountSettlementService
             }
             // Credit from an M-Pesa payment whose receipt M-Pesa reversed (or that was set aside) is not money held:
             // refunding it paid out money never received.
-            $doubtful = Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('method', 'MPESA')
+            // (Any method under a receipt code; and a receipt still in review, or matched to someone else, is not
+            // settled money either: refunded before review, it went to the wrong person.)
+            $doubtful = Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')
                 ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))')
-                    ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')->orWhere('t.status', MpesaTransaction::IGNORED)))
+                    ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')->orWhere('t.status', MpesaTransaction::IGNORED)
+                        ->orWhere(fn ($q) => $q->where('payments.method', 'MPESA')->whereIn('t.status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED]))
+                        ->orWhere(fn ($q) => $q->where('payments.method', 'MPESA')->whereNotNull('t.customer_id')->whereColumn('t.customer_id', '!=', 'payments.customer_id'))))
                 ->value('transaction_reference');
             // ... or from a receipt recorded for more than M-Pesa says it brought in (1,500 typed for 150).
             $doubtful ??= Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('method', 'MPESA')
@@ -124,6 +128,10 @@ class AccountSettlementService
 
     private function amount(string $amount): string
     {
+        // Cents only: 100.005 was rounded quietly.
+        if (preg_match('/\.\d{3,}\s*\z/', trim($amount)) === 1) {
+            throw ValidationException::withMessages(['amount' => 'Enter the amount in shillings and cents (at most 2 decimals).']);
+        }
         try {
             $amount = Decimal::nonNegative(trim($amount), 2);
         } catch (\InvalidArgumentException) {

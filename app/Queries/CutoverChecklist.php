@@ -247,8 +247,9 @@ final class CutoverChecklist
         // for a customer imported without one (that reopened the finished checklist). Customers with no import
         // results at all (imported before results were kept) count all their connections.
         $query->where(fn ($query) => $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.connection_id', $installations.'.connection_id'))
+            // (Only results that created or connected something: a later re-upload's SKIPPED rows are no history.)
             ->orWhereNotExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->join('connections as own', 'own.id', '=', $installations.'.connection_id')
-                ->whereColumn('r.customer_id', 'own.customer_id')));
+                ->whereColumn('r.customer_id', 'own.customer_id')->whereIn('r.outcome', [CustomerImportResult::CREATED, CustomerImportResult::SERVICE_ADDED])));
     }
 
     /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */

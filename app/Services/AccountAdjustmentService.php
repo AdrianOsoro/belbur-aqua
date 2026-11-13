@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\CutoverEvent;
 use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -79,7 +80,9 @@ class AccountAdjustmentService
                 }
                 // One opening balance per customer, checked under the customer's lock: two admins saving at once
                 // both passed the form's check and doubled the starting debt.
-                if ($type === 'OPENING_BALANCE' && AccountAdjustment::query()->where('customer_id', $customer->id)->where('type', 'OPENING_BALANCE')->exists()) {
+                // (Also one confirmed at go-live as a credit or as nothing owed: no second starting debt.)
+                if ($type === 'OPENING_BALANCE' && (AccountAdjustment::query()->where('customer_id', $customer->id)->where('type', 'OPENING_BALANCE')->exists()
+                    || CutoverEvent::query()->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_BALANCE)->exists())) {
                     throw ValidationException::withMessages(['type' => 'This customer already has an opening balance. Use a debit or credit adjustment to change it.']);
                 }
                 if ($connection !== null) {

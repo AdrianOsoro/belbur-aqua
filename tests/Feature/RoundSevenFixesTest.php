@@ -9,11 +9,13 @@ use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\MpesaTransaction;
 use App\Models\Payment;
+use App\Models\PaymentArrangement;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\MpesaPayments;
 use App\Services\AccountAdjustmentService;
+use App\Services\AccountSettlementService;
 use App\Services\BillingPeriodService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
@@ -26,6 +28,7 @@ use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 // Fixes from the seventh round of the pre-launch deep test.
@@ -387,4 +390,30 @@ it('closes a connection on the 1st with no water since the last bill without bil
 
     expect($installation->connection->fresh()->status)->toBe('CLOSED')
         ->and(Bill::query()->where('connection_id', $installation->connection_id)->count())->toBe(1);
+});
+
+// Round 11.
+
+it('asks to confirm a bank payment under a code already recorded as M-Pesa', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'MPESA', now(), $this->admin, 'SA91000001');
+
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'BANK', now(), $this->admin, 'SA91000001'))->toThrow(ValidationException::class);
+});
+
+it('does not send a plan text once the plan is cancelled', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $plan = PaymentArrangement::query()->create(['customer_id' => $customer->id, 'status' => 'CANCELLED', 'total_amount' => '1000.00', 'created_by' => $this->admin->id]);
+    $text = SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'arrangement_agreed', 'subject' => 'plan:'.$plan->id,
+        'phone' => '+254712345678', 'body' => 'Plan agreed', 'status' => SmsMessage::QUEUED]);
+
+    expect(app(Messenger::class)->checkBeforeSend($text->fresh()))->toBeFalse()
+        ->and($text->fresh()->error)->toContain('no longer active');
+});
+
+it('refuses a refund cent fractions', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', now(), $this->admin);
+
+    expect(fn () => app(AccountSettlementService::class)->refundCredit($customer, '100.005', 'cash', '', 'Test', $this->admin))->toThrow(ValidationException::class);
 });

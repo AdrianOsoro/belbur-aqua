@@ -9,6 +9,7 @@ use App\Models\PaymentAllocationAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
 use App\Support\ActivityLog;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
 use App\Support\Staff;
@@ -68,7 +69,7 @@ class ReconnectionService
             }
             $request = ReconnectionRequest::create([
                 'request_number' => 'REC-'.Str::uuid(), 'customer_id' => $customer->id,
-                'connection_id' => $connection->id, 'fee_amount' => $fee, 'assessed_at' => today(),
+                'connection_id' => $connection->id, 'fee_amount' => $fee, 'assessed_at' => BusinessDate::today(),
                 'requested_by' => $actor->id, 'notes' => $notes, 'status' => 'PENDING',
                 'disconnection_event_id' => $expectedDisconnectionId,
                 'operation_key' => $operationKey ?? (string) Str::uuid(),
