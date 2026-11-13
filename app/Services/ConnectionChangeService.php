@@ -229,29 +229,49 @@ class ConnectionChangeService
                 throw ValidationException::withMessages(['finalReading' => 'Enter the final meter reading.']);
             }
 
-            if ($value === null || trim($value) === '') {
-                return $baseline;
-            }
+            // No reading given: the last reading stands (an unbilled month with water still gets its standing fee).
+            $value = ($value === null || trim($value) === '') ? $baseline : $this->reading($value, 'finalReading');
             // A meter only counts up: a final reading below the last billed one is a misread.
-            $value = $this->reading($value, 'finalReading');
             if (Decimal::compare($value, $baseline, 4) < 0) {
                 // Below an estimate, not a real reading: the estimate is lowered to it first.
                 $baseline = $this->trueUpTo($installation, CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth(), $value, $actor);
             }
             // Water used before the disconnection and not billed yet: billed now, for the month of the
-            // disconnection (it was stored as the final reading and never charged).
-            if (Decimal::compare($value, $baseline, 4) > 0) {
-                $off = $connection->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('effective_date')->orderByDesc('id')->value('effective_date');
-                $month = CarbonImmutable::parse((string) ($off ?? $date->toDateString()))->startOfMonth();
-                // Disconnected on the 1st: the last month with water is the one before.
-                if (app(BillingService::class)->disconnectedAllMonth($connection, $month)) {
-                    $month = $month->subMonth();
+            // disconnection (it was stored as the final reading and never charged). A month with water and no bill
+            // is billed even when the meter shows no more use: its standing fee is owed, as on an active close.
+            $off = $connection->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('effective_date')->orderByDesc('id')->value('effective_date');
+            $month = CarbonImmutable::parse((string) ($off ?? $date->toDateString()))->startOfMonth();
+            $billing = app(BillingService::class);
+            // Disconnected on the 1st: the last month with water is the one before.
+            if ($billing->disconnectedAllMonth($connection, $month)) {
+                $month = $month->subMonth();
+            }
+            $first = $billing->firstBillableMonth($connection);
+            // (A month after one already billed is billable whatever the first bill month says.)
+            $billable = ($first !== null && $month->toDateString() >= $first->toDateString())
+                || MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')->whereDate('billing_period', '<', $month->toDateString())->exists();
+            $readingFor = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+                ->whereDate('billing_period', '>=', $month->toDateString())->orderByDesc('billing_period')->orderByDesc('id')->first();
+            // (Only when the disconnection date is known: without one there is no month to put it in.)
+            $unbilled = $off !== null && $billable && $readingFor === null;
+            if (Decimal::compare($value, $baseline, 4) > 0 || $unbilled) {
+                if (! $billable) {
+                    // Disconnected on the day its billing started (a handover's new owner): no month of this
+                    // connection had water, so there is nothing to bill it to.
+                    if (Decimal::compare($value, $baseline, 4) > 0) {
+                        throw ValidationException::withMessages(['finalReading' => 'This connection was disconnected the day its billing started, so no month of it can be billed for that water. '
+                            .'Close it with the last reading ('.Decimal::format($baseline, 4).') and add any charge on the customer\'s account.']);
+                    }
+
+                    return $value;
                 }
-                $billed = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
-                    ->whereDate('billing_period', '>=', $month->toDateString())->where('is_estimated', false)->orderByDesc('billing_period')->first();
-                if ($billed !== null) {
-                    throw ValidationException::withMessages(['finalReading' => $billed->billing_period->format('F Y').' is already billed at '.Decimal::format((string) $billed->reading_value, 4)
+                if ($readingFor !== null && ! $readingFor->is_estimated) {
+                    throw ValidationException::withMessages(['finalReading' => $readingFor->billing_period->format('F Y').' is already billed at '.Decimal::format((string) $readingFor->reading_value, 4)
                         .'. Close with that reading, or correct that bill first.']);
+                }
+                if ($readingFor !== null && app(BillingPeriodService::class)->isClosed($readingFor->billing_period)) {
+                    throw ValidationException::withMessages(['finalReading' => $readingFor->billing_period->format('F Y').' is closed, so its estimated bill cannot be replaced with this reading. '
+                        .'Reopen '.$readingFor->billing_period->format('F Y').' on Billing, close the connection, then close the month again.']);
                 }
                 try {
                     $this->readings->record($installation, $month, $date, $value, $actor, notes: 'Final reading on closing the connection (water used before the disconnection).',
@@ -266,7 +286,7 @@ class ConnectionChangeService
         }
         $value = $this->reading($value, 'finalReading');
         $month = CarbonImmutable::parse($date->toDateString())->startOfMonth();
-        if ($last !== null && $last->billing_period->toDateString() === $month->toDateString()) {
+        if ($last !== null && ! $last->is_estimated && $last->billing_period->toDateString() === $month->toDateString()) {
             if (Decimal::compare($value, (string) $last->reading_value, 4) !== 0) {
                 throw ValidationException::withMessages(['finalReading' => $month->format('F').' is already billed at '.Decimal::format((string) $last->reading_value, 4).'. Use that as the final reading, or correct that reading first.']);
             }

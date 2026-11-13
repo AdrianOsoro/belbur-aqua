@@ -53,7 +53,7 @@ final class Messenger
      * (no credit, a wrong sender ID or API key on go-live morning) is retried once fixed.
      */
     public const PERMANENT_FAILURES = ['UserInBlacklist', 'UserInBlackList', 'InvalidPhoneNumber', 'UnsupportedNumberType',
-        'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber'];
+        'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber', 'UserAccountSuspended', 'UserNotSubscribedToProduct'];
 
     /** Whether texts really go to customers now (a provider is set up and test mode is off). */
     public static function isLive(): bool
@@ -135,6 +135,10 @@ final class Messenger
         }
         // Cut to what fits in MAX_PARTS parts: "|" and other two-place characters count twice, so cutting at 459
         // characters still made a 4-part text.
+        // Whole lines from the end first (the "Queries" line before the amounts), then characters.
+        while (str_contains($body, "\n") && (mb_strlen($body) > self::MAX_LENGTH || MessageTemplate::parts($body) > self::MAX_PARTS)) {
+            $body = rtrim(mb_substr($body, 0, (int) mb_strrpos($body, "\n")));
+        }
         $body = mb_substr($body, 0, self::MAX_LENGTH);
         while (mb_strlen($body) > 0 && MessageTemplate::parts($body) > self::MAX_PARTS) {
             $body = mb_substr($body, 0, -1);
@@ -281,6 +285,15 @@ final class Messenger
             $changes['body'] = self::plain($this->freshBodies[$message->id]);
             unset($this->freshBodies[$message->id]);
         }
+        // An unedited bill text is built again with today's figures, as when it is released: one already in
+        // the queue when its reading was corrected went out with the old amounts.
+        if ($message->edited_at === null && ($bill = $this->billOf($message)) !== null) {
+            $notifications = app(CustomerNotifications::class);
+            $body = self::plain(str_contains((string) $message->subject, ':corrected:') ? $notifications->correctedBillBody($bill) : $notifications->billBody($bill));
+            if ($body !== $message->body) {
+                $changes['body'] = $body;
+            }
+        }
         if ($changes !== []) {
             $queued()->update($changes + ['updated_at' => now()]);
             $message->refresh();
@@ -292,6 +305,14 @@ final class Messenger
     private function sendWaiting(SmsMessage $message, string $from): bool
     {
         $waiting = fn () => SmsMessage::query()->whereKey($message->id)->where('status', $from);
+        // An edited bill text the account has moved on from, coming back from a pause, failure or test week: back
+        // to Bill texts to be checked (it was skipped with advice no screen could follow, and never sent).
+        if (in_array($from, [SmsMessage::PAUSED, SmsMessage::FAILED, SmsMessage::LOGGED], true) && $message->kind === 'bill_issued' && $message->edited_at !== null
+            && $message->customer_id !== null && BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
+            $this->skipped += $waiting()->update(['status' => SmsMessage::HELD, 'error' => 'Back for review: the account changed after the wording was edited. Edit it again or send it as it is.', 'updated_at' => now()]);
+
+            return false;
+        }
         if (($reason = $this->outOfDate($message, $from)) !== null) {
             $this->skipped += $waiting()->update(['status' => SmsMessage::SKIPPED, 'error' => $reason, 'updated_at' => now()]);
 
@@ -351,7 +372,9 @@ final class Messenger
             if ($bill === null) {
                 return 'Not sent: the bill no longer exists.';
             }
-            if (Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', 'VOID')->exists()) {
+            // (A correction of an older bill still goes: it fixes figures the customer already has.)
+            if (! str_contains((string) $message->subject, ':corrected:')
+                && Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', 'VOID')->exists()) {
                 return 'Not sent: out of date, a later bill has been issued.';
             }
             // A corrected-bill text has no due date in it and corrects a bill of any age.
@@ -371,6 +394,10 @@ final class Messenger
                 // on its own: send the bill text itself instead (it shows the corrected figures).
                 if (self::isLive() && ! (clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', $reached)->exists()) {
                     return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Messages, Try again, or "Send logged bill texts" on Bill texts): it shows the corrected figures.';
+                }
+                // The bill text itself is on its way and, unedited, is built with the corrected figures.
+                if ((clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING])->whereNull('edited_at')->exists()) {
+                    return 'Not sent: the bill text being sent now already shows the corrected figures.';
                 }
                 // Replaced by a later correction that already went out (a "Try again" on an old one sent a duplicate).
                 if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {

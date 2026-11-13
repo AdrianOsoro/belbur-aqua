@@ -84,7 +84,7 @@ final class CustomerImporter
         }
 
         $idCounts = $meterCounts = $phones = [];
-        $this->firstRowByPerson = $this->fileZones = $this->looseIds = [];
+        $this->firstRowByPerson = $this->firstRowPhoneKept = $this->fileZones = $this->looseIds = [];
         $spellings = [];
         foreach ($rows as [, $result]) {
             $values = $result['normalized'];
@@ -113,7 +113,13 @@ final class CustomerImporter
             if (! $blocked && $values['Name'] !== null && $values['MatchPhone'] !== null) {
                 $key = $this->namePhoneKey((string) $values['Name'], $values['MatchPhone']);
                 $repeat = isset($this->firstRowByPerson[$key]);
-                $this->firstRowByPerson[$key] ??= $sourceRow;
+                if (! $repeat) {
+                    $this->firstRowByPerson[$key] = $sourceRow;
+                    // Whether that row's phone is kept: one Excel stored as a number is left out, and a repeat row
+                    // may hold the only usable one.
+                    $this->firstRowPhoneKept[$key] = $values['Phone'] !== null
+                        && ! collect($result['issues'])->contains(fn (array $issue) => $issue['severity'] === 'error' && $issue['field'] === 'Phone');
+                }
             }
             if (! $blocked && ! $repeat && $values['MeterNo'] !== null) {
                 $meterCounts[self::meterKey($values['MeterNo'])] = ($meterCounts[self::meterKey($values['MeterNo'])] ?? 0) + 1;
@@ -151,12 +157,23 @@ final class CustomerImporter
                     ->whereColumn('r.batch_id', 'customer_import_rows.batch_id')->whereColumn('r.source_row', 'customer_import_rows.source_row')
                     ->whereIn('r.outcome', [CustomerImportResult::CREATED, CustomerImportResult::SERVICE_ADDED]))
                 ->orderBy('customer_import_rows.created_at')->orderBy('customer_import_rows.id')
-                ->select(['customer_import_rows.id', 'customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values'])
+                ->select(['customer_import_rows.id', 'customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values', 'customer_import_rows.issues'])
                 ->selectSub(DB::table('customer_import_results as o')->whereColumn('o.batch_id', 'customer_import_rows.batch_id')
                     ->whereColumn('o.source_row', 'customer_import_rows.source_row')->orderByDesc('o.id')->limit(1)->select('o.outcome'), 'outcome')
                 ->get()
                 ->each(function (CustomerImportRow $row): void {
                     $values = array_filter($row->normalized_values, fn ($value) => $value !== null);
+                    // A value the import left out (a phone with a stray space, two numbers in one cell) was never
+                    // stored: the customer started with none, so a corrected value in the file is a change.
+                    foreach ($row->issues as $issue) {
+                        if ($issue['severity'] === 'error' && in_array($issue['field'], self::OPTIONAL_FIELDS, true)) {
+                            unset($values[$issue['field']]);
+                        }
+                    }
+                    // (A phone too long to store was left out as well.)
+                    if (isset($values['Phone']) && mb_strlen((string) $values['Phone']) > 30) {
+                        unset($values['Phone']);
+                    }
                     // A row that only added a connection applied only its service fields: its phone, name and
                     // arrears were not taken, so they are not "what was imported".
                     if ($row->getAttribute('outcome') === CustomerImportResult::SERVICE_ADDED) {
@@ -366,6 +383,9 @@ final class CustomerImporter
             } elseif (($values['MatchPhone'] ?? null) !== null && ($first = $this->firstRowByPerson[$this->namePhoneKey((string) $values['Name'], $values['MatchPhone'])] ?? $sourceRow) !== $sourceRow) {
                 // The same person on two rows of this file (a Google Form submitted twice gets two CustomerIDs).
                 $notes = ['Same name and phone as row '.$first.' of this file. Not imported, to avoid a duplicate account: if it is a second property, give it a different phone or add its connection on the customer\'s page.'];
+                if ($values['Phone'] !== null && ! ($this->firstRowPhoneKept[$this->namePhoneKey((string) $values['Name'], $values['MatchPhone'])] ?? true)) {
+                    $notes[] = 'Row '.$first.' was imported without a phone: add '.$values['Phone'].' on the customer\'s page.';
+                }
             } else {
                 $action = self::CREATE;
             }
@@ -375,7 +395,9 @@ final class CustomerImporter
             foreach ($result['issues'] as $issue) {
                 // No warning about a phone that is left out anyway (its "was left out" note says why).
                 if ($issue['severity'] !== 'error' && ! in_array($issue['code'], self::QUIET_WARNINGS, true)
-                    && ! ($issue['field'] === 'Phone' && $values['Phone'] === null)) {
+                    && ! ($issue['field'] === 'Phone' && $values['Phone'] === null)
+                    // Nor on a row already imported: the app's phone is what counts now (it may have been corrected).
+                    && ! ($issue['field'] === 'Phone' && $legacyId !== null && isset($existing[$legacyId]))) {
                     $notes[] = $issue['field'].': '.$issue['message'];
                 }
             }
@@ -688,6 +710,9 @@ final class CustomerImporter
     /** @var array<string, int> the first source row for each name and phone in the file being planned */
     private array $firstRowByPerson = [];
 
+    /** @var array<string, bool> */
+    private array $firstRowPhoneKept = [];
+
     /** @var array<string, array{0: string, 1: int}> each zone in the file (lower case): its first spelling and how many rows use it */
     private array $fileZones = [];
 
@@ -710,9 +735,7 @@ final class CustomerImporter
     private static function meterKey(string $meter): string
     {
         // "2310 3325" is meter 23103325 and "abc123" is ABC123: compared without spaces or case.
-        $meter = mb_strtoupper((string) preg_replace('/\s+/u', '', $meter));
-
-        return ctype_digit($meter) ? (ltrim($meter, '0') ?: '0') : $meter;
+        return Meter::key($meter);
     }
 
     private function namePhoneKey(string $name, ?string $phone): string

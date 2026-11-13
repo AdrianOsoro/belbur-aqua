@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Support\Decimal;
@@ -74,11 +75,12 @@ final class MeterReadings
             $query->whereKey((int) $id);
         } elseif ($search !== '') {
             $like = '%'.addcslashes($search, '%_\\').'%';
-            $query->where(function (Builder $query) use ($like, $id, $isReadingId) {
+            $meterLike = '%'.addcslashes(Meter::clean($search), '%_\\').'%';
+            $query->where(function (Builder $query) use ($like, $meterLike, $id, $isReadingId) {
                 $query->whereHas('meterInstallation.connection.customer', fn (Builder $query) => $query
                     ->where('name', 'ilike', $like)->orWhere('customer_number', 'ilike', $like))
                     ->orWhereHas('meterInstallation.connection', fn (Builder $query) => $query->where('connection_number', 'ilike', $like))
-                    ->orWhereHas('meterInstallation.meter', fn (Builder $query) => $query->where('meter_number', 'ilike', $like));
+                    ->orWhereHas('meterInstallation.meter', fn (Builder $query) => $query->where('meter_number', 'ilike', $like)->orWhere('meter_number', 'ilike', $meterLike));
                 if ($isReadingId) {
                     $query->orWhereKey((int) $id);
                 }

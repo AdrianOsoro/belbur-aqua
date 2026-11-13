@@ -96,7 +96,7 @@ new #[Title('Meters')] class extends Component
             ->when($this->status !== '', fn ($q) => $q->where('m.status', $this->status))
             ->when(trim($this->search) !== '', function ($q) {
                 $like = '%'.addcslashes(trim($this->search), '%_\\').'%';
-                $q->where(fn ($q) => $q->where('m.meter_number', 'ilike', $like)->orWhere('cur.customer_name', 'ilike', $like)
+                $q->where(fn ($q) => $q->where('m.meter_number', 'ilike', $like)->orWhere('m.meter_number', 'ilike', '%'.addcslashes(\App\Models\Meter::clean($this->search), '%_\\').'%')->orWhere('cur.customer_name', 'ilike', $like)
                     ->orWhere('cur.customer_number', 'ilike', $like)->orWhere('cur.connection_number', 'ilike', $like)->orWhere('cur.zone', 'ilike', $like));
             })
             ->select('m.id', 'm.meter_number', 'm.status', 'm.notes', 'cur.installation_id', 'cur.connection_number', 'cur.zone', 'cur.connection_status', 'cur.customer_id', 'cur.customer_name',

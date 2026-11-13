@@ -15,7 +15,7 @@ class MeterStockService
     /** @return array{added: list<string>, skipped: list<string>} */
     public function addToStock(string $numbers, User $actor, ?string $notes = null): array
     {
-        $list = collect(preg_split('/[\s,;]+/', $numbers) ?: [])->map(fn ($n) => trim((string) $n))->filter()->unique()->values();
+        $list = collect(preg_split('/[\s,;]+/', $numbers) ?: [])->map(fn ($n) => Meter::clean((string) $n))->filter()->unique(fn ($n) => Meter::key($n))->values();
         if ($list->isEmpty()) {
             throw ValidationException::withMessages(['newMeters' => 'Enter one or more meter numbers.']);
         }
@@ -25,17 +25,21 @@ class MeterStockService
 
         return DB::transaction(function () use ($list, $actor, $notes) {
             $actor = Staff::admin($actor);
-            $existing = Meter::query()->whereIn('meter_number', $list->all())->pluck('meter_number')->all();
-            $added = [];
+            // Already registered, however it was typed then ("023103112" is meter 23103112).
+            $known = Meter::query()->whereIn(DB::raw(Meter::KEY_SQL), $list->map(fn ($n) => Meter::key($n))->all())->pluck('meter_number')
+                ->mapWithKeys(fn ($n) => [Meter::key((string) $n) => (string) $n]);
+            $added = $existing = [];
             foreach ($list as $number) {
-                if (in_array($number, $existing, true)) {
+                if ($known->has(Meter::key($number))) {
+                    $existing[] = $number;
+
                     continue;
                 }
                 Meter::query()->create(['meter_number' => $number, 'status' => 'AVAILABLE', 'notes' => filled($notes) ? trim((string) $notes) : null]);
                 $added[] = $number;
             }
 
-            return ['added' => $added, 'skipped' => array_values($existing)];
+            return ['added' => $added, 'skipped' => $existing];
         });
     }
 
