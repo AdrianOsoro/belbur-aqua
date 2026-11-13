@@ -1462,7 +1462,8 @@
         text-align: right;
         /* Stacked on a phone, a long value wraps instead of running off the card. */
         white-space: normal;
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
+        min-width: 0;
     }
 
     /* Cards, not rows: drop the pinned first column, hover tint and column dividers. */
@@ -1475,6 +1476,9 @@
     }
 
     .ba-table-stack td[data-label]::before {
+        /* The label stays whole; the value wraps (both broke mid-word). */
+        flex-shrink: 0;
+        white-space: nowrap;
         content: attr(data-label);
         color: var(--ba-muted);
         font-size: 12px;

@@ -144,7 +144,8 @@ new #[Title('Interruptions')] class extends Component
                 @unless ($wholeNetwork)
                     <div class="grid gap-1 sm:grid-cols-3">
                         @foreach ($zoneOptions as $option)
-                            <flux:checkbox wire:model="zones" :value="$option" :label="$option" />
+                            {{-- Plain boxes: each Flux checkbox repeated the zones error under itself. --}}
+                            <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-4 rounded border-zinc-300 text-teal-700"> {{ $option }}</label>
                         @endforeach
                     </div>
                 @endunless

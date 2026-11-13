@@ -42,20 +42,38 @@ new #[Title('Settings')] class extends Component
         $this->loadValues();
     }
 
+    /** @var array<string, mixed> the values as the page loaded them */
+    #[\Livewire\Attributes\Locked]
+    public array $loaded = [];
+
     private function loadValues(): void
     {
         foreach (Settings::DEFINITIONS as $key => $definition) {
             $value = config($key);
             $this->values[Settings::field($key)] = $definition['type'] === 'boolean' ? (bool) $value : (string) $value;
         }
+        $this->loaded = $this->values;
     }
 
     public function save(string $group): void
     {
         $this->resetValidation();
+        // Only what this admin changed, and not over a change someone else saved since the page opened: the whole
+        // tab used to be saved from the page's copy, undoing another admin's "Pause all texts" or Paybill.
         $values = [];
         foreach (Settings::group($group) as $key => $definition) {
-            $values[$key] = $this->values[Settings::field($key)] ?? null;
+            $field = Settings::field($key);
+            $mine = $this->values[$field] ?? null;
+            if ($mine == ($this->loaded[$field] ?? null)) {
+                continue;
+            }
+            $stored = $definition['type'] === 'boolean' ? (bool) config($key) : (string) config($key);
+            if ($stored != ($this->loaded[$field] ?? null) && $stored != $mine) {
+                $this->addError('values.'.$field, $definition['label'].' was changed by someone else since you opened this page (it is now "'.(is_bool($stored) ? ($stored ? 'on' : 'off') : $stored).'"). Reload the page, then change it again if needed.');
+
+                return;
+            }
+            $values[$key] = $mine;
         }
         try {
             $changed = Settings::save($values, Auth::user());
@@ -167,24 +185,27 @@ new #[Title('Settings')] class extends Component
                         <flux:checkbox wire:model="values.{{ $field }}" :label="$definition['label']" />
                     @elseif ($definition['type'] === 'template')
                         <flux:textarea wire:model.live.debounce.500ms="values.{{ $field }}" :label="$definition['label']" rows="4" />
-                        @php($text = (string) ($values[$field] ?? ''))
+                        {{-- Counted as it will be sent: curly quotes and dashes become plain ones. --}}
+                        @php($text = \App\Sms\Messenger::plain((string) ($values[$field] ?? ''), false))
                         <p class="text-xs text-zinc-500">
                             {{ mb_strlen($text) }} characters · about {{ MessageTemplate::parts($text) }} SMS {{ Str::plural('part', MessageTemplate::parts($text)) }} before placeholders are filled.
                             Placeholders: {{ implode(' ', array_unique(array_merge(Settings::COMMON_PLACEHOLDERS, $definition['placeholders'] ?? []))) }}
                         </p>
-                        @if ($text !== '' && MessageTemplate::parts($text) > 0 && preg_match('/[^\x0A\x0D\x20-\x7E]/u', $text))
+                        @if ($text !== '' && ! MessageTemplate::gsm($text))
                             <p class="text-xs text-amber-700">This text has a special character (for example ³, → or an emoji). Each SMS part then holds 70 characters instead of 160, which roughly doubles the cost.</p>
                         @endif
                     @else
                         <flux:input wire:model="values.{{ $field }}" :label="$definition['label']" :type="in_array($definition['type'], ['integer', 'money'], true) ? 'number' : 'text'" :step="$definition['type'] === 'money' ? '0.01' : '1'" />
                     @endif
                     @if (isset($definition['help']))<p class="text-xs text-zinc-500">{{ $definition['help'] }}</p>@endif
-                    <flux:error name="values.{{ $field }}" />
+                    {{-- (A labelled textarea shows its own error: shown twice.) --}}
+                    @unless ($definition['type'] === 'template')<flux:error name="values.{{ $field }}" />@endunless
                     @if (array_key_exists($key, $saved))
                         <button type="button" class="text-xs text-zinc-500 underline" wire:click="resetSetting('{{ $field }}')" wire:confirm="Return this setting to its default?">Use default</button>
                     @endif
                 </div>
             @endforeach
+            @if ($errors->any())<p class="text-sm text-red-600" role="alert">Not saved: check the messages above.</p>@endif
             <flux:button type="submit" variant="primary">Save {{ strtolower($groups[$tab]) }}</flux:button>
         </form>
     @else

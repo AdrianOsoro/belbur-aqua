@@ -176,7 +176,9 @@ new class extends Component
             $bill = $estimates->estimate(Connection::query()->findOrFail($connectionId), $this->period(), Auth::user());
         } catch (\Illuminate\Validation\ValidationException $exception) {
             // The row clicked may be far down the list: say why where the admin is looking, too.
-            $this->dispatch('toast', type: 'error', message: 'Not estimated: '.collect($exception->errors())->flatten()->first());
+            // (Billed meanwhile by another admin or a reading: said so, not the reading form's advice.)
+            $alreadyBilled = \App\Models\Bill::query()->where('connection_id', $connectionId)->where('status', '!=', 'VOID')->whereDate('billing_period', $this->period()->toDateString())->exists();
+            $this->dispatch('toast', type: 'error', message: $alreadyBilled ? 'Not estimated: this month was billed meanwhile (another admin, or a reading came in).' : 'Not estimated: '.collect($exception->errors())->flatten()->first());
             throw $exception;
         }
         $this->dispatch('toast', type: 'warning', message: 'Bill '.$bill->bill_number.' issued on an ESTIMATED reading. The next actual reading will settle the difference.');

@@ -69,6 +69,14 @@ class CollectionAgreementService
             if (PaymentArrangement::query()->where('customer_id', $customer->id)->where('status', PaymentArrangement::ACTIVE)->exists()) {
                 throw ValidationException::withMessages(['planTotal' => 'This customer already has an active payment plan. End it before agreeing a new one.']);
             }
+            // Never for more than the customer owes (a plan of KES 5,000 on a settled account was agreed and texted).
+            $owed = app(AccountService::class)->accountBalance($customer);
+            if (Decimal::compare($owed, '0') <= 0) {
+                throw ValidationException::withMessages(['planTotal' => 'This customer owes nothing: there is nothing to put on a plan.']);
+            }
+            if (Decimal::compare($total, $owed) > 0) {
+                throw ValidationException::withMessages(['planTotal' => 'The customer owes KES '.Decimal::format($owed).': the plan cannot be for more than that.']);
+            }
             $plan = PaymentArrangement::query()->create([
                 'customer_id' => $customer->id, 'total_amount' => $total, 'status' => PaymentArrangement::ACTIVE,
                 'notes' => filled($notes) ? trim((string) $notes) : null, 'created_by' => $actor->id,

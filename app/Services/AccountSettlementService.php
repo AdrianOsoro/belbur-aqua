@@ -68,7 +68,15 @@ class AccountSettlementService
                     ->whereRaw("t.amount < (SELECT COALESCE(SUM(p2.amount), 0) FROM payments p2 WHERE p2.method = 'MPESA' AND p2.reversed_at IS NULL AND UPPER(TRIM(p2.transaction_reference)) = UPPER(TRIM(t.trans_id)))"))
                 ->value('transaction_reference');
             if ($doubtful !== null) {
-                throw ValidationException::withMessages(['amount' => 'M-Pesa '.$doubtful.' on this account was reversed by M-Pesa, set aside as not a customer payment, or recorded for more than M-Pesa received. Deal with that payment first (see the M-Pesa page and Data health).']);
+                // Said as it is (one in review was called "reversed by M-Pesa").
+                $row = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim((string) $doubtful))])->orderByRaw('mpesa_reversed_at IS NULL')->orderByDesc('id')->first();
+                $why = match (true) {
+                    $row?->mpesa_reversed_at !== null => 'was reversed by M-Pesa',
+                    $row?->status === MpesaTransaction::IGNORED => 'was set aside as not a customer payment',
+                    in_array($row?->status, [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED], true) => 'is still waiting on the M-Pesa page (in review, or matched to a customer)',
+                    default => 'is recorded for more than M-Pesa received',
+                };
+                throw ValidationException::withMessages(['amount' => 'M-Pesa '.$doubtful.' on this account '.$why.'. Deal with it on the M-Pesa page first, then refund.']);
             }
             $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
             if (Decimal::compare($amount, $credit) > 0) {

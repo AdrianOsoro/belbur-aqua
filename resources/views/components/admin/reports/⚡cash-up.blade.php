@@ -72,9 +72,11 @@ new class extends Component
     public function bank(CashDepositService $deposits): void
     {
         $this->resetValidation();
-        $deposits->record(Carbon::parse($this->day), $this->depositAmount, $this->depositReference, Auth::user(), $this->depositNotes, $this->moreThanOnHand);
+        $before = (int) \Illuminate\Support\Facades\DB::table('cash_deposits')->max('id');
+        $id = $deposits->record(Carbon::parse($this->day), $this->depositAmount, $this->depositReference, Auth::user(), $this->depositNotes, $this->moreThanOnHand);
         $this->reset('depositAmount', 'depositReference', 'depositNotes', 'moreThanOnHand');
-        $this->dispatch('toast', message: 'Deposit recorded.', type: 'success');
+        // The same slip recorded already (by someone else, or a double click): said, not "recorded" again.
+        $this->dispatch('toast', message: $id <= $before ? 'That slip was already recorded; nothing more was added.' : 'Deposit recorded.', type: $id <= $before ? 'warning' : 'success');
     }
 
     public function removeDeposit(CashDepositService $deposits): void

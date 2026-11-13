@@ -564,6 +564,11 @@ class PaymentService
                                     'note' => 'Set aside, then confirmed as '.$customer->customer_number.'\'s payment by '.$recordedBy->name.'.']
                                 : ['status' => MpesaTransaction::NEEDS_REVIEW, 'customer_id' => null,
                                     'note' => 'Set aside, then KES '.Decimal::format(MpesaPayments::liveTotal($code)).' of it confirmed as a customer payment by '.$recordedBy->name.': assign the rest, or correct it.']);
+                        } elseif ($row->status === MpesaTransaction::MATCHED && $row->customer_id !== null && $row->customer_id !== $customer->id) {
+                            // Matched to the payer's account but typed in for another customer (confirmed on purpose):
+                            // to be checked, not left "matched, not recorded" for Record all.
+                            $row->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => 'Recorded by hand for '.$customer->customer_number
+                                .', but the account number points to another customer. Check who paid: move the payment if it is wrong, or keep it as recorded.']);
                         } elseif ($whole($row) && ($row->customer_id === null || $row->customer_id === $customer->id)) {
                             // Typed in by hand in full while it waited: it leaves Needs attention.
                             $row->update(['status' => MpesaTransaction::ALREADY_RECORDED, 'customer_id' => $customer->id, 'note' => 'Recorded by hand for '.$customer->customer_number.'.',

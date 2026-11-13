@@ -114,3 +114,17 @@ it('keeps meter agents off the settings page', function () {
     $this->actingAs(User::factory()->create(['role' => 'METER_AGENT', 'active' => true]));
     $this->get(route('admin.settings.index'))->assertForbidden();
 });
+
+it('saves only what this admin changed, and not over another admin\'s change made since', function () {
+    $page = Livewire::test('admin.settings.settings');
+    // Another admin pauses texts and changes the slogan meanwhile.
+    Settings::save(['sms.paused' => true, 'billing.business.name' => 'Changed elsewhere'], $this->admin);
+
+    // Saving an unrelated field keeps their pause.
+    $page->set('values.billing__business__address', 'Plot 9')->call('save', 'business')->assertHasNoErrors();
+    expect((bool) config('sms.paused'))->toBeTrue()->and(config('billing.business.name'))->toBe('Changed elsewhere');
+
+    // Changing the field they changed is refused.
+    Livewire::test('admin.settings.settings')->tap(fn () => Settings::save(['billing.business.name' => 'Again elsewhere'], $this->admin))
+        ->set('values.billing__business__name', 'Mine')->call('save', 'business')->assertHasErrors('values.billing__business__name');
+});
