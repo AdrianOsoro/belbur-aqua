@@ -101,3 +101,11 @@ select[data-flux-control]:not(:focus),
 [x-cloak] {
     display: none !important;
 }
+
+/* Touch targets on every layout, including the meter agent's (which does not load admin.css): buttons
+   marked ba-tap-button get the 44px height thumbs need on phones and touch screens. */
+@media (pointer: coarse), (max-width: 768px) {
+    .ba-tap-button {
+        min-height: 44px;
+    }
+}

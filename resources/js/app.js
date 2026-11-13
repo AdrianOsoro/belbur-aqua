@@ -27,16 +27,27 @@ window.belburShrinkPhoto = async function (file, maxSide = 1600, quality = 0.8) 
  * confirmation that is "Go back", the safe choice). Focus otherwise stayed on the page behind, so
  * Tab and screen readers started from the wrong place.
  */
+const belburControl = 'input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]';
 const belburFocusDialog = (dialog) => {
-    requestAnimationFrame(() => {
-        if (!dialog.open || dialog.contains(document.activeElement)) {
+    // Flux first focuses a wrapper inside the dialog, and Livewire may redraw it a moment later, dropping
+    // focus back onto the page: so try for a short while, until a real field or button has it.
+    const attempt = (left) => {
+        if (!dialog.open) {
             return;
         }
-        const target = dialog.querySelector('[autofocus]')
-            ?? dialog.querySelector('input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])')
-            ?? dialog.querySelector('button:not([disabled]), a[href]');
-        target?.focus({ preventScroll: true });
-    });
+        const active = document.activeElement;
+        // Flux's own focus lands on a wrapper (a div with a tabindex), which is not somewhere to type.
+        if (!(dialog.contains(active) && active.matches(belburControl))) {
+            const target = dialog.querySelector('[autofocus]')
+                ?? dialog.querySelector('input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])')
+                ?? dialog.querySelector('button:not([disabled]), a[href]');
+            target?.focus({ preventScroll: true });
+        }
+        if (left > 0) {
+            setTimeout(() => attempt(left - 1), 100);
+        }
+    };
+    requestAnimationFrame(() => attempt(5));
 };
 
 new MutationObserver((mutations) => {
