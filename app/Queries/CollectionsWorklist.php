@@ -10,6 +10,7 @@ use App\Services\CollectionAgreementService;
 use App\Sms\Messenger;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -62,10 +63,13 @@ final class CollectionsWorklist
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                 // Sent once this debt was itself due for disconnection: a warning about an earlier debt, paid
                 // since, counted for the next one and the customer went on the field list unwarned about it.
-                ->whereRaw("created_at >= o.since + (? * INTERVAL '1 day')", [max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1)])
+                // (from business-day midnight of the day it became due: a warning sent the day before, about a debt
+                // one day older that was then paid, counted for this one and the field job said "warned")
+                ->whereRaw("created_at >= ((o.since + ?::int)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')",
+                    [(int) config('billing.collections.disconnect_after_days', 30), BusinessDate::timezone()])
                 // ... and after any plan or hold that paused collections ended (a warning from before a plan that then
                 // broke sent the crew out the morning it broke, with no new text).
-                ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')'), 'warned_at')
+                ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')', [BusinessDate::today()->toDateString(), BusinessDate::today()->toDateString()]), 'warned_at')
             // A warning that could never reach them (no mobile number, or one the network refuses for good): the
             // field countdown runs from that attempt, or such a customer never reached the field list.
             ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
@@ -81,9 +85,19 @@ final class CollectionsWorklist
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));
     }
 
-    /** When collections last resumed for customers.id: a broken or cancelled plan ended, or a hold ran out or was lifted. */
+    /**
+     * When collections last resumed for customers.id: a broken or cancelled plan ended, or a hold ran out or was lifted.
+     * Takes one binding, today's business date (the app clock, not the database's).
+     */
     public const RESUMED_SQL = "(SELECT MAX(r) FROM (SELECT pa.ended_at AS r FROM payment_arrangements pa WHERE pa.customer_id = customers.id AND pa.status IN ('BROKEN', 'CANCELLED', 'COMPLETED') "
-        ."UNION ALL SELECT COALESCE(ch.released_at, ch.until + INTERVAL '1 day') FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < (CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Nairobi')::date)) resumed)";
+        ."UNION ALL SELECT COALESCE(ch.released_at, ch.until + INTERVAL '1 day') FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < ?::date)) resumed)";
+
+    /** The first moment a warning can be about a debt overdue since $since: business-day midnight once it is due for disconnection. */
+    public static function warnableFrom(string $since): CarbonImmutable
+    {
+        return CarbonImmutable::parse($since, BusinessDate::timezone())->startOfDay()
+            ->addDays((int) config('billing.collections.disconnect_after_days', 30))->setTimezone((string) config('app.timezone'));
+    }
 
     /**
      * Customers kept out of collections by an active plan or hold, with why.

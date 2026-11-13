@@ -608,10 +608,10 @@ final class Messenger
                 ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))
                 // ... about this debt (one about an earlier debt, paid since, held this one back for weeks)
                 // ... and since collections last resumed (a plan ended, a hold ended): that customer is warned again.
-                ->when(($resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r')->value('r')) !== null,
+                ->when(($resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', [BusinessDate::today()->toDateString()])->value('r')) !== null,
                     fn ($q) => $q->where('created_at', '>=', $resumed))
                 ->when(($dueNow = app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->first()) !== null,
-                    fn ($q) => $q->where('created_at', '>=', CarbonImmutable::parse((string) $dueNow->since)->addDays(max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1))->startOfDay()))
+                    fn ($q) => $q->where('created_at', '>=', CollectionsWorklist::warnableFrom((string) $dueNow->since)))
                 ->exists()) {
                 return 'Not sent: the customer was already warned recently.';
             }

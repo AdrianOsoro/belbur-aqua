@@ -15,6 +15,7 @@ use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\MpesaPayments;
+use App\Queries\CollectionsWorklist;
 use App\Services\AccountAdjustmentService;
 use App\Services\AccountService;
 use App\Services\AccountSettlementService;
@@ -29,6 +30,7 @@ use App\Services\MeterStockService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use App\Services\ServiceFeeService;
+use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
@@ -511,4 +513,73 @@ it('asks which hand adjustment is the opening balance instead of guessing', func
 
     expect(app(AccountService::class)->accountBalance($customer))->toBe('400.00')
         ->and($tap->fresh()->type)->toBe('DEBIT_ADJUSTMENT');
+});
+
+it('does not count a warning about one debt for a different one that fell due the next day', function () {
+    Queue::fake();
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '10', '2026-09-02'); // KES 1,200 due 17 Sep
+    $customer = $installation->connection->customer;
+    $this->travelTo(Carbon::parse('2026-10-17 09:00:00', 'Africa/Nairobi'));
+    $warning = fn (string $utc) => SmsMessage::query()->forceCreate(['customer_id' => $customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$customer->id.':x'.$utc,
+        'phone' => '+254712345678', 'body' => 'Warning', 'status' => SmsMessage::SENT, 'created_at' => $utc, 'updated_at' => $utc]);
+    $warnedAt = fn () => app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->first()?->warned_at;
+
+    // 16 Oct 09:00 in Nairobi: about a debt due 16 Sep (paid since), before this one was due for disconnection.
+    $warning('2026-10-16 06:00:00');
+    expect($warnedAt())->toBeNull();
+    app(CustomerNotifications::class)->disconnectionWarning($customer, '1200.00', '17 Sep 2026');
+    expect(SmsMessage::query()->where('subject', 'customer:'.$customer->id.':2026-09-17')->exists())->toBeTrue();
+
+    // Just after midnight on 17 Oct in Nairobi it is about this debt.
+    $warning('2026-10-16 21:30:00');
+    expect((string) $warnedAt())->toBe('2026-10-17 06:00:00');
+});
+
+it('warns again after collections resume a second time on the day of a warning', function () {
+    Queue::fake();
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '10', '2026-09-01'); // due 16 Sep
+    $customer = $installation->connection->customer;
+    $this->travelTo(Carbon::parse('2026-10-20 10:00:00', 'Africa/Nairobi'));
+    app(CollectionAgreementService::class)->hold($customer, Carbon::parse('2026-10-28'), 'Checking a cash claim', $this->admin);
+    $warnings = fn () => SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')->pluck('subject');
+
+    $this->travelTo(Carbon::parse('2026-10-29 09:00:00', 'Africa/Nairobi'));
+    app(CustomerNotifications::class)->disconnectionWarning($customer, '1200.00', '16 Sep 2026');
+    SmsMessage::query()->where('customer_id', $customer->id)->update(['status' => SmsMessage::SENT]);
+    $this->travelTo(Carbon::parse('2026-10-29 15:00:00', 'Africa/Nairobi'));
+    $hold = app(CollectionAgreementService::class)->hold($customer, Carbon::parse('2026-11-05'), 'Another cash claim', $this->admin);
+    app(CollectionAgreementService::class)->releaseHold($hold, $this->admin);
+    expect(app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->first()?->warned_at)->toBeNull();
+
+    $this->travelTo(Carbon::parse('2026-10-30 09:00:00', 'Africa/Nairobi'));
+    app(CustomerNotifications::class)->disconnectionWarning($customer, '1200.00', '16 Sep 2026');
+
+    expect($warnings())->toHaveCount(2)
+        ->and($warnings()->unique())->toHaveCount(2);
+});
+
+it('moves an open meter-fault job to the new owner with the meter', function () {
+    $installation = ($this->installation)();
+    $job = app(WorkOrderService::class)->raise('meter-fault:'.$installation->connection_id, ['type' => 'METER_FAULT', 'connection_id' => $installation->connection_id, 'title' => 'Meter broken'], $this->admin);
+    $newOwner = Customer::create(['customer_number' => 'R17-NEW', 'name' => 'New owner', 'status' => 'ACTIVE', 'phone' => '0712345679']);
+
+    $new = app(ConnectionChangeService::class)->changeOwner($installation->connection, $newOwner, '5', Carbon::parse('2026-11-20'), $this->admin);
+
+    $job->refresh();
+    expect($job->isOpen())->toBeTrue()
+        ->and($job->connection_id)->toBe($new->id)
+        ->and($job->customer_id)->toBe($newOwner->id)
+        ->and($job->source)->toBe('meter-fault:'.$new->id);
+});
+
+it('cancels a meter-fault job when the connection closes and keeps the faulty meter out of stock', function () {
+    $installation = ($this->installation)();
+    $job = app(WorkOrderService::class)->raise('meter-fault:'.$installation->connection_id, ['type' => 'METER_FAULT', 'connection_id' => $installation->connection_id, 'title' => 'Meter broken'], $this->admin);
+
+    app(ConnectionChangeService::class)->close($installation->connection, '5', Carbon::parse('2026-11-20'), 'Moved out', $this->admin);
+
+    expect($job->fresh()->status)->toBe('CANCELLED')
+        ->and(Meter::query()->whereKey($installation->meter_id)->value('status'))->toBe('FAULTY');
 });

@@ -12,6 +12,7 @@ use App\Models\MeterReading;
 use App\Models\ReconnectionRequest;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Models\WorkOrder;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -130,6 +131,8 @@ class ConnectionChangeService
             // A closed connection is never reconnected: end its open request and field job too. The fee of a
             // reconnection that never happened is not charged (owner's decision, 13 Nov 2026).
             $this->jobs->closeFor($connection->id, 'RECONNECTION', 'Connection closed.', $actor, 'CANCELLED');
+            // Nor a meter-fault job: the meter is off (it went back as faulty), and the job could never be done.
+            $this->jobs->closeFor($connection->id, 'METER_FAULT', 'Connection closed; the meter came off and is marked faulty.', $actor, 'CANCELLED');
             ReconnectionRequest::query()->where('connection_id', $connection->id)->whereIn('status', ['PENDING', 'APPROVED'])
                 ->get()->each(fn (ReconnectionRequest $request) => app(ReconnectionService::class)->cancelLocked($request, $connection->customer, $actor, 'the connection was closed ('.$reason.')'));
 
@@ -164,7 +167,8 @@ class ConnectionChangeService
             $this->finish($stored, $finalReading, $date, 'Change of owner to '.$newOwner->customer_number, $actor, keepMeterInstalled: true);
             // The outgoing connection's field jobs and reconnection end with it, as on a close (a crew could cut
             // the new owner's water for the old owner's debt).
-            foreach (['DISCONNECTION', 'RECONNECTION', 'METER_FAULT', 'INSTALLATION'] as $jobType) {
+            // (Not a meter-fault job: the meter stays, so the job moves to the new owner's connection below.)
+            foreach (['DISCONNECTION', 'RECONNECTION', 'INSTALLATION'] as $jobType) {
                 $this->jobs->closeFor($stored->id, $jobType, 'Connection handed over to '.$newOwner->customer_number.'.', $actor, 'CANCELLED');
             }
             ReconnectionRequest::query()->where('connection_id', $stored->id)->whereIn('status', ['PENDING', 'APPROVED'])
@@ -196,6 +200,13 @@ class ConnectionChangeService
                 'connection_id' => $new->id, 'meter_id' => $installation->meter_id, 'installed_at' => $date->toDateString(),
                 'initial_reading' => $final, 'created_by' => $actor->id,
             ]);
+            // The faulty meter stays on: its open fault job goes with it, or the new owner was billed from a
+            // meter reported broken and no crew was sent to replace it.
+            WorkOrder::query()->open()->where('connection_id', $stored->id)->where('type', 'METER_FAULT')->get()
+                ->each(function (WorkOrder $order) use ($new, $newOwner) {
+                    $order->update(['connection_id' => $new->id, 'customer_id' => $newOwner->id, 'source' => 'meter-fault:'.$new->id]);
+                    ActivityLog::record('moved', $order, [], $order->number().' moved to '.$new->connection_number.' with the meter (change of owner).');
+                });
             ActivityLog::record('owner changed', $new, [], 'Took over '.$stored->connection_number.' from '.$oldOwner?->customer_number.' as '.$new->connection_number);
 
             return $new;
@@ -226,7 +237,10 @@ class ConnectionChangeService
             $final = $this->finalReading($installation, $connection, $finalReading, $date, $actor);
             $installation->update(['removed_at' => $date->toDateString(), 'final_reading' => $final, 'removal_reason' => $reason]);
             if (! $keepMeterInstalled) {
-                Meter::query()->whereKey($installation->meter_id)->update(['status' => 'AVAILABLE', 'updated_at' => now()]);
+                // A meter reported faulty and never replaced comes back as faulty, not into stock: it could have
+                // been fitted at another premises.
+                $faulty = WorkOrder::query()->open()->where('connection_id', $connection->id)->where('type', 'METER_FAULT')->exists();
+                Meter::query()->whereKey($installation->meter_id)->update(['status' => $faulty ? 'FAULTY' : 'AVAILABLE', 'updated_at' => now()]);
             }
         }
         $previousStatus = $connection->status;
