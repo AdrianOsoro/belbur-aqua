@@ -207,7 +207,8 @@ final class CollectionsWorklist
                 ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)
                     ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%')
                         // (or skipped while a plan or hold covered it, which has ended with the bill still unpaid)
-                        ->orWhere('m.error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%'))))
+                        ->orWhere('m.error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%')
+                        ->orWhere('m.error', 'like', 'Not sent: the customer no longer owes%'))))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
             ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')

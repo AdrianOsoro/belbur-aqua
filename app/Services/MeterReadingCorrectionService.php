@@ -177,6 +177,17 @@ class MeterReadingCorrectionService
                 }
                 $successor = MeterInstallation::query()->where('meter_id', $installation->meter_id)->where('connection_id', '!=', $installation->connection_id)
                     ->whereDate('installed_at', $installation->removed_at->toDateString())->where('initial_reading', $installation->final_reading)->lockForUpdate()->first();
+                // A successor already handed on or closed in turn: its own final reading (and the next one's start)
+                // would no longer match, and the same water was billed twice.
+                if ($successor !== null && $successor->removed_at !== null) {
+                    throw ValidationException::withMessages(['correctedValue' => 'The connection this meter was handed over to has itself been closed or handed over since. Correct the bills by account adjustments instead.']);
+                }
+                // The same meter fitted elsewhere later at another reading: not raised past where it was refitted.
+                $refittedAt = MeterInstallation::query()->where('meter_id', $installation->meter_id)->where('id', '!=', $successor === null ? 0 : $successor->id)
+                    ->where('installed_at', '>=', $installation->removed_at->toDateString())->min('initial_reading');
+                if ($refittedAt !== null && Decimal::compare($newValue, (string) $refittedAt, 4) > 0) {
+                    throw ValidationException::withMessages(['correctedValue' => 'This meter was fitted again elsewhere at '.Decimal::format((string) $refittedAt, 4).': the final reading here cannot be higher than that.']);
+                }
                 if ($successor !== null && $successor->readings()->where('reading_purpose', 'BILLING')->exists()) {
                     throw ValidationException::withMessages(['correctedValue' => 'The new owner has already been read or billed from this final reading. Correct their first reading instead, or ask for help: both bills depend on it.']);
                 }

@@ -153,7 +153,7 @@ class MeterService
                 $starts = $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->startOfMonth() : null;
                 if ($starts !== null && $starts->greaterThan(BusinessDate::today()->startOfMonth()->subMonth()) && $starts->greaterThan(ReadingRound::monthFor(BusinessDate::today()))) {
                     throw ValidationException::withMessages(['oldMeterFinalReading' => 'Billing for this connection starts in '.$starts->format('F Y').', so this reading cannot be billed yet. '
-                        .'Replace the meter once '.$starts->format('F Y').' can be read (from 1 '.$starts->format('F').'), or, if it must come off now, note the reading and add the water to the first bill by hand.']);
+                        .'Bill this reading for '.$starts->format('F Y').' first (choose that month on the reading form, from 1 '.$starts->format('F').'), then replace the meter; if it must come off now, note the reading and add the water to the first bill by hand.']);
                 }
                 throw ValidationException::withMessages(['oldMeterFinalReading' => 'Bill this final reading first, then return here to replace the meter. Payment is not required. '
                     .'If this month is already billed, correct its reading to this final reading under Reading corrections instead.']);

@@ -171,8 +171,10 @@ class ConnectionChangeService
             // (On any meter of the connection: a meter replaced late in a month has no reading of its own yet.)
             $finalBilled = Bill::query()->where('connection_id', $stored->id)->where('status', '!=', 'VOID')->max('billing_period');
             $next = CarbonImmutable::parse((string) ($finalBilled ?? $date->toDateString()))->startOfMonth()->addMonth();
+            // Nothing billed for the handover month or before it (a handover on the 1st, or before the old
+            // connection's billing started): the new owner starts in the handover month (it was billed to nobody).
             if ($next->toDateString() < CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString()) {
-                $next = CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth();
+                $next = CarbonImmutable::parse($date->toDateString())->startOfMonth();
             }
             $new = Connection::query()->create([
                 'customer_id' => $newOwner->id, 'zone' => $stored->zone, 'address' => $stored->address, 'tariff_category' => $stored->tariff_category,
@@ -338,6 +340,10 @@ class ConnectionChangeService
             // Below an estimate, not below a real reading: the estimate is lowered to the real reading first, as an
             // ordinary reading does (the close used to be refused and the estimate charged instead).
             $baseline = $this->trueUpTo($installation, $month, $value, $actor);
+            // On the 1st, with the estimate now lowered to this reading, no water is left for the new month.
+            if ((int) CarbonImmutable::parse($date->toDateString())->day === 1 && Decimal::compare($value, $baseline, 4) === 0) {
+                return $value;
+            }
         }
         // The final bill, through the normal reading path (tariff, credit, audit).
         // A reading already taken that day (the agent read the meter on the move-out day) is not a reason to wait

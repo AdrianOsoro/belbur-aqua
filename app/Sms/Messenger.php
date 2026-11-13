@@ -6,11 +6,15 @@ use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Models\PaymentArrangement;
+use App\Models\PaymentArrangementInstalment;
+use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
+use App\Services\CollectionAgreementService;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -537,8 +541,33 @@ final class Messenger
         }
         // A bill text edited by hand keeps its amounts as they were then: one edited before a payment or an
         // adjustment is only sent when an administrator sends that text on its own (not by a pause or "send all").
+        // A kind of text switched off in Settings since it was written is not sent from a pause or a retry.
+        if ($from !== SmsMessage::HELD && ! in_array($message->kind, ['manual', 'self_service', 'system_alert', 'announcement'], true) && config('sms.send.'.$message->kind, true) === false) {
+            return 'Not sent: this kind of text was switched off in Settings.';
+        }
+        // A notice about an interruption still to come stays news until it is over (one paused overnight by the
+        // daily limit was dropped, and customers were not told about tomorrow's shutdown).
+        $interruption = $message->kind === 'interruption_notice' && preg_match('/\Ainterruption:(\d+):/', (string) $message->subject, $m) === 1
+            ? ServiceInterruption::query()->find((int) $m[1]) : null;
+        if ($interruption !== null && ($interruption->ended_at !== null || $interruption->starts_at->lt(now()->subHours(12)))) {
+            return 'Not sent: the interruption is over, or began more than 12 hours ago.';
+        }
+        // A plan text only while the plan stands, and an instalment reminder only for the instalment still due
+        // (one cancelled, or paid while the text waited, was still announced or asked for).
+        if ($message->kind === 'arrangement_agreed' && preg_match('/\Aplan:(\d+)\z/', (string) $message->subject, $m) === 1
+            && PaymentArrangement::query()->whereKey((int) $m[1])->value('status') !== PaymentArrangement::ACTIVE) {
+            return 'Not sent: the payment plan is no longer active.';
+        }
+        if ($message->kind === 'instalment_reminder' && preg_match('/\Ainstalment:(\d+)\z/', (string) $message->subject, $m) === 1) {
+            $instalment = PaymentArrangementInstalment::query()->with('arrangement')->find((int) $m[1]);
+            $plan = $instalment?->arrangement;
+            if ($plan === null || $plan->status !== PaymentArrangement::ACTIVE
+                || app(CollectionAgreementService::class)->progress($plan)['nextDue']?->id !== $instalment->id) {
+                return 'Not sent: that instalment is paid, or the plan is no longer active.';
+            }
+        }
         // A text that waited (paused, or failed and sent again) is only worth sending while it is still news.
-        $maxAgeHours = ['self_service' => 1, 'interruption_notice' => 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
+        $maxAgeHours = ['self_service' => 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
         if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
             return 'Not sent: out of date, it waited more than '.($maxAgeHours < 24 ? $maxAgeHours.' '.($maxAgeHours === 1 ? 'hour' : 'hours') : ($maxAgeHours / 24).' days').'.';
         }

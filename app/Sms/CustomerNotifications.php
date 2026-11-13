@@ -51,8 +51,11 @@ final class CustomerNotifications
                 // Dated now: it is this correction's text (kept with the first one's date, it was skipped as older
                 // than the bill text that went out with the first correction's figures).
                 // A failed one comes back for approval, with the new figures.
+                // (An edit is said to be replaced, as on a bill text; a paused one keeps its reason.)
+                $note = $waiting->edited_at !== null ? 'Your edited wording was replaced because the reading was corrected again.'
+                    : ($waiting->status === SmsMessage::PAUSED ? $waiting->error : null);
                 $waiting->update(($failed ? ['status' => SmsMessage::HELD, 'error' => 'Corrected again after it failed: check and send.'] : [])
-                    + ['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null, 'created_at' => now(), 'error' => null]);
+                    + ['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null, 'created_at' => now(), 'error' => $note]);
 
                 return;
             }

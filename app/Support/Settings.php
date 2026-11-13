@@ -4,6 +4,8 @@ namespace App\Support;
 
 use App\Models\User;
 use App\Rules\KnownPlaceholders;
+use App\Sms\MessageTemplate;
+use App\Sms\Messenger;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -156,6 +158,13 @@ final class Settings
             $rules[$field] = self::DEFINITIONS[$key]['rules'];
             if (self::DEFINITIONS[$key]['type'] === 'template') {
                 $rules[$field][] = new KnownPlaceholders(array_merge(self::COMMON_PLACEHOLDERS, self::DEFINITIONS[$key]['placeholders']));
+                // Plain letters only: one emoji made every text use the costly alphabet, and the bill text then
+                // lost its amounts and due date to fit.
+                $rules[$field][] = function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (is_string($value) && ! MessageTemplate::gsm(Messenger::plain($value, false))) {
+                        $fail('Use plain letters and punctuation only (no emoji or special symbols): one makes every text cost twice as much, and long texts lose their last lines.');
+                    }
+                };
             }
             $data[$field] = is_string($value) ? trim($value) : $value;
         }

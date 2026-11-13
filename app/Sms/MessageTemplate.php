@@ -50,6 +50,12 @@ final class MessageTemplate
     }
 
     /** SMS parts a message uses: 160/153 characters for plain text, 70/67 with other characters. */
+    /** Whether the text is all in the SMS (GSM-7) alphabet: one character outside it makes each part 70 long. */
+    public static function gsm(string $text): bool
+    {
+        return preg_match('/\A[\x0A\x0D\x20-\x5F\x61-\x7E£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà€]*\z/u', $text) === 1;
+    }
+
     public static function parts(string $text): int
     {
         $length = mb_strlen($text);
@@ -59,7 +65,7 @@ final class MessageTemplate
         // The SMS (GSM-7) alphabet: ASCII except the backtick, plus some accented letters. ^ { } [ ] ~ \ | and €
         // are in it but take two places each (the bill text's four "|" were counted as one place each, so a
         // text shown as 1 part was really 2). Anything else switches the whole text to UCS-2, 70 a part.
-        $plain = preg_match('/\A[\x0A\x0D\x20-\x5F\x61-\x7E£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà€]*\z/u', $text) === 1;
+        $plain = self::gsm($text);
         if ($plain) {
             $length += preg_match_all('/[\^{}\\\[\]~|€]/u', $text);
         }
