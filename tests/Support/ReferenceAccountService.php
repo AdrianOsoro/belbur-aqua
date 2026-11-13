@@ -11,6 +11,7 @@ use App\Models\ServiceFee;
 use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -218,14 +219,15 @@ final class ReferenceAccountService extends AccountService
             $bills->map(
                 function (Bill $bill) {
                     return [
-                        'date' => $bill->billing_period,
+                        // The Nairobi day it was issued.
+                        'date' => $bill->created_at === null ? $bill->billing_period : CarbonImmutable::parse($bill->created_at->format('Y-m-d H:i:s'), 'UTC')->setTimezone(BusinessDate::timezone())->startOfDay(),
 
                         /*
                          * Used internally to order
                          * entries occurring on the
                          * same accounting date.
                          */
-                        'entry_date' => $bill->billing_period->toDateString(),
+                        'entry_date' => $bill->created_at === null ? $bill->billing_period->toDateString() : CarbonImmutable::parse($bill->created_at->format('Y-m-d H:i:s'), 'UTC')->setTimezone(BusinessDate::timezone())->toDateString(),
                         'sort_time_null' => $bill->created_at === null ? 1 : 0,
                         'sort_time' => $bill->created_at,
                         'entry_order' => 1,

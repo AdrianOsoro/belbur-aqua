@@ -402,7 +402,7 @@ new class extends Component
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="month-close">
         @if ($summary['status'] === 'CLOSED')
             <flux:heading id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
-            <flux:text>Closed {{ $summary['billing_period']?->closed_at?->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
+            <flux:text>Closed {{ $summary['billing_period']?->closed_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
             <flux:textarea wire:model="reason" label="Reason for reopening" rows="2" />
             <flux:modal.trigger name="confirm-reopen-month">
                 <flux:button variant="danger">Reopen month</flux:button>
@@ -446,7 +446,7 @@ new class extends Component
                 @foreach ($events as $event)
                     <li class="py-2" wire:key="event-{{ $event->id }}">
                         <span class="font-medium">{{ $event->action === 'CLOSE' ? 'Closed' : 'Reopened' }}</span>
-                        · {{ $event->created_at->format('j M Y H:i') }} · {{ $event->actedBy?->name }}
+                        · {{ $event->created_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ $event->actedBy?->name }}
                         @if ($event->reason) · {{ $event->reason }} @endif
                     </li>
                 @endforeach

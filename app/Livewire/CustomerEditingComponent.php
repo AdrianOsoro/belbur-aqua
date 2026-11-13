@@ -96,7 +96,8 @@ abstract class CustomerEditingComponent extends Component
         // got a second account, and payment search showed two of them with the same phone.
         if (! $editing && ! $this->confirmDuplicate && filled($validated['phone'])) {
             $digits = substr((string) preg_replace('/\D/', '', (string) $validated['phone']), -9);
-            $twin = Customer::query()->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower(trim($validated['name']))])
+            // Spaces inside the name ignored too: "Grace  Wanjiku" typed with two spaces got past the check.
+            $twin = Customer::query()->whereRaw("LOWER(REGEXP_REPLACE(TRIM(name), '\\s+', ' ', 'g')) = ?", [mb_strtolower((string) preg_replace('/\s+/u', ' ', trim($validated['name'])))])
                 ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ?", [$digits])->first(['customer_number']);
             if ($twin !== null) {
                 $this->addError('confirmDuplicate', $twin->customer_number.' already has this name and phone. Open that customer instead, or tick "Add a new customer anyway".');

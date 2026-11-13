@@ -165,7 +165,9 @@ final class AccountSnapshotFixture
         foreach (DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->where('connections.customer_id', $customer->id)->select('bills.*', 'connections.connection_number')->get() as $bill) {
             $entries[] = [
-                'date' => $bill->billing_period, 'type' => 'BILL', 'reference' => $bill->bill_number,
+                // The Nairobi day the bill was issued (created_at holds UTC wall-clock time).
+                'date' => $bill->created_at === null ? $bill->billing_period : CarbonImmutable::parse($bill->created_at, 'UTC')->setTimezone(BusinessDate::timezone())->toDateString(),
+                'type' => 'BILL', 'reference' => $bill->bill_number,
                 'connection' => $bill->connection_number, 'debit' => (string) $bill->total_charges, 'credit' => '0.00',
                 'time' => $bill->created_at, 'order' => 1, 'id' => (int) $bill->id,
             ];

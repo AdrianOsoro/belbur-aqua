@@ -54,8 +54,11 @@ final class CutoverChecklist
      */
     public function page(string $show = 'pending', string $search = '', int $perPage = 25, array $attentionIds = []): LengthAwarePaginator
     {
+        // Imported meters only, as in activeInstallations(): a replacement has no imported reading to verify.
+        $imported = fn ($query) => $query->whereNull('removed_at')->whereNotExists(fn ($q) => $q->selectRaw('1')->from('meter_installations as replaced')
+            ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
         $customers = Customer::query()->whereNotNull('legacy_customer_id')
-            ->with(['connections.meterInstallations' => fn ($query) => $query->whereNull('removed_at')->with('meter')]);
+            ->with(['connections.meterInstallations' => fn ($query) => $imported($query)->with('meter')->withExists('readings')]);
         if ($show === 'attention') {
             // Keep review()'s order: missing balances first, then the largest amounts.
             $ids = array_map('intval', $attentionIds);
@@ -72,7 +75,7 @@ final class CutoverChecklist
         if ($show === 'pending') {
             $customers->where(fn (Builder $query) => $query
                 ->whereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_BALANCE))
-                ->orWhereHas('connections.meterInstallations', fn ($query) => $query->whereNull('removed_at')
+                ->orWhereHas('connections.meterInstallations', fn ($query) => $imported($query)
                     ->whereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_READING))));
         }
 
@@ -86,6 +89,7 @@ final class CutoverChecklist
             $customer->setAttribute('opening_balance_event', $events->first(fn ($event) => $event->customer_id === $customer->id && $event->type === CutoverEvent::OPENING_BALANCE));
             $customer->setAttribute('verified_installation_ids', $events->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_READING)->pluck('meter_installation_id')->all());
             $customer->setAttribute('source_arrears', $arrears[$customer->legacy_customer_id] ?? null);
+            $customer->setAttribute('source_arrears_raw', $this->rawArrears[$customer->legacy_customer_id] ?? null);
         });
 
         return $page;
@@ -221,6 +225,9 @@ final class CutoverChecklist
                 ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
     }
 
+    /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */
+    private array $rawArrears = [];
+
     /**
      * The spreadsheet OpeningArrears for each legacy ID, from the upload that actually created the customer.
      * A file only previewed later (never imported) must not change the balance the go-live confirm posts.
@@ -243,9 +250,12 @@ final class CutoverChecklist
                 ->whereColumn('r.legacy_customer_id', 'customer_import_rows.legacy_customer_id')
                 ->where('r.outcome', CustomerImportResult::CREATED))
             ->orderBy('customer_import_batches.created_at')
-            ->get(['customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values'])
+            ->get(['customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values', 'customer_import_rows.source_values'])
             ->each(function (CustomerImportRow $row) use (&$arrears): void {
                 $arrears[(string) $row->legacy_customer_id] = $row->normalized_values['OpeningArrears'] ?? null;
+                // What the sheet said when it could not be read as an amount ("500/=", "see notes").
+                $raw = trim((string) ($row->source_values['OpeningArrears'] ?? ''));
+                $this->rawArrears[(string) $row->legacy_customer_id] = $arrears[(string) $row->legacy_customer_id] === null && $raw !== '' ? mb_substr($raw, 0, 60) : null;
             });
 
         return $arrears;

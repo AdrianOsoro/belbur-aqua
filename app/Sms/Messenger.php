@@ -201,7 +201,9 @@ final class Messenger
         }
         $released = 0;
         if ($message->edited_at === null && ($bill = $this->billOf($message)) !== null) {
-            $released = $waiting()->whereNull('edited_at')->update($changes + ['body' => self::plain(app(CustomerNotifications::class)->billBody($bill))]);
+            $notifications = app(CustomerNotifications::class);
+            $body = str_contains((string) $message->subject, ':corrected:') ? $notifications->correctedBillBody($bill) : $notifications->billBody($bill);
+            $released = $waiting()->whereNull('edited_at')->update($changes + ['body' => self::plain($body)]);
         } elseif ($message->edited_at === null && ($payment = $this->paymentOf($message)) !== null) {
             // A paused receipt's "New balance" was the balance when it was written.
             $released = $waiting()->whereNull('edited_at')->update($changes + ['body' => self::plain(app(CustomerNotifications::class)->receiptBody($payment))]);
@@ -283,7 +285,7 @@ final class Messenger
 
     private function billOf(SmsMessage $message): ?Bill
     {
-        return $message->kind === 'bill_issued' && preg_match('/\Abill:(\d+)\z/', (string) $message->subject, $match) === 1
+        return $message->kind === 'bill_issued' && preg_match('/\Abill:(\d+)(?::corrected:\d+)?\z/', (string) $message->subject, $match) === 1
             ? Bill::query()->find((int) $match[1]) : null;
     }
 }

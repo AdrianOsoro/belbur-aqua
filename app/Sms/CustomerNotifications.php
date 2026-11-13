@@ -33,6 +33,23 @@ final class CustomerNotifications
         });
     }
 
+    /**
+     * A bill corrected after its text already went out: the customer is told the new figures, once per
+     * correction (they used to keep only the first, wrong text).
+     */
+    public function billCorrected(Bill $bill, int $correctionId): void
+    {
+        $this->safely('bill_issued', function () use ($bill, $correctionId) {
+            $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
+            $this->messenger->queue($customer, 'bill_issued', $this->correctedBillBody($bill), 'bill:'.$bill->id.':corrected:'.$correctionId);
+        });
+    }
+
+    public function correctedBillBody(Bill $bill): string
+    {
+        return 'CORRECTED BILL (replaces the earlier text). '.$this->billBody($bill);
+    }
+
     /** The bill text with today's figures (used again when a held text is sent, unless it was edited). */
     public function billBody(Bill $bill): string
     {
@@ -158,6 +175,10 @@ final class CustomerNotifications
     {
         $this->safely('missed_reading', function () use ($customer, $missed) {
             $body = $this->render('missed_reading', $customer, ['{reason}' => strtolower(MissedReading::label($missed->reason))]);
+            // With no business phone set, "text a clear photo of the meter to ," made no sense: drop that part.
+            if (blank(config('billing.business.phone'))) {
+                $body = (string) preg_replace('/,? ?or text a clear photo of the meter to\s*,?/i', '', $body);
+            }
             $this->messenger->queue($customer, 'missed_reading', $body, 'missed:'.$missed->meter_installation_id.':'.$missed->billing_period->format('Y-m'));
         });
     }

@@ -90,3 +90,47 @@ it('does not count a borehole\'s lifetime total as one month when no opening rea
         ->and(implode(' ', $september['warnings']))->toContain('has no opening reading');
     expect(SourceMeter::query()->where('code', 'EXTRACTION')->value('opening_reading'))->toBe('0.0000');
 });
+
+it('compares a re-uploaded workbook with what was imported, not with later edits in the app', function () {
+    // The office corrected the phone in the app; the workbook still has the old one: not a change in the file.
+    Customer::query()->update(['phone' => '0700111222']);
+    $plan = ($this->plan)([($this->row)('1781431429743', ['OpeningArrears' => '800'])]);
+
+    expect($plan[2]['notes'][0])->not->toContain('phone')
+        ->toContain('opening arrears')->toContain('→ 800');
+});
+
+it('reports a changed phone in the file along with the app\'s own change', function () {
+    Customer::query()->update(['phone' => '0700111222']);
+    $plan = ($this->plan)([($this->row)('1781431429743', ['Phone' => '0711000000'])]);
+
+    expect($plan[2]['notes'][0])->toContain('phone 0725597104 → 0711000000')->toContain('already changed in the app to 0700111222');
+});
+
+it('imports the same person once when the file has them twice under different IDs', function () {
+    $plan = ($this->plan)([
+        ($this->row)('1781431429900', ['Name' => 'Mary  Atieno', 'Phone' => '0799000111', 'MeterNo' => '24000010']),
+        ($this->row)('1781431429901', ['Name' => 'mary atieno', 'Phone' => '0799000111', 'MeterNo' => '24000011']),
+    ]);
+
+    expect($plan[2]['action'])->toBe(CustomerImporter::CREATE)
+        ->and($plan[3]['action'])->toBe(CustomerImporter::SKIP)
+        ->and($plan[3]['notes'][0])->toContain('row 2 of this file');
+});
+
+it('suggests the more common spelling of a new zone used elsewhere in the file', function () {
+    $rows = [];
+    foreach (range(1, 3) as $i) {
+        $rows[] = ($this->row)('17814314300'.$i, ['Name' => "Zone Person {$i}", 'Phone' => '079900020'.$i, 'MeterNo' => '2400002'.$i, 'Zone' => 'Kapsoya']);
+    }
+    $rows[] = ($this->row)('178143143009', ['Name' => 'Zone Typo', 'Phone' => '0799000209', 'MeterNo' => '24000029', 'Zone' => 'Kapsoy']);
+    $plan = ($this->plan)($rows);
+
+    expect(implode(' ', $plan[5]['notes']))->toContain('did you mean Kapsoya (on 3 rows of this file)?');
+});
+
+it('warns about a date before 2000', function () {
+    $plan = ($this->plan)([($this->row)('1781431430100', ['Name' => 'Old Date', 'Phone' => '0799000300', 'MeterNo' => '24000030', 'ConnectionDate' => '1924-08-09'])]);
+
+    expect(implode(' ', $plan[2]['notes']))->toContain('before 2000');
+});

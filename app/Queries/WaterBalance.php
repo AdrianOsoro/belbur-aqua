@@ -235,12 +235,15 @@ final class WaterBalance
             $warnings[] = 'The domestic homestead meter was not read, so its use counts as zero.';
         }
 
-        $transmission = $extracted !== null && $bulk !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $bulk, 4) : null;
-        $distribution = $bulk !== null ? Decimal::subtract($bulk, $billed, 4) : null;
-        $total = $extracted !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $billed, 4) : null;
-        // Not with a borehole figure that is really its lifetime total (no opening reading).
-        $nrw = $extracted !== null && Decimal::compare($extracted, '0', 4) > 0 && $total !== null
-            && ! isset($this->startingPoints[SourceMeter::EXTRACTION][$period->toDateString()])
+        // A meter's first month without an opening reading is its lifetime total: no loss can be worked out from
+        // it (it showed thousands of m³ "lost"), and none from a month with no bills issued yet (all of it "lost").
+        $unknown = fn (string $code) => isset($this->startingPoints[$code][$period->toDateString()]);
+        $extractedKnown = $extracted !== null && ! $unknown(SourceMeter::EXTRACTION) && ! $unknown(SourceMeter::DOMESTIC);
+        $bulkKnown = $bulk !== null && ! $unknown(SourceMeter::BULK_SUPPLY);
+        $transmission = $extractedKnown && $bulkKnown ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), (string) $bulk, 4) : null;
+        $distribution = $bulkKnown && $hasBills ? Decimal::subtract((string) $bulk, $billed, 4) : null;
+        $total = $extractedKnown && $hasBills ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), $billed, 4) : null;
+        $nrw = $extractedKnown && Decimal::compare((string) $extracted, '0', 4) > 0 && $total !== null
             ? round((float) $total / (float) $extracted * 100, 1)   // a display percentage, never money
             : null;
 
@@ -250,7 +253,7 @@ final class WaterBalance
             }
         }
         // Without a bulk meter the two losses above are unknown, so check the whole balance too.
-        if ($total !== null && $hasBills && Decimal::compare($total, '0', 4) < 0 && ($transmission === null || $distribution === null)) {
+        if ($total !== null && Decimal::compare($total, '0', 4) < 0 && ($transmission === null || $distribution === null)) {
             $warnings[] = 'More water was billed than was pumped (after the homestead\'s use): check the borehole and homestead readings, and any estimated bills.';
         }
 

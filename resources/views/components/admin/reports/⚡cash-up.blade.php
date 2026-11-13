@@ -22,6 +22,12 @@ new class extends Component
 
     public string $depositNotes = '';
 
+    public bool $moreThanOnHand = false;
+
+    public ?int $removingDepositId = null;
+
+    public string $removeReason = '';
+
     public string $journalMonth = '';
 
     public function boot(): void
@@ -66,9 +72,20 @@ new class extends Component
     public function bank(CashDepositService $deposits): void
     {
         $this->resetValidation();
-        $deposits->record(Carbon::parse($this->day), $this->depositAmount, $this->depositReference, Auth::user(), $this->depositNotes);
-        $this->reset('depositAmount', 'depositReference', 'depositNotes');
+        $deposits->record(Carbon::parse($this->day), $this->depositAmount, $this->depositReference, Auth::user(), $this->depositNotes, $this->moreThanOnHand);
+        $this->reset('depositAmount', 'depositReference', 'depositNotes', 'moreThanOnHand');
         $this->dispatch('toast', message: 'Deposit recorded.', type: 'success');
+    }
+
+    public function removeDeposit(CashDepositService $deposits): void
+    {
+        $this->resetValidation();
+        if ($this->removingDepositId === null) {
+            return;
+        }
+        $deposits->remove($this->removingDepositId, Auth::user(), $this->removeReason);
+        $this->reset('removingDepositId', 'removeReason');
+        $this->dispatch('toast', message: 'Deposit removed.', type: 'success');
     }
 
     public function exportJournal(CashUp $cashUp): StreamedResponse
@@ -152,12 +169,25 @@ new class extends Component
     <section class="space-y-3">
         <flux:heading size="lg">Cash banked</flux:heading>
         @foreach ($data['deposits'] as $deposit)
-            <p class="text-sm"><x-ui.money :amount="(string) $deposit->amount" /> · {{ $deposit->bank_reference }} · {{ $deposit->by }}@if ($deposit->notes) · {{ $deposit->notes }}@endif</p>
+            <div class="text-sm" wire:key="deposit-{{ $deposit->id }}">
+                <x-ui.money :amount="(string) $deposit->amount" /> · {{ $deposit->bank_reference }} · {{ $deposit->by }}@if ($deposit->notes) · {{ $deposit->notes }}@endif
+                @if ($removingDepositId === $deposit->id)
+                    <form wire:submit="removeDeposit" class="mt-1 flex flex-wrap items-end gap-2">
+                        <flux:input wire:model="removeReason" label="Why remove it?" placeholder="e.g. typed 50,000 for 5,000" />
+                        <flux:button type="submit" variant="danger" size="sm">Remove deposit</flux:button>
+                        <flux:button type="button" size="sm" wire:click="$set('removingDepositId', null)">Keep it</flux:button>
+                    </form>
+                    <flux:error name="removeReason" />
+                @else
+                    · <button type="button" class="ba-tap text-xs underline" wire:click="$set('removingDepositId', {{ $deposit->id }})">Remove</button>
+                @endif
+            </div>
         @endforeach
         <form wire:submit="bank" class="flex flex-wrap items-end gap-2">
             <flux:input wire:model="depositAmount" type="number" step="0.01" min="0" label="Amount banked (KES)" />
             <flux:input wire:model="depositReference" label="Deposit slip / reference" />
             <flux:input wire:model="depositNotes" label="Notes (optional)" />
+            <flux:checkbox wire:model="moreThanOnHand" label="More than the cash on hand is right" />
             <flux:button type="submit">Record deposit</flux:button>
         </form>
         <flux:error name="depositAmount" /><flux:error name="depositReference" /><flux:error name="depositDate" />

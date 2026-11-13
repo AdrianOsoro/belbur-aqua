@@ -680,6 +680,7 @@ new class extends Component
                                             >
                                                 {{ $correction
                                                     ->created_at
+                                                    ->timezone(\App\Support\BusinessDate::timezone())
                                                     ->format(
                                                         'd M Y H:i'
                                                     ) }}

@@ -25,6 +25,7 @@
                     icon="clipboard-document-check"
                     :href="route('readings.record')"
                     :current="request()->routeIs('readings.record')"
+                    class="ba-tap-button"
                     wire:navigate
                 >
                     <span class="sm:hidden">{{ __('Readings') }}</span><span class="max-sm:hidden">{{ __('Record reading') }}</span>
@@ -33,6 +34,7 @@
                     icon="arrow-up-circle"
                     :href="route('readings.source')"
                     :current="request()->routeIs('readings.source')"
+                    class="ba-tap-button"
                     wire:navigate
                 >
                     <span class="sm:hidden">{{ __('Source') }}</span><span class="max-sm:hidden">{{ __('Source meters') }}</span>
@@ -42,7 +44,7 @@
             <flux:spacer />
 
             <flux:dropdown position="bottom" align="end">
-                <flux:profile :initials="auth()->user()->initials()" icon-trailing="chevron-down" />
+                <flux:profile :initials="auth()->user()->initials()" icon-trailing="chevron-down" class="ba-tap-button" />
 
                 <flux:menu>
                     <div class="px-2 py-1.5 text-sm leading-tight">

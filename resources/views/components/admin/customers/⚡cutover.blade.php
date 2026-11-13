@@ -327,7 +327,12 @@ new class extends Component
                                         <div x-data="{ correcting: false }" class="space-y-1">
                                             <div class="flex items-center gap-2">
                                                 <flux:badge color="green" size="sm">Verified · {{ $installation->initial_reading }}</flux:badge>
-                                                <button type="button" class="ba-tap text-xs underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
+                                                @if ($installation->readings_exists)
+                                                    {{-- Readings depend on it now: the checklist would refuse; say where to go instead. --}}
+                                                    <a href="{{ route('admin.readings.corrections', ['search' => $installation->meter?->meter_number]) }}" class="ba-tap text-xs underline" wire:navigate>Reading Corrections</a>
+                                                @else
+                                                    <button type="button" class="ba-tap text-xs underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
+                                                @endif
                                             </div>
                                             <div x-show="correcting" x-cloak class="flex flex-wrap items-start gap-2">
                                                 <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-36" aria-label="Corrected opening reading" />
@@ -358,7 +363,7 @@ new class extends Component
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
                                 </div>
-                                <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : 'not given' }}</div>
+                                <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
                             @endif
                         </td>
                     </tr>

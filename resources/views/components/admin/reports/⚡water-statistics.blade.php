@@ -216,7 +216,7 @@ new class extends Component
                 <flux:text class="mt-1">Each month's water bills and how much of them has been paid so far.</flux:text>
             </div>
             <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-                <div><dt class="text-xs text-zinc-500">Billed in {{ $period->format('F') }}</dt><dd class="font-semibold text-zinc-900"><x-ui.money :amount="$billingNow['billed']" /></dd></div>
+                <div><dt class="text-xs text-zinc-500">Billed for {{ $period->format('F') }}</dt><dd class="font-semibold text-zinc-900"><x-ui.money :amount="$billingNow['billed']" /></dd></div>
                 <div><dt class="text-xs text-zinc-500">Paid</dt><dd class="font-semibold text-zinc-900"><x-ui.money :amount="$billingNow['paid']" /></dd></div>
                 <div><dt class="text-xs text-zinc-500">Still owed</dt><dd class="font-semibold text-zinc-900"><x-ui.money :amount="$billingNow['outstanding']" /></dd></div>
             </dl>

@@ -52,12 +52,33 @@ class MeterReadingCorrectionService
             'Estimate trued up: the actual reading ('.$actualValue.') is lower than this estimated reading.', trueUp: true);
     }
 
+    /**
+     * The meter was read after all, for a month already billed on an estimate: the actual reading takes the
+     * estimate's place (up or down) and the bill is recalculated. Part of recording a reading, so a meter agent
+     * may do it; refused once a later month is billed or the month is closed (the next reading trues it up then).
+     */
+    public function replaceEstimate(MeterReading $estimated, string $actualValue, User $recordedBy, CarbonInterface $readingDate, ?string $photoPath = null): void
+    {
+        DB::transaction(function () use ($estimated, $actualValue, $recordedBy, $readingDate, $photoPath) {
+            $estimated = MeterReading::query()->lockForUpdate()->findOrFail($estimated->id);
+            if (! $estimated->is_estimated) {
+                throw ValidationException::withMessages(['currentReading' => 'This month already has an actual reading. Use Reading Corrections to change it.']);
+            }
+            if (Decimal::compare(Decimal::nonNegative($actualValue, 4), (string) $estimated->reading_value, 4) !== 0) {
+                $this->apply($estimated, $actualValue, $recordedBy, 'Actual reading taken for a month billed on an estimate ('.$estimated->reading_value.').', trueUp: false, replacesEstimate: true);
+            }
+            $estimated->refresh()->update(['is_estimated' => false, 'estimate_basis' => null, 'reading_date' => $readingDate->toDateString(), 'recorded_by' => $recordedBy->id]
+                + ($photoPath !== null ? ['photo_path' => $photoPath] : []));
+        });
+    }
+
     private function apply(
         MeterReading $reading,
         string $correctedValue,
         User $correctedBy,
         string $reason,
         bool $trueUp,
+        bool $replacesEstimate = false,
     ): MeterReadingCorrection {
         try {
             $newValue = Decimal::nonNegative($correctedValue, 4);
@@ -68,13 +89,13 @@ class MeterReadingCorrectionService
             throw ValidationException::withMessages(['reason' => 'A correction reason is required.']);
         }
 
-        return DB::transaction(function () use ($reading, $newValue, $correctedBy, $reason, $trueUp) {
+        return DB::transaction(function () use ($reading, $newValue, $correctedBy, $reason, $trueUp, $replacesEstimate) {
             // Use the same customer-first protocol as recording and payment allocation.
             $storedReading = MeterReading::query()->findOrFail($reading->id);
             $storedInstallation = MeterInstallation::query()->findOrFail($storedReading->meter_installation_id);
             $storedConnection = Connection::query()->findOrFail($storedInstallation->connection_id);
             $customer = Customer::query()->whereKey($storedConnection->customer_id)->lockForUpdate()->firstOrFail();
-            $correctedBy = $trueUp ? Staff::readingRecorder($correctedBy) : Staff::admin($correctedBy);
+            $correctedBy = $trueUp || $replacesEstimate ? Staff::readingRecorder($correctedBy) : Staff::admin($correctedBy);
             $connection = Connection::query()->whereKey($storedConnection->id)->lockForUpdate()->firstOrFail();
             $installation = MeterInstallation::query()->whereKey($storedInstallation->id)->lockForUpdate()->firstOrFail();
             $reading = MeterReading::query()->whereKey($storedReading->id)->lockForUpdate()->firstOrFail();
@@ -98,6 +119,9 @@ class MeterReadingCorrectionService
             }
             if (Decimal::compare($newValue, $oldValue, 4) === 0) {
                 throw ValidationException::withMessages(['correctedValue' => 'Corrected reading must be different from the current reading.']);
+            }
+            if ($replacesEstimate && (! $reading->is_estimated || $this->adjacentBillingReading($reading, false) !== null)) {
+                throw ValidationException::withMessages(['currentReading' => 'A later month is already billed after this estimate: record this reading for the next month instead, and the estimate is trued up then.']);
             }
 
             $purpose = $reading->reading_purpose ?? 'BILLING';
@@ -258,6 +282,12 @@ class MeterReadingCorrectionService
                 'edited_at' => null,
                 'error' => $message->edited_at !== null ? 'Your edited wording was replaced because the reading was corrected. Edit it again if needed.' : $message->error,
             ]));
+        // One that already went (or is going) out: text the corrected figures. (Logged counts too: before texts go
+        // live the correction is logged the same way, so the log shows what customers would have been sent.)
+        if (SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$bill->id)
+            ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED, SmsMessage::LOGGED])->exists()) {
+            app(CustomerNotifications::class)->billCorrected($bill->fresh() ?? $bill, $correction->id);
+        }
     }
 
     /** The bill's standing fee for one month (a bill covering several months charged one per month). */

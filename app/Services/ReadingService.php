@@ -105,6 +105,15 @@ class ReadingService
                 throw ValidationException::withMessages(['readingDate' => 'The date read cannot be before '.$billingPeriod->format('F Y').' starts.']);
             }
 
+            // The meter was read after all for a month billed on an estimate (the gate was open on a second visit):
+            // the actual reading replaces the estimate. It used to be refused as "already has a billing reading".
+            if ($readingPurpose === 'BILLING' && $estimateBasis === null
+                && ($estimate = $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())
+                    ->where('is_estimated', true)->first()) !== null) {
+                $this->corrections->replaceEstimate($estimate, $readingValue, $recordedBy, $readingDate, $photoPath);
+
+                return Bill::query()->where('meter_reading_id', $estimate->id)->first();
+            }
             if ($readingPurpose === 'BILLING' && (
                 Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->exists()
                 || $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())->exists()

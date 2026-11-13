@@ -6,12 +6,14 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
+use App\Models\CustomerImportRow;
 use App\Models\Meter;
 use App\Models\User;
 use App\Models\Zone;
 use App\Services\ConnectionStatusService;
 use App\Services\CustomerConnectionLifecycleService;
 use App\Support\BusinessDate;
+use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -72,8 +74,16 @@ final class CustomerImporter
         }
 
         $idCounts = $meterCounts = $phones = [];
-        foreach ($rows as [, $result]) {
+        $this->firstRowByPerson = $this->fileZones = [];
+        foreach ($rows as [$sourceRow, $result]) {
             $values = $result['normalized'];
+            if ($values['Name'] !== null && $values['Phone'] !== null) {
+                $this->firstRowByPerson[$this->namePhoneKey((string) $values['Name'], $values['Phone'])] ??= $sourceRow;
+            }
+            if (filled($values['Zone'] ?? null)) {
+                $key = mb_strtolower(trim((string) $values['Zone']));
+                $this->fileZones[$key] = [$this->fileZones[$key][0] ?? trim((string) $values['Zone']), ($this->fileZones[$key][1] ?? 0) + 1];
+            }
             if ($values['CustomerID'] !== null) {
                 $idCounts[$values['CustomerID']] = ($idCounts[$values['CustomerID']] ?? 0) + 1;
             }
@@ -92,6 +102,23 @@ final class CustomerImporter
                 ->get(['id', 'customer_number', 'name', 'phone', 'legacy_customer_id'])
                 ->each(function (Customer $customer) use (&$existing): void {
                     $existing[(string) $customer->legacy_customer_id] = $customer;
+                });
+        }
+
+        // What each of them looked like in the upload that imported them: a re-uploaded workbook is compared
+        // with that, so an edit made in the app since is not reported as a change in the file.
+        $this->originals = [];
+        foreach (array_chunk(array_keys($existing), 1000) as $chunk) {
+            CustomerImportRow::query()
+                ->whereIn('customer_import_rows.legacy_customer_id', $chunk)
+                ->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')
+                    ->whereColumn('r.batch_id', 'customer_import_rows.batch_id')->whereColumn('r.source_row', 'customer_import_rows.source_row')
+                    ->whereIn('r.outcome', [CustomerImportResult::CREATED, CustomerImportResult::SERVICE_ADDED]))
+                ->orderBy('customer_import_rows.created_at')->orderBy('customer_import_rows.id')
+                ->get(['customer_import_rows.id', 'customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values'])
+                ->each(function (CustomerImportRow $row): void {
+                    $this->originals[(string) $row->legacy_customer_id] = array_filter($row->normalized_values, fn ($value) => $value !== null)
+                        + ($this->originals[(string) $row->legacy_customer_id] ?? []);
                 });
         }
 
@@ -264,6 +291,9 @@ final class CustomerImporter
                     : 'Possible duplicate of '.$match->customer_number.' (same name and phone, imported with CustomerID '.$match->legacy_customer_id.'). Not imported: if it is the same person submitted again, keep their first CustomerID in the file.'];
             } elseif ($legacyId !== null && ctype_digit($legacyId) && ($twin = $loose[ltrim($legacyId, '0') ?: '0'] ?? null) !== null) {
                 $notes = ['CustomerID '.$legacyId.' matches '.$twin->customer_number.' (imported as '.$twin->legacy_customer_id.') once leading zeros are ignored: Excel may have dropped them. Not imported, to avoid a duplicate. Fix the ID in the file.'];
+            } elseif ($values['Phone'] !== null && ($first = $this->firstRowByPerson[$this->namePhoneKey((string) $values['Name'], $values['Phone'])] ?? $sourceRow) !== $sourceRow) {
+                // The same person on two rows of this file (a Google Form submitted twice gets two CustomerIDs).
+                $notes = ['Same name and phone as row '.$first.' of this file. Not imported, to avoid a duplicate account: if it is a second property, give it a different phone or add its connection on the customer\'s page.'];
             } else {
                 $action = self::CREATE;
             }
@@ -278,10 +308,21 @@ final class CustomerImporter
 
             // (OpeningArrears is confirmed on the go-live checklist; the import dialog says so once, not on every row.)
             // A zone not on the zones list is created as a new one: a typo ("Belbu") split a zone in two.
+            // On a first import (no zones yet) every zone is new: only a spelling close to a more common one in the
+            // file is worth a note ("Belbu" on one row, "Belbur" on forty).
             $zone = $values['Zone'] ?? null;
             if ($action !== self::SKIP && $zone !== null && $zone !== '' && ! in_array(mb_strtolower($zone), array_map('mb_strtolower', $this->knownZones()), true)) {
                 $near = collect($this->knownZones())->first(fn (string $known) => levenshtein(mb_strtolower($known), mb_strtolower($zone)) <= 2);
-                $notes[] = 'Zone "'.$zone.'" is not on the zones list and will be created'.($near !== null ? ': did you mean '.$near.'?' : '.');
+                $ownCount = $this->fileZones[mb_strtolower(trim($zone))][1] ?? 1;
+                $inFile = collect($this->fileZones)->filter(fn (array $other, string $key) => $key !== mb_strtolower(trim($zone)) && $other[1] > $ownCount
+                    && levenshtein($key, mb_strtolower(trim($zone))) <= 2)->sortByDesc(fn (array $other) => $other[1])->first();
+                if ($this->knownZones() !== [] || $inFile !== null) {
+                    $notes[] = 'Zone "'.$zone.'" is not on the zones list and will be created'.match (true) {
+                        $near !== null => ': did you mean '.$near.'?',
+                        $inFile !== null => ': did you mean '.$inFile[0].' (on '.$inFile[1].' rows of this file)?',
+                        default => '.',
+                    };
+                }
             }
         }
 
@@ -453,33 +494,78 @@ final class CustomerImporter
      */
     private function differences(Customer $customer, array $values): array
     {
-        $changes = [];
-        if (mb_strtolower(trim($customer->name)) !== mb_strtolower(trim((string) $values['Name']))) {
-            $changes[] = 'name "'.$customer->name.'" → "'.$values['Name'].'"';
-        }
-        if ($values['Phone'] !== null && self::lastNine((string) $customer->phone) !== self::lastNine((string) $values['Phone'])) {
-            $changes[] = 'phone '.($customer->phone ?: 'none').' → '.$values['Phone'];
-        }
+        $original = $this->originals[(string) $customer->legacy_customer_id] ?? null;
         $connection = $customer->connections->first();
-        if ($connection !== null) {
-            $fileStatus = $values['Status'] ?? 'ACTIVE';
-            if (in_array($fileStatus, ['ACTIVE', 'DISCONNECTED'], true) && $fileStatus !== $connection->status) {
-                $changes[] = 'connection '.strtolower($connection->status).' → '.strtolower($fileStatus);
+        $installation = $connection?->meterInstallations->first();
+        // What the app holds now, for each field the file can change.
+        $live = [
+            'Name' => $customer->name,
+            'Phone' => $customer->phone,
+            'Status' => $connection?->status,
+            'MeterNo' => $installation?->meter?->meter_number,
+            'Zone' => $connection?->zone,
+            'OpeningReading' => $installation !== null ? (string) $installation->initial_reading : null,
+        ];
+        $same = fn (string $field, ?string $a, ?string $b): bool => match ($field) {
+            'Name', 'Zone' => mb_strtolower(trim((string) $a)) === mb_strtolower(trim((string) $b)),
+            'Phone' => self::lastNine((string) $a) === self::lastNine((string) $b),
+            'MeterNo' => self::meterKey((string) $a) === self::meterKey((string) $b),
+            'Status' => ($a ?? 'ACTIVE') === ($b ?? 'ACTIVE'),
+            'OpeningReading', 'OpeningArrears' => self::sameAmount($a, $b),
+            default => $a === $b,
+        };
+        $labels = ['Name' => 'name', 'Phone' => 'phone', 'Status' => 'connection', 'MeterNo' => 'meter', 'Zone' => 'zone', 'OpeningReading' => 'opening reading', 'OpeningArrears' => 'opening arrears'];
+        $changes = [];
+        foreach ($labels as $field => $label) {
+            $file = $values[$field] ?? null;
+            if ($file === null || ($field === 'Status' && ! in_array($file, ['ACTIVE', 'DISCONNECTED'], true))) {
+                continue;
             }
-            $meter = $connection->meterInstallations->first()?->meter?->meter_number;
-            if ($values['MeterNo'] !== null && $meter !== null && self::meterKey((string) $values['MeterNo']) !== self::meterKey((string) $meter)) {
-                $changes[] = 'meter '.$meter.' → '.$values['MeterNo'];
+            // Against the imported row when there is one; otherwise (imported before rows were kept) the app.
+            $before = $original !== null ? ($original[$field] ?? ($field === 'Status' ? 'ACTIVE' : null)) : ($live[$field] ?? null);
+            // An opening amount added to the file after the import is a change too (shown as "none").
+            if ($before === null && $original !== null && in_array($field, ['OpeningArrears', 'OpeningReading'], true)) {
+                $before = 'none';
             }
-            if ($values['Zone'] !== null && $connection->zone !== null && mb_strtolower(trim((string) $values['Zone'])) !== mb_strtolower(trim($connection->zone))) {
-                $changes[] = 'zone '.$connection->zone.' → '.$values['Zone'];
+            if ($before === null || $same($field, $before, $file)) {
+                continue;
             }
+            $show = fn (?string $value) => $field === 'Status' ? strtolower((string) ($value ?? 'ACTIVE')) : ($field === 'Name' ? '"'.$value.'"' : (string) $value);
+            $line = $label.' '.$show($before).' → '.$show($file);
+            if ($original !== null && ($live[$field] ?? null) !== null && ! $same($field, $before, $live[$field])) {
+                $line .= ' (already changed in the app to '.$show($live[$field]).')';
+            }
+            if ($field === 'OpeningArrears') {
+                $line .= $before === 'none'
+                    ? ' (the go-live balance does not include it: enter it on the go-live checklist if it is right)'
+                    : ' (the go-live balance still uses '.$before.': post an adjustment if '.$file.' is right)';
+            }
+            $changes[] = $line;
         }
 
         return $changes;
     }
 
+    private static function sameAmount(?string $a, ?string $b): bool
+    {
+        try {
+            return Decimal::compare(Decimal::normalize((string) $a, 4), Decimal::normalize((string) $b, 4), 4) === 0;
+        } catch (\InvalidArgumentException) {
+            return trim((string) $a) === trim((string) $b);
+        }
+    }
+
     /** @var list<string>|null */
     private ?array $zoneNames = null;
+
+    /** @var array<string, int> the first source row for each name and phone in the file being planned */
+    private array $firstRowByPerson = [];
+
+    /** @var array<string, array{0: string, 1: int}> each zone in the file (lower case): its first spelling and how many rows use it */
+    private array $fileZones = [];
+
+    /** @var array<string, array<string, string>> the imported row's values for each existing legacy ID */
+    private array $originals = [];
 
     /** @return list<string> */
     private function knownZones(): array
@@ -495,7 +581,7 @@ final class CustomerImporter
 
     private function namePhoneKey(string $name, ?string $phone): string
     {
-        return mb_strtolower(trim($name)).'|'.self::lastNine((string) $phone);
+        return mb_strtolower((string) preg_replace('/\s+/u', ' ', trim($name))).'|'.self::lastNine((string) $phone);
     }
 
     private static function lastNine(string $phone): string

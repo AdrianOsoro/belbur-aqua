@@ -463,8 +463,12 @@ class AccountService
                 'bills.connection_id'
             )
             ->where('connections.customer_id', $customer->id)
+            // Dated the (Nairobi) day it was issued, like every other line: dated the 1st of its billing month, a
+            // September bill issued on 2 October sat before September's payments and the running balance looked
+            // overdue all month.
             ->selectRaw(
-                "bills.id AS entry_id, bills.billing_period AS entry_date, bills.created_at AS sort_time, 1 AS entry_order, 'BILL' AS type, bills.bill_number AS reference, connections.connection_number AS connection, bills.total_charges AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit"
+                "bills.id AS entry_id, COALESCE(CAST((bills.created_at AT TIME ZONE 'UTC') AT TIME ZONE ? AS DATE), bills.billing_period) AS entry_date, bills.created_at AS sort_time, 1 AS entry_order, 'BILL' AS type, bills.bill_number AS reference, connections.connection_number AS connection, bills.total_charges AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit",
+                [BusinessDate::timezone()],
             );
 
         // created_at stores UTC wall-clock timestamps without a timezone. Use

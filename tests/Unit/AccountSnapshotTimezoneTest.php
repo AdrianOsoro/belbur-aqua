@@ -31,11 +31,11 @@ final class AccountSnapshotTimezoneTest extends AccountSnapshotTestCase
             self::assertSame($references, array_column($expected, 'reference'));
             self::assertSame([
                 // Statement dates are Nairobi business days: 21:30 UTC on 1 Jan is 00:30 on 2 Jan.
-                ...array_fill(0, 9, '2026-01-01'), ...array_fill(0, 5, '2026-01-02'),
+                ...array_fill(0, 8, '2026-01-01'), ...array_fill(0, 6, '2026-01-02'),
             ], array_column($expected, 'date'));
             self::assertSame([
                 '2.00', '12.00', '11.00', '11.30', '11.20', '11.00', '10.95',
-                '11.10', '14.10', '13.70', '13.20', '13.18', '17.18', '17.15',
+                '11.10', '10.70', '13.70', '13.20', '13.18', '17.18', '17.15',
             ], array_column($expected, 'balance'));
 
             foreach (['Africa/Nairobi', 'UTC'] as $timezone) {
@@ -96,7 +96,8 @@ final class AccountSnapshotTimezoneTest extends AccountSnapshotTestCase
         return [[
             'OPENING', $bills[$bill], 'EARLY-PAYMENT', $bills[$tieBill],
             'TIE-NAIROBI-OFFSET', 'TIE-UTC-OFFSET', 'TIE-CREDIT', 'TIE-DEBIT',
-            $bills[$lateBill], 'NAIROBI-AFTER-MIDNIGHT', 'BEFORE-UTC-MIDNIGHT',
+            // The late bill was issued at 01:00 on 2 Jan in Nairobi: it is dated that day, after the 00:30 payment.
+            'NAIROBI-AFTER-MIDNIGHT', $bills[$lateBill], 'BEFORE-UTC-MIDNIGHT',
             'AT-UTC-MIDNIGHT', 'NEXT-DAY-DEBIT', 'AFTER-UTC-MIDNIGHT',
         ], $nearMidnight];
     }

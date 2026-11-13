@@ -135,7 +135,7 @@ new #[Title('Financial reports')] class extends Component
             </flux:select>
             <flux:button icon="arrow-down-tray" wire:click="exportCollections">Export CSV</flux:button>
         </div>
-        <flux:text>Billed: water bills by billing month, plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month. Efficiency above 100% means arrears were paid off.</flux:text>
+        <flux:text>Billed: water bills by the month they were issued (a September bill issued in October counts in October), plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month, less payments reversed in it. Efficiency above 100% means arrears were paid off.</flux:text>
         <div class="overflow-x-auto rounded-xl border">
             <table class="min-w-full text-right text-sm">
                 <thead class="bg-zinc-50"><tr><th class="p-3 text-left">Month</th><th class="p-3">Water bills issued</th><th class="p-3">Fees</th><th class="p-3">Adjustments</th><th class="p-3">Total billed</th><th class="p-3">Collected</th><th class="p-3">Efficiency</th></tr></thead>

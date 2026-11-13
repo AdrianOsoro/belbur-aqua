@@ -61,10 +61,15 @@ final class AdminOverview
         $run = $this->billingRun->summary($month, includeDisconnected: false);
 
         // Payment instants are stored in UTC; the month boundaries are Nairobi midnights.
-        $collected = Payment::query()->counted()
-            ->where('paid_at', '>=', BusinessDate::instant($calendarMonth))
-            ->where('paid_at', '<', BusinessDate::instant($calendarMonth->addMonth()))
-            ->sum('amount');
+        // As the finance report: money received this month less payments reversed this month (a transfer moves
+        // money between accounts, so neither side counts). Counting only payments still standing changed a
+        // past month's figure whenever an old payment was reversed.
+        $from = BusinessDate::instant($calendarMonth);
+        $to = BusinessDate::instant($calendarMonth->addMonth());
+        $collected = Decimal::subtract(
+            Decimal::normalize((string) Payment::query()->whereNull('transferred_from_payment_id')->where('paid_at', '>=', $from)->where('paid_at', '<', $to)->sum('amount')),
+            Decimal::normalize((string) Payment::query()->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', $from)->where('reversed_at', '<', $to)->sum('amount')),
+        );
 
         // The worklist rows carry the full count and total (window functions run before LIMIT),
         // so the overdue figures cost one scan instead of three.

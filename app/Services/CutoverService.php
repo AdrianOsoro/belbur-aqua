@@ -39,6 +39,10 @@ class CutoverService
             $customer = Customer::query()->whereHas('connections', fn ($query) => $query->whereKey($connectionId))->lockForUpdate()->firstOrFail();
             $actor = Staff::admin($actor);
             $installation = MeterInstallation::query()->lockForUpdate()->findOrFail($installation->id);
+            // A replacement meter was fitted by staff with its own starting reading: nothing was imported to verify.
+            if (MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists()) {
+                throw ValidationException::withMessages(['openingReading' => 'This meter replaced an earlier one: its starting reading was set when it was fitted, not imported. Use Reading Corrections if it is wrong.']);
+            }
             $verified = CutoverEvent::query()->where('meter_installation_id', $installation->id)->where('type', CutoverEvent::OPENING_READING)->lockForUpdate()->first();
             if ($verified !== null) {
                 // A verified opening reading can still be corrected while nothing has been read against it: a typo

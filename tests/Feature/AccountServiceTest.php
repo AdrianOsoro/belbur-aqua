@@ -79,7 +79,11 @@ function createAccountTestBill(
         'recorded_by' => $test->user->id,
     ]);
 
-    return Bill::create([
+    // Issued on the 1st of its month, 08:00 in Nairobi (statements date a bill by the day it was issued).
+    $bill = new Bill;
+    $bill->forceFill(['created_at' => $period.' 05:00:00', 'updated_at' => $period.' 05:00:00']);
+
+    $bill->fill([
         'bill_number' => 'TEST-BILL-'.
             str_replace('-', '', $period),
 
@@ -108,7 +112,9 @@ function createAccountTestBill(
         'due_date' => '2026-12-31',
 
         'status' => $status,
-    ]);
+    ])->save();
+
+    return $bill;
 }
 
 function createAccountTestPayment(

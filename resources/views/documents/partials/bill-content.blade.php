@@ -13,7 +13,8 @@
         <div>
             <div class="label">Connection</div>
             <div>{{ $bill->connection->connection_number }}@if ($bill->connection->zone) · {{ $bill->connection->zone }}@endif</div>
-            @if ($bill->connection->address)<div class="muted">{{ $bill->connection->address }}</div>@endif
+            {{-- An empty cell Excel saved as a number ("0", "0.0") is kept as imported, but not printed. --}}
+            @if ($bill->connection->address && preg_match('/\A0+(\.0+)?\z/', trim($bill->connection->address)) !== 1)<div class="muted">{{ $bill->connection->address }}</div>@endif
             <div class="muted">Meter {{ $bill->meterReading?->meterInstallation?->meter?->meter_number ?? '—' }}</div>
         </div>
         <div>

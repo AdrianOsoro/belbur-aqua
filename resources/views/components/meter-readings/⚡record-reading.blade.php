@@ -384,6 +384,11 @@ new class extends Component
                 ? \App\Models\MissedReading::query()->with('reporter:id,name')->where('meter_installation_id', $activeInstallation->id)->whereDate('billing_period', Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())->first()
                 : null,
             'connections' => $connections,
+            // An agent searching for a disconnected customer used to see "No matching connections" and thought
+            // the customer was missing: say it is disconnected instead.
+            'inactiveMatches' => ! $this->selectedConnectionId && $connections->isEmpty() && ! Gate::allows('manage') && strlen(trim($this->search)) >= 2
+                ? $search->find($this->search, status: null, limit: 3, with: ['customer'], matchMeters: true, requireTerm: true)->where('status', '!=', 'ACTIVE')
+                : collect(),
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
             // One query gives the baseline and whether that last bill was estimated.
@@ -464,10 +469,17 @@ new class extends Component
 
                 @empty
 
-                    <div class="ba-empty">
-                        <strong>No matching connections</strong>
-                        <span>Try a different name, customer number, connection or meter.</span>
-                    </div>
+                    @if ($inactiveMatches->isNotEmpty())
+                        <div class="ba-empty">
+                            <strong>Not on the reading round</strong>
+                            <span>{{ $inactiveMatches->map(fn ($c) => $c->customer->name.' ('.$c->connection_number.')')->join(', ') }}: {{ $inactiveMatches->count() === 1 ? 'this connection is' : 'these connections are' }} disconnected, so there is no meter to read. If water is flowing there, tell the office.</span>
+                        </div>
+                    @else
+                        <div class="ba-empty">
+                            <strong>No matching connections</strong>
+                            <span>Try a different name, customer number, connection or meter.</span>
+                        </div>
+                    @endif
 
                 @endforelse
 

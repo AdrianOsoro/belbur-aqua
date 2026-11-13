@@ -10,18 +10,22 @@ use App\Models\MeterInstallation;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Queries\AdminOverview;
 use App\Queries\BillingRun;
 use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
 use App\Queries\TodayChecklist;
+use App\Services\AccountService;
 use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Services\ReconnectionService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -175,4 +179,73 @@ it('asks to close a month only after its reading round, not on the 3rd of the ne
     expect(collect(app(TodayChecklist::class)->items())->pluck('key'))->not->toContain('close');
     $this->travelTo(Carbon::parse('2026-12-02 09:00:00', 'Africa/Nairobi'));
     expect(collect(app(TodayChecklist::class)->items())->pluck('key'))->toContain('close');
+});
+
+it('lets the agent\'s actual reading replace an estimate for the same month', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '5', '2026-09-02');
+    ($this->billOn)($installation, '2026-09-01', '10', '2026-10-02');
+    $estimate = app(EstimationService::class)->estimate($installation->connection, Carbon::parse('2026-10-01'), $this->admin);
+    expect($estimate->consumption)->toBe('5.0000');
+
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $bill = app(ReadingService::class)->record($installation, Carbon::parse('2026-10-01'), Carbon::parse('2026-11-20'), '17', $agent);
+
+    expect($bill->id)->toBe($estimate->id)->and($bill->fresh()->consumption)->toBe('7.0000')
+        ->and($bill->meterReading->fresh()->is_estimated)->toBeFalse()
+        ->and(Bill::query()->whereDate('billing_period', '2026-10-01')->count())->toBe(1);
+});
+
+it('cancels a reconnection request from the reconnections screen', function () {
+    $installation = ($this->installation)();
+    $installation->connection->update(['status' => 'DISCONNECTED']);
+    $request = app(ReconnectionService::class)->request($installation->connection, $this->admin);
+
+    Livewire::test('admin.service-management.reconnections')->call('selectConnection', $installation->connection_id)
+        ->call('cancelRequest')->assertHasErrors('notes')
+        ->set('notes', 'Customer moved away')->call('cancelRequest')->assertHasNoErrors();
+
+    expect($request->fresh()->status)->toBe('CANCELLED');
+});
+
+it('asks before recording a deposit larger than the cash on hand, and can take one back', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '5000.00', 'CASH', now(), $this->admin);
+
+    Livewire::test('admin.reports.cash-up')->set('depositAmount', '50000')->set('depositReference', 'SLIP-1')->call('bank')->assertHasErrors('depositAmount');
+    expect(DB::table('cash_deposits')->count())->toBe(0);
+
+    $page = Livewire::test('admin.reports.cash-up')->set('depositAmount', '50000')->set('depositReference', 'SLIP-1')->set('moreThanOnHand', true)->call('bank')->assertHasNoErrors();
+    $page->set('removingDepositId', (int) DB::table('cash_deposits')->value('id'))->set('removeReason', 'Typed 50,000 for 5,000')->call('removeDeposit')->assertHasNoErrors();
+    expect(DB::table('cash_deposits')->count())->toBe(0);
+});
+
+it('texts the corrected figures when a bill whose text went out is corrected', function () {
+    config(['sms.bill_review' => false]);
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19');
+    expect(SmsMessage::query()->where('subject', 'bill:'.$bill->id)->value('status'))->not->toBe(SmsMessage::HELD);
+
+    app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '4', $this->admin, 'Misread dial');
+
+    $corrected = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->sole();
+    expect($corrected->body)->toStartWith('CORRECTED BILL')->toContain('400.00');
+});
+
+it('counts collections by when money came in and went back, so an old month does not change', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $this->travelTo(Carbon::parse('2026-10-10 09:00:00', 'Africa/Nairobi'));
+    $payment = app(PaymentService::class)->recordAndAllocate($customer, null, '700.00', 'CASH', now(), $this->admin);
+    $this->travelTo(Carbon::parse('2026-11-05 09:00:00', 'Africa/Nairobi'));
+    app(PaymentReversalService::class)->reverse($payment, $this->admin, 'Bounced');
+
+    expect(app(AdminOverview::class)->data()['collected'])->toBe('-700.00');
+});
+
+it('dates a bill on the statement by the day it was issued', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-09-01', '3', '2026-10-02');
+
+    $line = collect(app(AccountService::class)->paginatedLedger($installation->connection->customer)->items())->firstWhere('type', 'BILL');
+    expect(substr((string) $line['date'], 0, 10))->toBe('2026-10-02');
 });

@@ -266,6 +266,10 @@ final class CustomerImportNormalizer
 
             return null;
         }
+        // A mistyped year (2002 for 2022, 1924 for 2024) is still a valid date: say so rather than import it silently.
+        if (strcmp($value, '2000-01-01') < 0) {
+            $issues[] = $this->issue('OLD_DATE', $field, 'The date '.$value.' is before 2000: check the year.', 'warning');
+        }
 
         return $value;
     }

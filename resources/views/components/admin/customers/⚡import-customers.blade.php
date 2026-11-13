@@ -340,7 +340,7 @@ new class extends Component
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <flux:heading id="import-review" size="lg">2. Review and import</flux:heading>
-                    <flux:text class="mt-1 break-all">{{ $batch->source_name }} · uploaded {{ $batch->created_at?->format('j M Y H:i') }}</flux:text>
+                    <flux:text class="mt-1 break-all">{{ $batch->source_name }} · uploaded {{ $batch->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</flux:text>
                 </div>
                 <flux:button size="sm" variant="ghost" wire:click="clearBatch">Close</flux:button>
             </div>
@@ -466,7 +466,7 @@ new class extends Component
                 <div>
                     <flux:heading id="import-results" size="lg">Last import of this file</flux:heading>
                     <flux:text class="mt-1">
-                        {{ $results->first()->created_at?->format('j M Y H:i') }} ·
+                        {{ $results->first()->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} ·
                         {{ $resultCounts['CREATED'] ?? 0 }} created ·
                         {{ $resultCounts['SERVICE_ADDED'] ?? 0 }} connections added ·
                         {{ $resultCounts['SKIPPED'] ?? 0 }} skipped ·
@@ -510,7 +510,7 @@ new class extends Component
                     <div class="min-w-0">
                         <p class="break-all font-medium">{{ $recent->source_name }}</p>
                         <p class="text-sm text-zinc-500">
-                            {{ $recent->created_at?->format('j M Y H:i') }} ·
+                            {{ $recent->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} ·
                             {{ $recent->status === 'PREVIEWED' ? number_format((int) ($recent->summary['total'] ?? 0)).' rows' : 'Could not be read' }}
                         </p>
                     </div>

@@ -147,7 +147,7 @@ final class AccountSnapshotTest extends AccountSnapshotTestCase
         $this->fixture->adjustment($customer, 'CREDIT_ADJUSTMENT', '0.02', '2026-01-01', $time, reference: 'CREDIT');
         $lateBill = $this->fixture->bill($late, '2026-01-01', '0.50', '2026-01-01 18:00:00');
         $this->fixture->payment($customer, null, '0.07', '2026-01-01 19:00:00', 'LATE');
-        $this->fixture->bill($first, '2026-02-01', '0.60', '2025-01-01 10:00:00');
+        $this->fixture->bill($first, '2026-02-01', '0.60', '2026-02-02 10:00:00');
         $expected = $this->fixture->expectedLedger($customer);
         $billReferences = DB::table('bills')->whereIn('id', [$billOne, $billTwo, $lateBill])->pluck('bill_number', 'id');
         self::assertSame([
