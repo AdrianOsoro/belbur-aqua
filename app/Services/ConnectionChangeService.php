@@ -317,6 +317,21 @@ class ConnectionChangeService
             return $value;
         }
         $value = $this->reading($value, 'finalReading');
+        // On the 1st, a little water since the previous month's real reading (in an open month, nothing read
+        // after it): that reading is raised to the final one, not a new month billed with a standing fee for a
+        // month with no supply.
+        $previousMonth = CarbonImmutable::parse($date->toDateString())->startOfMonth()->subMonth();
+        if ((int) CarbonImmutable::parse($date->toDateString())->day === 1 && $last !== null && ! $last->is_estimated
+            && $last->billing_period->toDateString() === $previousMonth->toDateString() && Decimal::compare($value, (string) $last->reading_value, 4) > 0
+            && ! app(BillingPeriodService::class)->isClosed($previousMonth)) {
+            try {
+                app(MeterReadingCorrectionService::class)->correct($last, $value, $actor, 'Final reading on closing the connection, taken on the 1st: the water belongs to '.$previousMonth->format('F Y').'.');
+            } catch (ValidationException $exception) {
+                throw ValidationException::withMessages(['finalReading' => (string) collect($exception->errors())->flatten()->first()]);
+            }
+
+            return $value;
+        }
         $month = $this->finalMonth($installation, $connection, $date, $value, $baseline);
         if ($month === null) {
             return $value;
@@ -396,7 +411,7 @@ class ConnectionChangeService
             ->whereHas('meterReading', fn ($q) => $q->where('is_estimated', false))->exists()
             && ! app(BillingPeriodService::class)->isClosed($previous);
         if ((int) CarbonImmutable::parse($date->toDateString())->day === 1) {
-            if ($previousAllowed && (! $previousBilled || $previousEstimated)) {
+            if ($previousAllowed && (! $previousBilled || $previousEstimated) && ! app(BillingPeriodService::class)->isClosed($previous)) {
                 return $previous;
             }
 
@@ -404,7 +419,8 @@ class ConnectionChangeService
             return $unchanged ? null : $current;
         }
 
-        return $previousAllowed && ! $previousBilled && ReadingRound::monthFor($date)->toDateString() === $previous->toDateString() ? $previous : $current;
+        // (An estimated previous month is replaced too, as an agent's reading that day would.)
+        return $previousAllowed && (! $previousBilled || $previousEstimated) && ReadingRound::monthFor($date)->toDateString() === $previous->toDateString() ? $previous : $current;
     }
 
     /**

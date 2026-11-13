@@ -41,6 +41,9 @@ class CollectionAgreementService
      */
     public function createPlan(Customer $customer, string $total, int $count, CarbonInterface $firstDue, string $frequency, User $actor, ?string $notes = null, bool $notify = true): PaymentArrangement
     {
+        if (preg_match('/\.\d{3,}\s*\z/', trim($total)) === 1) {
+            throw ValidationException::withMessages(['planTotal' => 'Enter the amount in shillings and cents (at most 2 decimals).']);
+        }
         try {
             $total = Decimal::nonNegative($total, 2);
         } catch (\InvalidArgumentException) {
@@ -215,8 +218,10 @@ class CollectionAgreementService
                 return null;
             }
             $progress = $this->progress($plan, $on);
-            if ($progress['complete']) {
-                $plan->update(['status' => PaymentArrangement::COMPLETED, 'ended_at' => now(), 'end_reason' => 'Paid in full']);
+            // Nothing owed any more (written off, or cleared by a credit): the plan is done, not broken.
+            $cleared = Decimal::compare(app(AccountService::class)->accountBalance($plan->customer), '0') <= 0;
+            if ($progress['complete'] || $cleared) {
+                $plan->update(['status' => PaymentArrangement::COMPLETED, 'ended_at' => now(), 'end_reason' => $progress['complete'] ? 'Paid in full' : 'Nothing owed any more']);
                 ActivityLog::record('plan completed', $plan->customer, [], 'Payment plan completed');
 
                 return 'completed';
@@ -239,6 +244,10 @@ class CollectionAgreementService
         $sent = 0;
         PaymentArrangement::query()->where('status', PaymentArrangement::ACTIVE)->with('customer')->orderBy('id')
             ->each(function (PaymentArrangement $plan) use ($on, &$sent) {
+                // Nothing owed any more: no instalment to remind (it was asked for after a write-off).
+                if (Decimal::compare(app(AccountService::class)->accountBalance($plan->customer), '0') <= 0) {
+                    return;
+                }
                 $next = $this->progress($plan, $on)['nextDue'];
                 // Reminded, unless that text never reached the customer (only logged in test week, or failed):
                 // then it is tried again (Messenger::queue re-sends it), as other collections texts are.

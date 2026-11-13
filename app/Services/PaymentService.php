@@ -536,6 +536,10 @@ class PaymentService
                 if ($existing = Idempotency::replay(Payment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
+                // Not onto an inactive (closed) account: its credit sits where no list or total shows it.
+                if ($customer->status !== 'ACTIVE') {
+                    throw ValidationException::withMessages(['customer' => $customer->name.' is inactive. Reactivate the customer to take a payment, or record it for the customer who now has the connection.']);
+                }
                 $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer, $amount, $receiptRemainder);
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),

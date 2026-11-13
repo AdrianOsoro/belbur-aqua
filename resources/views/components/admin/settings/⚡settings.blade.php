@@ -64,11 +64,12 @@ new #[Title('Settings')] class extends Component
         foreach (Settings::group($group) as $key => $definition) {
             $field = Settings::field($key);
             $mine = $this->values[$field] ?? null;
-            if ($mine == ($this->loaded[$field] ?? null)) {
+            // (Strictly: "08104670" and "8104670" are different account numbers, not the same number.)
+            if ($mine === ($this->loaded[$field] ?? null)) {
                 continue;
             }
             $stored = $definition['type'] === 'boolean' ? (bool) config($key) : (string) config($key);
-            if ($stored != ($this->loaded[$field] ?? null) && $stored != $mine) {
+            if ($stored !== ($this->loaded[$field] ?? null) && $stored !== $mine) {
                 $this->addError('values.'.$field, $definition['label'].' was changed by someone else since you opened this page (it is now "'.(is_bool($stored) ? ($stored ? 'on' : 'off') : $stored).'"). Reload the page, then change it again if needed.');
 
                 return;

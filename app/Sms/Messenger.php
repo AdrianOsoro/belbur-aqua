@@ -5,6 +5,7 @@ namespace App\Sms;
 use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Customer;
+use App\Models\MeterReading;
 use App\Models\Payment;
 use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
@@ -570,6 +571,11 @@ final class Messenger
                 return 'Not sent: that instalment is paid, or the plan is no longer active.';
             }
         }
+        // A "could not read your meter" text after the meter was read and billed after all.
+        if ($message->kind === 'missed_reading' && preg_match('/\Amissed:(\d+):(\d{4}-\d{2})/', (string) $message->subject, $m) === 1
+            && MeterReading::query()->where('meter_installation_id', (int) $m[1])->where('reading_purpose', 'BILLING')->whereDate('billing_period', $m[2].'-01')->where('is_estimated', false)->exists()) {
+            return 'Not sent: the meter was read after all.';
+        }
         // A text that waited (paused, or failed and sent again) is only worth sending while it is still news.
         $maxAgeHours = ['self_service' => 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
         if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
@@ -607,6 +613,13 @@ final class Messenger
                     return 'Not sent: the customer is no longer due for disconnection (paid, on a plan or on hold).';
                 }
                 $this->freshBodies[$message->id] = app(CustomerNotifications::class)->warningBody($customer, (string) $due->overdue, CarbonImmutable::parse($due->since)->format('j M Y'));
+            }
+            // A reminder waiting while the customer became due for disconnection: the warning says it (a reminder
+            // and a warning for different amounts went out together after a paused weekend).
+            if ($customer !== null && $message->kind === 'overdue_reminder' && (SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
+                ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::PAUSED, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
+                ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists())) {
+                return 'Not sent: the customer has a disconnection warning, which says what is owed.';
             }
             if ($customer !== null && $message->kind === 'overdue_reminder') {
                 $bill = preg_match('/\Abill:(\d+)\z/', (string) $message->subject, $match) === 1 ? Bill::query()->find((int) $match[1]) : null;

@@ -17,6 +17,7 @@ use App\Mpesa\MpesaPayments;
 use App\Services\AccountAdjustmentService;
 use App\Services\AccountSettlementService;
 use App\Services\BillingPeriodService;
+use App\Services\CollectionAgreementService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
 use App\Services\EstimationService;
@@ -28,7 +29,6 @@ use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 // Fixes from the seventh round of the pre-launch deep test.
@@ -416,4 +416,35 @@ it('refuses a refund cent fractions', function () {
     app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', now(), $this->admin);
 
     expect(fn () => app(AccountSettlementService::class)->refundCredit($customer, '100.005', 'cash', '', 'Test', $this->admin))->toThrow(ValidationException::class);
+});
+
+// Round 13.
+
+it('ends a payment plan as done when the debt is written off, without reminding', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $customer = $installation->connection->customer;
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '700', 2, now()->addDays(2), 'WEEKLY', $this->admin, notify: false);
+    app(AccountSettlementService::class)->writeOff($customer, '700', 'Hardship case agreed by the office', $this->admin);
+
+    expect($agreements->remindUpcoming())->toBe(0)
+        ->and($agreements->review($plan))->toBe('completed');
+});
+
+it('refuses a payment onto an inactive customer', function () {
+    $customer = Customer::create(['customer_number' => 'R13-INACT', 'name' => 'Gone', 'status' => 'INACTIVE', 'phone' => '0712345670']);
+
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '100.00', 'CASH', now(), $this->admin))->toThrow(ValidationException::class);
+});
+
+it('takes a little water read on the 1st into the previous month instead of billing a new month', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-28');
+    $this->travelTo(Carbon::parse('2026-11-01 10:00:00', 'Africa/Nairobi'));
+
+    app(ConnectionChangeService::class)->close($installation->connection->fresh(), '5.5', Carbon::parse('2026-11-01'), 'Moved out', $this->admin);
+
+    expect(Bill::query()->where('connection_id', $installation->connection_id)->where('status', '!=', 'VOID')->pluck('billing_period')->map(fn ($d) => $d->format('Y-m'))->all())->toBe(['2026-10'])
+        ->and(Bill::query()->where('connection_id', $installation->connection_id)->where('status', '!=', 'VOID')->value('current_reading'))->toBe('5.5000');
 });

@@ -191,10 +191,10 @@ final class CustomerImporter
             DB::table('cutover_events')->whereIn('customer_id', $chunk)->where('type', 'OPENING_BALANCE')->orderBy('id')
                 ->get(['customer_id', 'confirmed_value', 'created_at'])
                 ->each(function ($event): void {
-                    // Hand-posted corrections since go-live (not refunds or write-offs) count towards it.
+                    // An "Opening balance" posted by hand after go-live corrects it. Other debits and credits since are
+                    // charges and corrections of their own (counting them, the note advised cancelling a meter charge).
                     $since = DB::table('account_adjustments')->where('customer_id', $event->customer_id)->whereNull('category')
-                        // An "Opening balance" posted by hand after go-live corrects it too.
-                        ->whereIn('type', ['DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT', 'OPENING_BALANCE'])->where('created_at', '>=', $event->created_at)
+                        ->where('type', 'OPENING_BALANCE')->where('created_at', '>=', $event->created_at)
                         ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))
                         ->selectRaw("COALESCE(SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END), 0) AS net")->value('net');
                     $this->confirmedArrears[(int) $event->customer_id] = Decimal::add(Decimal::normalize((string) $event->confirmed_value), Decimal::normalize((string) $since));

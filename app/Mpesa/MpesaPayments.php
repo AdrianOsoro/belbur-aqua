@@ -252,7 +252,9 @@ final class MpesaPayments
                     $part['customer'], null, Decimal::normalize($part['amount']), 'MPESA', $transaction->paid_at, $actor, $transaction->trans_id,
                     notes: 'Part of M-Pesa '.$transaction->trans_id.' split between '.count($parts).' customers'.($transaction->payer ? ' · '.$transaction->payer : ''),
                     operationKey: $this->operationKey('mpesa:'.$transaction->trans_id.':'.$part['customer']->id.($ever > 0 ? ':after-'.$ever : '')),
-                    allowRepeatedReference: $index > 0 || Decimal::compare($live, '0') > 0 || str_starts_with((string) $transaction->note, 'This code is already recorded as a'),
+                    // (Or a receipt in review whose code a bank or cash entry holds: decided on the data, not the note.)
+                    allowRepeatedReference: $index > 0 || Decimal::compare($live, '0') > 0 || ($transaction->status === MpesaTransaction::NEEDS_REVIEW
+                        && Payment::query()->whereNull('reversed_at')->where('method', '!=', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($transaction->trans_id))])->exists()),
                     receiptRemainder: Decimal::compare($live, '0') > 0,
                 );
             }
@@ -495,7 +497,10 @@ final class MpesaPayments
         // it again as M-Pesa doubled the money.
         $otherMethod = $recorded === null ? Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', '!=', 'MPESA')
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->first() : null;
-        $customerId = $recorded === null ? $accountCustomer : null;
+        // A closed (inactive) account is not matched: its money would sit where no list shows it (a new tenant
+        // paying with the old customer number); the row waits for review instead.
+        $inactiveAccount = $accountCustomer !== null && Customer::query()->whereKey($accountCustomer)->value('status') !== 'ACTIVE';
+        $customerId = $recorded === null && ! $inactiveAccount ? $accountCustomer : null;
         $byPhone = false;
         if ($recorded === null && $customerId === null && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
             [$customerId, $byPhone] = [$phoneMatch, true];
@@ -515,6 +520,7 @@ final class MpesaPayments
             'note' => match (true) {
                 $otherMethod !== null => 'This code is already recorded as a '.strtolower((string) $otherMethod->method).' payment ('.$otherMethod->payment_number.' for '.$otherMethod->customer?->customer_number
                     .'). If that was this M-Pesa money, it is recorded: mark this as not a customer payment. If not, assign it.',
+                $recorded === null && $inactiveAccount => 'The account number "'.$account.'" belongs to an inactive (closed) customer. Choose who this payment is for.',
                 $wrongHolder => 'Recorded by hand for '.implode(', ', Customer::query()->whereIn('id', $holders)->pluck('customer_number')->all())
                     .', but the account number "'.$account.'" is another customer\'s. Check who paid: move the payment if it is wrong, or keep it as recorded.',
                 $mismatch => 'This receipt is recorded in the app as KES '.Decimal::format($recordedTotal).', but the statement says KES '.Decimal::format($amount).'. Check which is right and correct the payment.',

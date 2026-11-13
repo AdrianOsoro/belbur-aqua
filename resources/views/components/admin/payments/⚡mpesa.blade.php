@@ -470,7 +470,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                 {{-- Keep: only a receipt recorded in full. Correct: only one in review. --}}
                                 @php($recordedLive = \App\Mpesa\MpesaPayments::liveTotal($row->trans_id))
                                 @php($canKeep = \App\Support\Decimal::compare($recordedLive, (string) $row->amount) === 0)
-                                @php($canCorrect = $row->status === 'NEEDS_REVIEW' && \App\Support\Decimal::compare($recordedLive, '0') > 0)
+                                @php($canCorrect = $row->status === 'NEEDS_REVIEW' && $row->mpesa_reversed_at === null)
                                 @if ($canKeep || $canCorrect)
                                     <span class="block mt-1">
                                         @if ($canKeep)<button type="button" class="text-xs underline" wire:click="keepAsRecorded({{ $row->id }})" wire:confirm="Keep KES {{ \App\Support\Decimal::format($recordedLive) }} as the right amount for {{ $row->trans_id }}?">Keep as recorded</button>@endif

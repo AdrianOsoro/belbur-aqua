@@ -74,8 +74,11 @@ Artisan::command('sms:collections', function (CollectionsWorklist $worklist, Cus
     $warned = [];
     foreach ($worklist->dueForDisconnection()->get() as $row) {
         $notify->disconnectionWarning(Customer::query()->whereKey($row->id)->firstOrFail(), (string) $row->overdue, CarbonImmutable::parse($row->since)->format('j M Y'));
-        $warned[(int) $row->id] = true;
-        $warnings++;
+        // (Only when warnings are on: switched off, these customers had no text at all before the field visit.)
+        if (config('sms.send.disconnection_warning', true)) {
+            $warned[(int) $row->id] = true;
+            $warnings++;
+        }
     }
     // A customer due for disconnection gets the warning only: a reminder the same morning for a different
     // amount ("KES 1,480.97 unpaid" beside "KES 1,248.00 overdue") contradicted it.
@@ -85,8 +88,10 @@ Artisan::command('sms:collections', function (CollectionsWorklist $worklist, Cus
         if (isset($warned[(int) $bill->connection->customer_id])) {
             continue;
         }
-        $notify->overdueReminder($bill, (string) data_get($row, 'outstanding'));
-        $reminders++;
+        if (config('sms.send.overdue_reminder', true)) {
+            $notify->overdueReminder($bill, (string) data_get($row, 'outstanding'));
+            $reminders++;
+        }
     }
     $this->info("Queued {$reminders} overdue reminders and checked {$warnings} customers due for disconnection.");
 
