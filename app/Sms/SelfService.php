@@ -50,6 +50,12 @@ final class SelfService
         if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10))) {
             return;
         }
+        // And at most DAILY_REPLIES replies a day per number, whatever it texts: two phones auto-replying to
+        // each other with "BAL" could otherwise cost a text every ten minutes all day.
+        Cache::add('sms-self-service-day:'.$phone, 0, now()->addDay());
+        if ((int) Cache::increment('sms-self-service-day:'.$phone) > self::DAILY_REPLIES) {
+            return;
+        }
         $isBalance = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true);
         // The help text at most once a day per number: a phone that auto-replies would otherwise get it every
         // ten minutes, 144 texts a day. BAL, STOP and START are always answered (within the ten minutes).
@@ -68,6 +74,8 @@ final class SelfService
             $this->messenger->queue($customer, 'self_service', $body, toPhone: $phone);
         }
     }
+
+    private const DAILY_REPLIES = 6;
 
     /** Words that stop announcements (English and Swahili), and words that turn them back on. */
     private const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'ACHA', 'SITISHA'];

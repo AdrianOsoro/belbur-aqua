@@ -102,7 +102,13 @@ Artisan::command('collections:review-plans', function (CollectionAgreementServic
         $this->info('Reconnection approvals withdrawn: '.app(ReconnectionService::class)->withdrawAllIneligible($reviewer).'.');
     }
 
-    // Customers still due for disconnection some days after their warning go onto the field list.
+    return 0;
+})->purpose('Review payment plans, remind instalments and tidy disconnection jobs and approvals');
+
+// Customers still due for disconnection some days after their warning go onto the field list. A command of
+// its own, after the 09:00 warnings: run before them, a "7 days after the warning" job came on day 8; and the
+// plan review must run before the warnings, or a broken plan's customer was warned a day late.
+Artisan::command('collections:field-list', function (CollectionsWorklist $worklist) {
     $days = (int) config('billing.collections.auto_field_after_days', 0);
     $system = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first();
     if ($days > 0 && $system !== null) {
@@ -123,7 +129,7 @@ Artisan::command('collections:review-plans', function (CollectionAgreementServic
     }
 
     return 0;
-})->purpose('Review payment plans and remind customers of upcoming instalments');
+})->purpose('Put customers still due some days after their warning on the field list');
 
 // The account automatic M-Pesa payments are recorded as. It cannot be signed in to (unknown password,
 // undeliverable address) and is shown as "M-Pesa (automatic)" on payments and in the activity log.
@@ -221,9 +227,11 @@ Artisan::command('system:alert', function () {
 
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
-// After the 09:00 warnings: run before them, a "7 days after the warning" field job came on day 8.
-Schedule::command('collections:review-plans')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
+// Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
+// list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
+Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue
 // worker, and a text to the staff alert phones (at most once a day for the same problems).

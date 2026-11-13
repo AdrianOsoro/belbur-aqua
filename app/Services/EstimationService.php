@@ -75,11 +75,15 @@ class EstimationService
         $average = Decimal::normalize(bcdiv($total, (string) $months, 8), 4);
         $previous = (string) ($billing->value('reading_value') ?? $installation->initial_reading);
         $bills = $usage->count().' '.($usage->count() === 1 ? 'bill' : 'bills');
+        // This estimate's bill covers every month since the last billing reading (BillingService::monthsCovered):
+        // one month's use for two months billed the band and both standing fees on half the water.
+        $covered = app(BillingService::class)->monthsCovered($connection, $month);
 
         return [
             'installation' => $installation,
-            'value' => Decimal::add($previous, $average, 4),
-            'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' months)' : '').': '.Decimal::normalize($average, 2).' m³'.($months !== $usage->count() ? ' a month' : ''),
+            'value' => Decimal::add($previous, Decimal::multiply($average, (string) $covered, 4), 4),
+            'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' months)' : '').': '.Decimal::normalize($average, 2).' m³'
+                .($months !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
     }
 

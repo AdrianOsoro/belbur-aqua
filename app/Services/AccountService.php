@@ -247,6 +247,27 @@ class AccountService
     }
 
     /**
+     * Overdue water arrears as SQL (customer_id, arrears): water arrears less bills not yet due, never below
+     * zero, the same figure as overdueWaterArrearsFor(). Overdue amounts are capped at this: capped at water
+     * arrears alone, a customer whose old bills were written off (or covered by an opening credit) was warned
+     * and listed for disconnection the day their next bill, not yet due, was issued.
+     *
+     * @param  array<int, int>|null  $customerIds
+     */
+    public function overdueWaterArrearsQuery(?array $customerIds = null): Builder
+    {
+        $notYetDue = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
+            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('c.customer_id', $customerIds))
+            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '>=', BusinessDate::today()->toDateString())
+            ->groupBy('c.customer_id')
+            ->selectRaw('c.customer_id, SUM(GREATEST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), 0)) AS amount');
+
+        return DB::query()->fromSub($this->waterArrearsQuery($customerIds), 'water')
+            ->leftJoinSub($notYetDue, 'nyd', 'nyd.customer_id', '=', 'water.customer_id')
+            ->selectRaw('water.customer_id, GREATEST(water.arrears - COALESCE(nyd.amount, 0), 0) AS arrears');
+    }
+
+    /**
      * waterArrears() as SQL, for collections queries: customer_id and arrears (the account balance less
      * outstanding reconnection and new-service fees, never below zero). Credit adjustments lower the
      * balance without settling bills, so overdue amounts are capped at this.

@@ -116,8 +116,9 @@ it('uses the reading month unless a valid billing period is supplied', function 
         ->assertSet('billingPeriod', $expected)
         ->assertHasNoErrors();
 })->with([
-    'missing' => [null, '2026-09-01'],
-    'invalid' => ['2026-02-30', '2026-09-01'],
+    // Read on 23 September, before the reading day (the 25th): August's bill.
+    'missing' => [null, '2026-08-01'],
+    'invalid' => ['2026-02-30', '2026-08-01'],
     'explicit other month' => ['2026-07-19', '2026-07-01'],
 ]);
 

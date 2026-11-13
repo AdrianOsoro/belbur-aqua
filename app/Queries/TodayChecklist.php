@@ -69,7 +69,7 @@ final class TodayChecklist
 
         // Texts tell customers how to pay and whom to call: with these unset they read "please pay via M-Pesa  to
         // avoid disconnection" (Settings, Business details).
-        $missing = array_keys(array_filter(['the M-Pesa Paybill' => config('billing.business.mpesa_paybill'), 'the Paybill account number' => config('billing.business.mpesa_account'), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
+        $missing = array_keys(array_filter(['the M-Pesa Paybill' => config('billing.business.mpesa_paybill'), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
         $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(', ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
 
         // Backups: reported by the backup tool on the server (config/backup.php).
@@ -140,16 +140,18 @@ final class TodayChecklist
 
         // End of the round (the month being read): read or estimate the rest before closing.
         $readingMonth = ReadingRound::openMonth();
-        $missing = $readingMonth->equalTo($month) && $missingReadings !== null ? $missingReadings : $this->billingRun->summary($readingMonth)['missing_readings'];
+        $missing = $readingMonth->equalTo($month) && $missingReadings !== null ? $missingReadings : $this->billingRun->summary($readingMonth, includeDisconnected: false)['missing_readings'];
         $daysLeft = (int) $today->diffInDays(ReadingRound::doneFrom($readingMonth)->startOfDay());
         $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread for '.$readingMonth->format('F').', with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in the round. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
             fn () => collect($this->billingRun->missingReadings($readingMonth, self::ROWS)->items())
                 ->map(fn ($row) => ['label' => $row->customer_name, 'detail' => $row->connection_number.($row->zone ? ' · '.$row->zone : '').($row->missed_reason ? ' · not read: '.MissedReading::label($row->missed_reason) : ''), 'url' => route('readings.record', ['connection' => $row->id])])->all());
 
-        $last = $month->subMonth();
+        // The month before the one being read: its round is over. The calendar month before used to be asked
+        // for on the 3rd, while the agent was still reading it.
+        $last = $readingMonth->subMonth();
         $lastOpen = BillingPeriod::query()->whereDate('period', $last->toDateString())->where('status', 'CLOSED')->doesntExist()
             && DB::table('bills')->whereDate('billing_period', $last->toDateString())->exists();
-        $add('close', $lastOpen && $today->day >= 3, 'blue', 'lock-closed', $last->format('F').' is billed but not closed. Close it so its bills cannot change.', 'Billing run', route('admin.billing.run', ['month' => $last->format('Y-m')]));
+        $add('close', $lastOpen && ReadingRound::isDone($last), 'blue', 'lock-closed', $last->format('F').' is billed but not closed. Close it so its bills cannot change.', 'Billing run', route('admin.billing.run', ['month' => $last->format('Y-m')]));
 
         $cash = Decimal::subtract(Decimal::subtract(
             (string) DB::table('payments')->whereNull('reversed_at')->where('method', 'CASH')->sum('amount'),

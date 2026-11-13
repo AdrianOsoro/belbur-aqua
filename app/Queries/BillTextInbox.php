@@ -23,7 +23,9 @@ final class BillTextInbox
     /** The same rules as warning(), in SQL, on the inbox subquery (factor 2, at least 5 m³ more). */
     private const FLAG_SQL = '(inbox.is_estimated OR inbox.usual IS NULL'
         .' OR (inbox.usual > 0 AND inbox.consumption >= inbox.usual * 2 AND inbox.consumption - inbox.usual >= 5)'
-        .' OR (inbox.consumption = 0 AND inbox.usual > 0))';
+        .' OR (inbox.consumption = 0 AND inbox.usual > 0)'
+        .' OR (inbox.edited_at IS NOT NULL AND (EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = inbox.customer_id AND (p.created_at > inbox.edited_at OR p.reversed_at > inbox.edited_at))'
+        .' OR EXISTS (SELECT 1 FROM account_adjustments a WHERE a.customer_id = inbox.customer_id AND a.created_at > inbox.edited_at))))';
 
     /** Every held bill text with its bill, reading and the meter's average over its previous three bills. */
     public function query(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false): Builder
@@ -87,6 +89,14 @@ final class BillTextInbox
         return array_values(array_map('intval', DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->pluck('id')->all()));
     }
 
+    /** Whether a payment, reversal or adjustment touched the customer's account after the moment given. */
+    public static function accountChangedSince(int $customerId, mixed $since): bool
+    {
+        return DB::table('payments')->where('customer_id', $customerId)
+            ->where(fn ($q) => $q->where('created_at', '>', $since)->orWhere('reversed_at', '>', $since))->exists()
+            || DB::table('account_adjustments')->where('customer_id', $customerId)->where('created_at', '>', $since)->exists();
+    }
+
     /** Why a reading should be checked before its bill is texted, or null when it looks normal. */
     public function warning(\stdClass $row): ?string
     {
@@ -94,8 +104,7 @@ final class BillTextInbox
         $usual = $row->usual === null ? null : (float) $row->usual;
 
         // An edited text keeps its wording, so its amounts are as they were when it was edited.
-        $changedSinceEdit = $row->edited_at !== null && DB::table('payments')->where('customer_id', $row->customer_id)
-            ->where(fn ($q) => $q->where('created_at', '>', $row->edited_at)->orWhere('reversed_at', '>', $row->edited_at))->exists();
+        $changedSinceEdit = $row->edited_at !== null && self::accountChangedSince((int) $row->customer_id, $row->edited_at);
 
         return match (true) {
             $changedSinceEdit => 'Edited before a payment on this account: the amounts in it may be out of date. Edit it again, or check before sending.',

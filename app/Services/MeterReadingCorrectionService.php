@@ -196,7 +196,9 @@ class MeterReadingCorrectionService
         // A bill raised by a correction gets a fresh due date for the customer to pay the new amount: it kept the
         // old one, so a paid-up customer became overdue (and due for a disconnection warning) the same day, for
         // money never billed before. A bill must never be overdue on the day it is made.
-        if (Decimal::compare((string) $result['total_charges'], (string) $before['total_charges']) > 0) {
+        // Only for a bill that had been paid in full: one already overdue keeps its date (a KES 1.75 correction
+        // used to restart 58 days of arrears and take the customer off the disconnection list).
+        if (Decimal::compare((string) $result['total_charges'], (string) $before['total_charges']) > 0 && $before['status'] === 'PAID') {
             $fresh = BusinessDate::today()->addDays((int) $tariff->due_days)->toDateString();
             if ($fresh > $bill->due_date->toDateString()) {
                 $result['due_date'] = $fresh;

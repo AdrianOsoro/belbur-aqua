@@ -18,14 +18,16 @@ Route::redirect('/', '/dashboard')->name('home');
 // each is guarded by a secret token in the URL. Laravel 13's web group runs PreventRequestForgery, so that
 // is the class to leave out: leaving out its old name (ValidateCsrfToken) kept the check and every call
 // was refused with 419 outside tests, where the check is skipped (CallbackCsrfTest).
-Route::withoutMiddleware([PreventRequestForgery::class])->middleware('throttle:120,1')->group(function () {
-    Route::post('/mpesa/c2b/{token}/validation', [MpesaCallbackController::class, 'validation'])->name('mpesa.c2b.validation');
-    Route::post('/sms/inbound/{token}', InboundSmsController::class)->name('sms.inbound');
+// Each has its own limit (AppServiceProvider): with one shared counter per address, a burst of delivery
+// reports from Africa's Talking used up the limit for customers' texts coming in from the same servers.
+Route::withoutMiddleware([PreventRequestForgery::class])->group(function () {
+    Route::post('/mpesa/c2b/{token}/validation', [MpesaCallbackController::class, 'validation'])->name('mpesa.c2b.validation')->middleware('throttle:webhook-mpesa');
+    Route::post('/sms/inbound/{token}', InboundSmsController::class)->name('sms.inbound')->middleware('throttle:webhook-sms-inbound');
     // A bulk send brings a burst of delivery reports: 120 a minute dropped some, leaving texts "Sent" for good.
-    Route::post('/sms/delivery/{token}', SmsDeliveryReportController::class)->name('sms.delivery')->withoutMiddleware('throttle:120,1')->middleware('throttle:1200,1');
-    Route::post('/mpesa/c2b/{token}/confirmation', [MpesaCallbackController::class, 'confirmation'])->name('mpesa.c2b.confirmation');
+    Route::post('/sms/delivery/{token}', SmsDeliveryReportController::class)->name('sms.delivery')->middleware('throttle:webhook-sms-delivery');
+    Route::post('/mpesa/c2b/{token}/confirmation', [MpesaCallbackController::class, 'confirmation'])->name('mpesa.c2b.confirmation')->middleware('throttle:webhook-mpesa');
     // The backup tool reporting each run (deploy/backup/); guarded by BACKUP_REPORT_TOKEN.
-    Route::post('/backups/report/{token}', BackupReportController::class)->name('backups.report');
+    Route::post('/backups/report/{token}', BackupReportController::class)->name('backups.report')->middleware('throttle:webhook-backup');
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {

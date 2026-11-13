@@ -73,16 +73,26 @@ final class CustomerNotifications
 
     public function paymentReceived(Payment $payment): void
     {
+        // A payment entered days late (catching up on old cash, a backlog of statement lines) would text a
+        // stale "thank you" with today's balance: only receipts for payments made in the last week
+        // (a weekly M-Pesa statement upload still confirms each payment).
+        if ($payment->paid_at->lt(now()->subDays(7))) {
+            return;
+        }
         $this->safely('payment_received', function () use ($payment) {
-            $customer = $payment->customer()->firstOrFail();
-            $body = $this->render('payment_received', $customer, [
-                '{amount}' => Decimal::format((string) $payment->amount),
-                // A cash payment has no reference: its 40-character payment number cost a second SMS part.
-                '{ref}' => $payment->transaction_reference ?? Payment::methodLabel($payment->method),
-                '{date}' => $payment->paid_at->timezone(BusinessDate::timezone())->format('j M Y'),
-            ]);
-            $this->messenger->queue($customer, 'payment_received', $body, 'payment:'.$payment->id);
+            $this->messenger->queue($payment->customer()->firstOrFail(), 'payment_received', $this->receiptBody($payment), 'payment:'.$payment->id);
         });
+    }
+
+    /** The receipt text, with the balance as it stands now (rebuilt when a paused receipt is finally sent). */
+    public function receiptBody(Payment $payment): string
+    {
+        return $this->render('payment_received', $payment->customer()->firstOrFail(), [
+            '{amount}' => Decimal::format((string) $payment->amount),
+            // A cash payment has no reference: its 40-character payment number cost a second SMS part.
+            '{ref}' => $payment->transaction_reference ?? Payment::methodLabel($payment->method),
+            '{date}' => $payment->paid_at->timezone(BusinessDate::timezone())->format('j M Y'),
+        ]);
     }
 
     public function overdueReminder(Bill $bill, string $outstanding): void

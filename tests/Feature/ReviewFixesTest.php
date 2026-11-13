@@ -77,7 +77,7 @@ it('only counts a disconnection warning sent about the current debt', function (
     expect($row->warned_at)->toBeNull();
 
     config(['billing.collections.auto_field_after_days' => 7]);
-    $this->artisan('collections:review-plans')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
     expect(WorkOrder::query()->count())->toBe(0);
 });
 

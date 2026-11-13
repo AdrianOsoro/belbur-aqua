@@ -83,7 +83,7 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $sent = $messenger->release($this->held()->whereKey($id)->get());
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
-        $this->dispatch('toast', type: 'success', message: $sent === 1 ? 'Bill text approved and sent.' : 'That text was already dealt with.');
+        $this->dispatch('toast', type: 'success', message: $sent === 1 ? 'Bill text approved and sent.' : ($messenger->skipped > 0 ? 'Not sent: that text is out of date. See Texts for why.' : 'That text was already dealt with.'));
     }
 
     public function skip(int $id): void
@@ -104,7 +104,7 @@ new #[Title('Bill texts to approve')] class extends Component
     public function saveEdit(): void
     {
         Staff::admin(Auth::user());
-        $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]]);
+        $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule()]]);
         // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
         $this->held()->findOrFail($this->editingId)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => now()]);
         $this->reset('editingId', 'editBody');
@@ -139,7 +139,7 @@ new #[Title('Bill texts to approve')] class extends Component
         $this->selected = [];
         $this->sending = '';
         Flux::modal('confirm-send-bill-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.');
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.'.($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
     }
 
     public function with(BillTextInbox $inbox): array

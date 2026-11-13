@@ -353,6 +353,12 @@ final class MpesaPayments
         $live = self::liveTotal($receipt);
         MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($receipt))])->where('status', MpesaTransaction::ALREADY_RECORDED)->get()
             ->each(function (MpesaTransaction $row) use ($live, $why) {
+                // M-Pesa itself took this money back: reversing its payment was the fix, nothing is left to place.
+                if (str_starts_with((string) $row->note, 'M-Pesa reversed this receipt') && Decimal::compare($live, '0') === 0) {
+                    $row->update(['status' => MpesaTransaction::IGNORED, 'note' => 'M-Pesa reversed this receipt and its payment was reversed ('.$why.'): no money was received.']);
+
+                    return;
+                }
                 if (Decimal::compare($live, (string) $row->amount) !== 0) {
                     $row->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'customer_id' => null, 'resolved_by' => null, 'resolved_at' => null,
                         'note' => 'The payment recorded for this receipt was reversed ('.$why.'). Now KES '.Decimal::format($live).' of KES '.Decimal::format((string) $row->amount).' is recorded: assign the rest, or ignore it if it was a duplicate.']);
@@ -366,17 +372,24 @@ final class MpesaPayments
      */
     private function record(MpesaTransaction $transaction, Customer $customer, User $actor, ?object $target = null, ?string $reason = null, bool $strict = false): MpesaTransaction
     {
+        // Part of a receipt may still be recorded (the rest of it was reversed): only what is left is recorded now.
+        $live = self::liveTotal($transaction->trans_id);
+        $amount = Decimal::subtract((string) $transaction->amount, $live);
         try {
+            if (Decimal::compare($amount, '0') <= 0) {
+                throw ValidationException::withMessages(['assign' => 'The whole of this receipt is already recorded as payments.']);
+            }
             $payment = $this->payments->recordAndAllocate(
                 $customer,
                 $target instanceof Bill ? $target : null,
-                (string) $transaction->amount,
+                $amount,
                 'MPESA',
                 $transaction->paid_at,
                 $actor,
                 $transaction->trans_id,
                 notes: trim('M-Pesa '.($transaction->source === 'C2B' ? 'payment notification' : 'statement').($transaction->payer ? ' · '.$transaction->payer : '').($transaction->account_reference ? ' · account '.$transaction->account_reference : '')),
-                operationKey: $this->operationKey('mpesa:'.$transaction->trans_id),
+                operationKey: $this->operationKey('mpesa:'.$transaction->trans_id.(Decimal::compare($live, '0') > 0 ? ':rest' : '')),
+                allowRepeatedReference: Decimal::compare($live, '0') > 0,
                 reconnectionRequest: $target instanceof ReconnectionRequest ? $target : null,
                 allocationReason: $target !== null ? trim((string) $reason) : null,
                 accountAdjustment: $target instanceof AccountAdjustment ? $target : null,

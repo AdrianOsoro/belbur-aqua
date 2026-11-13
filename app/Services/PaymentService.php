@@ -75,7 +75,8 @@ class PaymentService
             // it turned the water payments that followed into "overdue water" and reminders about it.
             match ($table) {
                 'bills' => $query->selectRaw('CASE WHEN bills.due_date > ? THEN 1 ELSE 0 END AS not_yet_due', [BusinessDate::today()->toDateString()]),
-                'reconnection_requests' => $query->selectRaw('CASE WHEN EXISTS (SELECT 1 FROM reconnection_approvals ra WHERE ra.reconnection_request_id = reconnection_requests.id AND ra.allow_unpaid_fee) THEN 2 ELSE 0 END AS not_yet_due'),
+                // Only an exception still in force: the latest approval, on a request still approved or done.
+                'reconnection_requests' => $query->selectRaw("CASE WHEN reconnection_requests.status IN ('APPROVED', 'CONFIRMED') AND (SELECT ra.allow_unpaid_fee FROM reconnection_approvals ra WHERE ra.reconnection_request_id = reconnection_requests.id ORDER BY ra.id DESC LIMIT 1) THEN 2 ELSE 0 END AS not_yet_due"),
                 default => $query->selectRaw('0 AS not_yet_due'),
             };
             $query->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
@@ -121,6 +122,10 @@ class PaymentService
                 ->where('payment_allocations.amount', '>', 0)
                 ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('payment_allocation_operations as o')
                     ->whereColumn('o.payment_allocation_id', 'payment_allocations.id')->where('o.allocation_mode', 'ADMIN_TARGET'))
+                // A reconnection that went ahead keeps its fee paid: re-spreading took money off it (a bill is dated
+                // by its billing month, before the fee) and hid that much overdue water from collections.
+                ->where(fn ($q) => $q->whereNull('payment_allocations.reconnection_request_id')
+                    ->orWhereNotIn('payment_allocations.reconnection_request_id', DB::table('reconnection_requests')->where('status', 'CONFIRMED')->select('id')))
                 ->orderBy('payment_allocations.id')->lockForUpdate()->get(['payment_allocations.*']);
             $billIds = [];
             foreach ($automatic as $allocation) {

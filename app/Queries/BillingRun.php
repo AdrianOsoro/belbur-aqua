@@ -16,7 +16,7 @@ final class BillingRun
     /**
      * @return array{period: string, status: string, bills: int, total_charges: string, billed_connections: int, missing_readings: int, estimated: int, billing_period: BillingPeriod|null}
      */
-    public function summary(CarbonInterface $month): array
+    public function summary(CarbonInterface $month, bool $includeDisconnected = true): array
     {
         $period = $this->period($month);
         $bills = DB::table('bills')->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
@@ -32,7 +32,7 @@ final class BillingRun
             'bills' => (int) $bills->bills,
             'total_charges' => Decimal::normalize((string) $bills->total),
             'billed_connections' => (int) $bills->connections,
-            'missing_readings' => $this->missingReadingsQuery($period, includeDisconnected: true)->count(),
+            'missing_readings' => $this->missingReadingsQuery($period, $includeDisconnected)->count(),
             'estimated' => (int) $bills->estimated,
             'billing_period' => $billingPeriod,
         ];
@@ -104,6 +104,13 @@ final class BillingRun
                         ->whereRaw('e.id = (SELECT MAX(e2.id) FROM connection_status_events e2 WHERE e2.connection_id = connections.id)')))))
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('customers')
                 ->whereColumn('customers.id', 'connections.customer_id')->where('customers.status', 'ACTIVE'))
+            // Not a month it spent disconnected from the 1st to the end (reconnected later): there is nothing to
+            // read or estimate for it, and an estimate used to bill water and a standing fee for it.
+            ->whereNot(fn (Builder $query) => $query->whereRaw(
+                "COALESCE((SELECT e.event_type FROM connection_status_events e WHERE e.connection_id = connections.id AND e.event_type IN ('DISCONNECTION', 'RECONNECTION')"
+                ." AND e.effective_date <= ? ORDER BY e.effective_date DESC, e.id DESC LIMIT 1), '') = 'DISCONNECTION'"
+                ." AND NOT EXISTS (SELECT 1 FROM connection_status_events r WHERE r.connection_id = connections.id AND r.event_type = 'RECONNECTION' AND r.effective_date > ? AND r.effective_date <= ?)",
+                [$start, $start, $end]))
             ->where(fn (Builder $query) => $query->whereNull('connections.connected_at')->orWhereDate('connections.connected_at', '<=', $end))
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_installations')
                 ->whereColumn('meter_installations.connection_id', 'connections.id')

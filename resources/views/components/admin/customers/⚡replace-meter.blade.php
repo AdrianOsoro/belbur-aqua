@@ -223,8 +223,19 @@ new class extends Component
             ->where('connection_id', $this->connectionId)->find($this->installationId);
         $validDate = ! Validator::make(['date' => $this->replacementDate], ['date' => ['required', 'date_format:Y-m-d']])->fails();
         $date = $validDate ? Carbon::parse($this->replacementDate) : now();
-        $period = $date->copy()->startOfMonth()->toDateString();
-        $existingBill = Bill::query()->where('connection_id', $this->connectionId)->where('billing_period', $period)->first(['meter_reading_id']);
+        // The month a reading on that day bills (read early in the next month: a meter changed on 5 November
+        // closes October), and a later bill covering several months counts as billing it too. When that bill
+        // is for a month before the replacement's own month, the final reading starts the next month instead.
+        $period = \App\Support\ReadingRound::monthFor($date);
+        $existingBill = Bill::query()->where('connection_id', $this->connectionId)->where('billing_period', '>=', $period->toDateString())
+            ->orderByDesc('billing_period')->first(['meter_reading_id', 'billing_period']);
+        if ($existingBill !== null && $existingBill->billing_period->format('Y-m') < $date->format('Y-m')) {
+            $period = \Carbon\CarbonImmutable::parse($existingBill->billing_period->toDateString())->addMonthNoOverflow();
+            $existingBill = null;
+        } elseif ($existingBill !== null) {
+            $period = \Carbon\CarbonImmutable::parse($existingBill->billing_period->toDateString());
+        }
+        $period = $period->toDateString();
 
         return [
             'installation' => $installation,

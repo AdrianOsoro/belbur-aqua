@@ -83,6 +83,9 @@ class ReadingService
             if ($connection->status !== 'ACTIVE' && ! $finalBill && ($readingPurpose !== 'MONITORING' || $operationalContext === null)) {
                 throw ValidationException::withMessages(['readingPurpose' => 'Non-active connections require an explicit administrator operational monitoring reading with a reason.']);
             }
+            if ($readingPurpose === 'BILLING' && $this->billingService->disconnectedAllMonth($connection, $billingPeriod)) {
+                throw ValidationException::withMessages(['billingPeriod' => 'This connection was disconnected for the whole of '.$billingPeriod->format('F Y').': there is no water or standing fee to bill for it.']);
+            }
             if ($installation->removed_at !== null) {
                 throw ValidationException::withMessages(['currentReading' => 'The selected meter has been retired or replaced. Reselect the connection and enter the reading for that meter.']);
             }

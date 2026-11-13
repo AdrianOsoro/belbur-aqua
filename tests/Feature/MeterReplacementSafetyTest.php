@@ -244,7 +244,7 @@ it('links to a prefilled final reading when the replacement month has no bill', 
     $expected = route('readings.record', [
         'connection' => $this->connection->id,
         'readingDate' => '2026-06-01',
-        'billingPeriod' => '2026-06-01',
+        'billingPeriod' => '2026-05-01', // read on 1 June, before the reading day: May's bill
         'currentReading' => '125',
     ]);
     $component->assertSee($expected);

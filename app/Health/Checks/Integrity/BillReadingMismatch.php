@@ -38,7 +38,7 @@ final class BillReadingMismatch extends Check
         // Pick the whole-consumption bracket from the bill's original schedule, not today's tariff.
         $consumption = '(b.current_reading - b.previous_reading)';
         // A bill covering several months takes its band from the average use per month (BillingService).
-        $monthly = "ROUND({$consumption} / GREATEST(b.months_covered, 1), 4)";
+        $monthly = "TRUNC({$consumption} / GREATEST(b.months_covered, 1), 4)"; // as BillingService: truncated
         $rate = "(SELECT bracket.rate_per_m3 FROM tariff_brackets bracket
             WHERE bracket.tariff_schedule_id = b.tariff_schedule_id
               AND bracket.min_consumption <= {$monthly}

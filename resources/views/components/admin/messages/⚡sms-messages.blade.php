@@ -59,7 +59,7 @@ new #[Title('Messages')] class extends Component
             return;
         }
         $resumed = $messenger->resumePaused();
-        $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.');
+        $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.'.($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
     }
 
     public function with(): array

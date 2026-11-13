@@ -90,7 +90,7 @@ new class extends Component
     public function saveText(): void
     {
         \App\Support\Staff::admin(Auth::user());
-        $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH]]);
+        $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH, \App\Sms\Messenger::partsRule()]]);
         $this->heldTexts()->findOrFail($this->editingTextId)->update(['body' => trim($this->textBody), 'edited_at' => now()]);
         $this->reset('editingTextId', 'textBody');
     }
@@ -107,7 +107,7 @@ new class extends Component
         $sent = $messenger->release($this->heldTexts()->orderBy('id')->get());
         $this->reset('editingTextId', 'textBody');
         Flux::modal('confirm-send-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' sent for '.$this->period()->format('F Y').'.');
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' sent for '.$this->period()->format('F Y').'.'.($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
     }
 
     /** Bill texts for this month still waiting for review. */
@@ -177,7 +177,8 @@ new class extends Component
     {
         $period = $this->period();
         $summary = $run->summary($period);
-        $readingDate = CarbonImmutable::parse(min($period->endOfMonth()->toDateString(), BusinessDate::today()->toDateString()));
+        // The day it is actually read (today), for this month: a late reading used to be dated the month's last day.
+        $readingDate = CarbonImmutable::parse(min($period->endOfMonth()->addMonthNoOverflow()->toDateString(), BusinessDate::today()->toDateString()));
 
         return [
             'summary' => $summary,
@@ -313,7 +314,7 @@ new class extends Component
                                 <td class="ba-table-actions p-2 text-right">
                                     @if ($summary['status'] !== 'CLOSED')
                                         <div class="flex flex-wrap justify-end gap-2">
-                                            <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id, 'readingDate' => $readingDate])">Record reading</flux:button>
+                                            <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id, 'readingDate' => $readingDate, 'billingPeriod' => $periodDate->toDateString()])">Record reading</flux:button>
                                             <flux:button size="sm" variant="ghost" wire:click="estimate({{ $connection->id }})" wire:confirm="Bill this connection on an ESTIMATED reading (its recent average)?">Estimate</flux:button>
                                         </div>
                                     @endif

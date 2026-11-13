@@ -56,8 +56,11 @@ new class extends Component
         $connectionId = $query['connection'] ?? null;
         if (is_string($connectionId) && ctype_digit($connectionId)
             && filter_var($connectionId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false) {
+            // As selectConnection(): an agent opens only active connections (a link to a disconnected one
+            // opened its form); an administrator may open one to record a final bill.
             $connection = Connection::query()
                 ->whereHas('meterInstallations', fn ($query) => $query->whereNull('removed_at'))
+                ->when(! \App\Support\Staff::permits(auth()->user(), 'manage'), fn ($query) => $query->where('status', 'ACTIVE'))
                 ->find((int) $connectionId);
             $this->selectedConnectionId = $connection?->id;
             $this->selectedInstallationId = $connection?->meterInstallations()->whereNull('removed_at')->value('id');
@@ -66,7 +69,7 @@ new class extends Component
         $readingDate = $this->queryDate($query['readingDate'] ?? null);
         if ($readingDate !== null) {
             $this->readingDate = $readingDate;
-            $this->billingPeriod = Carbon::parse($readingDate)->startOfMonth()->toDateString();
+            $this->billingPeriod = \App\Support\ReadingRound::monthFor(Carbon::parse($readingDate))->toDateString();
         }
 
         $billingPeriod = $this->queryDate($query['billingPeriod'] ?? null);
@@ -233,9 +236,12 @@ new class extends Component
             && ($typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation)) !== null && (float) $typical > 0) {
             $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
             $used = (float) $this->currentReading - (float) $previous;
-            if ($used >= 5 && $used > 3 * (float) $typical) {
-                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 4), 2).' m³, more than three times this meter\'s usual '.\App\Support\Decimal::format($typical, 2)
-                    .' m³. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+            // A reading after missed months covers all of them: compare with the usual use for that many months.
+            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
+            $usual = (float) $typical * $months;
+            if ($used >= 5 && $used > 3 * $usual) {
+                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³, more than three times the usual '.\App\Support\Decimal::format((string) round($usual, 2), 2)
+                    .' m³'.($months > 1 ? ' for '.$months.' months' : '').'. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
 
                 return;
             }

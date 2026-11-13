@@ -120,7 +120,8 @@ class BillingService
         }
 
         $consumption = Decimal::subtract($currentReading, $previousReading, 4);
-        $bracket = $this->findBracket($tariff, $months > 1 ? Decimal::normalize(bcdiv($consumption, (string) $months, 8), 4) : $consumption);
+        // Truncated, not rounded: 27.9999 m³ over two months is 13.99995 a month, inside the band ending at 13.9999.
+        $bracket = $this->findBracket($tariff, $months > 1 ? bcdiv($consumption, (string) $months, 4) : $consumption);
         $rate = $this->nonNegativeDecimal((string) $bracket->rate_per_m3, 2);
         $standingFee = $this->nonNegativeDecimal(Decimal::multiply($this->nonNegativeDecimal($standingFee ?? (string) $tariff->standing_fee, 2), (string) $months), 2);
         $consumptionCharge = $this->nonNegativeDecimal(Decimal::multiply($consumption, $rate), 2);
@@ -153,17 +154,29 @@ class BillingService
         if ($previous === null) {
             return 1;
         }
-        $events = DB::table('connection_status_events')->where('connection_id', $connection->id)
-            ->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])->orderBy('effective_date')->orderBy('id')->get(['event_type', 'effective_date']);
         $months = 0;
         for ($month = CarbonImmutable::parse((string) $previous)->startOfMonth()->addMonth(); $month->lessThanOrEqualTo($period); $month = $month->addMonth()) {
-            $before = $events->filter(fn ($e) => (string) $e->effective_date < $month->toDateString())->last();
-            $disconnectedAllMonth = $before !== null && $before->event_type === 'DISCONNECTION'
-                && $events->filter(fn ($e) => $e->event_type === 'RECONNECTION' && (string) $e->effective_date >= $month->toDateString() && (string) $e->effective_date <= $month->endOfMonth()->toDateString())->isEmpty();
-            $disconnectedAllMonth || $months++;
+            $this->disconnectedAllMonth($connection, $month) || $months++;
         }
 
         return max(1, $months);
+    }
+
+    /**
+     * Whether the connection had no supply for the whole month: disconnected on or before the 1st and not
+     * reconnected during it. Such a month has no water and no standing fee to bill.
+     */
+    public function disconnectedAllMonth(Connection $connection, CarbonInterface $month): bool
+    {
+        $start = CarbonImmutable::parse($month->toDateString())->startOfMonth();
+        $events = DB::table('connection_status_events')->where('connection_id', $connection->id)
+            ->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])->whereDate('effective_date', '<=', $start->endOfMonth()->toDateString())
+            ->orderBy('effective_date')->orderBy('id')->get(['event_type', 'effective_date']);
+        // A disconnection that takes effect on the 1st leaves the whole month without water.
+        $before = $events->filter(fn ($e) => substr((string) $e->effective_date, 0, 10) <= $start->toDateString())->last();
+
+        return $before !== null && $before->event_type === 'DISCONNECTION'
+            && $events->filter(fn ($e) => $e->event_type === 'RECONNECTION' && substr((string) $e->effective_date, 0, 10) > $start->toDateString())->isEmpty();
     }
 
     /** @return numeric-string */

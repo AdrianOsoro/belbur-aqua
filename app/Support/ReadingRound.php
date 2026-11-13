@@ -30,14 +30,20 @@ final class ReadingRound
      */
     public static function openMonth(): CarbonImmutable
     {
-        $today = BusinessDate::today();
-        $previous = $today->startOfMonth()->subMonth();
-        if ($today->day < self::cutoffDay()
+        return self::monthFor(BusinessDate::today());
+    }
+
+    /** The month a reading taken on this day is for (as openMonth(), for a reading dated another day). */
+    public static function monthFor(CarbonInterface $day): CarbonImmutable
+    {
+        $day = CarbonImmutable::parse($day->toDateString(), BusinessDate::timezone());
+        $previous = $day->startOfMonth()->subMonth();
+        if ($day->day < self::cutoffDay()
             && BillingPeriod::query()->whereDate('period', $previous->toDateString())->where('status', 'CLOSED')->doesntExist()) {
             return $previous;
         }
 
-        return $today->startOfMonth();
+        return $day->startOfMonth();
     }
 
     /** Whether the month's reading round is done: from the reading day of the following month. */

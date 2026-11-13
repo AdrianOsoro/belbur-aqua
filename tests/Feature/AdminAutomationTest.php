@@ -47,7 +47,8 @@ it('lists what needs the admin today, most urgent first', function () {
     MpesaTransaction::query()->create(['source' => 'C2B', 'trans_id' => 'QK00000001', 'amount' => '100', 'paid_at' => now(), 'status' => MpesaTransaction::NEEDS_REVIEW]);
     app(WorkOrderService::class)->create(['type' => 'LEAK', 'priority' => 'URGENT'], $this->admin);
 
-    expect(($this->keys)())->toBe(['jobs', 'mpesa', 'disconnect']);
+    // September's round ended on 25 October and it is still open: close it.
+    expect(($this->keys)())->toBe(['jobs', 'mpesa', 'disconnect', 'close']);
     $this->get(route('dashboard'))->assertOk()->assertSee('Today')->assertSee('could not be matched');
 });
 
@@ -71,12 +72,12 @@ it('texts the customer when the agent could not reach the meter, but not for a b
 it('puts customers on the field list a set number of days after their warning, when switched on', function () {
     SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:x', 'phone' => '254712000111', 'body' => 'warn', 'status' => 'SENT', 'created_at' => CarbonImmutable::now()->subDays(8)]);
 
-    $this->artisan('collections:review-plans')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
     expect(WorkOrder::query()->count())->toBe(0);
 
     config(['billing.collections.auto_field_after_days' => 7]);
-    $this->artisan('collections:review-plans')->assertSuccessful();
-    $this->artisan('collections:review-plans')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
     expect(WorkOrder::query()->where('type', 'DISCONNECTION')->count())->toBe(1);
 });
 

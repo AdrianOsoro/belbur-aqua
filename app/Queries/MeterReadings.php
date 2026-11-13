@@ -32,7 +32,8 @@ final class MeterReadings
                 ->join('meter_readings', 'meter_readings.id', '=', 'bills.meter_reading_id')
                 ->where('meter_readings.meter_installation_id', $installation->id)
                 ->orderByDesc('bills.billing_period')->limit($bills)
-                ->select('bills.consumption'),
+                // Per month: a bill covering two missed months counts as two months' use, not one big month.
+                ->selectRaw('bills.consumption / GREATEST(bills.months_covered, 1) AS consumption'),
             'recent_bills',
         )->avg('consumption');
 

@@ -97,7 +97,8 @@ it('records matched payments oldest charge first, holds what the admin wants to 
         ->and($payment->amount)->toBe('600.00')
         ->and($september->fresh()->status)->toBe('PAID') // 500.00 September first, then 100.00 to October
         ->and($bobRow->fresh()->status)->toBe('NEEDS_REVIEW')
-        ->and(SmsMessage::query()->where('kind', 'payment_received')->where('customer_id', $this->alice->id)->exists())->toBeTrue();
+        // Paid 19 days before the statement was read: too late for a "thank you" text.
+        ->and(SmsMessage::query()->where('kind', 'payment_received')->where('customer_id', $this->alice->id)->exists())->toBeFalse();
 
     $again = $this->mpesa->stageStatement(($this->statement)(), $this->admin);
     expect($again->summary['seen_before'])->toBe(4)->and($again->transactions()->count())->toBe(0);

@@ -5,10 +5,13 @@ namespace App\Sms;
 use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Customer;
+use App\Models\Payment;
 use App\Models\SmsMessage;
 use App\Models\User;
+use App\Queries\BillTextInbox;
 use App\Services\AccountService;
 use App\Support\ActivityLog;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -19,8 +22,32 @@ final class Messenger
     /** Longest message, in characters (three SMS parts). */
     public const MAX_LENGTH = 459;
 
+    /** The most SMS parts one text may cost (459 plain characters, fewer with special characters). */
+    public const MAX_PARTS = 3;
+
+    /**
+     * Validation rule for wording typed by staff: what counts is the parts it costs once cleaned (an emoji or
+     * an accented letter makes each part 70 characters, so 459 characters became 7 parts).
+     *
+     * @return \Closure(string, mixed, \Closure): void
+     */
+    public static function partsRule(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail): void {
+            if (is_string($value) && MessageTemplate::parts(self::plain($value, false)) > self::MAX_PARTS) {
+                $fail('This text would cost '.MessageTemplate::parts(self::plain($value, false)).' SMS parts; keep it to '.self::MAX_PARTS.' (remove emoji and special letters, or shorten it).');
+            }
+        };
+    }
+
     /** A bill text still waiting after this many days is out of date and is skipped, not sent. */
     public const BILL_TEXT_MAX_AGE_DAYS = 45;
+
+    /** Collections texts sent again on the next run when the last one never reached the customer. */
+    private const RETRIED_WHEN_UNSENT = ['disconnection_warning', 'overdue_reminder', 'instalment_reminder'];
+
+    /** How many texts the last release() or resumePaused() skipped as out of date, for the screen to say so. */
+    public int $skipped = 0;
 
     /**
      * @param  string|null  $subject  what the message is about ("bill:12"); a subject is messaged once per kind
@@ -38,7 +65,19 @@ final class Messenger
                 'sent_by' => $sentBy?->id,
             ]));
         } catch (UniqueConstraintViolationException) {
-            return null; // Already messaged about this.
+            // Already messaged about this. A collections text that never reached the customer (no phone then,
+            // failed, or only logged before texts went live) is tried again: it used to count as "warned" for ever.
+            if ($phone === null || $hold || ! in_array($kind, self::RETRIED_WHEN_UNSENT, true)) {
+                return null;
+            }
+            $retried = SmsMessage::query()->where('kind', $kind)->where('subject', $subject)
+                ->where(fn ($q) => $q->whereIn('status', [SmsMessage::FAILED, SmsMessage::LOGGED])
+                    ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'No valid mobile number%')))
+                ->update(['phone' => $phone, 'body' => self::plain($body), 'status' => SmsMessage::QUEUED, 'error' => null, 'customer_id' => $customer->id, 'updated_at' => now()]);
+            if ($retried !== 1) {
+                return null;
+            }
+            $message = SmsMessage::query()->where('kind', $kind)->where('subject', $subject)->firstOrFail();
         }
         if ($phone !== null && ! $hold) {
             SendSms::dispatch($message->id)->afterCommit();
@@ -77,6 +116,7 @@ final class Messenger
     public function release(iterable $messages): int
     {
         $sent = 0;
+        $this->skipped = 0;
         foreach ($messages as $message) {
             if ($message->status === SmsMessage::HELD && $this->sendWaiting($message, SmsMessage::HELD)) {
                 $sent++;
@@ -98,9 +138,8 @@ final class Messenger
             return false;
         }
         if ($message->status === SmsMessage::FAILED) {
-            SendSms::dispatch($message->id);
-
-            return true;
+            // As for a paused text: to the current phone, rebuilt, and not when out of date.
+            return $this->sendWaiting($message, SmsMessage::FAILED);
         }
         if ($evenIfMaybeSentBy === null || ! $message->maybeSent()) {
             return false;
@@ -121,6 +160,7 @@ final class Messenger
     public function resumePaused(): int
     {
         $resumed = 0;
+        $this->skipped = 0;
         SmsMessage::query()->where('status', SmsMessage::PAUSED)->orderBy('id')
             ->chunkById(500, function ($messages) use (&$resumed) {
                 foreach ($messages as $message) {
@@ -145,7 +185,7 @@ final class Messenger
     {
         $waiting = fn () => SmsMessage::query()->whereKey($message->id)->where('status', $from);
         if (($reason = $this->outOfDate($message, $from)) !== null) {
-            $waiting()->update(['status' => SmsMessage::SKIPPED, 'error' => $reason, 'updated_at' => now()]);
+            $this->skipped += $waiting()->update(['status' => SmsMessage::SKIPPED, 'error' => $reason, 'updated_at' => now()]);
 
             return false;
         }
@@ -153,7 +193,7 @@ final class Messenger
         if (! in_array($message->kind, ['self_service', 'system_alert'], true) && $message->customer !== null) {
             $phone = PhoneNumber::kenyan($message->customer->phone);
             if ($phone === null) {
-                $waiting()->update(['status' => SmsMessage::SKIPPED, 'error' => 'No valid mobile number on the customer\'s account.', 'updated_at' => now()]);
+                $this->skipped += $waiting()->update(['status' => SmsMessage::SKIPPED, 'error' => 'No valid mobile number on the customer\'s account.', 'updated_at' => now()]);
 
                 return false;
             }
@@ -162,6 +202,9 @@ final class Messenger
         $released = 0;
         if ($message->edited_at === null && ($bill = $this->billOf($message)) !== null) {
             $released = $waiting()->whereNull('edited_at')->update($changes + ['body' => self::plain(app(CustomerNotifications::class)->billBody($bill))]);
+        } elseif ($message->edited_at === null && ($payment = $this->paymentOf($message)) !== null) {
+            // A paused receipt's "New balance" was the balance when it was written.
+            $released = $waiting()->whereNull('edited_at')->update($changes + ['body' => self::plain(app(CustomerNotifications::class)->receiptBody($payment))]);
         }
         if ($released === 0) {
             $released = $waiting()->update($changes);
@@ -188,12 +231,38 @@ final class Messenger
             if (Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', 'VOID')->exists()) {
                 return 'Not sent: out of date, a later bill has been issued.';
             }
+            // "Please pay by" a date already gone reads as a mistake; reminders cover a bill past its due date.
+            if ($bill->due_date->format('Y-m-d') < now()->timezone(BusinessDate::timezone())->format('Y-m-d')) {
+                return 'Not sent: out of date, the bill\'s due date ('.$bill->due_date->format('j M Y').') has passed.';
+            }
             if ($bill->created_at !== null && $bill->created_at->lt(now()->subDays(self::BILL_TEXT_MAX_AGE_DAYS))) {
                 return 'Not sent: out of date, the bill was issued more than '.self::BILL_TEXT_MAX_AGE_DAYS.' days ago.';
             }
         }
+        if ($message->kind === 'payment_received') {
+            $payment = $this->paymentOf($message);
+            if ($payment === null || $payment->reversed_at !== null) {
+                return $payment?->transferred_to_payment_id !== null
+                    ? 'Not sent: the payment was moved to another account.'
+                    : 'Not sent: the payment was reversed.';
+            }
+            if ($payment->customer_id !== $message->customer_id) {
+                return 'Not sent: the payment is now on another account.';
+            }
+        }
+        // A bill text edited by hand keeps its amounts as they were then: one edited before a payment or an
+        // adjustment is only sent when an administrator sends that text on its own (not by a pause or "send all").
+        // A text that waited (paused, or failed and sent again) is only worth sending while it is still news.
+        $maxAgeHours = ['self_service' => 1, 'interruption_notice' => 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
+        if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
+            return 'Not sent: out of date, it waited more than '.($maxAgeHours < 24 ? $maxAgeHours.' '.($maxAgeHours === 1 ? 'hour' : 'hours') : ($maxAgeHours / 24).' days').'.';
+        }
+        if ($from !== SmsMessage::HELD && $message->kind === 'bill_issued' && $message->edited_at !== null && $message->customer_id !== null
+            && BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
+            return 'Not sent: the account changed after the wording was edited. Edit it again and send it.';
+        }
         // A paused receipt or reminder is only worth sending soon after it was written.
-        if ($from === SmsMessage::PAUSED && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
+        if ($from !== SmsMessage::HELD && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
             if ($message->created_at !== null && $message->created_at->lt(now()->subDays(2))) {
                 return 'Not sent: out of date, it waited more than 2 days.';
             }
@@ -204,6 +273,12 @@ final class Messenger
         }
 
         return null;
+    }
+
+    private function paymentOf(SmsMessage $message): ?Payment
+    {
+        return $message->kind === 'payment_received' && preg_match('/\Apayment:(\d+)\z/', (string) $message->subject, $match) === 1
+            ? Payment::query()->find((int) $match[1]) : null;
     }
 
     private function billOf(SmsMessage $message): ?Bill

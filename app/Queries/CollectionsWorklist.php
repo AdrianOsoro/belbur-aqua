@@ -43,7 +43,7 @@ final class CollectionsWorklist
 
         return DB::query()->fromSub($overdue, 'o')
             ->join('customers', 'customers.id', '=', 'o.customer_id')
-            ->leftJoinSub(app(AccountService::class)->waterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'o.customer_id')
+            ->leftJoinSub(app(AccountService::class)->overdueWaterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'o.customer_id')
             ->where('customers.status', 'ACTIVE')
             ->whereRaw("{$owed} >= ?", [$min])
             ->select('customers.id', 'customers.name', 'customers.customer_number', 'customers.phone', 'o.since')
@@ -53,7 +53,8 @@ final class CollectionsWorklist
             // debt. And only one that can have reached the customer: a skipped (no mobile number) or failed
             // warning used to count, and the field job then said "warned" when nobody was.
             ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
-                ->whereNotIn('status', [SmsMessage::SKIPPED, SmsMessage::FAILED])
+                // Paused, held or only logged (texts not live yet) has not reached anyone either.
+                ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                 ->whereColumn('created_at', '>=', 'o.since'), 'warned_at')
             ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
             // Customers on an agreed payment plan or a collections hold are left alone on purpose.
@@ -173,16 +174,18 @@ final class CollectionsWorklist
             ->join('customers', 'customers.id', '=', 'c.customer_id')
             ->where('customers.status', 'ACTIVE')
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q))
-            // Nobody is reminded who owes nothing overall (credit adjustments do not settle bills).
-            ->joinSub(app(AccountService::class)->balanceQuery(array_map('intval', DB::table('bills as cb')->join('connections as cc', 'cc.id', '=', 'cb.connection_id')
+            // Nobody is reminded who owes nothing overdue: credit adjustments do not settle bills, so a written-off
+            // or credit-covered bill still looks unpaid. Capped at overdue water arrears (bills not yet due excluded).
+            ->joinSub(app(AccountService::class)->overdueWaterArrearsQuery(array_map('intval', DB::table('bills as cb')->join('connections as cc', 'cc.id', '=', 'cb.connection_id')
                 ->whereIn('cb.status', Bill::OPEN_STATUSES)->where('cb.due_date', '<=', $cutoff)->where('cb.due_date', '>', $oldest)->distinct()->pluck('cc.customer_id')->all())), 'bal', 'bal.customer_id', '=', 'customers.id')
-            ->where('bal.balance', '>', 0)
+            // And not for a few shillings left over (a text once threatened disconnection over KES 0.51).
+            ->where('bal.arrears', '>=', (string) config('billing.collections.reminder_min_amount', '100.00'))
             ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<=', $cutoff)->where('b.due_date', '>', $oldest)
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')
                 ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)"))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
-            ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.balance) AS outstanding')
+            ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')
             ->orderBy('b.id')->get();
     }
 }

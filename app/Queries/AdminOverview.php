@@ -56,7 +56,9 @@ final class AdminOverview
         // Readings and bills: the month being read (in early November, October). Money: this calendar month.
         $month = ReadingRound::openMonth();
         $calendarMonth = $today->startOfMonth();
-        $run = $this->billingRun->summary($month);
+        // The agent's round: active connections only, as on the list below (a disconnected meter's final bill
+        // is for the billing run, and counted it as "to read" though no one would read it).
+        $run = $this->billingRun->summary($month, includeDisconnected: false);
 
         // Payment instants are stored in UTC; the month boundaries are Nairobi midnights.
         $collected = Payment::query()->counted()
@@ -123,7 +125,7 @@ final class AdminOverview
 
         return DB::query()->fromSub($overdue, 'unpaid')
             ->join('customers', 'customers.id', '=', 'unpaid.customer_id')
-            ->leftJoinSub($accounts->waterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'unpaid.customer_id')
+            ->leftJoinSub($accounts->overdueWaterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'unpaid.customer_id')
             ->where('customers.status', 'ACTIVE')
             ->whereRaw('LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) > 0')
             ->selectRaw('customers.id, customers.name, customers.customer_number, LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) AS overdue, unpaid.since');

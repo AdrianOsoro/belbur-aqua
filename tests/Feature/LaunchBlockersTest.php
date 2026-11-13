@@ -106,7 +106,7 @@ it('skips held bill texts that are out of date instead of sending a backlog', fu
     $installation = ($this->installation)();
     $june = ($this->billOn)($installation, '2026-06-01', '3', '2026-07-01');
     $september = ($this->billOn)($installation, '2026-09-01', '6', '2026-10-01');
-    $october = ($this->billOn)($installation, '2026-10-01', '9', '2026-11-02');
+    $october = ($this->billOn)($installation, '2026-10-01', '9', '2026-11-10');
 
     $sent = app(Messenger::class)->release(SmsMessage::query()->where('kind', 'bill_issued')->get());
 
@@ -117,11 +117,13 @@ it('skips held bill texts that are out of date instead of sending a backlog', fu
         ->and(($this->heldTextFor)($october)->fresh()->status)->toBe(SmsMessage::SENT);
 });
 
-it('skips a bill text issued more than 45 days ago even without a later bill', function () {
+it('skips a bill text whose due date has passed even without a later bill', function () {
     $bill = ($this->billOn)(($this->installation)(), '2026-09-01', '3', '2026-10-01');
-    app(Messenger::class)->release([($this->heldTextFor)($bill)]);
+    $messenger = app(Messenger::class);
+    $messenger->release([($this->heldTextFor)($bill)]);
 
-    expect(($this->heldTextFor)($bill)->fresh()->error)->toContain('more than 45 days ago')->and($this->gateway->sent)->toBe([]);
+    expect(($this->heldTextFor)($bill)->fresh()->error)->toContain('due date (16 Oct 2026) has passed')
+        ->and($this->gateway->sent)->toBe([])->and($messenger->skipped)->toBe(1);
 });
 
 it('sends a waiting text to the customer\'s current phone, and not to an inactive customer', function () {
