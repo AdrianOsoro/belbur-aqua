@@ -67,8 +67,9 @@ return [
 
     'timezone' => 'UTC',
 
-    // Proxies allowed to report the client's address ('*' = any; see App\Http\Middleware\TrustProxies).
-    'trusted_proxies' => env('TRUSTED_PROXIES', '*'),
+    // Proxies allowed to report the client's address (see App\Http\Middleware\TrustProxies). The default is
+    // nginx on the same server; '*' would let any visitor fake their address.
+    'trusted_proxies' => env('TRUSTED_PROXIES', '127.0.0.1'),
 
     /*
     | Calendar day used by "cannot be in the future" business rules (readings, service

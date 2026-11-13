@@ -28,7 +28,9 @@ final class SendingControls
     /** Texts handed to the provider today (business day), whatever happened to them afterwards. */
     public static function sentToday(): int
     {
-        return SmsMessage::query()->where('sent_at', '>=', BusinessDate::today()->startOfDay())
+        // sent_at holds UTC without a zone: compare with the business midnight in UTC (comparing with the
+        // Nairobi time itself left the limit off between midnight and 3 am).
+        return SmsMessage::query()->where('sent_at', '>=', BusinessDate::today()->startOfDay()->utc()->format('Y-m-d H:i:s'))
             ->where('status', '!=', SmsMessage::LOGGED)->count();
     }
 
@@ -41,8 +43,17 @@ final class SendingControls
     /** @return list<string> the staff phones that receive texts in test mode, as +2547… */
     public static function testNumbers(): array
     {
-        $numbers = preg_split('/[,;\n]+/', (string) config('sms.test_numbers', '')) ?: [];
+        $phones = [];
+        foreach (preg_split('/[,;\r\n]+/', (string) config('sms.test_numbers', '')) ?: [] as $chunk) {
+            // "0712 345 678" is one number written with spaces; "0712345678 0722000000" is two separated by one.
+            $whole = PhoneNumber::kenyan(trim($chunk));
+            foreach ($whole !== null ? [$whole] : array_map(PhoneNumber::kenyan(...), preg_split('/\s+/', trim($chunk)) ?: []) as $phone) {
+                if ($phone !== null) {
+                    $phones[] = $phone;
+                }
+            }
+        }
 
-        return array_values(array_unique(array_filter(array_map(fn (string $number) => PhoneNumber::kenyan(trim($number)), $numbers))));
+        return array_values(array_unique($phones));
     }
 }

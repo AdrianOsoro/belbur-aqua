@@ -11,8 +11,24 @@
     use App\Support\ChartScale;
     $count = count($labels);
     $values = collect($series)->flatMap(fn ($s) => $s['values'])->filter(fn ($v) => $v !== null);
-    $axis = ChartScale::axis((float) ($values->max() ?? 0));
-    $pct = fn (?float $v) => $v === null ? 0 : max(0, min(100, $v / $axis['max'] * 100));
+    // Negative values (non-revenue water when more was billed than pumped) hang below a zero line; with
+    // none, the axis starts at 0 as before.
+    $high = max(0.0, (float) ($values->max() ?? 0));
+    $low = min(0.0, (float) ($values->min() ?? 0));
+    $axis = ChartScale::axis(max($high, -$low));
+    if ($low < 0) {
+        $step = count($axis['ticks']) > 1 ? $axis['ticks'][1] - $axis['ticks'][0] : 1.0;
+        $top = $high > 0 ? ceil($high / $step) * $step : 0.0;
+        $bottom = -ceil(-$low / $step) * $step;
+        $axis = ['max' => $top, 'min' => $bottom, 'ticks' => []];
+        for ($tick = $bottom; $tick <= $top + $step / 2; $tick += $step) {
+            $axis['ticks'][] = round($tick, 6);
+        }
+    }
+    $axisMin = $axis['min'] ?? 0.0;
+    $range = ($axis['max'] - $axisMin) ?: 1.0;
+    $pct = fn (?float $v) => $v === null ? 0 : max(0, min(100, ($v - $axisMin) / $range * 100));
+    $zero = $pct(0.0);
     $barWidth = count($series) > 1 ? 'min(18px, 32%)' : 'min(24px, 60%)';
 @endphp
 
@@ -36,7 +52,7 @@
         <div class="min-w-0 flex-1">
             <div class="relative border-b border-[#c3cad5]" style="height: {{ $height }}px">
                 @foreach ($axis['ticks'] as $tick)
-                    @if ($tick > 0)
+                    @if ($tick != $axisMin)
                         <div class="absolute inset-x-0 border-t border-[#e9edf3]" style="bottom: {{ $pct($tick) }}%" aria-hidden="true"></div>
                     @endif
                 @endforeach
@@ -50,7 +66,8 @@
                              tabindex="0" role="img" aria-label="{{ $summary }}"
                              x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" x-on:focus="tip = {{ $i }}" x-on:blur="tip = null">
                             @foreach ($series as $s)
-                                <div class="rounded-t-[4px]" style="width: {{ $barWidth }}; height: {{ $pct($s['values'][$i]) }}%; background: {{ $s['color'] }}"></div>
+                                @php $v = $s['values'][$i]; $negative = $v !== null && $v < 0; @endphp
+                                <div class="relative {{ $negative ? 'rounded-b-[4px]' : 'rounded-t-[4px]' }}" style="width: {{ $barWidth }}; height: {{ $v === null ? 0 : abs($pct($v) - $zero) }}%; bottom: {{ $negative ? $pct($v) : $zero }}%; background: {{ $s['color'] }}"></div>
                             @endforeach
 
                             <div x-show="tip === {{ $i }}" x-cloak

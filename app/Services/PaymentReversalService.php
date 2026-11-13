@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\ActivityLog;
 use App\Support\Decimal;
 use App\Support\Staff;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -37,16 +38,44 @@ class PaymentReversalService
         $reason = $this->reason($reason);
 
         return DB::transaction(function () use ($payment, $actor, $reason) {
-            $customerId = (int) Payment::query()->whereKey($payment->id)->value('customer_id');
-            $customer = Customer::query()->whereKey($customerId)->lockForUpdate()->firstOrFail();
+            // One share of a split M-Pesa receipt cannot be undone alone: its money would vanish, or the whole
+            // receipt would reopen while the other shares stay recorded. The whole split is reversed and the
+            // receipt goes back to review to be split again (the reversal dialog says so first).
+            $shares = $this->splitShares($payment);
+            $customers = Customer::query()->whereIn('id', $shares->pluck('customer_id')->unique())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $actor = Staff::admin($actor);
-            $payment = $this->release($payment, $customer, $actor, $reason);
-            $this->returnToMpesaReview($payment, $reason);
-            $this->payments->applyCustomerCredit($customer);
-            ActivityLog::record('reversed', $payment, ['reversal_reason' => [null, $reason]], 'Payment reversed: '.$reason);
+            $reversed = null;
+            foreach ($shares as $share) {
+                $customer = $customers->get($share->customer_id) ?? throw ValidationException::withMessages(['payment' => 'The payment no longer exists.']);
+                $shareReason = $shares->count() > 1 && $share->id !== $payment->id
+                    ? 'Split of M-Pesa '.$share->transaction_reference.' reversed with '.$payment->payment_number.': '.$reason : $reason;
+                $released = $this->release($share, $customer, $actor, $shareReason);
+                $this->returnToMpesaReview($released, $shareReason);
+                $this->payments->applyCustomerCredit($customer);
+                app(ReconnectionService::class)->withdrawIneligibleApprovals($customer, $actor, 'payment '.$released->payment_number.' was reversed');
+                ActivityLog::record('reversed', $released, ['reversal_reason' => [null, $shareReason]], 'Payment reversed: '.$shareReason);
+                $share->id === $payment->id && $reversed = $released;
+            }
 
-            return $payment;
+            return $reversed ?? throw ValidationException::withMessages(['payment' => 'The payment no longer exists.']);
         });
+    }
+
+    /**
+     * The live payments that share this payment's M-Pesa receipt (a split between customers), itself
+     * first; just the payment itself when it is not part of a split.
+     *
+     * @return Collection<int, Payment>
+     */
+    public function splitShares(Payment $payment): Collection
+    {
+        $shares = $payment->method === 'MPESA' && filled($payment->transaction_reference)
+            ? Payment::query()->whereNull('reversed_at')->whereKeyNot($payment->id)
+                ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim((string) $payment->transaction_reference))])
+                ->orderBy('id')->get()
+            : new Collection;
+
+        return new Collection([$payment, ...$shares->all()]);
     }
 
     /** @return Payment the new payment on the receiving customer */
@@ -68,8 +97,11 @@ class PaymentReversalService
             }
             $actor = Staff::admin($actor);
 
+            // A share of a split M-Pesa receipt shares its code with the other shares: moving it is allowed.
+            $isSplitShare = $this->splitShares($payment)->count() > 1;
             $original = $this->release($payment, $from, $actor, 'Moved to '.$to->customer_number.': '.$reason);
             $this->payments->applyCustomerCredit($from);
+            app(ReconnectionService::class)->withdrawIneligibleApprovals($from, $actor, 'payment '.$original->payment_number.' was moved to another customer');
 
             $moved = $this->payments->recordAndAllocate(
                 $to,
@@ -81,6 +113,7 @@ class PaymentReversalService
                 $original->transaction_reference,
                 notes: trim('Moved from '.$from->customer_number.' ('.$original->payment_number.'): '.$reason),
                 operationKey: 'transfer:'.$original->id,
+                allowRepeatedReference: $isSplitShare,
             );
             $moved->forceFill(['transferred_from_payment_id' => $original->id])->save();
             $original->forceFill(['transferred_to_payment_id' => $moved->id])->save();

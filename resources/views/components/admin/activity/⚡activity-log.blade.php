@@ -52,7 +52,7 @@ new #[Title('Activity log')] class extends Component
         }
 
         return [
-            'entries' => $entries->paginate(50),
+            'entries' => \App\Support\Paging::within($this, fn () => (clone $entries)->paginate(50)),
             'types' => Activity::query()->distinct()->orderBy('subject_type')->pluck('subject_type'),
             'actors' => User::query()->orderBy('name')->get(['id', 'name']),
         ];

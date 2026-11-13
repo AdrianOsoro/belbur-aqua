@@ -128,13 +128,13 @@ new class extends Component
 
         return response()->streamDownload(function () use ($run, $check): void {
             $output = fopen('php://output', 'wb');
-            fputcsv($output, ['check', 'record', 'reference', 'customer', 'details', 'expected', 'actual', 'first_seen', 'marked_ok_reason'], ',', '"', '');
+            \App\Support\Csv::row($output, ['check', 'record', 'reference', 'customer', 'details', 'expected', 'actual', 'first_seen', 'marked_ok_reason'], ',', '"', '');
             DataHealthFinding::query()->from('data_health_findings as f')
                 ->leftJoin('data_health_acknowledgements as a', fn ($join) => $join->on('a.check_key', '=', 'f.check_key')->on('a.record_id', '=', 'f.record_id'))
                 ->where('f.run_id', $run->id)->where('f.check_key', $check->key())->orderBy('f.id')
                 ->select('f.*', 'a.reason as acknowledged_reason')->toBase()
                 ->each(function ($row) use ($output, $check): void {
-                    fputcsv($output, [$check->key(), $row->record_id, $row->reference, $row->customer_name, $row->details, $row->expected, $row->actual, $row->first_seen_at, $row->acknowledged_reason], ',', '"', '');
+                    \App\Support\Csv::row($output, [$check->key(), $row->record_id, $row->reference, $row->customer_name, $row->details, $row->expected, $row->actual, $row->first_seen_at, $row->acknowledged_reason], ',', '"', '');
                 });
             fclose($output);
         }, 'data-health-'.$check->key().'-'.$run->finished_at?->format('Ymd-Hi').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);

@@ -73,6 +73,26 @@ final class Decimal
 
     /** Thousands-separated display string ("1,234.50", "-808.45") without a float round trip. */
     /**
+     * A money amount typed by a person or read from a statement, as a 2-decimal string, or null when it
+     * is not a clear positive-or-zero amount. Accepts what people really type: spaces, a currency word
+     * ("KES 1,000", "Ksh. 500", "Sh 20"), thousands commas ("1,000,000.50"). Refuses anything ambiguous
+     * rather than guessing: "1,5", "1e3", "-50", "12.345" (more than 2 decimals), letters.
+     */
+    public static function fromMoneyInput(string $input): ?string
+    {
+        $text = (string) preg_replace('/[\s\x{00A0}]+/u', '', $input);
+        $text = (string) preg_replace('/\A(?:KES|KSHS?|SH)\.?/i', '', $text);
+        if (preg_match('/\A\d{1,3}(?:,\d{3})+(?:\.\d+)?\z/', $text) === 1) {
+            $text = str_replace(',', '', $text);
+        }
+        if (preg_match('/\A\d+(?:\.\d{1,2})?\z/', $text) !== 1) {
+            return null;
+        }
+
+        return self::normalize($text, 2);
+    }
+
+    /**
      * A quantity such as a meter reading, grouped and without trailing zeros: 22107.0000 → "22,107",
      * 0.1000 → "0.1", 44.4665 → "44.4665". Money keeps format() with its two decimals.
      */

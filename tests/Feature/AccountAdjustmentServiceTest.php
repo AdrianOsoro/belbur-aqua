@@ -413,5 +413,6 @@ it('hides adjustment database errors and retains the retry key', function () {
 });
 
 it('locks the adjustment UI operation key against browser changes', function () {
+    $this->actingAs($this->admin);
     Livewire\Livewire::test('admin.billing.record-account-adjustment', ['customerId' => $this->customer->id])->set('operationKey', 'tampered');
 })->throws(CannotUpdateLockedPropertyException::class);

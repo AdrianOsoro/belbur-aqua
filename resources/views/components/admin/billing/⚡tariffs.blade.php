@@ -8,6 +8,12 @@ use Livewire\Component;
 
 new class extends Component
 {
+    // Office staff only: a second check behind the route, so the component refuses even if mounted elsewhere.
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     public string $name = '';
 
     public string $effectiveFrom = '';
@@ -180,6 +186,11 @@ new class extends Component
                 'numeric',
                 'min:0',
             ],
+        ], [], [
+            'effectiveFrom' => 'start date', 'dueDays' => 'days to pay',
+            'brackets.*.min_consumption' => 'band :position "From"',
+            'brackets.*.max_consumption' => 'band :position "To"',
+            'brackets.*.rate_per_m3' => 'band :position price',
         ]);
     }
 

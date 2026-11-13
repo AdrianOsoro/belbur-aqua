@@ -87,6 +87,19 @@ final class CustomerImporter
                 });
         }
 
+        // The same all-digit ID without its leading zeros ("7" for "007"): Excel drops them when a file is
+        // re-saved. Matched loosely only to warn, never to update the wrong customer.
+        $loose = [];
+        $numericIds = array_values(array_filter(array_map('strval', array_keys($idCounts)), fn (string $id) => ctype_digit($id)));
+        foreach (array_chunk(array_values(array_unique(array_map(fn (string $id) => ltrim($id, '0') ?: '0', $numericIds))), 1000) as $chunk) {
+            Customer::query()->whereNotNull('legacy_customer_id')->whereRaw("legacy_customer_id ~ '^[0-9]+$'")
+                ->whereIn(DB::raw("COALESCE(NULLIF(LTRIM(legacy_customer_id, '0'), ''), '0')"), $chunk)
+                ->get(['id', 'customer_number', 'legacy_customer_id'])
+                ->each(function (Customer $customer) use (&$loose): void {
+                    $loose[ltrim((string) $customer->legacy_customer_id, '0') ?: '0'] ??= $customer;
+                });
+        }
+
         $existingMeters = [];
         foreach (array_chunk(array_map('strval', array_keys($meterCounts)), 1000) as $chunk) {
             foreach (Meter::query()->whereIn('meter_number', $chunk)->pluck('meter_number') as $meter) {
@@ -94,10 +107,13 @@ final class CustomerImporter
             }
         }
 
-        // Customers created by hand (no import ID) that may be the same person as a source row.
+        // Customers created by hand (no import ID) that may be the same person as a source row. Phones are
+        // compared on their last 9 digits: "0712 000 001" typed by hand is 0712000001 in the file.
         $unlinked = [];
-        foreach (array_chunk(array_map('strval', array_keys($phones)), 1000) as $chunk) {
-            Customer::query()->whereNull('legacy_customer_id')->whereIn('phone', $chunk)
+        $lastNine = array_values(array_unique(array_filter(array_map(fn ($phone) => self::lastNine((string) $phone), array_keys($phones)))));
+        foreach (array_chunk($lastNine, 1000) as $chunk) {
+            Customer::query()->whereNull('legacy_customer_id')
+                ->whereIn(DB::raw("RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9)"), $chunk)
                 ->get(['id', 'customer_number', 'name', 'phone'])
                 ->each(function (Customer $customer) use (&$unlinked): void {
                     $unlinked[$this->namePhoneKey($customer->name, $customer->phone)] ??= $customer;
@@ -105,7 +121,7 @@ final class CustomerImporter
         }
 
         return array_map(
-            fn (array $row): array => $this->planRow($row[0], $row[1], $idCounts, $meterCounts, $existing, $existingMeters, $unlinked),
+            fn (array $row): array => $this->planRow($row[0], $row[1], $idCounts, $meterCounts, $existing, $existingMeters, $unlinked, $loose),
             $rows,
         );
     }
@@ -168,9 +184,10 @@ final class CustomerImporter
      * @param  array<string,Customer>  $existing
      * @param  array<string,true>  $existingMeters
      * @param  array<string,Customer>  $unlinked
+     * @param  array<string,Customer>  $loose
      * @return RowPlan
      */
-    private function planRow(int $sourceRow, array $result, array $idCounts, array $meterCounts, array $existing, array $existingMeters, array $unlinked): array
+    private function planRow(int $sourceRow, array $result, array $idCounts, array $meterCounts, array $existing, array $existingMeters, array $unlinked, array $loose = []): array
     {
         $values = $result['normalized'];
         $legacyId = $values['CustomerID'];
@@ -217,8 +234,17 @@ final class CustomerImporter
                 }
             } elseif ($match !== null) {
                 $notes = ['Possible duplicate of existing customer '.$match->customer_number.' (same name and phone, added manually). Not imported, to avoid a duplicate account.'];
+            } elseif ($legacyId !== null && ctype_digit($legacyId) && ($twin = $loose[ltrim($legacyId, '0') ?: '0'] ?? null) !== null) {
+                $notes = ['CustomerID '.$legacyId.' matches '.$twin->customer_number.' (imported as '.$twin->legacy_customer_id.') once leading zeros are ignored: Excel may have dropped them. Not imported, to avoid a duplicate. Fix the ID in the file.'];
             } else {
                 $action = self::CREATE;
+            }
+
+            // Warnings worth a look (an ID converted from a number, a phone format, a shortened reason).
+            foreach ($result['issues'] as $issue) {
+                if ($issue['severity'] !== 'error' && ! in_array($issue['code'], ['TEXT_TRIMMED', 'STATUS_NORMALIZED'], true)) {
+                    $notes[] = $issue['field'].': '.$issue['message'];
+                }
             }
 
             if ($action !== self::SKIP && $values['OpeningArrears'] !== null && (float) $values['OpeningArrears'] !== 0.0) {
@@ -388,6 +414,11 @@ final class CustomerImporter
 
     private function namePhoneKey(string $name, ?string $phone): string
     {
-        return mb_strtolower(trim($name)).'|'.$phone;
+        return mb_strtolower(trim($name)).'|'.self::lastNine((string) $phone);
+    }
+
+    private static function lastNine(string $phone): string
+    {
+        return substr((string) preg_replace('/\D/', '', $phone), -9);
     }
 }

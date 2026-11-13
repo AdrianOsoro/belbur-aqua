@@ -148,7 +148,7 @@ final class TodayChecklist
         // Paid up = no water bills owed, as on Reconnections ("Paid up, ready"): new-service and
         // reconnection fees are not water debt and do not stop a reconnection being started.
         // Worked out once per checklist: the dashboard counts and lists these from the same instance.
-        $paidUp = $this->paidUpCustomerIds ??= array_values($this->accounts->waterArrearsFor(
+        $paidUp = $this->paidUpCustomerIds ??= array_values($this->accounts->overdueWaterArrearsFor(
             DB::table('connections')->where('status', 'DISCONNECTED')->distinct()->pluck('customer_id'),
         )->filter(fn (string $arrears) => Decimal::compare($arrears, '0') <= 0)->keys()->all());
 

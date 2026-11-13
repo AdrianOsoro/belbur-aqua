@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
@@ -164,6 +165,64 @@ class AccountService
         $fees = Decimal::add((string) $totals->reconnection_outstanding, (string) $totals->service_fee_outstanding);
 
         return $this->nonNegative(Decimal::subtract((string) $totals->account_balance, $fees));
+    }
+
+    /**
+     * Water debt that is already due: everything owed for water (bills, opening arrears and other water
+     * charges, less credit; see waterArrears()) except bills not yet due. What must be cleared before a
+     * reconnection (decided 2026-11-13): a current bill that is not yet due does not block it, while
+     * opening arrears from the cutover always do. Credit counts against the oldest debt first.
+     */
+    public function overdueWaterArrears(Customer $customer): string
+    {
+        return $this->overdueWaterArrearsFor([$customer->id])->get($customer->id, '0.00');
+    }
+
+    /**
+     * overdueWaterArrears() for many customers at once.
+     *
+     * @param  iterable<int>  $customerIds
+     * @return Collection<int, numeric-string>
+     */
+    public function overdueWaterArrearsFor(iterable $customerIds): Collection
+    {
+        $ids = collect($customerIds)->map(fn ($id) => (int) $id)->unique()->values();
+        if ($ids->isEmpty()) {
+            return collect();
+        }
+        $notYetDue = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
+            ->whereIntegerInRaw('c.customer_id', $ids->all())->whereIn('b.status', Bill::OPEN_STATUSES)
+            ->where('b.due_date', '>=', BusinessDate::today()->toDateString())
+            ->groupBy('c.customer_id')
+            ->selectRaw('c.customer_id, SUM(GREATEST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), 0)) AS amount')
+            ->pluck('amount', 'customer_id');
+        $arrears = $this->waterArrearsFor($ids);
+
+        return $ids->mapWithKeys(fn (int $id): array => [$id => $this->nonNegative(
+            Decimal::subtract((string) $arrears->get($id, '0.00'), Decimal::normalize((string) ($notYetDue->get($id) ?? '0'))),
+        )]);
+    }
+
+    /**
+     * waterArrears() as SQL, for collections queries: customer_id and arrears (the account balance less
+     * outstanding reconnection and new-service fees, never below zero). Credit adjustments lower the
+     * balance without settling bills, so overdue amounts are capped at this.
+     *
+     * @param  array<int, int>|null  $customerIds
+     */
+    public function waterArrearsQuery(?array $customerIds = null): Builder
+    {
+        $reconnectionFees = DB::table('reconnection_requests as rr')
+            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('rr.customer_id', $customerIds))
+            ->selectRaw('rr.customer_id, GREATEST(rr.fee_amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.reconnection_request_id = rr.id), 0), 0) AS outstanding');
+        $serviceFees = DB::query()->fromSub($this->serviceFeeBalances($customerIds), 'sf')
+            ->selectRaw('customer_id, GREATEST(charged - paid, 0) AS outstanding');
+        $fees = DB::query()->fromSub($reconnectionFees->unionAll($serviceFees), 'fee_rows')
+            ->groupBy('customer_id')->selectRaw('customer_id, SUM(outstanding) AS outstanding');
+
+        return DB::query()->fromSub($this->balanceQuery($customerIds), 'balances')
+            ->leftJoinSub($fees, 'fees', 'fees.customer_id', '=', 'balances.customer_id')
+            ->selectRaw('balances.customer_id, GREATEST(balances.balance - COALESCE(fees.outstanding, 0), 0) AS arrears');
     }
 
     /**

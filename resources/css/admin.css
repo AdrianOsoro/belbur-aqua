@@ -1605,6 +1605,27 @@
         align-items: center;
         min-height: 44px;
     }
+
+    /* Tabs, filter chips and row actions (Edit, Reset password, Mark as OK) get the same height. */
+    .ba-admin [role="tab"],
+    .ba-admin [aria-pressed],
+    .ba-table-actions button,
+    .ba-table-actions a,
+    .ba-tap-button {
+        min-height: 44px;
+    }
+
+    /* Inline links inside a sentence ("Call", "Text", "Manage") keep the line height but get a larger
+       invisible tap area around them. */
+    .ba-tap {
+        position: relative;
+    }
+
+    .ba-tap::after {
+        content: "";
+        position: absolute;
+        inset: -12px -6px;
+    }
 }
 
 /* ============================================================

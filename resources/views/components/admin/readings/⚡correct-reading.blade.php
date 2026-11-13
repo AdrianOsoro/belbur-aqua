@@ -14,6 +14,12 @@ use Livewire\WithPagination;
 
 new class extends Component
 {
+    // Office staff only: a second check behind the route, so the component refuses even if mounted elsewhere.
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     use WithPagination;
 
     #[Url]
@@ -596,6 +602,9 @@ new class extends Component
                                 @endforeach
                             </tbody>
                         </table>
+                    @endif
+                    @if ($selectedReading->is_estimated)
+                        <p class="font-medium text-amber-800">This reading was an estimate. The corrected value is recorded as an actual reading.</p>
                     @endif
                     <p>Money freed by a lower bill first pays the customer's other unpaid charges, oldest first; only what is left stays as credit. A higher bill is first covered by any credit the customer already has. The old value is kept in the correction history.</p>
                 @endif

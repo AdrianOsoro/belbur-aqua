@@ -118,9 +118,9 @@ new class extends CustomerEditingComponent
 
         return response()->streamDownload(function () use ($directory, $filters, $only): void {
             $out = fopen('php://output', 'wb');
-            fputcsv($out, ['customer_number', 'name', 'phone', 'status', 'zones', 'connections', 'active_connections', 'disconnected_connections', 'account_balance', 'last_payment_amount', 'last_payment_date'], ',', '"', '');
+            \App\Support\Csv::row($out, ['customer_number', 'name', 'phone', 'status', 'zones', 'connections', 'active_connections', 'disconnected_connections', 'account_balance', 'last_payment_amount', 'last_payment_date'], ',', '"', '');
             foreach ($directory->export($filters, $only) as $row) {
-                fputcsv($out, [
+                \App\Support\Csv::row($out, [
                     $row->customer_number, $row->name, $row->phone, $row->status, $row->zones, $row->connections_count,
                     $row->active_connections_count, $row->disconnected_connections_count, \App\Support\Decimal::normalize((string) $row->account_balance),
                     $row->last_payment?->amount, $row->last_payment ? \Carbon\CarbonImmutable::parse($row->last_payment->paid_at, 'UTC')->setTimezone(BusinessDate::timezone())->toDateString() : null,

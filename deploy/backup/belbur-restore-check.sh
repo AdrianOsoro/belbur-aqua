@@ -3,8 +3,13 @@
 # restore it into a scratch database, check that customers, bills, payments and readings are all there,
 # then delete the scratch database and report to the app's Backups page.
 #
-# Runs as root from /etc/cron.d/belbur-backup (database steps run as the `postgres` user). Never touches
-# the live database except to count rows. Settings: /etc/belbur-backup.env. See DEPLOYMENT.md §8.
+# Runs as root from /etc/cron.d/belbur-backup. Never touches the live database except to count rows.
+# Settings: /etc/belbur-backup.env. See DEPLOYMENT.md §8.
+#
+# The downloaded dump is not trusted: the checksum sits in the same bucket, so anyone able to write there
+# could replace both. It is therefore restored, and its rows counted, by a separate login with no special
+# rights (RESTORE_USER, a system account and a database role of the same name, created here if missing).
+# A superuser restore would let a doctored dump run commands on the server (COPY ... TO PROGRAM).
 set -Eeuo pipefail
 umask 077
 
@@ -13,6 +18,7 @@ CONFIG=${BELBUR_BACKUP_CONFIG:-/etc/belbur-backup.env}
 source "$CONFIG"
 : "${BACKUP_BUCKET:?set BACKUP_BUCKET in $CONFIG}" "${DB_NAME:?set DB_NAME in $CONFIG}"
 SCRATCH_DB=belbur_restore_check
+RESTORE_USER=belbur_restore
 # Rows the live database had this long before the backup started must all be in the backup.
 # (A transaction still open when the dump began may commit just after, so recent rows are left out.)
 MARGIN_MINUTES=10
@@ -25,6 +31,9 @@ work=""
 as_postgres() { runuser -u postgres -- "$@"; }
 # UTC session: the app writes created_at in UTC, and some columns are timestamps without a time zone.
 sql() { as_postgres env PGTZ=UTC psql -XAtq -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
+# The scratch database is only ever read as the unprivileged user: a doctored dump could hide code in a view.
+as_restorer() { runuser -u "$RESTORE_USER" -- "$@"; }
+scratch_sql() { as_restorer env PGTZ=UTC psql -XAtq -v ON_ERROR_STOP=1 -d "$SCRATCH_DB" -c "$1"; }
 
 report() { # status location detail
     [ -n "${BACKUP_REPORT_URL:-}" ] || return 0
@@ -60,17 +69,28 @@ aws s3 cp "s3://$BACKUP_BUCKET/$key.sha256" "$work/backup.dump.sha256" --only-sh
 
 step="verifying the checksum"
 (cd "$work" && echo "$(awk '{print $1}' backup.dump.sha256)  backup.dump" | sha256sum -c --quiet)
-chown -R postgres "$work"
+
+step="preparing the unprivileged restore login $RESTORE_USER"
+id -u "$RESTORE_USER" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$RESTORE_USER"
+if [ "$(sql postgres "SELECT 1 FROM pg_roles WHERE rolname = '$RESTORE_USER'")" != "1" ]; then
+    sql postgres "CREATE ROLE $RESTORE_USER LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+fi
+# Never let it keep (or be given) more than a plain login.
+sql postgres "ALTER ROLE $RESTORE_USER NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+chown -R "$RESTORE_USER" "$work"
 
 step="restoring into the scratch database $SCRATCH_DB"
 as_postgres dropdb --if-exists "$SCRATCH_DB"
-as_postgres createdb "$SCRATCH_DB"
-as_postgres pg_restore --no-owner --no-privileges --exit-on-error -d "$SCRATCH_DB" "$work/backup.dump"
+as_postgres createdb --owner="$RESTORE_USER" "$SCRATCH_DB"
+# pg_trgm and btree_gist are "trusted" extensions, so the database owner may create them. plpgsql is built
+# in and owned by the superuser: its entries are left out, or a non-superuser restore stops on them.
+as_restorer pg_restore -l "$work/backup.dump" | grep -vE ' (EXTENSION|COMMENT) - (EXTENSION )?plpgsql' >"$work/restore.list"
+as_restorer pg_restore --no-owner --no-privileges --exit-on-error -L "$work/restore.list" -d "$SCRATCH_DB" "$work/backup.dump"
 
 step="comparing the restored data with the live database"
 summary=()
 for table in "${TABLES[@]}"; do
-    restored=$(sql "$SCRATCH_DB" "SELECT COUNT(*) FROM $table")
+    restored=$(scratch_sql "SELECT COUNT(*) FROM $table")
     expected=$(sql "$DB_NAME" "SELECT COUNT(*) FROM $table WHERE created_at <= TIMESTAMPTZ '$taken' - INTERVAL '$MARGIN_MINUTES minutes'")
     if [ "$restored" -lt "$expected" ]; then
         step="comparing $table: the backup has $restored rows but the live database had $expected before it was taken"
@@ -78,7 +98,7 @@ for table in "${TABLES[@]}"; do
     fi
     summary+=("$restored $table")
 done
-latest_payment=$(sql "$SCRATCH_DB" "SELECT COALESCE(TO_CHAR((MAX(created_at) AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Nairobi', 'DD Mon HH24:MI'), 'none') FROM payments")
+latest_payment=$(scratch_sql "SELECT COALESCE(TO_CHAR((MAX(created_at) AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Nairobi', 'DD Mon HH24:MI'), 'none') FROM payments")
 
 trap - ERR
 detail="Restored $(basename "$key") (taken $taken): $(IFS=,; echo "${summary[*]}" | sed 's/,/, /g'). Newest payment: $latest_payment."

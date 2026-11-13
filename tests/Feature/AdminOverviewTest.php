@@ -37,6 +37,7 @@ it('shows this month\'s progress and the work still to do', function () {
     $readings = app(ReadingService::class);
     // September bill for the late payer (10 m³ = 600.00) is long overdue.
     $readings->record($late, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '10', $this->admin);
+    Bill::query()->whereDate('billing_period', '2026-09-01')->update(['due_date' => '2026-09-16']); // as if issued 1 Sep
     // November: one meter read and billed (20 m³ = 1,100.00); the other two still to read.
     $readings->record($read, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-10'), '20', $this->admin);
     app(PaymentService::class)->recordAndAllocate($read->connection->customer, null, '250.00', 'CASH', now(), $this->admin);
@@ -75,6 +76,7 @@ it('counts only unpaid and part-paid bills as overdue', function () {
     $void = ($this->install)('5', 'Voided Bill');
     $readings->record($partPaid, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '10', $this->admin);
     $readings->record($void, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '10', $this->admin);
+    Bill::query()->whereDate('billing_period', '2026-09-01')->update(['due_date' => '2026-09-16']); // as if issued 1 Sep
     app(PaymentService::class)->recordAndAllocate($partPaid->connection->customer, null, '100.00', 'CASH', now(), $this->admin);
     Bill::query()->where('connection_id', $void->connection_id)->update(['status' => 'VOID']);
 

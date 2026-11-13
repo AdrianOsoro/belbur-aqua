@@ -196,13 +196,21 @@ final class MpesaPayments
     public function receiveNotification(array $payload): MpesaTransaction
     {
         $receipt = strtoupper(trim((string) ($payload['TransID'] ?? '')));
-        $amount = (string) ($payload['TransAmount'] ?? '');
+        // Exact decimal, never via a float; "1e3" and amounts beyond any real payment are refused (a huge
+        // amount used to crash with a database overflow, so Safaricom kept retrying).
+        $amount = Decimal::fromMoneyInput((string) ($payload['TransAmount'] ?? ''));
+        $timeText = (string) ($payload['TransTime'] ?? '');
         try {
-            $time = CarbonImmutable::createFromFormat('!YmdHis', (string) ($payload['TransTime'] ?? ''), BusinessDate::timezone());
+            $time = CarbonImmutable::createFromFormat('!YmdHis', $timeText, BusinessDate::timezone());
         } catch (\Throwable) {
             $time = false;
         }
-        if (preg_match('/\A[A-Z0-9]{10}\z/', $receipt) !== 1 || ! is_numeric($amount) || (float) $amount <= 0 || $time === false) {
+        // A real date only: month 13 or day 32 would otherwise roll over into another date.
+        if ($time !== false && $time->format('YmdHis') !== $timeText) {
+            $time = false;
+        }
+        if (preg_match('/\A[A-Z0-9]{10}\z/', $receipt) !== 1 || $amount === null || Decimal::compare($amount, '0') <= 0
+            || Decimal::compare($amount, PaymentService::MAX_AMOUNT) > 0 || $time === false) {
             throw ValidationException::withMessages(['payload' => 'Not a valid M-Pesa payment notification.']);
         }
         $existing = MpesaTransaction::query()->where('trans_id', $receipt)->first();
@@ -211,7 +219,7 @@ final class MpesaPayments
         }
         $payer = trim(implode(' ', array_filter([$payload['FirstName'] ?? null, $payload['MiddleName'] ?? null, $payload['LastName'] ?? null]))).(filled($payload['MSISDN'] ?? null) ? ' ('.$payload['MSISDN'].')' : '');
         try {
-            $transaction = DB::transaction(fn () => $this->file('C2B', $receipt, number_format((float) $amount, 2, '.', ''), $time,
+            $transaction = DB::transaction(fn () => $this->file('C2B', $receipt, $amount, $time,
                 isset($payload['BillRefNumber']) ? mb_substr((string) $payload['BillRefNumber'], 0, 100) : null, mb_substr($payer, 0, 150), $payload));
         } catch (UniqueConstraintViolationException) {
             return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // Safaricom retried at the same moment
@@ -278,7 +286,9 @@ final class MpesaPayments
     /** @param  array<string, mixed>|null  $raw */
     private function file(string $source, string $receipt, string $amount, CarbonImmutable $paidAt, ?string $account, ?string $payer, ?array $raw, ?int $importId = null, ?int $row = null): MpesaTransaction
     {
-        $recorded = Payment::query()->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->value('id');
+        // A payment that was reversed no longer holds the receipt (as in PaymentService): its money must be
+        // matched again, not hidden as "already recorded". Repeats of the same receipt are caught earlier, by trans_id.
+        $recorded = Payment::query()->whereNull('reversed_at')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->value('id');
         $customerId = $recorded === null ? $this->matcher->customerId($account) : null;
         $byPhone = false;
         if ($recorded === null && $customerId === null && ($phoneMatch = $this->customerByPhone($payer)) !== null) {

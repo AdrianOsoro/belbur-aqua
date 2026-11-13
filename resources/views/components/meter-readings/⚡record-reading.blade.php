@@ -206,7 +206,8 @@ new class extends Component
             'operationalContext' => ['nullable', 'in:FINAL,VERIFICATION,INVESTIGATION'],
             'notes' => ['nullable', 'string', 'max:5000'],
             'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
-        ], ['photo.max' => 'The photo must be smaller than 8 MB.', 'photo.image' => 'The photo must be a picture (JPG, PNG or WebP).']);
+        ], ['photo.max' => 'The photo must be smaller than 8 MB.', 'photo.image' => 'The photo must be a picture (JPG, PNG or WebP).'],
+            ['currentReading' => 'meter reading', 'billingPeriod' => 'billing month', 'readingDate' => 'reading date', 'selectedConnectionId' => 'meter', 'readingPurpose' => 'reading type']);
 
         $connection = Connection::query()->with('meterInstallations')->findOrFail($this->selectedConnectionId);
         $installation = $connection->meterInstallations->firstWhere('id', $this->selectedInstallationId);
@@ -236,7 +237,10 @@ new class extends Component
             );
             $photoPath = null;
             $this->photo = null;
-            if ($bill) {
+            if ($bill && ! Gate::allows('manage')) {
+                // Meter agents never see customers' money: only that the bill was made.
+                $this->successMessage = 'Reading saved and the '.$bill->billing_period->format('F Y').' bill issued.';
+            } elseif ($bill) {
                 $creditApplied = (string) $bill->paymentAllocations()->sum('amount');
                 $outstanding = app(\App\Services\PaymentService::class)->outstanding($bill);
                 $this->successMessage = 'Reading recorded and bill generated. '.$bill->billing_period->format('F Y')
@@ -299,6 +303,8 @@ new class extends Component
 
     public function reportMissed(\App\Services\MissedReadingService $service): void
     {
+        // An agent reports this month's round only (as when recording), whatever the browser sends.
+        $this->applyAgentDefaults();
         $this->resetValidation();
         $this->validate([
             'missedReason' => ['required', 'in:'.implode(',', array_keys(\App\Models\MissedReading::REASONS))],
@@ -502,7 +508,7 @@ new class extends Component
                 <flux:button
                     wire:click="clearSelection"
                     variant="ghost"
-                    size="sm"
+                    class="ba-tap-button"
                 >
                     Change
                 </flux:button>
@@ -718,8 +724,9 @@ new class extends Component
 </form>
 
 {{-- Could not read: say why, so the office can estimate knowingly or send someone back. --}}
-<details class="rounded-lg border border-zinc-200 p-4" @if ($missedReport) open @endif>
-    <summary class="cursor-pointer font-medium text-zinc-800">Can't read this meter?</summary>
+{{-- Kept open while a reason is being chosen or an error shows: it used to snap shut on the reply and hide the error. --}}
+<details class="rounded-lg border border-zinc-200 p-4" @if ($missedReport || $missedReason !== '' || $missedNotes !== '' || $errors->hasAny(['missedReason', 'missedNotes'])) open @endif>
+    <summary class="-m-2 flex min-h-11 cursor-pointer items-center p-2 font-medium text-zinc-800">Can't read this meter?</summary>
     <div class="mt-3 space-y-3">
         @if ($missedReport)
             <x-ui.notice variant="warning">
@@ -747,7 +754,7 @@ new class extends Component
             <tbody>
             @forelse ($recentReadings as $reading)
                 <tr wire:key="reading-{{ $reading->id }}" class="border-t">
-                    <td class="p-2">{{ $reading->reading_date->format('d M Y') }} · #{{ $reading->id }}</td>
+                    <td class="p-2">{{ $reading->reading_date->format('d M Y') }}</td>
                     <td class="p-2">{{ $reading->reading_value }}</td>
                     <td class="p-2">{{ $reading->reading_purpose === 'BILLING' ? 'Monthly bill · '.$reading->billing_period->format('M Y') : 'Check only' }}</td>
                     <td class="p-2">

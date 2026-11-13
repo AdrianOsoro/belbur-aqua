@@ -40,6 +40,9 @@ final class WaterBalance
         ['min' => 30, 'max' => null, 'label' => '30 or more'],
     ];
 
+    /** @var array<string, array<string, int>> meter code => [period => months its volume covers, when more than one] */
+    private array $gaps = [];
+
     /**
      * The water balance for each month from $from to $to, oldest first.
      *
@@ -186,11 +189,19 @@ final class WaterBalance
     {
         $meters = SourceMeter::query()->with(['readings' => fn ($query) => $query->whereDate('period', '<=', $to->toDateString())->orderBy('period')])->get();
         $volumes = [];
+        $this->gaps = [];
         foreach ($meters as $meter) {
             $previous = (string) $meter->opening_reading;
+            $previousPeriod = null;
             foreach ($meter->readings as $reading) {
                 $volumes[$meter->code][$reading->period->toDateString()] = Decimal::subtract((string) $reading->reading_value, $previous, 4);
+                // A month without a reading puts its pumping into the next reading's volume: say so.
+                $span = $previousPeriod === null ? 1 : (int) round(CarbonImmutable::parse($previousPeriod)->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth()));
+                if ($span > 1) {
+                    $this->gaps[$meter->code][$reading->period->toDateString()] = $span;
+                }
                 $previous = (string) $reading->reading_value;
+                $previousPeriod = $reading->period->toDateString();
             }
         }
 
@@ -201,6 +212,11 @@ final class WaterBalance
     private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, string $billed, bool $hasBills): array
     {
         $warnings = [];
+        foreach ([SourceMeter::EXTRACTION => 'borehole', SourceMeter::DOMESTIC => 'domestic homestead', SourceMeter::BULK_SUPPLY => 'bulk supply'] as $code => $label) {
+            if (($span = $this->gaps[$code][$period->toDateString()] ?? 1) > 1) {
+                $warnings[] = 'The '.$label.' meter has no reading for '.$period->subMonth()->format('F Y').", so this month's figure covers {$span} months of water.";
+            }
+        }
         $used = $domestic ?? '0.0000';
         if ($extracted !== null && $domestic === null) {
             $warnings[] = 'The domestic homestead meter was not read, so its use counts as zero.';

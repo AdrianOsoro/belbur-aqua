@@ -27,7 +27,7 @@ final class Messenger
         try {
             $message = DB::transaction(fn (): SmsMessage => SmsMessage::query()->create([
                 'customer_id' => $customer->id, 'kind' => $kind, 'subject' => $subject,
-                'phone' => $phone, 'body' => mb_substr(trim($body), 0, self::MAX_LENGTH),
+                'phone' => $phone, 'body' => self::plain($body),
                 'status' => $phone === null ? SmsMessage::SKIPPED : ($hold ? SmsMessage::HELD : SmsMessage::QUEUED),
                 'error' => $phone === null ? 'No valid mobile number on the customer\'s account.' : null,
                 'sent_by' => $sentBy?->id,
@@ -40,6 +40,19 @@ final class Messenger
         }
 
         return $message;
+    }
+
+    /**
+     * A message body ready to send: typographic punctuation swapped for plain characters (one curly
+     * apostrophe in a name made every part hold 70 characters instead of 160, doubling the cost), then
+     * cut to the longest message.
+     */
+    public static function plain(string $body): string
+    {
+        $body = strtr(trim($body), ['’' => "'", '‘' => "'", '‚' => "'", '“' => '"', '”' => '"', '„' => '"',
+            '–' => '-', '—' => '-', '…' => '...', "\u{00A0}" => ' ', '•' => '-', '×' => 'x']);
+
+        return mb_substr($body, 0, self::MAX_LENGTH);
     }
 
     /** A message an administrator writes to one customer. Sent even if they opted out of announcements. */
@@ -61,14 +74,23 @@ final class Messenger
             if ($message->status !== SmsMessage::HELD) {
                 continue;
             }
+            // Each step is a conditional UPDATE on the row as it is now: a text another administrator just
+            // skipped is not sent, and a text they just edited keeps their wording.
+            $held = fn () => SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::HELD);
+            $released = 0;
             if ($message->edited_at === null && $message->kind === 'bill_issued' && preg_match('/\Abill:(\d+)\z/', (string) $message->subject, $match) === 1
                 && ($bill = Bill::query()->find((int) $match[1])) !== null) {
-                $message->body = mb_substr(app(CustomerNotifications::class)->billBody($bill), 0, self::MAX_LENGTH);
+                $released = $held()->whereNull('edited_at')->update([
+                    'status' => SmsMessage::QUEUED, 'body' => self::plain(app(CustomerNotifications::class)->billBody($bill)), 'updated_at' => now(),
+                ]);
             }
-            $message->status = SmsMessage::QUEUED;
-            $message->save();
-            SendSms::dispatch($message->id);
-            $sent++;
+            if ($released === 0) {
+                $released = $held()->update(['status' => SmsMessage::QUEUED, 'updated_at' => now()]);
+            }
+            if ($released === 1) {
+                SendSms::dispatch($message->id);
+                $sent++;
+            }
         }
 
         return $sent;

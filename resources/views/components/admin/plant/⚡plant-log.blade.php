@@ -53,7 +53,7 @@ new #[Title('Plant log')] class extends Component
         $groups = array_keys(array_filter(PlantLogEntry::MEASURES, fn ($m) => $this->group === '' || $m['group'] === $this->group));
 
         return [
-            'entries' => PlantLogEntry::query()->with(['sourceMeter:id,name', 'recorder:id,name'])->whereIn('measure', $groups)->latest('logged_on')->latest('id')->paginate(25),
+            'entries' => \App\Support\Paging::within($this, fn () => PlantLogEntry::query()->with(['sourceMeter:id,name', 'recorder:id,name'])->whereIn('measure', $groups)->latest('logged_on')->latest('id')->paginate(25)),
             'costs' => $service->monthlyCosts(6),
             'sources' => SourceMeter::query()->orderBy('sort_order')->get(['id', 'name']),
             'latestQuality' => collect(array_keys(array_filter(PlantLogEntry::MEASURES, fn ($m) => $m['group'] === 'quality')))
@@ -124,7 +124,7 @@ new #[Title('Plant log')] class extends Component
     <section class="space-y-2" aria-labelledby="log-heading">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <flux:heading id="log-heading" size="lg">Log</flux:heading>
-            <flux:select wire:model.live="group" size="sm" class="w-48">
+            <flux:select wire:model.live="group" size="sm" class="w-48" aria-label="Show log entries for">
                 <flux:select.option value="">Everything</flux:select.option>
                 <flux:select.option value="running">Running</flux:select.option>
                 <flux:select.option value="cost">Costs</flux:select.option>

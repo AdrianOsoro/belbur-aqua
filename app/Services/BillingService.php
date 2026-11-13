@@ -10,6 +10,7 @@ use App\Models\MeterReading;
 use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
 use App\Sms\CustomerNotifications;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -85,8 +86,10 @@ class BillingService
     ): array {
         $tariff = $this->findTariff($billingPeriod, $category);
 
+        // Due the tariff's days after the bill is issued (decided 2026-11-13). Counting from the 1st of the
+        // billing month made a bill issued on the 26th already overdue the day it was made.
         return $this->calculateForTariff($tariff, $previousReading, $currentReading) + [
-            'due_date' => $billingPeriod->copy()->addDays($tariff->due_days)->toDateString(),
+            'due_date' => BusinessDate::today()->addDays($tariff->due_days)->toDateString(),
         ];
     }
 

@@ -240,8 +240,8 @@ new #[Title('Jobs')] class extends Component
     public function with(CustomerDirectory $directory): array
     {
         $today = BusinessDate::today()->toDateString();
-        $orders = $this->filtered()->with(['customer:id,name,customer_number', 'connection:id,connection_number'])
-            ->paginate(25);
+        $orders = \App\Support\Paging::within($this, fn () => $this->filtered()->with(['customer:id,name,customer_number', 'connection:id,connection_number'])
+            ->paginate(25));
 
         return [
             'orders' => $orders,

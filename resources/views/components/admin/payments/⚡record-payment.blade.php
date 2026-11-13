@@ -26,6 +26,12 @@ use Livewire\WithPagination;
 
 new class extends Component
 {
+    // Office staff only: a second check behind the route, so the component refuses even if mounted elsewhere.
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     use WithPagination;
 
     #[Locked]
@@ -214,6 +220,11 @@ new class extends Component
     private function validatePayment(): bool
     {
         $targeted = $this->isTargeted();
+        // "1,000", " 50 " and "KES 1,000.50" are what people type: store the plain amount.
+        $parsed = Decimal::fromMoneyInput($this->amount);
+        if ($parsed !== null) {
+            $this->amount = $parsed;
+        }
         $this->validate([
             'selectedCustomerId' => ['required', 'integer'],
             'selectedBillId' => ['nullable', 'integer'],
@@ -221,10 +232,23 @@ new class extends Component
             'selectedAdjustmentId' => ['nullable', 'integer'],
             'selectedServiceFeeId' => ['nullable', 'integer'],
             'allocationReason' => [$targeted ? 'required' : 'nullable', 'string', 'max:2000'],
-            'amount' => ['required', 'numeric', 'gt:0'],
+            'amount' => ['required', function (string $attribute, mixed $value, \Closure $fail): void {
+                $amount = Decimal::fromMoneyInput((string) $value);
+                if ($amount === null) {
+                    $fail('Enter the amount as a number, e.g. 1500 or 1,500.50 (at most 2 decimal places).');
+                } elseif (Decimal::compare($amount, '0.01') < 0) {
+                    $fail('The amount must be at least KES 0.01.');
+                } elseif (Decimal::compare($amount, PaymentService::MAX_AMOUNT) > 0) {
+                    $fail('One payment cannot be more than KES '.Decimal::format(PaymentService::MAX_AMOUNT).'. Check the amount.');
+                }
+            }],
             'method' => ['required', Rule::in(Payment::METHODS)],
             'transactionReference' => [Rule::requiredIf(in_array($this->method, ['MPESA', 'BANK'], true)), 'nullable', 'string', 'max:100'],
-            'paidAt' => ['required', 'date'],
+            'paidAt' => ['required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
+                if (BusinessDate::isFuture(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
+                    $fail('The payment date cannot be in the future.');
+                }
+            }],
         ], [
             'allocationReason.required' => 'Say why this charge should be paid first.',
             'transactionReference.required' => $this->method === 'MPESA'
@@ -275,7 +299,9 @@ new class extends Component
         if (mb_strlen($key) < 4) {
             return null;
         }
-        $existing = Payment::query()->with('customer:id,customer_number')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
+        // A reversed payment no longer uses its code: "reverse, then record correctly" must work.
+        $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
         if ($existing->isEmpty()) {
             return null;
         }
@@ -310,11 +336,15 @@ new class extends Component
     {
         $start = \App\Support\BusinessDate::today()->startOfDay()->utc();
         $payments = fn () => \App\Models\Payment::query()->where('paid_at', '>=', $start);
+        $received = fn ($query) => $query->whereNull('transferred_from_payment_id')
+            ->where(fn ($q) => $q->whereNull('reversed_at')->orWhereNotNull('transferred_to_payment_id'));
 
         return [
             'today' => $payments()->with('customer:id,name,customer_number')->latest('paid_at')->latest('id')->limit(15)->get(),
-            'todayTotals' => $payments()->selectRaw('COUNT(*) AS receipts, COALESCE(SUM(amount), 0) AS total')->toBase()->first(),
-            'todayByMethod' => $payments()->groupBy('method')->selectRaw('method, SUM(amount) AS total')->toBase()->pluck('total', 'method'),
+            // The till check, as on Cash-up: money received today and kept. A payment moved to another account
+            // still counts once (its original; the copy is the same money), a reversed one does not.
+            'todayTotals' => $received($payments())->selectRaw('COUNT(*) AS receipts, COALESCE(SUM(amount), 0) AS total')->toBase()->first(),
+            'todayByMethod' => $received($payments())->groupBy('method')->selectRaw('method, SUM(amount) AS total')->toBase()->pluck('total', 'method'),
         ];
     }
 
@@ -345,7 +375,8 @@ new class extends Component
         }
 
         $balance = $summary['account_balance'] ?? '0.00';
-        $amountValid = preg_match('/\A\d+(\.\d{1,2})?\z/', trim($this->amount)) === 1;
+        // What was typed, as an amount, or null while it is not one yet (never passed raw to a money display).
+        $amountParsed = Decimal::fromMoneyInput($this->amount);
 
         return [
             'customers' => $customer ? collect() : $directory->quickSearch($this->search),
@@ -354,7 +385,8 @@ new class extends Component
             'otherCharges' => $otherCharges,
             'summary' => $summary,
             'otherChargesTotal' => $otherCharges->reduce(fn (string $sum, $charge) => Decimal::add($sum, $charge->outstanding), '0.00'),
-            'balanceAfter' => $amountValid ? Decimal::subtract($balance, trim($this->amount)) : null,
+            'balanceAfter' => $amountParsed !== null ? Decimal::subtract($balance, $amountParsed) : null,
+            'amountParsed' => $amountParsed,
             'targetLabel' => $this->targetLabel($bills, $otherCharges),
             'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
             'referenceInUse' => $this->paymentWithReference(),
@@ -622,7 +654,7 @@ new class extends Component
         <x-ui.confirm name="confirm-payment" title="Record this payment?" action="recordPayment" confirmLabel="Record payment">
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                 <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedCustomer->name }} · {{ $selectedCustomer->customer_number }}</dd>
-                <dt class="text-zinc-500">Amount</dt><dd class="font-semibold text-zinc-900"><x-ui.money :amount="$amount ?: '0'" /></dd>
+                <dt class="text-zinc-500">Amount</dt><dd class="font-semibold text-zinc-900">@if ($amountParsed !== null)<x-ui.money :amount="$amountParsed" />@else — @endif</dd>
                 <dt class="text-zinc-500">Method</dt><dd>{{ $methodLabels[$method] ?? $method }}@if ($transactionReference) · {{ $transactionReference }}@endif</dd>
                 <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i') : '—' }}</dd>
                 <dt class="text-zinc-500">Pays</dt><dd>{{ $targetLabel }}</dd>

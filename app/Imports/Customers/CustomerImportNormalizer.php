@@ -107,6 +107,11 @@ final class CustomerImportNormalizer
         $controlCheck = in_array($field, ['Address', 'DisconnectedNote'], true)
             ? str_replace(["\r", "\n", "\t"], '', $value)
             : $value;
+        // Emoji joiners and variation selectors are part of names people really have (a family emoji, ❤️):
+        // they are formatting characters, but harmless in free text.
+        if (! in_array($field, ['CustomerID', 'MeterNo', 'Phone'], true)) {
+            $controlCheck = str_replace(["\u{200D}", "\u{200C}", "\u{FE0F}"], '', $controlCheck);
+        }
 
         if (preg_match('/[\p{Cc}\p{Cf}]/u', $controlCheck) === 1) {
             $issues[] = $this->issue('CONTROL_CHARACTER', $field, 'The source cell contains a prohibited control or formatting character.');
@@ -140,6 +145,12 @@ final class CustomerImportNormalizer
 
         if ($text === '') {
             return null;
+        }
+
+        // The disconnection reason is stored in a 255-character column: shorten it rather than fail the row.
+        if ($field === 'DisconnectedReason' && mb_strlen($text, 'UTF-8') > 255) {
+            $issues[] = $this->issue('TEXT_SHORTENED', $field, 'The disconnection reason was shortened to 255 characters.', 'warning');
+            $text = rtrim(mb_substr($text, 0, 255, 'UTF-8'));
         }
 
         $limit = match ($field) {
@@ -253,6 +264,11 @@ final class CustomerImportNormalizer
     private function normalizeDecimal(string $field, string $value, string $type, array &$issues): ?string
     {
         $reading = $field === 'OpeningReading';
+        // Arrears as Excel shows money: "1,234.50", "KES 500", "(250.00)" for a negative. Only for text cells,
+        // and only when what is left is still an exact decimal (parsed below as usual).
+        if (! $reading && $type === 'text') {
+            $value = $this->plainMoney($value);
+        }
         $decimal = in_array($type, ['text', 'number'], true) ? $this->parseDecimal($value, $type === 'number') : null;
 
         if ($decimal === null) {
@@ -286,6 +302,21 @@ final class CustomerImportNormalizer
         }
 
         return ($decimal['negative'] ? '-' : '').$decimal['integer'].'.'.str_pad($fraction, $scale, '0');
+    }
+
+    private function plainMoney(string $value): string
+    {
+        $text = $value; // not trimmed: stray spaces stay an error, as for every other decimal
+        $negative = false;
+        if (preg_match('/\A\((.*)\)\z/u', $text, $match) === 1) {
+            [$negative, $text] = [true, trim($match[1])];
+        }
+        $text = (string) preg_replace('/\A(?:KES|KSHS?|SH)\.?\s*/i', '', $text);
+        if (preg_match('/\A-?\d{1,3}(?:,\d{3})+(?:\.\d+)?\z/', $text) === 1) {
+            $text = str_replace(',', '', $text);
+        }
+
+        return ($negative && ! str_starts_with($text, '-') ? '-' : '').$text;
     }
 
     /** @return ParsedDecimal|null */

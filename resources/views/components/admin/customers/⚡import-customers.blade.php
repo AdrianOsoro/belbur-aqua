@@ -190,7 +190,7 @@ new class extends Component
 
         return response()->streamDownload(static function (): void {
             $output = fopen('php://output', 'wb');
-            fputcsv($output, [
+            \App\Support\Csv::row($output, [
                 'CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address',
                 'ConnectionDate', 'OpeningReading', 'OpeningArrears', 'Status',
                 'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate',

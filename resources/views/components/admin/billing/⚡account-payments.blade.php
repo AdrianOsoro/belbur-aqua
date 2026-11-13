@@ -81,6 +81,10 @@ new class extends Component
                 ? $directory->quickSearch($this->customerSearch, 6)->reject(fn ($row) => (int) $row->id === $this->customerId)
                 : collect(),
             'transferTo' => $this->transferToId ? Customer::query()->find($this->transferToId) : null,
+            // Reversing one share of a split M-Pesa receipt reverses the whole split: list it first.
+            'splitShares' => $selected !== null && $selected->reversed_at === null && $this->mode === 'reverse'
+                ? ($shares = app(PaymentReversalService::class)->splitShares($selected))->count() > 1 ? $shares->load('customer:id,name,customer_number') : collect()
+                : collect(),
         ];
     }
 };
@@ -171,7 +175,17 @@ new class extends Component
                         <p>Use this when the money was recorded on the wrong account. This account's bills that the payment paid open again; the same amount, reference and date are recorded on the customer you choose and applied to their oldest charges.</p>
                     @else
                         <p>Use this for a duplicate entry, a bounced cheque or money that never arrived. The payment stays on the statement, marked reversed; the bills it paid open again and the customer owes that amount once more.</p>
-                        @if ($selected->method === 'MPESA')
+                        @if ($splitShares->isNotEmpty())
+                            <div role="alert" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                                <p><strong>This M-Pesa receipt was split between {{ $splitShares->count() }} customers.</strong> Reversing it reverses every share and sends the receipt back to M-Pesa payments to split again:</p>
+                                <ul class="list-disc pl-5">
+                                    @foreach ($splitShares as $share)
+                                        <li>{{ $share->customer?->name }} · {{ $share->customer?->customer_number }} · <x-ui.money :amount="(string) $share->amount" /></li>
+                                    @endforeach
+                                </ul>
+                                <p>If only this share is on the wrong account, use <strong>Move</strong> instead.</p>
+                            </div>
+                        @elseif ($selected->method === 'MPESA')
                             <p class="text-amber-800">If this M-Pesa money really arrived, use <strong>Move</strong> instead. A reversed M-Pesa receipt goes back to M-Pesa payments for review.</p>
                         @endif
                     @endif

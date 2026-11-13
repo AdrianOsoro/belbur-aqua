@@ -35,7 +35,7 @@ it('treats new-service fees as not water debt when deciding who is ready to reco
 
     Livewire::test('admin.service-management.reconnections')
         ->assertViewHas('counts', fn ($counts) => $counts['ready'] === 1)
-        ->assertSee('Water bills owed')->assertSee('Paid up')->assertSeeText('Account balance')->assertSee('3,500.00')->assertSeeText('incl. fees');
+        ->assertSee('Overdue water bills')->assertSee('Paid up')->assertSeeText('Account balance')->assertSee('3,500.00')->assertSeeText('incl. fees');
 
     expect(app(TodayChecklist::class)->readyToReconnect()->pluck('customer_id')->all())->toBe([$this->feeOnly->id]);
 });

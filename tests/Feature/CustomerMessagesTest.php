@@ -36,8 +36,17 @@ beforeEach(function () {
             'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
         ]);
     };
-    $this->bill = fn (MeterInstallation $installation, string $month, string $value) => app(ReadingService::class)
-        ->record($installation, Carbon::parse($month), Carbon::parse($month)->addDays(20)->min(now()), $value, $this->admin);
+    // The bill is issued on its reading date, as in real life (bills are due 15 days after they are issued).
+    $this->bill = function (MeterInstallation $installation, string $month, string $value) {
+        $now = now();
+        $readOn = Carbon::parse($month)->addDays(20)->min($now);
+        $this->travelTo(Carbon::parse($readOn->toDateString().' 09:00:00', 'Africa/Nairobi')->min($now));
+        try {
+            return app(ReadingService::class)->record($installation, Carbon::parse($month), $readOn, $value, $this->admin);
+        } finally {
+            $this->travelTo($now);
+        }
+    };
 });
 
 it('normalizes Kenyan mobile numbers and rejects anything else', function (?string $input, ?string $expected) {
@@ -59,7 +68,7 @@ it('texts the customer when a bill is issued, logging it while no provider is se
             'Charge: KES 500.00 | Standing fee: KES 100.00 | Bill: KES 600.00',
             'Arrears: KES 0.00 | TOTAL DUE: KES 600.00',
             'Pay via M-Pesa: Paybill 522533, Account 8104670',
-            'Due date: 16 Oct 2026. Queries: 0720000000',
+            'Due date: 5 Nov 2026. Queries: 0720000000',
         ]))
         // Plain characters only, so each part holds 153 characters (3 parts, not the 5 that ³ or → would need).
         ->and(MessageTemplate::parts($message->body))->toBe((int) ceil(mb_strlen($message->body) / 153))
@@ -112,12 +121,13 @@ it('sends through Africa\'s Talking and records the outcome', function () {
 
 it('reminds once about recently overdue bills and warns customers due for disconnection once a month', function () {
     $recent = ($this->meter)('7');
-    $october = ($this->bill)($recent, '2026-10-01', '10'); // 600.00 due 16 Oct
+    // Each bill is issued on the 21st and due 15 days later.
+    $october = ($this->bill)($recent, '2026-10-01', '10'); // 600.00 due 5 Nov
     $late = ($this->meter)('8');
-    ($this->bill)($late, '2026-08-01', '72'); // 3,700.00 due 16 Aug
-    ($this->bill)($late, '2026-09-01', '82'); // 600.00 due 16 Sep
+    ($this->bill)($late, '2026-08-01', '72'); // 3,700.00 due 5 Sep
+    ($this->bill)($late, '2026-09-01', '82'); // 600.00 due 6 Oct
     SmsMessage::query()->delete();
-    $this->travelTo(Carbon::parse('2026-10-25 09:00:00', 'Africa/Nairobi'));
+    $this->travelTo(Carbon::parse('2026-11-14 09:00:00', 'Africa/Nairobi'));
 
     $this->artisan('sms:collections')->assertSuccessful();
     $this->artisan('sms:collections')->assertSuccessful();
@@ -126,7 +136,7 @@ it('reminds once about recently overdue bills and warns customers due for discon
     // but together they are over 30 days overdue and above KES 1,000: one warning this month.
     expect(SmsMessage::query()->where('kind', 'overdue_reminder')->pluck('subject')->all())->toBe(['bill:'.$october->id])
         ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)
-        ->toBe('Dear Texted 8, your Belbur Aqua account has an outstanding balance of KES 4,300.00, overdue since 16 Aug 2026. To avoid disconnection, please pay via M-Pesa Paybill 522533, Account 8104670 promptly. Queries: 0720000000.');
+        ->toBe('Dear Texted 8, your Belbur Aqua account has an outstanding balance of KES 4,300.00, overdue since 5 Sep 2026. To avoid disconnection, please pay via M-Pesa Paybill 522533, Account 8104670 promptly. Queries: 0720000000.');
 });
 
 it('lists customers due for disconnection and every message for administrators', function () {

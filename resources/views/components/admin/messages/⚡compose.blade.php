@@ -155,7 +155,13 @@ new #[Title('New message')] class extends Component
             @endif
         </flux:text>
         <flux:textarea wire:model.live.debounce.300ms="body" rows="4" label="Message" placeholder="Dear {first_name}, water supply in your area will be off on ..." />
-        <flux:text class="text-xs">Placeholders filled in for each customer: {{ implode(', ', \App\Sms\MessageTemplate::PLACEHOLDERS) }}. About {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }} per customer.</flux:text>
+        {{-- The limit shows while typing, not only after pressing send. --}}
+        @php $length = mb_strlen(trim($body)); $max = \App\Sms\Messenger::MAX_LENGTH; @endphp
+        <flux:text class="text-xs">Placeholders filled in for each customer: {{ implode(', ', \App\Sms\MessageTemplate::PLACEHOLDERS) }}.
+            <span @class(['font-medium text-red-600' => $length > $max])>{{ number_format($length) }} of {{ number_format($max) }} characters</span>@if ($length > 0), about {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }} per customer @endif.</flux:text>
+        @if ($length > $max)
+            <flux:text class="text-xs text-red-600">Too long by {{ number_format($length - $max) }} {{ \Illuminate\Support\Str::plural('character', $length - $max) }}: shorten the message before sending.</flux:text>
+        @endif
         @error('audience')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
         <flux:button type="submit" variant="primary" icon="paper-airplane">Review and send</flux:button>
     </form>

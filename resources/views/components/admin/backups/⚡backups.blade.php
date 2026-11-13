@@ -20,7 +20,7 @@ new #[Title('Backups')] class extends Component
     public function with(): array
     {
         return [
-            'reports' => BackupReport::query()->latest('finished_at')->latest('id')->paginate(30),
+            'reports' => \App\Support\Paging::within($this, fn () => BackupReport::query()->latest('finished_at')->latest('id')->paginate(30)),
             'lastBackup' => BackupReport::latestOf(BackupReport::BACKUP, okOnly: true),
             'lastCheck' => BackupReport::latestOf(BackupReport::RESTORE_CHECK, okOnly: true),
             'backupProblem' => BackupStatus::backupProblem(),

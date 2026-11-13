@@ -19,6 +19,12 @@ use Livewire\WithPagination;
 
 new class extends Component
 {
+    // Office staff only: a second check behind the route, so the component refuses even if mounted elsewhere.
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     use WithPagination;
 
     /** Billing month as YYYY-MM. */
@@ -125,10 +131,10 @@ new class extends Component
 
         return response()->streamDownload(function () use ($documents, $period, $zone): void {
             $out = fopen('php://output', 'wb');
-            fputcsv($out, ['bill_number', 'customer_number', 'customer', 'phone', 'connection', 'zone', 'month', 'previous_reading', 'current_reading', 'consumption_m3', 'estimated', 'total_charges', 'paid', 'outstanding', 'due_date', 'status', 'account_balance'], ',', '"', '');
+            \App\Support\Csv::row($out, ['bill_number', 'customer_number', 'customer', 'phone', 'connection', 'zone', 'month', 'previous_reading', 'current_reading', 'consumption_m3', 'estimated', 'total_charges', 'paid', 'outstanding', 'due_date', 'status', 'account_balance'], ',', '"', '');
             foreach ($documents->billsForMonth($period, $zone) as $doc) {
                 $bill = $doc['bill'];
-                fputcsv($out, [
+                \App\Support\Csv::row($out, [
                     $bill->bill_number, $bill->connection->customer->customer_number, $bill->connection->customer->name, $bill->connection->customer->phone,
                     $bill->connection->connection_number, $bill->connection->zone, $bill->billing_period->format('Y-m'),
                     $bill->previous_reading, $bill->current_reading, $bill->consumption, $bill->meterReading?->is_estimated ? 'yes' : 'no',
@@ -177,7 +183,7 @@ new class extends Component
     {
         $period = $this->period();
         $summary = $run->summary($period);
-        $readingDate = min($period->endOfMonth(), BusinessDate::today());
+        $readingDate = CarbonImmutable::parse(min($period->endOfMonth()->toDateString(), BusinessDate::today()->toDateString()));
 
         return [
             'summary' => $summary,

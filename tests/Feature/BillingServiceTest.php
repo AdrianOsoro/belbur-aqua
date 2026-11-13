@@ -8,6 +8,7 @@ use App\Models\MeterReading;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Services\BillingService;
+use App\Support\BusinessDate;
 use Carbon\Carbon;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -234,7 +235,8 @@ it('uses exact readings and rounds a half-cent consumption charge', function () 
 it('selects brackets at four-decimal boundaries', function (string $current, string $rate) {
     $result = app(BillingService::class)->calculate(Carbon::parse('2026-10-01'), '100.0000', $current);
     expect($result['rate_per_m3'])->toBe($rate)
-        ->and($result['due_date'])->toBe('2026-10-16');
+        // Due 15 days after the bill is issued (today), not after the 1st of its month.
+        ->and($result['due_date'])->toBe(BusinessDate::today()->addDays(15)->toDateString());
 })->with([['103.9999', '95.00'], ['104.0000', '125.00'], ['104.0001', '125.00']]);
 
 it('uses the supplied historical tariff and preserves even a zero standing fee', function () {

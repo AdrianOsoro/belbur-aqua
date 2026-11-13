@@ -66,7 +66,9 @@ class FortifyServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
-            $username = Str::transliterate(Str::lower($request->input(Fortify::username())));
+            // Only a string is a username: an array (email[]=a) used to crash here before validation ran.
+            $input = $request->input(Fortify::username());
+            $username = Str::transliterate(Str::lower(is_string($input) ? $input : ''));
 
             return [
                 Limit::perMinute(5)->by('login:ip:'.$username.'|'.$request->ip()),
