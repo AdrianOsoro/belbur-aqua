@@ -116,6 +116,7 @@ final class Messenger
                         ->orWhere('error', 'like', 'Not sent: the customer no longer owes%')->orWhere('error', 'like', 'Not sent: the customer is no longer due%')
                         // (or while its kind was switched off in Settings, now on again)
                         ->orWhere('error', 'like', 'Not sent: this kind of text was switched off%')
+                        ->orWhere('error', 'like', 'Not sent: the customer has a disconnection warning%')
                         // (one skipped for an earlier warning that then failed: the customer was never warned)
                         ->orWhere('error', 'like', 'Not sent: the customer was already warned recently%')
                         ->orWhere('error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%'))))
@@ -616,9 +617,11 @@ final class Messenger
             }
             // A reminder waiting while the customer became due for disconnection: the warning says it (a reminder
             // and a warning for different amounts went out together after a paused weekend).
+            // (Only while still due for disconnection: one who paid the warned amount was never reminded again.)
             if ($customer !== null && $message->kind === 'overdue_reminder' && (SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::PAUSED, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
-                ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists())) {
+                ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists())
+                && app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->exists()) {
                 return 'Not sent: the customer has a disconnection warning, which says what is owed.';
             }
             if ($customer !== null && $message->kind === 'overdue_reminder') {

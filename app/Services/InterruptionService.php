@@ -58,7 +58,7 @@ class InterruptionService
                     && ($zones === [] || (array) $i->zones === [] || array_intersect($zones, (array) $i->zones) !== [])
                     // and at about the same time (started already, or within a day of this one)
                     && (abs($i->starts_at->diffInHours($startsAt)) < 24
-                        || ($startsAt->greaterThanOrEqualTo($i->starts_at) && $startsAt->lessThanOrEqualTo($i->expected_end_at ?? now()))));
+                        || ($startsAt->greaterThanOrEqualTo($i->starts_at) && $startsAt->lessThanOrEqualTo($i->expected_end_at !== null && $i->expected_end_at->greaterThan(now()) ? $i->expected_end_at : now()->addHour()))));
             if ($open !== null) {
                 throw ValidationException::withMessages(['zones' => $open->zonesLabel().' already has an open interruption ("'.$open->cause.'", logged'
                     .($open->creator ? ' by '.$open->creator->name : '').' at '.$open->created_at?->timezone(BusinessDate::timezone())->format('j M g:ia')

@@ -92,7 +92,9 @@ new #[Title('New message')] class extends Component
         // The same announcement to the same group just now (two admins with the dialog open): not sent twice.
         $campaign = \Illuminate\Support\Facades\DB::transaction(function () use ($actor, $audiences) {
             \Illuminate\Support\Facades\DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-campaigns'))");
+            // (The same group: the same zone or chosen customers, not the same kind of group; a failed send can be repeated.)
             $twin = SmsCampaign::query()->with('author:id,name')->where('body', trim($this->body))->where('audience', $this->audience)
+                ->whereRaw('audience_options::jsonb = ?::jsonb', [json_encode($this->options())])->where('status', '!=', 'FAILED')
                 ->where('created_at', '>=', now()->subMinutes(30))->latest('id')->first();
             if ($twin !== null) {
                 Flux::modal('confirm-campaign')->close();

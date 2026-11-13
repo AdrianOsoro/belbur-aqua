@@ -702,7 +702,7 @@ final class CustomerImporter
             }
             if ($field === 'OpeningArrears') {
                 $line .= match (true) {
-                    isset($this->confirmedArrears[$customer->id]) => ' (the account\'s opening balance is '.$before.', as confirmed at go-live and adjusted since: post an adjustment for the difference only if '.$file.' is right)',
+                    isset($this->confirmedArrears[$customer->id]) => ' (the opening balance confirmed at go-live is '.$before.'; adjustments posted since are not counted here. Check the account statement before adding anything: the difference may be posted already)',
                     $before === 'none' => ' (go-live is not confirmed yet: enter '.$file.' on the go-live checklist if it is right)',
                     default => ' (go-live is not confirmed yet and its checklist shows '.$before.': enter '.$file.' there if it is right)',
                 };

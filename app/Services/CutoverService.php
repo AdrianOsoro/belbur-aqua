@@ -117,33 +117,45 @@ class CutoverService
             }
 
             $adjustment = null;
-            // A debt or a credit put on an inactive account is seen by nobody (and deactivating with either is refused).
-            if ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0) {
-                throw ValidationException::withMessages(['openingBalance' => $customer->name.' is inactive: reactivate the customer first, or confirm 0 if nothing is owed either way.']);
-            }
-            // Adjustments already typed by hand (an opening balance, or the sheet's debt or credit entered as a debit
-            // or credit adjustment): confirmed by linking, never posted on top (that doubled the credit or debt).
-            // The amount is either the whole of them (the account's position) or the hand-typed opening balance
-            // alone (other adjustments, a billing correction say, are not the opening balance).
+            // Adjustments already typed by hand. Linked, never posted on top, only when they are the opening
+            // balance: an opening balance typed by hand (the confirmed amount must be it, or it with the hand
+            // adjustments since), or hand debits and credits coming to exactly the confirmed amount (the sheet's
+            // debt or credit typed as an adjustment). Any other hand adjustment is a charge or correction of its
+            // own, and the confirmed amount is posted as usual (one was taken as the opening balance, and the
+            // sheet's debt was lost).
             $hand = AccountAdjustment::query()->where('customer_id', $customer->id)->whereNull('category')
                 ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
                 ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->orderBy('id')->get();
-            if ($hand->isNotEmpty()) {
-                $position = $hand->reduce(fn (string $sum, AccountAdjustment $a) => $a->type === 'CREDIT_ADJUSTMENT' ? Decimal::subtract($sum, (string) $a->amount) : Decimal::add($sum, (string) $a->amount), '0.00');
-                $typed = $hand->firstWhere('type', 'OPENING_BALANCE');
-                $typedAmount = $hand->where('type', 'OPENING_BALANCE')->reduce(fn (string $sum, AccountAdjustment $a) => Decimal::add($sum, (string) $a->amount), '0.00');
-                if (Decimal::compare($amount, $position) !== 0 && ($typed === null || Decimal::compare($amount, $typedAmount) !== 0)) {
-                    throw ValidationException::withMessages(['openingBalance' => 'This account already has adjustments typed by hand coming to KES '.Decimal::format($position)
-                        .($typed !== null && Decimal::compare($typedAmount, $position) !== 0 ? ' (of which an opening balance of KES '.Decimal::format($typedAmount).')' : '')
-                        .'. Confirm KES '.Decimal::format($position).($typed !== null && Decimal::compare($typedAmount, $position) !== 0 ? ' or KES '.Decimal::format($typedAmount) : '')
-                        .' as the opening balance; nothing more is posted. If neither is right, correct the adjustments first.']);
+            $signed = fn (AccountAdjustment $a) => $a->type === 'CREDIT_ADJUSTMENT' ? Decimal::subtract('0', (string) $a->amount) : (string) $a->amount;
+            $position = $hand->reduce(fn (string $sum, AccountAdjustment $a) => Decimal::add($sum, $signed($a)), '0.00');
+            $typed = $hand->where('type', 'OPENING_BALANCE');
+            $typedAmount = $typed->reduce(fn (string $sum, AccountAdjustment $a) => Decimal::add($sum, (string) $a->amount), '0.00');
+            $link = null;
+            if ($typed->isNotEmpty()) {
+                if (Decimal::compare($amount, $typedAmount) !== 0 && Decimal::compare($amount, $position) !== 0) {
+                    throw ValidationException::withMessages(['openingBalance' => 'An opening balance of KES '.Decimal::format($typedAmount).' was typed by hand on this account'
+                        .(Decimal::compare($typedAmount, $position) !== 0 ? ' (KES '.Decimal::format($position).' with the other adjustments typed by hand)' : '')
+                        .'. Confirm that amount; nothing more is posted. If the sheet is right instead, add the difference as a debit or credit adjustment first.']);
+                }
+                $link = $typed;
+            } elseif ($hand->isNotEmpty() && Decimal::compare($amount, $position) === 0 && Decimal::compare($amount, '0') !== 0) {
+                $link = $hand;
+            }
+            if ($link !== null) {
+                // Marked as the opening balance they are: reported as such and due at once, like a posted one.
+                foreach ($link as $adjustment) {
+                    $adjustment->update(['reference' => 'CUTOVER-'.$customer->customer_number] + ($adjustment->type === 'DEBIT_ADJUSTMENT' ? ['type' => 'OPENING_BALANCE'] : []));
                 }
 
                 return CutoverEvent::query()->create([
                     'customer_id' => $customer->id, 'type' => CutoverEvent::OPENING_BALANCE,
-                    'confirmed_value' => $amount, 'account_adjustment_id' => $typed !== null ? $typed->id : $hand->first()->id,
+                    'confirmed_value' => $amount, 'account_adjustment_id' => $link->first()->id,
                     'reason' => trim($reason), 'recorded_by' => $actor->id,
                 ]);
+            }
+            // A debt or a credit put on an inactive account is seen by nobody (and deactivating with either is refused).
+            if ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0) {
+                throw ValidationException::withMessages(['openingBalance' => $customer->name.' is inactive: reactivate the customer first, or confirm 0 if nothing is owed either way.']);
             }
             if (Decimal::compare($amount, '0') !== 0) {
                 $negative = Decimal::compare($amount, '0') < 0;

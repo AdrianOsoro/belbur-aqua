@@ -84,6 +84,10 @@ new #[Title('Interruptions')] class extends Component
         $this->showForm = false;
         // Said plainly when texts are held (customers were thought warned while sending was paused).
         $hold = \App\Sms\SendingControls::holdReason();
+        // Interruption notices switched off in Settings: nobody is texted (it said they were).
+        if ($this->notify && ! config('sms.send.interruption_notice', true)) {
+            $hold = 'Held: interruption notices are switched off in Settings.';
+        }
         $this->dispatch('toast', message: ! $this->notify ? 'Interruption logged.' : ($hold === null
             ? 'Interruption logged. '.number_format($this->recipients).' affected '.Str::plural('customer', $this->recipients).' are being texted.'
             : 'Interruption logged, but texts are not going out: '.lcfirst(Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.'), type: $hold === null || ! $this->notify ? 'success' : 'warning');

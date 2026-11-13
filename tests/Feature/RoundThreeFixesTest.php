@@ -112,7 +112,8 @@ it('dates a retried warning when it really goes out, and does not warn again wit
 
     $old->update(['status' => SmsMessage::SENT]);
     $this->travel(2)->days();
-    $notify->disconnectionWarning($customer, '1248.00', '16 Nov 2026');
+    // (A later debt that was itself already due for disconnection when the first warning went out: covered by it.)
+    $notify->disconnectionWarning($customer, '1248.00', '20 Oct 2026');
     expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(1);
 });
 

@@ -60,7 +60,9 @@ final class CollectionsWorklist
             ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
                 // Paused, held or only logged (texts not live yet) has not reached anyone either.
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
-                ->whereColumn('created_at', '>=', 'o.since'), 'warned_at')
+                // Sent once this debt was itself due for disconnection: a warning about an earlier debt, paid
+                // since, counted for the next one and the customer went on the field list unwarned about it.
+                ->whereRaw("created_at >= o.since + (? * INTERVAL '1 day')", [max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1)]), 'warned_at')
             // A warning that could never reach them (no mobile number, or one the network refuses for good): the
             // field countdown runs from that attempt, or such a customer never reached the field list.
             ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
@@ -209,7 +211,8 @@ final class CollectionsWorklist
                         // (or skipped while a plan or hold covered it, which has ended with the bill still unpaid)
                         ->orWhere('m.error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%')
                         ->orWhere('m.error', 'like', 'Not sent: the customer no longer owes%')
-                        ->orWhere('m.error', 'like', 'Not sent: this kind of text was switched off%'))))
+                        ->orWhere('m.error', 'like', 'Not sent: this kind of text was switched off%')
+                        ->orWhere('m.error', 'like', 'Not sent: the customer has a disconnection warning%'))))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
             ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')

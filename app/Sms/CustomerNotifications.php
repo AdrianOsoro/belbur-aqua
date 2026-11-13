@@ -176,7 +176,12 @@ final class CustomerNotifications
         // countdown restarted each time).
         $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
             ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
-            ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists();
+            ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))
+            // ... a warning about this debt: one sent before it was itself due for disconnection was about an
+            // earlier debt (paid since), and this one went to the field list unwarned.
+            ->when(($sinceDay = CarbonImmutable::createFromFormat('!j M Y', $since)) instanceof CarbonImmutable, fn ($q) => $q->where('created_at', '>=',
+                $sinceDay->addDays(max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1))->startOfDay()))
+            ->exists();
         if ($recent) {
             return;
         }
