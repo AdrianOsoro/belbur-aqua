@@ -209,8 +209,33 @@ new #[Title('M-Pesa payments')] class extends Component
         $this->dispatch('toast', type: 'success', message: 'Marked as not a customer payment.');
     }
 
+    public ?int $correctingId = null;
+
+    public string $correctedAmount = '';
+
+    public function keepAsRecorded(int $transactionId, MpesaPayments $mpesa): void
+    {
+        $mpesa->keepAsRecorded(MpesaTransaction::query()->findOrFail($transactionId), Auth::user());
+        $this->dispatch('toast', type: 'success', message: 'Kept as recorded.');
+    }
+
+    public function startCorrect(int $transactionId): void
+    {
+        $this->reset('assigningId', 'ignoringId', 'splittingId', 'parts', 'reason', 'correctedAmount');
+        $this->resetValidation();
+        $this->correctingId = MpesaTransaction::query()->findOrFail($transactionId)->id;
+    }
+
+    public function correctAmount(MpesaPayments $mpesa): void
+    {
+        $mpesa->correctAmount(MpesaTransaction::query()->findOrFail($this->correctingId), $this->correctedAmount, Auth::user(), $this->reason);
+        $this->reset('correctingId', 'correctedAmount', 'reason');
+        $this->dispatch('toast', type: 'success', message: 'Receipt amount corrected.');
+    }
+
     public function cancel(): void
     {
+        $this->reset('correctingId', 'correctedAmount');
         $this->reset('assigningId', 'ignoringId', 'splittingId', 'parts', 'customerId', 'customerSearch', 'target', 'reason');
         $this->resetValidation();
     }
@@ -354,6 +379,11 @@ new #[Title('M-Pesa payments')] class extends Component
     {{-- 3. Needs attention --}}
     <section class="space-y-3" aria-labelledby="queue-heading">
         <flux:heading id="queue-heading" size="lg">Needs attention · {{ number_format($queue->total()) }}</flux:heading>
+        {{-- Refusals from the one-click actions (Assign to…, Keep as recorded) used to be drawn only inside an open form. --}}
+        @if (! $assigningId && ! $ignoringId && ! $splittingId && ! $correctingId)
+            @error('assign')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+            @error('correctedAmount')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+        @endif
         <flux:text>Payments whose account number matched no customer, payments held back, and (once automatic) payments waiting to be confirmed. Choose the customer and, if they said what it is for, the charge.</flux:text>
         <div class="overflow-x-auto rounded-xl border">
             <table class="min-w-full text-left text-sm">
@@ -377,6 +407,13 @@ new #[Title('M-Pesa payments')] class extends Component
                                 <flux:button size="sm" wire:click="startAssign({{ $row->id }})">Assign</flux:button>
                                 <flux:button size="sm" variant="ghost" wire:click="startSplit({{ $row->id }})">Split</flux:button>
                                 <button type="button" class="text-xs underline" wire:click="startIgnore({{ $row->id }})">Not a customer payment</button>
+                                {{-- A receipt that came back with another amount while its money is recorded. --}}
+                                @if ($row->status === 'NEEDS_REVIEW' && \App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), '0') > 0)
+                                    <span class="block mt-1">
+                                        <button type="button" class="text-xs underline" wire:click="keepAsRecorded({{ $row->id }})" wire:confirm="Keep KES {{ \App\Mpesa\MpesaPayments::liveTotal($row->trans_id) }} as the right amount for {{ $row->trans_id }}?">Keep as recorded</button>
+                                        · <button type="button" class="text-xs underline" wire:click="startCorrect({{ $row->id }})">Correct the amount</button>
+                                    </span>
+                                @endif
                             </td>
                         </tr>
                         @if ($assigningId === $row->id)
@@ -434,6 +471,15 @@ new #[Title('M-Pesa payments')] class extends Component
                                     </div>
                                 </form>
                             </td></tr>
+                        @elseif ($correctingId === $row->id)
+                            <tr wire:key="correct-{{ $row->id }}"><td colspan="6" class="bg-zinc-50 p-4">
+                                <form wire:submit="correctAmount" class="flex flex-wrap items-end gap-2">
+                                    <flux:input wire:model="correctedAmount" label="Right amount for {{ $row->trans_id }} (KES)" class="w-48" />
+                                    <flux:input wire:model="reason" label="How you checked it" placeholder="e.g. M-Pesa statement line" class="w-72" />
+                                    <flux:button type="submit" size="sm">Correct</flux:button>
+                                    <flux:button type="button" variant="ghost" size="sm" wire:click="cancel">Cancel</flux:button>
+                                </form>
+                            </td></tr>
                         @elseif ($ignoringId === $row->id)
                             <tr wire:key="ignore-{{ $row->id }}"><td colspan="6" class="bg-zinc-50 p-4">
                                 <form wire:submit="ignore" class="flex flex-wrap items-end gap-2">
@@ -441,6 +487,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                     <flux:button type="submit" size="sm">Confirm</flux:button>
                                     <flux:button type="button" variant="ghost" size="sm" wire:click="cancel">Cancel</flux:button>
                                     @error('reason')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
+                                    @error('assign')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
                                 </form>
                             </td></tr>
                         @endif

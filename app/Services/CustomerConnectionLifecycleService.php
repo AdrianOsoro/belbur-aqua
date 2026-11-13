@@ -40,8 +40,8 @@ class CustomerConnectionLifecycleService
             if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE'
                 && ($balance = app(AccountService::class)->accountBalance($customer)) !== '0.00') {
                 throw ValidationException::withMessages(['status' => Decimal::compare($balance, '0') > 0
-                    ? 'This customer still owes KES '.Decimal::format($balance).'. Collect it or write it off (Account, Settle) before deactivating.'
-                    : 'This customer has KES '.Decimal::format(ltrim($balance, '-')).' in credit. Refund it (Account, Settle) before deactivating.']);
+                    ? 'This customer still owes KES '.Decimal::format($balance).'. Collect it, or write it off (More → Write off debt on the customer\'s account), before deactivating.'
+                    : 'This customer has KES '.Decimal::format(ltrim($balance, '-')).' in credit. Refund it (More → Refund credit on the customer\'s account) before deactivating.']);
             }
 
             $customer->fill($attributes)->save();

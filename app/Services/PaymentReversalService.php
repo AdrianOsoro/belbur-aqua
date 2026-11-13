@@ -42,6 +42,8 @@ class PaymentReversalService
             // One share of a split M-Pesa receipt cannot be undone alone: its money would vanish, or the whole
             // receipt would reopen while the other shares stay recorded. The whole split is reversed and the
             // receipt goes back to review to be split again (the reversal dialog says so first).
+            // The receipt before customers, the one lock order of every payment path.
+            $this->payments->lockReference(Payment::query()->whereKey($payment->id)->value('transaction_reference'));
             $shares = $this->splitShares($payment);
             $customers = Customer::query()->whereIn('id', $shares->pluck('customer_id')->unique())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $actor = Staff::admin($actor);
@@ -76,7 +78,8 @@ class PaymentReversalService
         $code = strtoupper(trim((string) $payment->transaction_reference));
         $fromStatement = $code !== '' && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])->where('status', MpesaTransaction::RECORDED)->exists();
         $shares = $payment->method === 'MPESA' && $fromStatement
-            ? Payment::query()->whereNull('reversed_at')->whereKeyNot($payment->id)
+            // M-Pesa shares only: a bank payment that happens to carry the same reference is someone else's money.
+            ? Payment::query()->whereNull('reversed_at')->whereKeyNot($payment->id)->where('method', 'MPESA')
                 ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim((string) $payment->transaction_reference))])
                 ->orderBy('id')->get()
             : new Collection;
@@ -94,7 +97,9 @@ class PaymentReversalService
             if ($fromId === $to->id) {
                 throw ValidationException::withMessages(['transferTo' => 'Choose a different customer: the payment is already on this account.']);
             }
-            // Customer locks are always taken in id order, so two opposite transfers cannot deadlock.
+            // The receipt first, like every other payment path (a move and a hand-typed entry of the same code
+            // deadlocked); then customers in id order, so two opposite transfers cannot deadlock.
+            $this->payments->lockReference(Payment::query()->whereKey($payment->id)->value('transaction_reference'));
             $locked = Customer::query()->whereIn('id', [$fromId, $to->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $from = $locked->get($fromId) ?? throw ValidationException::withMessages(['payment' => 'The payment no longer exists.']);
             $to = $locked->get($to->id) ?? throw ValidationException::withMessages(['transferTo' => 'That customer no longer exists.']);

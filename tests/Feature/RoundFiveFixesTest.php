@@ -5,16 +5,24 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MpesaTransaction;
+use App\Models\Payment;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Mpesa\MpesaPayments;
 use App\Queries\CollectionsWorklist;
+use App\Services\AccountSettlementService;
+use App\Services\ConnectionChangeService;
+use App\Services\ConnectionStatusService;
 use App\Services\MeterReadingCorrectionService;
+use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
+use Illuminate\Validation\ValidationException;
 
 // Fixes from the fifth round of the pre-launch deep test.
 
@@ -102,4 +110,70 @@ it('does not resend an older corrected text once a later correction went out', f
     app(Messenger::class)->retry($first->fresh());
 
     expect($first->fresh()->status)->toBe(SmsMessage::SKIPPED);
+});
+
+it('reverses only the M-Pesa shares of a split receipt, never a bank payment with the same reference', function () {
+    $a = ($this->installation)()->connection->customer;
+    $b = ($this->installation)()->connection->customer;
+    $c = ($this->installation)()->connection->customer;
+    $receipt = app(MpesaPayments::class)->receiveNotification(['TransID' => 'SKA1B2C3D4', 'TransAmount' => '1000.00', 'TransTime' => '20261119100000']);
+    app(MpesaPayments::class)->split($receipt, [['customer' => $a, 'amount' => '600.00'], ['customer' => $b, 'amount' => '400.00']], $this->admin);
+    // A bank reference equal to a known M-Pesa code needs confirming.
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($c, null, '2500.00', 'BANK', now(), $this->admin, 'SKA1B2C3D4'))->toThrow(ValidationException::class);
+    $bank = app(PaymentService::class)->recordAndAllocate($c, null, '2500.00', 'BANK', now(), $this->admin, 'SKA1B2C3D4', allowRepeatedReference: true);
+
+    $share = Payment::query()->where('customer_id', $a->id)->sole();
+    app(PaymentReversalService::class)->reverse($share, $this->admin, 'Split on the wrong accounts');
+
+    expect($bank->fresh()->reversed_at)->toBeNull();
+});
+
+it('lets a receipt reported again with another amount be kept as recorded or corrected', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $mpesa = app(MpesaPayments::class);
+    $payload = ['TransID' => 'SKB1B2C3D4', 'TransAmount' => '1000.00', 'TransTime' => '20261119100000'];
+    $mpesa->assign($mpesa->receiveNotification($payload), $customer, $this->admin);
+    $row = $mpesa->receiveNotification(array_replace($payload, ['TransAmount' => '1500.00']));
+    expect($row->status)->toBe(MpesaTransaction::NEEDS_REVIEW);
+
+    $corrected = $mpesa->correctAmount($row, '1500.00', $this->admin, 'Statement line checked');
+    expect($corrected->status)->toBe(MpesaTransaction::NEEDS_REVIEW)->and($corrected->amount)->toBe('1500.00');
+    $mpesa->assign($corrected, $customer, $this->admin);
+    expect(MpesaPayments::liveTotal('SKB1B2C3D4'))->toBe('1500.00');
+});
+
+it('closes a connection the same day its meter was read', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-20');
+
+    app(ConnectionChangeService::class)->close($installation->connection, '5.5', Carbon::parse('2026-11-20'), 'Moved out', $this->admin);
+
+    expect($installation->connection->fresh()->status)->toBe('CLOSED');
+});
+
+it('bills water used before a disconnection when the connection is closed with a higher reading', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-09-01', '5', '2026-10-02');
+    app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2026-10-19'), 'Arrears', $this->admin);
+
+    app(ConnectionChangeService::class)->close($installation->connection->fresh(), '12', Carbon::parse('2026-11-20'), 'Moved out', $this->admin);
+
+    expect(Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', '2026-10-01')->value('consumption'))->toBe('7.0000');
+});
+
+it('refuses a disconnection dated before the meter was last read', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-09-01', '5', '2026-10-01');
+
+    expect(fn () => app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2026-09-15'), 'Arrears', $this->admin))
+        ->toThrow(ValidationException::class);
+});
+
+it('takes a cash refund without an M-Pesa or bank reference', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', now(), $this->admin);
+
+    $refund = app(AccountSettlementService::class)->refundCredit($customer, '200.00', 'cash', '', 'Moving away', $this->admin);
+
+    expect($refund->refund_method)->toBe('CASH');
 });

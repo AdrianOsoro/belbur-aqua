@@ -300,7 +300,7 @@ new class extends Component
             return null;
         }
         // A reversed payment no longer uses its code: "reverse, then record correctly" must work.
-        $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')
+        $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', $this->method)
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
         if ($existing->isEmpty()) {
             return null;

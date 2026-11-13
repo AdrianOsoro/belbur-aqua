@@ -42,8 +42,12 @@ final class CustomerImporter
     /** Warnings that do not need a person's attention, so are not shown as notes on the plan. */
     private const QUIET_WARNINGS = ['TEXT_TRIMMED', 'STATUS_NORMALIZED', 'NUMERIC_IDENTIFIER_CONVERTED'];
 
-    /** Columns the import does not act on: a bad value there is left out, not a reason to skip the customer. */
-    private const OPTIONAL_FIELDS = ['OpeningArrears', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote'];
+    /**
+     * Columns whose bad value is left out (with a note) rather than skipping the customer: ones the import does
+     * not act on, and the phone (a number Excel stored as a number lost its leading zero; the customer is
+     * imported without a phone, to be added on their page).
+     */
+    private const OPTIONAL_FIELDS = ['OpeningArrears', 'Phone', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote'];
 
     public const CREATE = 'CREATE';
 
@@ -79,7 +83,7 @@ final class CustomerImporter
         foreach ($rows as [, $result]) {
             $values = $result['normalized'];
             if (filled($values['Zone'] ?? null)) {
-                $spelling = trim((string) $values['Zone']);
+                $spelling = (string) preg_replace('/\s+/u', ' ', trim((string) $values['Zone'])); // as Zone::ensure stores it
                 $spellings[mb_strtolower($spelling)][$spelling] = ($spellings[mb_strtolower($spelling)][$spelling] ?? 0) + 1;
             }
             if ($values['CustomerID'] !== null) {
@@ -124,7 +128,7 @@ final class CustomerImporter
         $existing = [];
         foreach (array_chunk(array_map('strval', array_keys($idCounts)), 1000) as $chunk) {
             Customer::query()->whereIn('legacy_customer_id', $chunk)->withCount('connections')
-                ->with(['connections:id,customer_id,status,zone', 'connections.meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter:id,meter_number')])
+                ->with(['connections:id,customer_id,status,zone,address,connected_at', 'connections.meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter:id,meter_number')])
                 ->get(['id', 'customer_number', 'name', 'phone', 'legacy_customer_id'])
                 ->each(function (Customer $customer) use (&$existing): void {
                     $existing[(string) $customer->legacy_customer_id] = $customer;
@@ -163,9 +167,10 @@ final class CustomerImporter
                 ->each(function ($event): void {
                     // Hand-posted corrections since go-live (not refunds or write-offs) count towards it.
                     $since = DB::table('account_adjustments')->where('customer_id', $event->customer_id)->whereNull('category')
-                        ->whereIn('type', ['DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])->where('created_at', '>=', $event->created_at)
+                        // An "Opening balance" posted by hand after go-live corrects it too.
+                        ->whereIn('type', ['DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT', 'OPENING_BALANCE'])->where('created_at', '>=', $event->created_at)
                         ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))
-                        ->selectRaw("COALESCE(SUM(CASE WHEN type = 'DEBIT_ADJUSTMENT' THEN amount ELSE -amount END), 0) AS net")->value('net');
+                        ->selectRaw("COALESCE(SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END), 0) AS net")->value('net');
                     $this->confirmedArrears[(int) $event->customer_id] = Decimal::add(Decimal::normalize((string) $event->confirmed_value), Decimal::normalize((string) $since));
                 });
         }
@@ -186,7 +191,8 @@ final class CustomerImporter
         // Compared without leading zeros when all digits: "023103325" is the meter registered as 23103325.
         $existingMeters = [];
         foreach (array_chunk(array_map('strval', array_keys($meterCounts)), 1000) as $chunk) {
-            foreach (Meter::query()->whereIn(DB::raw("CASE WHEN meter_number ~ '^[0-9]+$' THEN COALESCE(NULLIF(LTRIM(meter_number, '0'), ''), '0') ELSE meter_number END"), $chunk)->pluck('meter_number') as $meter) {
+            $key = "REGEXP_REPLACE(UPPER(meter_number), '\\s', '', 'g')";
+            foreach (Meter::query()->whereIn(DB::raw("CASE WHEN {$key} ~ '^[0-9]+$' THEN COALESCE(NULLIF(LTRIM({$key}, '0'), ''), '0') ELSE {$key} END"), $chunk)->pluck('meter_number') as $meter) {
                 $existingMeters[self::meterKey((string) $meter)] = true;
             }
         }
@@ -244,7 +250,8 @@ final class CustomerImporter
                         'run_id' => $runId,
                         'batch_id' => $batch->id,
                         'source_row' => $item['source_row'],
-                        'legacy_customer_id' => $item['legacy_customer_id'],
+                        // Cut to the column's size: a refused row with a 52-character ID stopped the whole import here.
+                        'legacy_customer_id' => $item['legacy_customer_id'] !== null ? mb_substr($item['legacy_customer_id'], 0, 50) : null,
                         'outcome' => $outcome,
                         'customer_id' => $customerId,
                         'connection_id' => $connectionId,
@@ -451,7 +458,7 @@ final class CustomerImporter
 
         return [
             'connectedAt' => $values['ConnectionDate'],
-            'zone' => $values['Zone'] !== null ? ($this->fileZones[mb_strtolower(trim((string) $values['Zone']))][0] ?? $values['Zone']) : null,
+            'zone' => $values['Zone'] !== null ? ($this->fileZones[mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $values['Zone'])))][0] ?? $values['Zone']) : null,
             'address' => $values['Address'] === '0' ? null : $values['Address'],
             'meterNumber' => $meter,
             'initialReading' => $values['OpeningReading'],
@@ -477,7 +484,8 @@ final class CustomerImporter
                         'name' => (string) $item['name'],
                         'phone' => $item['phone'],
                         'status' => 'ACTIVE',
-                        'legacy_customer_id' => $item['legacy_customer_id'],
+                        // Cut to the column's size: a refused row with a 52-character ID stopped the whole import here.
+                        'legacy_customer_id' => $item['legacy_customer_id'] !== null ? mb_substr($item['legacy_customer_id'], 0, 50) : null,
                     ], $actor);
                     $outcome = CustomerImportResult::CREATED;
                 } else {
@@ -568,16 +576,20 @@ final class CustomerImporter
             'Zone' => $connection?->zone,
             'OpeningReading' => $installation !== null ? (string) $installation->initial_reading : null,
             'OpeningArrears' => $this->confirmedArrears[$customer->id] ?? null,
+            'Address' => $connection !== null ? Connection::usableAddress($connection->address) : null,
+            'ConnectionDate' => $connection?->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->toDateString() : null,
         ];
         $same = fn (string $field, ?string $a, ?string $b): bool => match ($field) {
-            'Name', 'Zone' => mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $a))) === mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $b))),
+            'Name', 'Zone', 'Address' => mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $a))) === mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $b))),
             'Phone' => self::lastNine((string) $a) === self::lastNine((string) $b),
             'MeterNo' => self::meterKey((string) $a) === self::meterKey((string) $b),
             'Status' => ($a ?? 'ACTIVE') === ($b ?? 'ACTIVE'),
             'OpeningReading', 'OpeningArrears' => self::sameAmount($a, $b),
+            'ConnectionDate' => substr((string) $a, 0, 10) === substr((string) $b, 0, 10),
             default => $a === $b,
         };
-        $labels = ['Name' => 'name', 'Phone' => 'phone', 'Status' => 'connection', 'MeterNo' => 'meter', 'Zone' => 'zone', 'OpeningReading' => 'opening reading', 'OpeningArrears' => 'opening arrears'];
+        $labels = ['Name' => 'name', 'Phone' => 'phone', 'Status' => 'connection', 'MeterNo' => 'meter', 'Zone' => 'zone', 'OpeningReading' => 'opening reading', 'OpeningArrears' => 'opening arrears',
+            'Address' => 'address', 'ConnectionDate' => 'connection date'];
         $changes = [];
         foreach ($labels as $field => $label) {
             $file = $values[$field] ?? null;
@@ -667,6 +679,9 @@ final class CustomerImporter
     /** A meter number as compared: all-digit numbers without leading zeros. */
     private static function meterKey(string $meter): string
     {
+        // "2310 3325" is meter 23103325 and "abc123" is ABC123: compared without spaces or case.
+        $meter = mb_strtoupper((string) preg_replace('/\s+/u', '', $meter));
+
         return ctype_digit($meter) ? (ltrim($meter, '0') ?: '0') : $meter;
     }
 

@@ -156,3 +156,13 @@ it('imports the second of two rows for one person when the first cannot be impor
 
     expect($plan[2]['action'])->toBe(CustomerImporter::SKIP)->and($plan[3]['action'])->toBe(CustomerImporter::CREATE);
 });
+
+it('skips a row whose CustomerID is too long without stopping the rest of the import', function () {
+    ($this->plan)([
+        ($this->row)(str_repeat('9', 52), ['Name' => 'Long Id', 'Phone' => '0799000500', 'MeterNo' => '24000050']),
+        ($this->row)('1781431430500', ['Name' => 'After Long', 'Phone' => '0799000501', 'MeterNo' => '24000051']),
+    ]);
+    app(CustomerImporter::class)->import($this->batch, $this->admin);
+
+    expect(Customer::query()->where('legacy_customer_id', '1781431430500')->exists())->toBeTrue();
+});

@@ -38,6 +38,10 @@ class MissedReadingService
             if ($installation->removed_at !== null) {
                 throw ValidationException::withMessages(['missedReason' => 'This meter has been removed.']);
             }
+            $connectedAt = Connection::query()->whereKey($installation->connection_id)->value('connected_at');
+            if ($connectedAt !== null && $period->format('Y-m') < CarbonImmutable::parse((string) $connectedAt)->format('Y-m')) {
+                throw ValidationException::withMessages(['missedReason' => 'This connection is billed from '.CarbonImmutable::parse((string) $connectedAt)->format('F Y').': '.$period->format('F Y').' is not its month.']);
+            }
             if ($period->format('Y-m') < $installation->installed_at->format('Y-m')) {
                 throw ValidationException::withMessages(['missedReason' => 'This meter was fitted in '.$installation->installed_at->format('F Y').': there was nothing to read in '.$period->format('F Y').'.']);
             }
@@ -69,7 +73,8 @@ class MissedReadingService
         });
 
         // Access problems the customer can fix: ask them, once a month per meter.
-        if (in_array($missed->reason, MissedReading::ACCESS_PROBLEMS, true)) {
+        // Not to a customer whose water is off: "give us access so your bill is not estimated" made no sense.
+        if (in_array($missed->reason, MissedReading::ACCESS_PROBLEMS, true) && $missed->connection->status === 'ACTIVE') {
             app(CustomerNotifications::class)->missedReading($missed->connection->customer, $missed);
         }
 

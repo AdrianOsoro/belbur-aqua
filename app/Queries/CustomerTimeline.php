@@ -96,7 +96,7 @@ final class CustomerTimeline
 
         $this->activity($customer->id, $connectionIds, $limit)
             ->each(fn (Activity $entry) => $events->push($this->event("activity-{$entry->id}", CarbonImmutable::parse($entry->created_at)->setTimezone($tz),
-                'change', 'arrow-path-rounded-square', 'zinc', (string) $entry->description, $entry->subject_label, null, $entry->actor?->name)));
+                'change', 'arrow-path-rounded-square', 'zinc', self::activityTitle($entry), $entry->subject_label, null, $entry->actor?->name)));
 
         return $events->sortByDesc(fn (array $event) => $event['at']->getTimestamp())->values()->take($limit);
     }
@@ -161,5 +161,16 @@ final class CustomerTimeline
         $plain = fn (?string $text) => strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $text));
 
         return $plain($reference) !== '' && $plain($reference) !== $plain($method) && $plain($reference) !== $plain(Payment::methodLabel($method));
+    }
+
+    /** What changed, in words: an edit without a description showed only the record's number. */
+    private static function activityTitle(Activity $entry): string
+    {
+        if (filled($entry->description)) {
+            return (string) $entry->description;
+        }
+        $fields = array_map(fn (string $field) => str_replace('_', ' ', $field), array_keys($entry->changes ?? []));
+
+        return ucfirst(str_replace('_', ' ', $entry->action)).($fields !== [] ? ': '.implode(', ', $fields) : '');
     }
 }

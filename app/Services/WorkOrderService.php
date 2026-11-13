@@ -99,6 +99,9 @@ class WorkOrderService
         if ($order->type === 'RECONNECTION' && $connection !== null && $connection->status === 'DISCONNECTED') {
             throw ValidationException::withMessages(['outcome' => 'Confirm the reconnection on the Reconnections page: that closes this job.']);
         }
+        if ($order->type === 'INSTALLATION' && $connection !== null && $connection->status === 'CLOSED') {
+            throw ValidationException::withMessages(['outcome' => 'This application was closed: there is nothing to install.']);
+        }
         if ($order->type === 'INSTALLATION' && $connection !== null && $connection->status === 'PENDING') {
             throw ValidationException::withMessages(['outcome' => 'Record the meter installation on the customer\'s Connections tab: that closes this job.']);
         }
@@ -123,6 +126,9 @@ class WorkOrderService
             $order = WorkOrder::query()->lockForUpdate()->findOrFail($order->id);
             if ($order->isOpen()) {
                 return $order;
+            }
+            if ($order->connection_id !== null && Connection::query()->whereKey($order->connection_id)->value('status') === 'CLOSED') {
+                throw ValidationException::withMessages(['status' => 'The connection is closed: this job cannot be reopened.']);
             }
             if ($order->source !== null && WorkOrder::query()->open()->where('source', $order->source)->exists()) {
                 throw ValidationException::withMessages(['status' => 'Another open job already covers this.']);

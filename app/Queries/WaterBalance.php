@@ -67,13 +67,18 @@ final class WaterBalance
         // Months whose household water sits in a bill covering several months (missed readings): that bill's
         // water lands in its last month only, so neither month can be set against one month of pumping.
         $spread = [];
-        DB::table('bills')->where('status', '<>', 'VOID')->where('months_covered', '>', 1)
-            ->where('billing_period', '>=', $from->toDateString())->where('billing_period', '<=', $to->addMonths(24)->toDateString())
-            ->get(['billing_period', 'months_covered'])
+        // The span runs from the month after the previous billing reading to the bill's month (months_covered
+        // leaves out disconnected months, so it cannot be counted back).
+        DB::table('bills as b')->where('b.status', '<>', 'VOID')->where('b.months_covered', '>', 1)
+            ->where('b.billing_period', '>=', $from->toDateString())->where('b.billing_period', '<=', $to->addMonths(24)->toDateString())
+            ->select('b.billing_period', 'b.months_covered')
+            ->selectRaw("(SELECT MAX(r.billing_period) FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = b.connection_id AND r.reading_purpose = 'BILLING' AND r.billing_period < b.billing_period) AS previous")
+            ->get()
             ->each(function ($bill) use (&$spread): void {
                 $last = CarbonImmutable::parse((string) $bill->billing_period)->startOfMonth();
-                for ($i = 0; $i < (int) $bill->months_covered; $i++) {
-                    $spread[$last->subMonths($i)->toDateString()] = true;
+                $first = $bill->previous !== null ? CarbonImmutable::parse((string) $bill->previous)->startOfMonth()->addMonth() : $last->subMonths((int) $bill->months_covered - 1);
+                for ($month = $first; $month->lessThanOrEqualTo($last); $month = $month->addMonth()) {
+                    $spread[$month->toDateString()] = true;
                 }
             });
 

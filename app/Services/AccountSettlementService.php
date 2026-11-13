@@ -24,9 +24,11 @@ class AccountSettlementService
     public function refundCredit(Customer $customer, string $amount, string $method, string $reference, string $reason, User $actor, ?string $operationKey = null): AccountAdjustment
     {
         $amount = $this->amount($amount);
-        if (trim($reference) === '') {
+        // A cash refund has no M-Pesa or bank reference: a receipt or voucher number if there is one.
+        if (trim($reference) === '' && strtolower(trim($method)) !== 'cash') {
             throw ValidationException::withMessages(['reference' => 'Enter the M-Pesa or bank reference of the refund.']);
         }
+        $reference = trim($reference) === '' ? 'Cash' : $reference;
 
         // The customer is locked before the credit is read, so two refunds at once cannot both pass.
         $refundMethod = match (strtolower(trim($method))) {

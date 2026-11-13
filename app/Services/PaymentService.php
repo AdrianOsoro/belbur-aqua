@@ -390,7 +390,7 @@ class PaymentService
      *
      * @return bool whether the reference is a confirmed share of an earlier payment's
      */
-    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer, string $amount = '0.00'): bool
+    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer, string $amount = '0.00', bool $receiptRemainder = false): bool
     {
         if ($reference === null) {
             return false;
@@ -404,6 +404,11 @@ class PaymentService
                     .' and KES '.Decimal::format($recorded).' of it is already recorded: at most KES '.Decimal::format(Decimal::subtract(Decimal::normalize((string) $received), $recorded)).' is left.']);
             }
         }
+        // A bank or cash reference that is a known M-Pesa receipt code is most likely that M-Pesa payment keyed
+        // under the wrong method (its notification would then be recorded a second time): confirm it first.
+        if ($method !== 'MPESA' && ! $allowRepeated && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->exists()) {
+            throw ValidationException::withMessages(['transactionReference' => strtoupper(trim($reference)).' is an M-Pesa receipt code. If this payment came by M-Pesa, choose M-Pesa; if it really is a different payment with the same reference, confirm it and save again.']);
+        }
         // A reversed payment no longer holds its reference: the money can be recorded again correctly. Only the
         // same kind of payment counts: a bank slip number can equal an unrelated M-Pesa code.
         $existing = Payment::query()->with('customer:id,customer_number,name')->whereNull('reversed_at')->where('method', $method)
@@ -413,7 +418,9 @@ class PaymentService
         }
         $first = $existing->first();
         $where = $first->payment_number.' for '.$first->customer->customer_number.' on '.$first->paid_at->format('j M Y');
-        if ($method === 'MPESA' && $existing->contains('customer_id', $customer->id)) {
+        // (Unless recording the rest of a receipt from the M-Pesa page, e.g. after its amount was corrected: the
+        // receipt cap above still holds.)
+        if ($method === 'MPESA' && ! $receiptRemainder && $existing->contains('customer_id', $customer->id)) {
             throw ValidationException::withMessages(['transactionReference' => "This M-Pesa code is already recorded for this customer ({$where}). Record one payment for the full amount instead."]);
         }
         if (! $allowRepeated) {
@@ -425,7 +432,8 @@ class PaymentService
         return true;
     }
 
-    private function lockReference(?string $reference): void
+    /** The receipt's lock: taken before any customer lock, by every path that records or moves a payment. */
+    public function lockReference(?string $reference): void
     {
         if ($reference !== null) {
             DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['payment-reference:'.strtoupper(trim($reference))]);
@@ -447,6 +455,7 @@ class PaymentService
         ?AccountAdjustment $accountAdjustment = null,
         ?ServiceFee $serviceFee = null,
         bool $allowRepeatedReference = false,
+        bool $receiptRemainder = false,
     ): Payment {
         Idempotency::assertValidKey($operationKey);
         // Amounts are rounded to cents here (an established contract, see ServiceFeePaymentIdempotencyTest);
@@ -486,7 +495,7 @@ class PaymentService
         $hash = Idempotency::hash($payload);
 
         try {
-            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference) {
+            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference, $receiptRemainder) {
                 // Lock order everywhere: the receipt first, then customers. A split held the receipt and one
                 // customer and waited for a second customer that a manual entry held while waiting for the
                 // receipt: a database deadlock.
@@ -503,7 +512,7 @@ class PaymentService
                 if ($existing = Idempotency::replay(Payment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
-                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer, $amount);
+                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer, $amount, $receiptRemainder);
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,

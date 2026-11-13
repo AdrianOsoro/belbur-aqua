@@ -1,7 +1,8 @@
 <?php
 
-use App\Queries\ConnectionSearch;
 use App\Models\Connection;
+use App\Queries\CollectionsWorklist;
+use App\Queries\ConnectionSearch;
 use App\Services\AccountService;
 use App\Services\ConnectionStatusService;
 use Carbon\Carbon;
@@ -13,7 +14,6 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
-use App\Queries\CollectionsWorklist;
 
 new class extends Component
 {
@@ -138,7 +138,7 @@ new class extends Component
             'bulkDate' => ['required', 'date', 'before_or_equal:'.\App\Support\BusinessDate::today()->toDateString()],
             'bulkReason' => ['required', 'string', 'max:255'],
             'bulkNotes' => ['nullable', 'string', 'max:2000'],
-        ], ['selected.required' => 'Tick the customers to disconnect first.']);
+        ], ['selected.required' => 'Tick the customers to disconnect first.', 'bulkDate.before_or_equal' => 'The disconnection date cannot be in the future.']);
         Flux::modal('confirm-bulk-disconnect')->show();
     }
 
@@ -182,7 +182,6 @@ new class extends Component
 
     public ?string $successMessage = null;
 
-
     public function mount(): void
     {
         $this->bulkDate = \App\Support\BusinessDate::today()->toDateString();
@@ -203,7 +202,6 @@ new class extends Component
             $this->startQueue();
         }
     }
-
 
     /** Send someone to turn the water off: a job on the field list, closed when the disconnection is recorded. */
     public function orderDisconnection(int $connectionId): void
@@ -242,7 +240,6 @@ new class extends Component
         $this->resetValidation();
     }
 
-
     public function clearSelection(): void
     {
         $this->selectedConnectionId = null;
@@ -262,7 +259,6 @@ new class extends Component
         $this->resetValidation();
     }
 
-
     /** Validate the form, then ask the administrator to confirm before anything changes. */
     public function review(): void
     {
@@ -276,15 +272,12 @@ new class extends Component
     ): void {
         $this->validateDisconnection();
 
-
         $connection = Connection::query()
             ->findOrFail($this->selectedConnectionId);
-
 
         $customerName = $connection->customer->name;
         $queue = $this->queue();
         $position = array_search($connection->id, $queue, true);
-
 
         $service->disconnect(
             $connection,
@@ -295,7 +288,6 @@ new class extends Component
             $this->operationKey,
             $this->expectedStatusEventId,
         );
-
 
         $currentStatus = $connection->fresh()->status;
         $message =
@@ -338,9 +330,8 @@ new class extends Component
                 'string',
                 'max:2000',
             ],
-        ]);
+        ], ['effectiveDate.before_or_equal' => 'The disconnection date cannot be in the future.']);
     }
-
 
     public function with(ConnectionSearch $search, AccountService $accounts, CollectionsWorklist $worklist): array
     {

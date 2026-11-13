@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
+use App\Models\MeterReading;
 use App\Models\User;
 use App\Support\Idempotency;
 use App\Support\Staff;
@@ -67,6 +68,14 @@ class ConnectionStatusService
                 throw ValidationException::withMessages([
                     'effective_date' => CarbonImmutable::parse((string) $billed)->format('F Y').' is already billed for this connection. Choose a date after '
                         .CarbonImmutable::parse((string) $billed)->format('j F Y').', or correct that bill first.',
+                ]);
+            }
+            // Nor before the meter was last read: water was flowing then (a reading dated 1 Oct showed use while
+            // the history said the water was off from 15 Sep).
+            $lastRead = MeterReading::query()->whereIn('meter_installation_id', $connection->meterInstallations()->select('id'))->max('reading_date');
+            if ($lastRead !== null && $effectiveDate->toDateString() < CarbonImmutable::parse((string) $lastRead)->toDateString()) {
+                throw ValidationException::withMessages([
+                    'effective_date' => 'The meter was read on '.CarbonImmutable::parse((string) $lastRead)->format('j M Y').', so the water was on until then. Choose that day or later.',
                 ]);
             }
             $connection->update(['status' => 'DISCONNECTED']);

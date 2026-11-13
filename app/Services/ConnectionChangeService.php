@@ -237,6 +237,19 @@ class ConnectionChangeService
             if (Decimal::compare($value, $baseline, 4) < 0) {
                 throw ValidationException::withMessages(['finalReading' => 'The final reading cannot be lower than the last reading ('.Decimal::format($baseline, 4).').']);
             }
+            // Water used before the disconnection and not billed yet: billed now, for the month of the
+            // disconnection (it was stored as the final reading and never charged).
+            if (Decimal::compare($value, $baseline, 4) > 0) {
+                $off = $connection->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('effective_date')->orderByDesc('id')->value('effective_date');
+                $month = CarbonImmutable::parse((string) ($off ?? $date->toDateString()))->startOfMonth();
+                try {
+                    $this->readings->record($installation, $month, $date, $value, $actor, notes: 'Final reading on closing the connection (water used before the disconnection).',
+                        expectedConnectionId: $connection->id, confirmedSameDayReadingId: $this->sameDayReading($installation, $date));
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages(['finalReading' => 'The water used before the disconnection could not be billed: '.collect($exception->errors())->flatten()->first()
+                        .' Record the final bill on the billing run first, then close the connection.']);
+                }
+            }
 
             return $value;
         }
@@ -253,9 +266,19 @@ class ConnectionChangeService
             throw ValidationException::withMessages(['finalReading' => 'The final reading cannot be lower than the last reading ('.Decimal::format($baseline, 4).').']);
         }
         // The final bill, through the normal reading path (tariff, credit, audit).
-        $this->readings->record($installation, $month, $date, $value, $actor, notes: 'Final reading on closing the connection.', expectedConnectionId: $connection->id);
+        // A reading already taken that day (the agent read the meter on the move-out day) is not a reason to wait
+        // until tomorrow: closing is the deliberate second reading.
+        $this->readings->record($installation, $month, $date, $value, $actor, notes: 'Final reading on closing the connection.', expectedConnectionId: $connection->id,
+            confirmedSameDayReadingId: $this->sameDayReading($installation, $date));
 
         return $value;
+    }
+
+    private function sameDayReading(MeterInstallation $installation, CarbonInterface $date): ?int
+    {
+        $id = $installation->readings()->whereDate('reading_date', $date->toDateString())->max('id');
+
+        return $id === null ? null : (int) $id;
     }
 
     /** @return array{0: Customer, 1: Connection} */
