@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Models\BillingPeriod;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -135,7 +136,7 @@ final class BillingRun
                 ->whereRaw("(EXISTS (SELECT 1 FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = connections.id AND r.reading_purpose = 'BILLING' AND r.billing_period < ?)"
                     ." OR (SELECT GREATEST(date_trunc('month', mi.installed_at), date_trunc('month', (mi.created_at AT TIME ZONE 'UTC') AT TIME ZONE ?), date_trunc('month', COALESCE(connections.connected_at, mi.installed_at)))"
                     .' FROM meter_installations mi WHERE mi.connection_id = connections.id ORDER BY mi.installed_at, mi.id LIMIT 1) <= CAST(? AS DATE))',
-                    [$start, \App\Support\BusinessDate::timezone(), $start]));
+                    [$start, BusinessDate::timezone(), $start]));
     }
 
     private function period(CarbonInterface $month): CarbonImmutable

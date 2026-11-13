@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Sms\AfricasTalkingGateway;
+use App\Sms\Messenger;
 use App\Sms\SmsGateway;
 use App\Support\Settings;
 use Carbon\Carbon;
@@ -93,7 +94,7 @@ describe('sending each text at most once', function () {
         $message = ($this->message)('FAILED', extra: ['error' => 'InsufficientBalance', 'attempts' => 1]);
         $this->gateway->script = [['status' => 'FAILED', 'error' => 'InsufficientBalance']];
         // A failed text goes again only by a deliberate retry (the send job itself claims only QUEUED texts).
-        app(\App\Sms\Messenger::class)->retry($message);
+        app(Messenger::class)->retry($message);
 
         expect($message->fresh())->status->toBe('FAILED')->attempts->toBe(2);
     });

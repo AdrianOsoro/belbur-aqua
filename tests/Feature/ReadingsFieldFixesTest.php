@@ -14,7 +14,6 @@ use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 // Readings and field-work fixes from the pre-launch deep test on the real data.
 
