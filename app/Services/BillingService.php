@@ -182,7 +182,8 @@ class BillingService
         }
         $months = array_filter([
             $installation->installed_at->format('Y-m'),
-            // The starting reading is the one entered then (an imported meter's is the spreadsheet's last).
+            // The starting reading is the one entered then (an imported meter's is the spreadsheet's last, and a
+            // connection added by hand for an existing customer starts from the reading entered that day).
             $installation->created_at?->timezone(BusinessDate::timezone())->format('Y-m'),
             $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->format('Y-m') : null,
         ]);

@@ -326,8 +326,11 @@ class MeterReadingCorrectionService
         if (! Messenger::isLive()) {
             $reached[] = SmsMessage::LOGGED; // before go-live the log shows what customers would have been sent
         }
-        if ((clone $texts)->whereIn('status', $reached)->exists()) {
-            app(CustomerNotifications::class)->billCorrected($latest->fresh() ?? $latest, $correction->id);
+        // For the latest changed bill whose text reached the customer (a later one's text may have been skipped).
+        $target = collect($bills)->sortByDesc(fn (Bill $bill) => $bill->billing_period->toDateString())
+            ->first(fn (Bill $bill) => (clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', $reached)->exists());
+        if ($target !== null) {
+            app(CustomerNotifications::class)->billCorrected($target->fresh() ?? $target, $correction->id);
         }
     }
 

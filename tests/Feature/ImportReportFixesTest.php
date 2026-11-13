@@ -3,6 +3,7 @@
 use App\Imports\Customers\CustomerImporter;
 use App\Imports\Customers\CustomerImportPreview;
 use App\Models\Customer;
+use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
 use App\Models\SourceMeter;
 use App\Models\User;
@@ -165,4 +166,17 @@ it('skips a row whose CustomerID is too long without stopping the rest of the im
     app(CustomerImporter::class)->import($this->batch, $this->admin);
 
     expect(Customer::query()->where('legacy_customer_id', '1781431430500')->exists())->toBeTrue();
+});
+
+it('reports a phone added in the file for a customer imported without one', function () {
+    Customer::query()->update(['phone' => null]);
+    CustomerImportRow::query()->get()->each(function ($row) {
+        $values = $row->normalized_values;
+        $values['Phone'] = null;
+        $row->normalized_values = $values;
+        $row->save();
+    });
+    $plan = ($this->plan)([($this->row)('1781431429743', ['Phone' => '0711000000'])]);
+
+    expect($plan[2]['notes'][0])->toContain('phone none → 0711000000');
 });

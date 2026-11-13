@@ -4,9 +4,9 @@ use App\Models\SmsMessage;
 use App\Sms\Messenger;
 use App\Sms\SendingControls;
 use App\Support\Staff;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -179,7 +179,8 @@ new #[Title('Messages')] class extends Component
                             @elseif ($maybeSent)
                                 <div class="mt-1 text-xs text-zinc-600">Sending was interrupted, so this text may have reached the customer. Check the Africa's Talking dashboard before sending it again.</div>
                             @endif
-                            @if ($message->status === 'FAILED' && $message->phone)
+                            {{-- A bill text approved while texts were only logged can be sent once they are live. --}}
+                            @if ($message->phone && ($message->status === 'FAILED' || ($message->status === 'LOGGED' && $message->kind === 'bill_issued' && \App\Sms\Messenger::isLive())))
                                 <button type="button" class="mt-1 block text-xs underline" wire:click="retry({{ $message->id }})">Try again</button>
                             @elseif ($maybeSent && $message->phone)
                                 <button type="button" class="mt-1 block text-xs underline" wire:click="sendAnyway({{ $message->id }})"

@@ -398,7 +398,8 @@ new #[Title('M-Pesa payments')] class extends Component
                             <td class="p-3 text-zinc-600">
                                 {{ $row->status === 'MATCHED' ? 'Matched '.$row->customer?->name.'; confirm to record.' : $row->note }}
                                 @if ($row->status === 'NEEDS_REVIEW')
-                                    @foreach ($mpesa->suggestions($row) as $suggested)
+                                    {{-- No one-click suggestion while the whole receipt is already recorded. --}}
+                                    @foreach (\App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), (string) $row->amount) >= 0 ? [] : $mpesa->suggestions($row) as $suggested)
                                         <button type="button" class="mt-1 block text-left text-xs text-teal-700 underline" wire:click="assignTo({{ $row->id }}, {{ $suggested->id }})" wire:confirm="Record KES {{ $row->amount }} for {{ $suggested->name }} ({{ $suggested->customer_number }}), oldest charge first?">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
                                     @endforeach
                                 @endif
@@ -408,9 +409,9 @@ new #[Title('M-Pesa payments')] class extends Component
                                 <flux:button size="sm" variant="ghost" wire:click="startSplit({{ $row->id }})">Split</flux:button>
                                 <button type="button" class="text-xs underline" wire:click="startIgnore({{ $row->id }})">Not a customer payment</button>
                                 {{-- A receipt that came back with another amount while its money is recorded. --}}
-                                @if ($row->status === 'NEEDS_REVIEW' && \App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), '0') > 0)
+                                @if (in_array($row->status, ['NEEDS_REVIEW', 'MATCHED'], true) && \App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), '0') > 0)
                                     <span class="block mt-1">
-                                        <button type="button" class="text-xs underline" wire:click="keepAsRecorded({{ $row->id }})" wire:confirm="Keep KES {{ \App\Mpesa\MpesaPayments::liveTotal($row->trans_id) }} as the right amount for {{ $row->trans_id }}?">Keep as recorded</button>
+                                        <button type="button" class="text-xs underline" wire:click="keepAsRecorded({{ $row->id }})" wire:confirm="Keep KES {{ \App\Support\Decimal::format(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id)) }} as the right amount for {{ $row->trans_id }}?">Keep as recorded</button>
                                         · <button type="button" class="text-xs underline" wire:click="startCorrect({{ $row->id }})">Correct the amount</button>
                                     </span>
                                 @endif

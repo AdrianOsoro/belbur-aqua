@@ -40,7 +40,10 @@ final class DuplicatePaymentReference extends Check
         // Placeholders such as "M-PESA" or "cash" are not receipt numbers, so sharing them means nothing.
         $placeholder = '^(M-?PESA|MPESA|CASH|BANK|CHEQUE|N/?A|NONE|NIL|-+|0+)$';
         $shared = DB::table('payments')->selectRaw("{$key} as reference_key, COUNT(*) as uses, STRING_AGG(payment_number, ', ' ORDER BY id) as payments")
-            ->whereNotNull('transaction_reference')->whereNull('reversed_at')->whereRaw('LENGTH(UPPER(TRIM(transaction_reference))) >= 4')->whereRaw('UPPER(TRIM(transaction_reference)) !~ ?', [$placeholder])
+            ->whereNotNull('transaction_reference')->whereNull('reversed_at')
+            // Payments under a known M-Pesa receipt are capped at its amount: shares and the rest after a corrected
+            // amount are not duplicates.
+            ->whereRaw("NOT (method = 'MPESA' AND EXISTS (SELECT 1 FROM mpesa_transactions t WHERE UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))))")->whereRaw('LENGTH(UPPER(TRIM(transaction_reference))) >= 4')->whereRaw('UPPER(TRIM(transaction_reference)) !~ ?', [$placeholder])
             ->groupByRaw($key)
             // A confirmed split (later payments marked reference_shared, all for different customers) is fine.
             ->havingRaw('COUNT(*) > 1 AND (COUNT(DISTINCT customer_id) < COUNT(*) OR COUNT(*) FILTER (WHERE NOT reference_shared) > 1)');

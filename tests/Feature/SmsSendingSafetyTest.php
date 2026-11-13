@@ -219,12 +219,13 @@ describe('customers texting STOP', function () {
             ->and(SmsMessage::query()->where('kind', 'self_service')->latest('id')->first()->body)->toContain('announcements again');
     });
 
-    it('records a STOP even when the reply is held back by the ten-minute limit', function () {
+    it('records and confirms a STOP even inside the ten-minute limit', function () {
         ($this->text)('BAL');
         ($this->text)('ACHA');
 
+        // A STOP that changes something is always confirmed (it used to be silent after another reply).
         expect($this->customer->fresh()->sms_opt_out)->toBeTrue()
-            ->and(SmsMessage::query()->where('kind', 'self_service')->count())->toBe(1);
+            ->and(SmsMessage::query()->where('kind', 'self_service')->count())->toBe(2);
     });
 
     it('mentions STOP in the help reply', function () {

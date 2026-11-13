@@ -303,6 +303,12 @@ new class extends Component
         $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', $this->method)
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
         if ($existing->isEmpty()) {
+            // A bank or cash reference that is a known M-Pesa receipt code: confirm it is a different payment
+            // (the server asks; the screen offered no way to confirm).
+            if ($this->method !== 'MPESA' && \App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])->exists()) {
+                return ['label' => 'the M-Pesa receipt '.$key.' (choose M-Pesa if this money came by M-Pesa)', 'same_customer' => false];
+            }
+
             return null;
         }
         $first = $existing->first();

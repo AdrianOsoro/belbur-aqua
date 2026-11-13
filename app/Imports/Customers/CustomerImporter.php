@@ -74,7 +74,13 @@ final class CustomerImporter
         // diagnostics frozen at upload time.
         $rows = [];
         foreach ($batch->rows()->orderBy('source_row')->get() as $row) {
-            $rows[] = [$row->source_row, $this->normalizer->normalize($row->source_values, $row->source_types)];
+            $result = $this->normalizer->normalize($row->source_values, $row->source_types);
+            // The phone used to spot the same person twice: also a phone Excel stored as a number (left out of the
+            // customer, but its last 9 digits still identify them; else every such row was "a new person").
+            $result['normalized']['MatchPhone'] = $result['normalized']['Phone']
+                ?? (preg_match('/\A[0-9]{9,12}\z/', (string) preg_replace('/\.0+\z/', '', trim((string) ($row->source_values['Phone'] ?? '')))) === 1
+                    ? (string) preg_replace('/\.0+\z/', '', trim((string) $row->source_values['Phone'])) : null);
+            $rows[] = [$row->source_row, $result];
         }
 
         $idCounts = $meterCounts = $phones = [];
@@ -104,8 +110,8 @@ final class CustomerImporter
             $blocked = collect($result['issues'])->contains(fn (array $issue) => $issue['severity'] === 'error' && ! in_array($issue['field'], self::OPTIONAL_FIELDS, true))
                 || ($id !== null && (($idCounts[$id] ?? 0) > 1 || count($this->looseIds[ctype_digit($id) ? (ltrim($id, '0') ?: '0') : ''] ?? []) > 1));
             $repeat = false;
-            if (! $blocked && $values['Name'] !== null && $values['Phone'] !== null) {
-                $key = $this->namePhoneKey((string) $values['Name'], $values['Phone']);
+            if (! $blocked && $values['Name'] !== null && $values['MatchPhone'] !== null) {
+                $key = $this->namePhoneKey((string) $values['Name'], $values['MatchPhone']);
                 $repeat = isset($this->firstRowByPerson[$key]);
                 $this->firstRowByPerson[$key] ??= $sourceRow;
             }
@@ -120,8 +126,8 @@ final class CustomerImporter
         }
         foreach ($rows as [, $result]) {
             $values = $result['normalized'];
-            if ($values['Phone'] !== null) {
-                $phones[$values['Phone']] = true;
+            if ($values['MatchPhone'] !== null) {
+                $phones[$values['MatchPhone']] = true;
             }
         }
 
@@ -326,8 +332,8 @@ final class CustomerImporter
         if ($errors === []) {
             $service = $this->planService($values, $meterCounts, $existingMeters, $notes);
             $customer = $existing[(string) $legacyId] ?? null;
-            $match = $customer === null && $values['Phone'] !== null
-                ? ($unlinked[$this->namePhoneKey((string) $values['Name'], $values['Phone'])] ?? null)
+            $match = $customer === null && ($values['MatchPhone'] ?? null) !== null
+                ? ($unlinked[$this->namePhoneKey((string) $values['Name'], $values['MatchPhone'])] ?? null)
                 : null;
 
             if ($customer !== null) {
@@ -357,7 +363,7 @@ final class CustomerImporter
                     : 'Possible duplicate of '.$match->customer_number.' (same name and phone, imported with CustomerID '.$match->legacy_customer_id.'). Not imported: if it is the same person submitted again, keep their first CustomerID in the file.'];
             } elseif ($legacyId !== null && ctype_digit($legacyId) && ($twin = $loose[ltrim($legacyId, '0') ?: '0'] ?? null) !== null) {
                 $notes = ['CustomerID '.$legacyId.' matches '.$twin->customer_number.' (imported as '.$twin->legacy_customer_id.') once leading zeros are ignored: Excel may have dropped them. Not imported, to avoid a duplicate. Fix the ID in the file.'];
-            } elseif ($values['Phone'] !== null && ($first = $this->firstRowByPerson[$this->namePhoneKey((string) $values['Name'], $values['Phone'])] ?? $sourceRow) !== $sourceRow) {
+            } elseif (($values['MatchPhone'] ?? null) !== null && ($first = $this->firstRowByPerson[$this->namePhoneKey((string) $values['Name'], $values['MatchPhone'])] ?? $sourceRow) !== $sourceRow) {
                 // The same person on two rows of this file (a Google Form submitted twice gets two CustomerIDs).
                 $notes = ['Same name and phone as row '.$first.' of this file. Not imported, to avoid a duplicate account: if it is a second property, give it a different phone or add its connection on the customer\'s page.'];
             } else {
@@ -367,7 +373,9 @@ final class CustomerImporter
             // Warnings worth a look (a phone format, a shortened reason). Routine ones are left out: on a real
             // workbook every row had an ID stored as a number by Excel, and the note on all of them hid the rest.
             foreach ($result['issues'] as $issue) {
-                if ($issue['severity'] !== 'error' && ! in_array($issue['code'], self::QUIET_WARNINGS, true)) {
+                // No warning about a phone that is left out anyway (its "was left out" note says why).
+                if ($issue['severity'] !== 'error' && ! in_array($issue['code'], self::QUIET_WARNINGS, true)
+                    && ! ($issue['field'] === 'Phone' && $values['Phone'] === null)) {
                     $notes[] = $issue['field'].': '.$issue['message'];
                 }
             }
@@ -460,7 +468,9 @@ final class CustomerImporter
             'connectedAt' => $values['ConnectionDate'],
             'zone' => $values['Zone'] !== null ? ($this->fileZones[mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $values['Zone'])))][0] ?? $values['Zone']) : null,
             'address' => $values['Address'] === '0' ? null : $values['Address'],
-            'meterNumber' => $meter,
+            // Stored as compared: without spaces, upper case ("9100 0001" and 91000001 are one meter, and the
+            // manual form, search and the readings filter look it up exactly).
+            'meterNumber' => mb_strtoupper((string) preg_replace('/\s+/u', '', (string) $meter)),
             'initialReading' => $values['OpeningReading'],
             'status' => $status,
             'disconnectedDate' => $values['DisconnectedDate'],
@@ -593,6 +603,10 @@ final class CustomerImporter
         $changes = [];
         foreach ($labels as $field => $label) {
             $file = $values[$field] ?? null;
+            // An empty address Excel saved as a number ("0.0", "0", "n/a") is no address.
+            if ($field === 'Address') {
+                $file = Connection::usableAddress($file);
+            }
             if ($file === null || ($field === 'Status' && ! in_array($file, ['ACTIVE', 'DISCONNECTED'], true))) {
                 continue;
             }
@@ -615,6 +629,17 @@ final class CustomerImporter
                     continue;
                 }
             }
+            if ($field === 'Address' && $before !== null) {
+                $before = Connection::usableAddress($before);
+            }
+            // A value missing from the import (a phone left out, no zone or address then): compared with the app,
+            // and a change from nothing is still a change ("nothing to change" hid a corrected phone).
+            if ($before === null && $original !== null && in_array($field, ['Phone', 'Zone', 'Address'], true)) {
+                $before = $live[$field] ?? 'none';
+                if ($before !== 'none' && $same($field, $before, $file)) {
+                    continue;
+                }
+            }
             // An opening amount added to the file after the import is a change too (shown as "none").
             if ($before === null && $original !== null && in_array($field, ['OpeningArrears', 'OpeningReading'], true)) {
                 $before = 'none';
@@ -622,7 +647,12 @@ final class CustomerImporter
             if ($before === null || $same($field, $before, $file)) {
                 continue;
             }
-            $show = fn (?string $value) => $field === 'Status' ? strtolower((string) ($value ?? 'ACTIVE')) : ($field === 'Name' ? '"'.$value.'"' : (string) $value);
+            $show = fn (?string $value) => match ($field) {
+                'Status' => strtolower((string) ($value ?? 'ACTIVE')),
+                'Name' => '"'.$value.'"',
+                'Zone' => (string) preg_replace('/\s+/u', ' ', trim((string) $value)), // as it will be stored
+                default => (string) $value,
+            };
             $line = $label.' '.$show($before).' → '.$show($file);
             if ($field !== 'OpeningArrears' && $original !== null && ($live[$field] ?? null) !== null && ! $same($field, $before, $live[$field])) {
                 $line .= ' (already changed in the app to '.$show($live[$field]).')';

@@ -90,6 +90,8 @@ final class CustomerNotifications
         $arrears = Decimal::compare($other, '0') > 0 ? $other : '0.00';
         $balanceLine = Decimal::compare($other, '0') >= 0
             ? 'Arrears: KES '.Decimal::format($other).' | TOTAL DUE: KES '.Decimal::format($total)
+                // A bill paid in full with money left over: say so (it read "TOTAL DUE 0.00" with no word of credit).
+                .(Decimal::compare($balance, '0') < 0 ? ' | Credit left: KES '.Decimal::format(Decimal::subtract('0', $balance)) : '')
             : 'Less credit: KES '.Decimal::format(Decimal::subtract('0', $other)).' | TOTAL DUE: KES '.Decimal::format($total)
                 .(Decimal::compare($balance, '0') < 0 ? ' | Credit left: KES '.Decimal::format(Decimal::subtract('0', $balance)) : '');
 

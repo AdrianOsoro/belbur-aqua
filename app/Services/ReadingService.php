@@ -194,7 +194,7 @@ class ReadingService
      * charged for more water than was really used. A higher actual reading needs nothing: this month's
      * bill charges the difference.
      */
-    private function trueUpEstimates(MeterInstallation $installation, CarbonInterface $billingPeriod, string $actual, User $recordedBy): void
+    public function trueUpEstimates(MeterInstallation $installation, CarbonInterface $billingPeriod, string $actual, User $recordedBy): void
     {
         $estimates = [];
         $earlier = $installation->readings()->where('reading_purpose', 'BILLING')

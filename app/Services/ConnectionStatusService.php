@@ -72,7 +72,9 @@ class ConnectionStatusService
             }
             // Nor before the meter was last read: water was flowing then (a reading dated 1 Oct showed use while
             // the history said the water was off from 15 Sep).
-            $lastRead = MeterReading::query()->whereIn('meter_installation_id', $connection->meterInstallations()->select('id'))->max('reading_date');
+            // (A real reading: an estimate is dated the month's last day without anyone seeing the meter.)
+            $lastRead = MeterReading::query()->whereIn('meter_installation_id', $connection->meterInstallations()->select('id'))
+                ->where('is_estimated', false)->max('reading_date');
             if ($lastRead !== null && $effectiveDate->toDateString() < CarbonImmutable::parse((string) $lastRead)->toDateString()) {
                 throw ValidationException::withMessages([
                     'effective_date' => 'The meter was read on '.CarbonImmutable::parse((string) $lastRead)->format('j M Y').', so the water was on until then. Choose that day or later.',

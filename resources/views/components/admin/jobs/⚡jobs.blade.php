@@ -397,7 +397,9 @@ new #[Title('Jobs')] class extends Component
                         <p class="text-zinc-700">{{ $selected->outcome }}</p>
                         @if ($selected->photo_path)<a class="text-teal-700 underline" href="{{ route('admin.jobs.photo', $selected) }}" target="_blank">Photo</a>@endif
                     </div>
-                    <flux:button size="sm" variant="ghost" wire:click="reopen">Reopen</flux:button>
+                    @unless ($selected->connection?->status === 'CLOSED')
+                        <flux:button size="sm" variant="ghost" wire:click="reopen">Reopen</flux:button>
+                    @endunless
                     <flux:error name="status" />
                 @endif
             </div>

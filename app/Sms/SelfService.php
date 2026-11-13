@@ -49,11 +49,13 @@ final class SelfService
             in_array($keyword, self::START, true) => false,
             default => null,
         };
-        // A repeated STOP (or START) changes nothing and gets no second confirmation text.
-        if ($optOut !== null && ! $this->setOptOut($everyone, $optOut, $phone)) {
+        // A repeated STOP (or START) changes nothing and gets no second confirmation text; one that changes
+        // something is always confirmed (it was silent if another reply went out in the last ten minutes).
+        $changed = $optOut !== null && $this->setOptOut($everyone, $optOut, $phone);
+        if ($optOut !== null && ! $changed) {
             return;
         }
-        if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10))) {
+        if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10)) && ! $changed) {
             return;
         }
         // And at most DAILY_REPLIES replies a day per number, whatever it texts: two phones auto-replying to

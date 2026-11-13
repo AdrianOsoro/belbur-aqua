@@ -48,6 +48,13 @@ final class Messenger
     /** Collections texts sent again on the next run when the last one never reached the customer. */
     private const RETRIED_WHEN_UNSENT = ['disconnection_warning', 'overdue_reminder', 'instalment_reminder'];
 
+    /**
+     * Africa's Talking codes that are about the number itself, so sending again will fail again. Anything else
+     * (no credit, a wrong sender ID or API key on go-live morning) is retried once fixed.
+     */
+    public const PERMANENT_FAILURES = ['UserInBlacklist', 'UserInBlackList', 'InvalidPhoneNumber', 'UnsupportedNumberType',
+        'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber'];
+
     /** Whether texts really go to customers now (a provider is set up and test mode is off). */
     public static function isLive(): bool
     {
@@ -89,7 +96,11 @@ final class Messenger
                 ->where(fn ($q) => $q->where('status', SmsMessage::LOGGED)
                     // Not a number the network refuses for good (blacklisted, invalid): that failed again every day.
                     ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)
-                        ->where(fn ($q) => $q->whereNull('error')->orWhere(fn ($q) => $q->where('error', 'not ilike', '%blacklist%')->where('error', 'not ilike', '%invalid%'))))
+                        ->where(fn ($q) => $q->whereNull('error')->orWhere(function ($q) {
+                            foreach (self::PERMANENT_FAILURES as $code) {
+                                $q->where('error', 'not ilike', '%'.$code.'%');
+                            }
+                        })))
                     // Skipped for no phone, or as out of date while sending was paused (it was lost for good).
                     ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where(fn ($q) => $q->where('error', 'like', 'No valid mobile number%')->orWhere('error', 'like', 'Not sent: out of date%'))))
                 // Dated now: the field countdown runs from when the warning really goes out, not from a logged
@@ -151,6 +162,28 @@ final class Messenger
         $this->oneByOne = $oneByOne;
         foreach ($messages as $message) {
             if ($message->status === SmsMessage::HELD && $this->sendWaiting($message, SmsMessage::HELD)) {
+                $sent++;
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Bill texts approved while texts were only logged (test week), sent now that texts are live: each through
+     * the same checks as a waiting text (current, not due, rebuilt with today's account).
+     *
+     * @param  iterable<SmsMessage>  $messages
+     */
+    public function sendLogged(iterable $messages): int
+    {
+        $sent = 0;
+        $this->skipped = 0;
+        if (! self::isLive()) {
+            return 0;
+        }
+        foreach ($messages as $message) {
+            if ($message->status === SmsMessage::LOGGED && $message->kind === 'bill_issued' && $this->sendWaiting($message, SmsMessage::LOGGED)) {
                 $sent++;
             }
         }
@@ -265,6 +298,11 @@ final class Messenger
             return false;
         }
         $changes = ['status' => SmsMessage::QUEUED, 'error' => null, 'updated_at' => now()];
+        // Sent on its own on purpose: the edited wording is approved as of now, so a later pause or failure
+        // compares changes with this moment, not with when it was edited.
+        if ($from === SmsMessage::HELD && $this->oneByOne && $message->edited_at !== null) {
+            $changes['edited_at'] = now();
+        }
         if (! in_array($message->kind, ['self_service', 'system_alert'], true) && $message->customer !== null) {
             $phone = PhoneNumber::kenyan($message->customer->phone);
             if ($phone === null) {
@@ -332,13 +370,21 @@ final class Messenger
                 // A correction of a bill text the customer never got (only logged before going live) makes no sense
                 // on its own: send the bill text itself instead (it shows the corrected figures).
                 if (self::isLive() && ! (clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', $reached)->exists()) {
-                    return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Try again on it): it shows the corrected figures.';
+                    return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Messages, Try again, or "Send logged bill texts" on Bill texts): it shows the corrected figures.';
                 }
                 // Replaced by a later correction that already went out (a "Try again" on an old one sent a duplicate).
                 if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {
                     return 'Not sent: a later correction of this bill was already sent.';
                 }
-            } elseif ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->whereIn('status', $reached)->exists()) {
+                // The bill text itself went out after this correction was made: it already shows the corrected figures.
+                if ($message->created_at !== null && (clone $texts)->where('subject', 'bill:'.$bill->id)->whereNotNull('sent_at')
+                    ->where('sent_at', '>=', $message->created_at)->exists()) {
+                    return 'Not sent: the bill text that went out already shows the corrected figures.';
+                }
+            } elseif ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
+                // Only one that really went out: a correction still waiting in the queue alongside this bill text made
+                // both skip each other, and the customer got nothing.
+                ->whereIn('status', array_values(array_diff($reached, [SmsMessage::QUEUED])))->exists()) {
                 return 'Not sent: a corrected text for this bill was already sent.';
             }
         }

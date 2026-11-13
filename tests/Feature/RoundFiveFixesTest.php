@@ -15,6 +15,7 @@ use App\Queries\CollectionsWorklist;
 use App\Services\AccountSettlementService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
+use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
@@ -22,6 +23,7 @@ use App\Services\ReadingService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 
 // Fixes from the fifth round of the pre-launch deep test.
@@ -176,4 +178,42 @@ it('takes a cash refund without an M-Pesa or bank reference', function () {
     $refund = app(AccountSettlementService::class)->refundCredit($customer, '200.00', 'cash', '', 'Moving away', $this->admin);
 
     expect($refund->refund_method)->toBe('CASH');
+});
+
+it('records the rest of a receipt after a second correction instead of replaying the first rest', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $mpesa = app(MpesaPayments::class);
+    $payload = ['TransID' => 'SKQ1000001', 'TransAmount' => '1000.00', 'TransTime' => '20261119100000'];
+    $mpesa->assign($mpesa->receiveNotification($payload), $customer, $this->admin);
+    $row = $mpesa->receiveNotification(array_replace($payload, ['TransAmount' => '1500.00']));
+    $mpesa->assign($mpesa->correctAmount($row, '1500.00', $this->admin, 'Statement'), $customer, $this->admin);
+    $row = $mpesa->receiveNotification(array_replace($payload, ['TransAmount' => '2000.00']));
+    $mpesa->assign($mpesa->correctAmount($row, '2000.00', $this->admin, 'Statement again'), $customer, $this->admin);
+
+    expect(MpesaPayments::liveTotal('SKQ1000001'))->toBe('2000.00');
+});
+
+it('sends the bill text when it and its correction are both waiting in the queue', function () {
+    config(['sms.bill_review' => false, 'sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k', 'sms.test_mode' => false]);
+    Queue::fake();
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19');
+    app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '4', $this->admin, 'Misread');
+    $original = SmsMessage::query()->where('subject', 'bill:'.$bill->id)->sole();
+    $correction = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->sole();
+    $correction->update(['status' => SmsMessage::QUEUED]);
+
+    expect(app(Messenger::class)->checkBeforeSend($original->fresh()))->toBeTrue();
+});
+
+it('closes a connection with a real reading below an estimate, lowering the estimate', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '5', '2026-09-02');
+    ($this->billOn)($installation, '2026-09-01', '10', '2026-10-02');
+    app(EstimationService::class)->estimate($installation->connection, Carbon::parse('2026-10-01'), $this->admin); // 15
+
+    app(ConnectionChangeService::class)->close($installation->connection, '12', Carbon::parse('2026-11-20'), 'Moved out', $this->admin);
+
+    expect($installation->connection->fresh()->status)->toBe('CLOSED')
+        ->and(Bill::query()->whereDate('billing_period', '2026-10-01')->value('current_reading'))->toBe('12.0000');
 });

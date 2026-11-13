@@ -177,7 +177,7 @@ new class extends Component
                         <p>Use this for a duplicate entry, a bounced cheque or money that never arrived. The payment stays on the statement, marked reversed; the bills it paid open again and the customer owes that amount once more.</p>
                         @if ($splitShares->isNotEmpty())
                             <div role="alert" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
-                                <p><strong>This M-Pesa receipt was split between {{ $splitShares->count() }} customers.</strong> Reversing it reverses every share and sends the receipt back to M-Pesa payments to split again:</p>
+                                <p><strong>This M-Pesa receipt was recorded in {{ $splitShares->count() }} parts{{ $splitShares->pluck('customer_id')->unique()->count() > 1 ? ' for '.$splitShares->pluck('customer_id')->unique()->count().' customers' : '' }}.</strong> Reversing it reverses every share and sends the receipt back to M-Pesa payments to split again:</p>
                                 <ul class="list-disc pl-5">
                                     @foreach ($splitShares as $share)
                                         <li>{{ $share->customer?->name }} · {{ $share->customer?->customer_number }} · <x-ui.money :amount="(string) $share->amount" /></li>

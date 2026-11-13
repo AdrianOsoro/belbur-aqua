@@ -1,11 +1,8 @@
 <?php
 
+use App\Models\Connection;
 use App\Queries\BillingDocuments;
 use App\Queries\BillingRun;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\StreamedResponse;
-use App\Models\Connection;
 use App\Services\BillingPeriodService;
 use App\Services\EstimationService;
 use App\Support\BusinessDate;
@@ -13,9 +10,12 @@ use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 new class extends Component
 {
@@ -278,7 +278,7 @@ new class extends Component
         @if ($missing->total() === 0)
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
         @else
-            <flux:text>Active connections with a meter installed this month but no billing reading yet. Recording one issues its bill. A meter that cannot be read can be billed on an estimate (its recent average), clearly marked as estimated.</flux:text>
+            <flux:text>Active connections with no billing reading for this month yet. Recording one issues its bill. A meter that cannot be read can be billed on an estimate (its recent average), clearly marked as estimated.</flux:text>
             @if ($summary['status'] !== 'CLOSED' && ! $roundDone)
                 <x-ui.notice variant="info">{{ $roundNotice['estimate'] }}</x-ui.notice>
             @elseif ($summary['status'] !== 'CLOSED')

@@ -95,7 +95,7 @@ final class BillingDocuments
     {
         $payment->load(['customer', 'connection', 'recordedBy:id,name', 'transferredTo.customer:id,customer_number']);
         $allocations = $payment->allocations()
-            ->with(['bill:id,bill_number,billing_period', 'reconnectionRequest:id,request_number', 'accountAdjustment:id,type,reference', 'serviceFee:id'])
+            ->with(['bill:id,bill_number,billing_period', 'reconnectionRequest:id,request_number', 'accountAdjustment:id,type,reference,category,refund_method', 'serviceFee:id'])
             ->where('amount', '>', 0)->orderBy('id')->get();
 
         $lines = $allocations->map(fn (PaymentAllocation $allocation): array => [
@@ -103,7 +103,10 @@ final class BillingDocuments
                 $allocation->bill !== null => 'Water bill '.$allocation->bill->bill_number.' ('.$allocation->bill->billing_period->format('M Y').')',
                 $allocation->reconnectionRequest !== null => 'Reconnection fee '.$allocation->reconnectionRequest->request_number,
                 $allocation->serviceFee !== null => 'New service fee SF-'.$allocation->serviceFee->id,
-                default => str_replace('_', ' ', ucfirst(strtolower((string) $allocation->accountAdjustment?->type))).' '.$allocation->accountAdjustment->reference,
+                // A refund paid out is "Credit refunded (cash)", not an internal "Debit adjustment Cash".
+                default => $allocation->accountAdjustment?->category === 'REFUND'
+                    ? 'Credit refunded ('.strtolower((string) ($allocation->accountAdjustment->refund_method ?? 'cash')).')'
+                    : str_replace('_', ' ', ucfirst(strtolower((string) $allocation->accountAdjustment?->type))).' '.$allocation->accountAdjustment->reference,
             },
             'amount' => Decimal::normalize((string) $allocation->amount),
         ])->values()->all();

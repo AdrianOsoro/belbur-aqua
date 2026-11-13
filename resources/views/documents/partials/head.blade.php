@@ -26,7 +26,7 @@
         .total td { font-weight: 700; font-size: 16px; border-bottom: 2px solid var(--ink); }
         .note { border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin-top: 8px; }
         footer { margin-top: 32px; font-size: 12px; color: var(--muted); text-align: center; }
-        @media (max-width: 600px) { .page { padding: 20px; margin: 0; border-radius: 0; } .grid { grid-template-columns: 1fr; } header { flex-direction: column; } h2 { text-align: left; } }
+        @media (max-width: 600px) { .page { padding: 20px; margin: 0; border-radius: 0; } .grid { grid-template-columns: 1fr; } header { flex-direction: column; } h2 { text-align: left; } table { display: block; overflow-x: auto; } th, td { font-size: 12px; padding-left: 4px; padding-right: 4px; } }
         @media print {
             body { background: #fff; }
             .toolbar { display: none; }

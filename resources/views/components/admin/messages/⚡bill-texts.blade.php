@@ -83,7 +83,7 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $sent = $messenger->release($this->held()->whereKey($id)->get(), oneByOne: true);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
-        $this->dispatch('toast', type: 'success', message: $sent === 1 ? 'Bill text approved and sent.' : ($messenger->skipped > 0 ? 'Not sent: that text is out of date. See Texts for why.' : 'That text was already dealt with.'));
+        $this->dispatch('toast', type: 'success', message: $sent === 1 ? ($this->held()->getModel()->newQuery()->whereKey($id)->value('status') === SmsMessage::PAUSED ? 'Bill text approved; sending is paused, so it goes when sending resumes.' : 'Bill text approved and sent.') : ($messenger->skipped > 0 ? 'Not sent: that text is out of date. See Texts for why.' : 'That text was already dealt with.'));
     }
 
     public function skip(int $id): void
@@ -142,6 +142,21 @@ new #[Title('Bill texts to approve')] class extends Component
         $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.'.($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
     }
 
+    /** Bill texts approved while texts were only logged (test week), sent now that texts are live. */
+    public function sendLogged(Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        $sent = $messenger->sendLogged($this->logged()->orderBy('id')->get());
+        $this->dispatch('toast', type: 'success', message: $sent.' logged bill '.Str::plural('text', $sent).' sent.'
+            .($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
+    }
+
+    private function logged(): \Illuminate\Database\Eloquent\Builder
+    {
+        return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::LOGGED)
+            ->whereIn('subject', \Illuminate\Support\Facades\DB::table('bills')->where('due_date', '>=', \App\Support\BusinessDate::today()->toDateString())->selectRaw("CONCAT('bill:', id)"));
+    }
+
     public function with(BillTextInbox $inbox): array
     {
         // A month typed into the address (?month=2026-13, ?month=abc) used to reach the database and fail.
@@ -155,6 +170,7 @@ new #[Title('Bill texts to approve')] class extends Component
             'total' => $this->held()->count(),
             'inView' => count($inbox->ids($this->month, $this->zone, $this->search)),
             'normal' => count($inbox->normalIds($this->month, $this->zone, $this->search)),
+            'loggedWaiting' => Messenger::isLive() ? $this->logged()->count() : 0,
             'months' => SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
                 ->join('bills', DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
                 ->selectRaw("DISTINCT TO_CHAR(bills.billing_period, 'YYYY-MM') AS month")->orderBy('month')->pluck('month')->all(),
@@ -179,6 +195,14 @@ new #[Title('Bill texts to approve')] class extends Component
             </x-slot:actions>
         @endif
     </x-ui.page-header>
+
+    @if ($loggedWaiting > 0)
+        {{-- Approved in test week, so only logged: they never reached the customers. --}}
+        <x-ui.notice variant="warning">
+            {{ number_format($loggedWaiting) }} bill {{ Str::plural('text', $loggedWaiting) }} approved while texts were only being logged {{ $loggedWaiting === 1 ? 'has' : 'have' }} not reached {{ $loggedWaiting === 1 ? 'the customer' : 'customers' }}.
+            <flux:button size="sm" class="ml-2" wire:click="sendLogged" wire:confirm="Send {{ $loggedWaiting }} logged bill texts now, each with today's figures?">Send logged bill texts</flux:button>
+        </x-ui.notice>
+    @endif
 
     @if (! config('sms.bill_review'))
         <x-ui.notice variant="warning">Bill texts are currently sent straight away without approval. Turn on <strong>Hold bill texts for review</strong> on Settings → Text messages to approve them here first.</x-ui.notice>

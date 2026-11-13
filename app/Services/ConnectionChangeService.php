@@ -235,13 +235,24 @@ class ConnectionChangeService
             // A meter only counts up: a final reading below the last billed one is a misread.
             $value = $this->reading($value, 'finalReading');
             if (Decimal::compare($value, $baseline, 4) < 0) {
-                throw ValidationException::withMessages(['finalReading' => 'The final reading cannot be lower than the last reading ('.Decimal::format($baseline, 4).').']);
+                // Below an estimate, not a real reading: the estimate is lowered to it first.
+                $baseline = $this->trueUpTo($installation, CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth(), $value, $actor);
             }
             // Water used before the disconnection and not billed yet: billed now, for the month of the
             // disconnection (it was stored as the final reading and never charged).
             if (Decimal::compare($value, $baseline, 4) > 0) {
                 $off = $connection->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('effective_date')->orderByDesc('id')->value('effective_date');
                 $month = CarbonImmutable::parse((string) ($off ?? $date->toDateString()))->startOfMonth();
+                // Disconnected on the 1st: the last month with water is the one before.
+                if (app(BillingService::class)->disconnectedAllMonth($connection, $month)) {
+                    $month = $month->subMonth();
+                }
+                $billed = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+                    ->whereDate('billing_period', '>=', $month->toDateString())->where('is_estimated', false)->orderByDesc('billing_period')->first();
+                if ($billed !== null) {
+                    throw ValidationException::withMessages(['finalReading' => $billed->billing_period->format('F Y').' is already billed at '.Decimal::format((string) $billed->reading_value, 4)
+                        .'. Close with that reading, or correct that bill first.']);
+                }
                 try {
                     $this->readings->record($installation, $month, $date, $value, $actor, notes: 'Final reading on closing the connection (water used before the disconnection).',
                         expectedConnectionId: $connection->id, confirmedSameDayReadingId: $this->sameDayReading($installation, $date));
@@ -263,7 +274,9 @@ class ConnectionChangeService
             return $value;
         }
         if (Decimal::compare($value, $baseline, 4) < 0) {
-            throw ValidationException::withMessages(['finalReading' => 'The final reading cannot be lower than the last reading ('.Decimal::format($baseline, 4).').']);
+            // Below an estimate, not below a real reading: the estimate is lowered to the real reading first, as an
+            // ordinary reading does (the close used to be refused and the estimate charged instead).
+            $baseline = $this->trueUpTo($installation, $month, $value, $actor);
         }
         // The final bill, through the normal reading path (tariff, credit, audit).
         // A reading already taken that day (the agent read the meter on the move-out day) is not a reason to wait
@@ -272,6 +285,27 @@ class ConnectionChangeService
             confirmedSameDayReadingId: $this->sameDayReading($installation, $date));
 
         return $value;
+    }
+
+    /**
+     * Lower the estimates before $month to the real final reading (refused when a real reading is above it),
+     * and return the new last reading.
+     */
+    private function trueUpTo(MeterInstallation $installation, CarbonInterface $month, string $value, User $actor): string
+    {
+        $lastActual = (string) (MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+            ->where('is_estimated', false)->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+        if (Decimal::compare($value, $lastActual, 4) < 0) {
+            throw ValidationException::withMessages(['finalReading' => 'The final reading cannot be lower than the last actual reading ('.Decimal::format($lastActual, 4).').']);
+        }
+        try {
+            $this->readings->trueUpEstimates($installation, $month, $value, $actor);
+        } catch (ValidationException $exception) {
+            throw ValidationException::withMessages(['finalReading' => (string) collect($exception->errors())->flatten()->first()]);
+        }
+
+        return (string) (MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+            ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
     }
 
     private function sameDayReading(MeterInstallation $installation, CarbonInterface $date): ?int
