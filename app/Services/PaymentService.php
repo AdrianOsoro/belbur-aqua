@@ -551,7 +551,8 @@ class PaymentService
                 }
                 // A receipt set aside as "not a customer payment", now confirmed as this customer's: the M-Pesa page
                 // and data health no longer call it set aside.
-                if ($method === 'MPESA' && $transactionReference !== null) {
+                // (Not for a payment the M-Pesa page records from the row itself: that row is settled there.)
+                if ($method === 'MPESA' && $transactionReference !== null && ! str_starts_with((string) $operationKey, 'mpesa:')) {
                     $code = strtoupper(trim($transactionReference));
                     $whole = fn (MpesaTransaction $row) => Decimal::compare(MpesaPayments::liveTotal($code), (string) $row->amount) === 0;
                     foreach (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])->whereNull('mpesa_reversed_at')->whereNull('payment_id')

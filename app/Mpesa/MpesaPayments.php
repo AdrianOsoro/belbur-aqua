@@ -123,7 +123,9 @@ final class MpesaPayments
                     $summary['reversed']++;
                     MpesaTransaction::query()->create(['source' => 'STATEMENT', 'import_id' => $import->id, 'source_row' => $reversal['row'], 'trans_id' => $reversal['receipt'],
                         // (Amount unknown when the statement shows none: a token amount, since a row needs one.)
-                        'amount' => $recorded ? $live : ($reversal['amount'] ?? '0.01'), 'paid_at' => now()->utc(), 'status' => MpesaTransaction::IGNORED, 'mpesa_reversed_at' => now(),
+                        // The M-Pesa money recorded, else the line's amount, else what other methods hold under it.
+                        'amount' => Decimal::compare($live, '0') > 0 ? $live : ($reversal['amount'] ?? (($held = Decimal::normalize((string) Payment::query()->whereNull('reversed_at')
+                            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reversal['receipt']))])->sum('amount'))) !== '0.00' ? $held : '0.01')), 'paid_at' => now()->utc(), 'status' => MpesaTransaction::IGNORED, 'mpesa_reversed_at' => now(),
                         'note' => $recorded
                             ? 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'), but it is recorded as a payment: reverse that payment in the customer\'s Payments tab.'
                             : 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'): no money was received.']);
@@ -213,6 +215,10 @@ final class MpesaPayments
         }
         $total = '0.00';
         foreach ($parts as $part) {
+            // Cents only (100.004 was rounded quietly).
+            if (preg_match('/\.\d{3,}\s*\z/', trim((string) $part['amount'])) === 1) {
+                throw ValidationException::withMessages(['split' => 'Enter each part in shillings and cents (at most 2 decimals).']);
+            }
             try {
                 $amount = Decimal::nonNegative($part['amount'], 2);
             } catch (\InvalidArgumentException) {
@@ -653,7 +659,9 @@ final class MpesaPayments
                 // live total, a rest after a reversal reused an earlier key and replayed that payment.
                 operationKey: $this->operationKey('mpesa:'.$transaction->trans_id.(($ever = self::paymentsEver($transaction->trans_id)) > 0 ? ':rest-after-'.$ever : '')),
                 // (Or assigned on purpose from the M-Pesa page after its note said a bank or cash entry uses the code.)
-                allowRepeatedReference: Decimal::compare($live, '0') > 0 || ($strict && str_starts_with((string) $transaction->note, 'This code is already recorded as a')),
+                // (Or assigned on purpose from the M-Pesa page while a bank or cash entry uses the code: the page said so.)
+                allowRepeatedReference: Decimal::compare($live, '0') > 0 || ($strict && $transaction->status === MpesaTransaction::NEEDS_REVIEW && Payment::query()->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+                    ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($transaction->trans_id))])->exists()),
                 receiptRemainder: Decimal::compare($live, '0') > 0,
                 reconnectionRequest: $target instanceof ReconnectionRequest ? $target : null,
                 allocationReason: $target !== null ? trim((string) $reason) : null,

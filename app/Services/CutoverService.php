@@ -96,6 +96,10 @@ class CutoverService
      */
     public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason): CutoverEvent
     {
+        // Cents only (100.005 was rounded quietly).
+        if (preg_match('/\.\d{3,}\s*\z/', trim($amount)) === 1) {
+            throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance in shillings and cents (at most 2 decimals).']);
+        }
         try {
             $amount = Decimal::normalize($amount, 2);
         } catch (InvalidArgumentException) {
@@ -108,10 +112,6 @@ class CutoverService
         return DB::transaction(function () use ($customer, $amount, $asOf, $actor, $reason) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
             $actor = Staff::admin($actor);
-            // A debt put on an inactive account is chased by nobody (and deactivating with a debt is refused).
-            if ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') > 0) {
-                throw ValidationException::withMessages(['openingBalance' => $customer->name.' is inactive: reactivate the customer first, or confirm 0 if nothing is owed.']);
-            }
             if (CutoverEvent::query()->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
                 throw ValidationException::withMessages(['openingBalance' => 'This customer\'s opening balance is already confirmed. Use an account adjustment for later changes.']);
             }
@@ -121,9 +121,13 @@ class CutoverService
             // agree (the step could never complete, a second one being refused); otherwise said plainly.
             $typed = AccountAdjustment::query()->where('customer_id', $customer->id)->where('type', 'OPENING_BALANCE')->first();
             if ($typed !== null) {
-                if (Decimal::compare((string) $typed->amount, $amount) !== 0) {
-                    throw ValidationException::withMessages(['openingBalance' => 'An opening balance of KES '.Decimal::format((string) $typed->amount).' is already on this account (added by hand). '
-                        .'Confirm that amount, or change it with a debit or credit adjustment first.']);
+                // With the hand debits and credits posted since it (the advice to adjust it first then worked).
+                $since = AccountAdjustment::query()->where('customer_id', $customer->id)->where('id', '>', $typed->id)->whereNull('category')
+                    ->selectRaw("COALESCE(SUM(CASE WHEN type = 'DEBIT_ADJUSTMENT' THEN amount WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE 0 END), 0) AS net")->value('net');
+                $position = Decimal::add((string) $typed->amount, Decimal::normalize((string) $since, 2));
+                if (Decimal::compare($position, $amount) !== 0) {
+                    throw ValidationException::withMessages(['openingBalance' => 'This account already starts at KES '.Decimal::format($position).' (an opening balance typed by hand'
+                        .(Decimal::compare($position, (string) $typed->amount) !== 0 ? ' and adjustments since' : '').'). Confirm KES '.Decimal::format($position).', or adjust the account to the right amount first.']);
                 }
 
                 return CutoverEvent::query()->create([
@@ -131,6 +135,10 @@ class CutoverService
                     'confirmed_value' => $amount, 'account_adjustment_id' => $typed->id,
                     'reason' => trim($reason), 'recorded_by' => $actor->id,
                 ]);
+            }
+            // A debt or a credit put on an inactive account is seen by nobody (and deactivating with either is refused).
+            if ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0) {
+                throw ValidationException::withMessages(['openingBalance' => $customer->name.' is inactive: reactivate the customer first, or confirm 0 if nothing is owed either way.']);
             }
             if (Decimal::compare($amount, '0') !== 0) {
                 $negative = Decimal::compare($amount, '0') < 0;

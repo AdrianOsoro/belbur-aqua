@@ -38,7 +38,7 @@ final class IgnoredReceiptRecorded extends Check
         $query = DB::table('payments as p')->whereNull('p.reversed_at') // any method: a bank or cash entry of a reversed receipt is the same money
             ->join('customers as customer', 'customer.id', '=', 'p.customer_id')
             ->join('mpesa_transactions as t', fn ($join) => $join->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(p.transaction_reference))')
-                ->where(fn ($q) => $q->where('t.status', 'IGNORED')->orWhereNotNull('t.mpesa_reversed_at')));
+                ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')->orWhere(fn ($q) => $q->where('t.status', 'IGNORED')->where('p.method', 'MPESA'))));
 
         return $this->columns($query, 'p.id', "CONCAT(p.payment_number, ' / ', p.transaction_reference)", 'NULL',
             'The M-Pesa receipt is set aside as no money received.', "'No payment'", "COALESCE(t.note, 'Set aside')");

@@ -57,9 +57,10 @@ class AccountSettlementService
             // settled money either: refunded before review, it went to the wrong person.)
             $doubtful = Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')
                 ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))')
-                    ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')->orWhere('t.status', MpesaTransaction::IGNORED)
-                        ->orWhere(fn ($q) => $q->where('payments.method', 'MPESA')->whereIn('t.status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED]))
-                        ->orWhere(fn ($q) => $q->where('payments.method', 'MPESA')->whereNotNull('t.customer_id')->whereColumn('t.customer_id', '!=', 'payments.customer_id'))))
+                    // (Set aside counts for M-Pesa payments only: one set aside because a bank entry holds the code is
+                    // the right end state for that bank money.)
+                    ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')
+                        ->orWhere(fn ($q) => $q->where('payments.method', 'MPESA')->whereIn('t.status', [MpesaTransaction::IGNORED, MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED]))))
                 ->value('transaction_reference');
             // ... or from a receipt recorded for more than M-Pesa says it brought in (1,500 typed for 150).
             $doubtful ??= Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('method', 'MPESA')

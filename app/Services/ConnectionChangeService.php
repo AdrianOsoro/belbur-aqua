@@ -170,7 +170,12 @@ class ConnectionChangeService
             // December standing fee and started the new owner in January.)
             // (On any meter of the connection: a meter replaced late in a month has no reading of its own yet.)
             $finalBilled = Bill::query()->where('connection_id', $stored->id)->where('status', '!=', 'VOID')->max('billing_period');
-            $next = CarbonImmutable::parse((string) ($finalBilled ?? $date->toDateString()))->startOfMonth()->addMonth();
+            // Never billed at all: from the handover month, but not before the old connection's own first month
+            // (a handover before its billing started passes that month on, it was billed to nobody).
+            $next = $finalBilled !== null
+                ? CarbonImmutable::parse((string) $finalBilled)->startOfMonth()->addMonth()
+                : CarbonImmutable::parse(max(CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString(),
+                    $stored->connected_at !== null ? CarbonImmutable::parse((string) $stored->connected_at)->startOfMonth()->toDateString() : '0000-00-00'));
             // Nothing billed for the handover month or before it (a handover on the 1st, or before the old
             // connection's billing started): the new owner starts in the handover month (it was billed to nobody).
             if ($next->toDateString() < CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString()) {
@@ -377,13 +382,21 @@ class ConnectionChangeService
                 .'Close it with the starting reading ('.Decimal::format($baseline, 4).') and add any charge on the account, or close it from 1 '.$billingStarts->format('F Y').'.']);
         }
         $starts = max($installation->installed_at->copy()->startOfMonth()->toDateString(), $billingStarts?->toDateString() ?? '0000-00-00');
-        $previousAllowed = $previous->toDateString() >= $starts && ! app(BillingService::class)->disconnectedAllMonth($connection, $previous);
+        // The month before, or (disconnected all of it) the last month with supply before that.
+        while ($previous->toDateString() >= $starts && app(BillingService::class)->disconnectedAllMonth($connection, $previous)) {
+            $previous = $previous->subMonth();
+        }
+        $previousAllowed = $previous->toDateString() >= $starts;
         // Read already, on this meter or on one replaced since.
         $previousBilled = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
             ->whereDate('billing_period', '>=', $previous->toDateString())->exists()
             || Bill::query()->where('connection_id', $connection->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $previous->toDateString())->exists();
+        // Billed only on an estimate in an open month: the final reading replaces it, as an agent's would.
+        $previousEstimated = $previousBilled && ! Bill::query()->where('connection_id', $connection->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $previous->toDateString())
+            ->whereHas('meterReading', fn ($q) => $q->where('is_estimated', false))->exists()
+            && ! app(BillingPeriodService::class)->isClosed($previous);
         if ((int) CarbonImmutable::parse($date->toDateString())->day === 1) {
-            if ($previousAllowed && ! $previousBilled) {
+            if ($previousAllowed && (! $previousBilled || $previousEstimated)) {
                 return $previous;
             }
 

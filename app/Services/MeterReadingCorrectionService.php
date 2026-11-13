@@ -183,7 +183,7 @@ class MeterReadingCorrectionService
                     throw ValidationException::withMessages(['correctedValue' => 'The connection this meter was handed over to has itself been closed or handed over since. Correct the bills by account adjustments instead.']);
                 }
                 // The same meter fitted elsewhere later at another reading: not raised past where it was refitted.
-                $refittedAt = MeterInstallation::query()->where('meter_id', $installation->meter_id)->where('id', '!=', $successor === null ? 0 : $successor->id)
+                $refittedAt = MeterInstallation::query()->where('meter_id', $installation->meter_id)->where('id', '!=', $installation->id)->where('id', '!=', $successor === null ? 0 : $successor->id)
                     ->where('installed_at', '>=', $installation->removed_at->toDateString())->min('initial_reading');
                 if ($refittedAt !== null && Decimal::compare($newValue, (string) $refittedAt, 4) > 0) {
                     throw ValidationException::withMessages(['correctedValue' => 'This meter was fitted again elsewhere at '.Decimal::format((string) $refittedAt, 4).': the final reading here cannot be higher than that.']);

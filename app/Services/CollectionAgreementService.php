@@ -236,7 +236,9 @@ class CollectionAgreementService
                 // then it is tried again (Messenger::queue re-sends it), as other collections texts are.
                 // (Logged ones only once texts are live: in test week it was logged again every day.)
                 if ($next !== null && $next->reminded_at !== null && SmsMessage::query()->where('kind', 'instalment_reminder')->where('subject', 'instalment:'.$next->id)
-                    ->whereIn('status', Messenger::isLive() ? [SmsMessage::LOGGED, SmsMessage::FAILED] : [SmsMessage::FAILED])->exists()) {
+                    ->where(fn ($q) => $q->whereIn('status', Messenger::isLive() ? [SmsMessage::LOGGED, SmsMessage::FAILED] : [SmsMessage::FAILED])
+                        // (or skipped while instalment reminders were switched off, now on again)
+                        ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'Not sent: this kind of text was switched off%')))->exists()) {
                     $next->reminded_at = null;
                 }
                 if ($next === null || $next->reminded_at !== null) {

@@ -113,6 +113,8 @@ final class Messenger
                                         // ... or as no longer due while it waited (paid, a plan later cancelled): due again now, so warned now.
                     ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where(fn ($q) => $q->where('error', 'like', 'No valid mobile number%')->orWhere('error', 'like', 'Not sent: out of date%')
                         ->orWhere('error', 'like', 'Not sent: the customer no longer owes%')->orWhere('error', 'like', 'Not sent: the customer is no longer due%')
+                        // (or while its kind was switched off in Settings, now on again)
+                        ->orWhere('error', 'like', 'Not sent: this kind of text was switched off%')
                         // (one skipped for an earlier warning that then failed: the customer was never warned)
                         ->orWhere('error', 'like', 'Not sent: the customer was already warned recently%')
                         ->orWhere('error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%'))))
@@ -175,7 +177,7 @@ final class Messenger
     /** What the last release left unsent, for the toast: " 2 out of date were skipped: …". */
     public function leftOutNote(): string
     {
-        return ($this->skipped > 0 ? ' '.$this->skipped.' out of date '.($this->skipped === 1 ? 'was' : 'were').' skipped: see Messages for why.' : '')
+        return ($this->skipped > 0 ? ' '.$this->skipped.' '.($this->skipped === 1 ? 'was' : 'were').' not sent (out of date or no longer needed): see Messages for why.' : '')
             .($this->backForReview > 0 ? ' '.$this->backForReview.' '.($this->backForReview === 1 ? 'text is' : 'texts are').' back on Bill texts to check (see the note on each).' : '');
     }
 
@@ -542,14 +544,16 @@ final class Messenger
         // A bill text edited by hand keeps its amounts as they were then: one edited before a payment or an
         // adjustment is only sent when an administrator sends that text on its own (not by a pause or "send all").
         // A kind of text switched off in Settings since it was written is not sent from a pause or a retry.
-        if ($from !== SmsMessage::HELD && ! in_array($message->kind, ['manual', 'self_service', 'system_alert', 'announcement'], true) && config('sms.send.'.$message->kind, true) === false) {
+        // (Not for a text just queued or approved: new texts are gated when written, and approving one is the decision.)
+        if (! in_array($from, [SmsMessage::HELD, SmsMessage::QUEUED], true) && ! in_array($message->kind, ['manual', 'self_service', 'system_alert', 'announcement'], true) && config('sms.send.'.$message->kind, true) === false) {
             return 'Not sent: this kind of text was switched off in Settings.';
         }
         // A notice about an interruption still to come stays news until it is over (one paused overnight by the
         // daily limit was dropped, and customers were not told about tomorrow's shutdown).
         $interruption = $message->kind === 'interruption_notice' && preg_match('/\Ainterruption:(\d+):/', (string) $message->subject, $m) === 1
             ? ServiceInterruption::query()->find((int) $m[1]) : null;
-        if ($interruption !== null && ($interruption->ended_at !== null || $interruption->starts_at->lt(now()->subHours(12)))) {
+        // (Twelve hours from the later of its start and the text: one logged late, while the water is still off, goes.)
+        if ($interruption !== null && ($interruption->ended_at !== null || ($interruption->starts_at->lt(now()->subHours(12)) && $message->created_at?->lt(now()->subHours(12))))) {
             return 'Not sent: the interruption is over, or began more than 12 hours ago.';
         }
         // A plan text only while the plan stands, and an instalment reminder only for the instalment still due

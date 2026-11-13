@@ -39,7 +39,8 @@ final class FinancialReports
         $serviceFees = DB::table('service_fees as f')->join('connections as c', 'c.id', '=', 'f.connection_id')
             ->selectRaw('c.customer_id, f.assessed_at AS due_date, f.standard_fee + f.piping_fee - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.service_fee_id = f.id), 0) AS outstanding');
         $adjustments = DB::table('account_adjustments as d')->whereIn('d.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
-            ->selectRaw('d.customer_id, d.adjustment_date AS due_date, d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0) AS outstanding');
+            // Due as everywhere else: an opening balance at once, a debit adjustment after its days to pay.
+            ->selectRaw("d.customer_id, CASE WHEN d.type = 'OPENING_BALANCE' THEN CAST(d.adjustment_date AS DATE) ELSE CAST(d.adjustment_date AS DATE) + ".AccountService::ADJUSTMENT_DUE_DAYS.' END AS due_date, d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0) AS outstanding');
 
         return DB::query()->fromSub($bills->unionAll($fees)->unionAll($serviceFees)->unionAll($adjustments), 'charges')
             ->where('outstanding', '>', 0);
