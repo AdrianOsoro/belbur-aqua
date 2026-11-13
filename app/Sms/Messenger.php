@@ -173,6 +173,11 @@ final class Messenger
             // As for a paused text: to the current phone, rebuilt, and not when out of date.
             return $this->sendWaiting($message, SmsMessage::FAILED);
         }
+        // A bill text approved while texts were only logged (test week) can be sent once texts are live, while
+        // its bill is current and not yet due (sendWaiting checks that).
+        if ($message->status === SmsMessage::LOGGED && $message->kind === 'bill_issued' && self::isLive()) {
+            return $this->sendWaiting($message, SmsMessage::LOGGED);
+        }
         if ($evenIfMaybeSentBy === null || ! $message->maybeSent()) {
             return false;
         }
@@ -320,6 +325,22 @@ final class Messenger
             if (! $corrected && $bill->created_at !== null && $bill->created_at->lt(now()->subDays(self::BILL_TEXT_MAX_AGE_DAYS))) {
                 return 'Not sent: out of date, the bill was issued more than '.self::BILL_TEXT_MAX_AGE_DAYS.' days ago.';
             }
+            // Went (or is going) out; before going live, logged counts the same way.
+            $reached = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED, ...(self::isLive() ? [] : [SmsMessage::LOGGED])];
+            $texts = SmsMessage::query()->where('kind', 'bill_issued')->whereKeyNot($message->id);
+            if ($corrected) {
+                // A correction of a bill text the customer never got (only logged before going live) makes no sense
+                // on its own: send the bill text itself instead (it shows the corrected figures).
+                if (self::isLive() && ! (clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', $reached)->exists()) {
+                    return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Try again on it): it shows the corrected figures.';
+                }
+                // Replaced by a later correction that already went out (a "Try again" on an old one sent a duplicate).
+                if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {
+                    return 'Not sent: a later correction of this bill was already sent.';
+                }
+            } elseif ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->whereIn('status', $reached)->exists()) {
+                return 'Not sent: a corrected text for this bill was already sent.';
+            }
         }
         if ($message->kind === 'payment_received') {
             $payment = $this->paymentOf($message);
@@ -339,7 +360,9 @@ final class Messenger
         if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
             return 'Not sent: out of date, it waited more than '.($maxAgeHours < 24 ? $maxAgeHours.' '.($maxAgeHours === 1 ? 'hour' : 'hours') : ($maxAgeHours / 24).' days').'.';
         }
-        if (($from !== SmsMessage::HELD || ! $this->oneByOne) && $message->kind === 'bill_issued' && $message->edited_at !== null && $message->customer_id !== null
+        // Checked when a waiting text is released (in bulk, or from a pause or failure); not again by the send job
+        // a moment later, which no longer knows the text was sent on its own on purpose.
+        if ($from !== SmsMessage::QUEUED && ($from !== SmsMessage::HELD || ! $this->oneByOne) && $message->kind === 'bill_issued' && $message->edited_at !== null && $message->customer_id !== null
             && BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
             return 'Not sent: the account changed after the wording was edited. Edit it again, or send that text on its own.';
         }

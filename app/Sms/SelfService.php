@@ -49,8 +49,9 @@ final class SelfService
             in_array($keyword, self::START, true) => false,
             default => null,
         };
-        if ($optOut !== null) {
-            $this->setOptOut($everyone, $optOut, $phone);
+        // A repeated STOP (or START) changes nothing and gets no second confirmation text.
+        if ($optOut !== null && ! $this->setOptOut($everyone, $optOut, $phone)) {
+            return;
         }
         if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10))) {
             return;
@@ -90,19 +91,26 @@ final class SelfService
 
     private const START = ['START', 'ANZA'];
 
-    /** @param  Collection<int, Customer>  $customers */
-    private function setOptOut(Collection $customers, bool $optOut, string $phone): void
+    /**
+     * @param  Collection<int, Customer>  $customers
+     * @return bool whether any account changed
+     */
+    private function setOptOut(Collection $customers, bool $optOut, string $phone): bool
     {
+        $changed = false;
         foreach ($customers as $customer) {
             if ($customer->sms_opt_out === $optOut) {
                 continue;
             }
+            $changed = true;
             DB::transaction(function () use ($customer, $optOut, $phone) {
                 $customer->update(['sms_opt_out' => $optOut]);
                 ActivityLog::record($optOut ? 'announcements stopped' : 'announcements restarted', $customer, ['sms_opt_out' => [! $optOut, $optOut]],
                     ($optOut ? 'Customer texted STOP from ' : 'Customer texted START from ').$phone.($optOut ? ': no more announcements.' : ': announcements on again.'));
             });
         }
+
+        return $changed;
     }
 
     private function balanceText(Customer $customer): string

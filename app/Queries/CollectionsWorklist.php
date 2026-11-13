@@ -191,7 +191,10 @@ final class CollectionsWorklist
             // or failed) is tried again (Messenger::queue).
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')
                 ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)")
-                ->whereNotIn('m.status', [SmsMessage::LOGGED, SmsMessage::FAILED]))
+                // Same as Messenger::queue's retry: also skipped for no phone, or as out of date while paused.
+                ->whereNotIn('m.status', [SmsMessage::LOGGED, SmsMessage::FAILED])
+                ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)
+                    ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%'))))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
             ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')

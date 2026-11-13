@@ -33,7 +33,9 @@ final class SendingControls
         // Texts being handed over right now count too: a second send started during the first one's hand-over
         // passed the limit check and both went.
         return SmsMessage::query()->where(fn ($q) => $q->where('sent_at', '>=', BusinessDate::today()->startOfDay()->utc()->format('Y-m-d H:i:s'))
-            ->where('status', '!=', SmsMessage::LOGGED)->orWhere('status', SmsMessage::SENDING))->count();
+            ->where('status', '!=', SmsMessage::LOGGED)
+            // Being handed over now (a row left SENDING by a crashed worker stops counting after a day).
+            ->orWhere(fn ($q) => $q->where('status', SmsMessage::SENDING)->where('updated_at', '>=', BusinessDate::today()->startOfDay()->utc()->format('Y-m-d H:i:s'))))->count();
     }
 
     /** In test mode, whether this number must not receive a real text. */

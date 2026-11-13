@@ -28,7 +28,10 @@ class SmsDeliveryReportController extends Controller
         // A report can arrive before the send's own reply is saved (the provider id is not stored yet): kept
         // for an hour and applied when it is (SendSms). It used to be dropped, and the text stayed "Sent".
         if ($message === null && $id !== '' && ($status === 'Success' || in_array($status, self::FAILED, true))) {
-            Cache::put(self::EARLY.$id, ['status' => $status, 'reason' => $reason], now()->addHour());
+            // A later "Failed" never replaces an earlier "Success" (reports can arrive out of order).
+            if (($cached = Cache::get(self::EARLY.$id)) === null || ($cached['status'] ?? null) !== 'Success') {
+                Cache::put(self::EARLY.$id, ['status' => $status, 'reason' => $reason], now()->addHour());
+            }
         }
         if ($message !== null) {
             self::apply($message, $status, $reason);
@@ -48,7 +51,8 @@ class SmsDeliveryReportController extends Controller
         if ($status === 'Success') {
             $message->update(['status' => SmsMessage::DELIVERED, 'delivered_at' => now(), 'error' => null]);
         } elseif (in_array($status, self::FAILED, true)) {
-            $message->update(['status' => SmsMessage::FAILED, 'error' => 'Not delivered: '.self::explain($reason)]);
+            // The provider's own code kept too: the retry rules look for permanent ones (blacklist, invalid number).
+            $message->update(['status' => SmsMessage::FAILED, 'error' => 'Not delivered: '.self::explain($reason).($reason !== self::explain($reason) ? ' ('.$reason.')' : '')]);
         }
     }
 
