@@ -86,15 +86,6 @@ new class extends Component
 
             return;
         }
-        // The same adjustment for this customer a few minutes ago (two admins, or entered twice): asked first.
-        if (! $this->confirmRepeat && ($twin = \App\Models\AccountAdjustment::query()->with('createdBy:id,name')->where('customer_id', $this->customerId)->where('type', $validated['type'])
-            ->where('amount', \App\Support\Decimal::normalize((string) $validated['amount']))->where('operation_key', '!=', $this->operationKey)
-            ->where('created_at', '>=', now()->subMinutes(10))->latest('id')->first()) !== null) {
-            $this->addError('confirmRepeat', 'The same adjustment (KES '.\App\Support\Decimal::format((string) $twin->amount).') was recorded for this customer at '
-                .$twin->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i').($twin->createdBy ? ' by '.$twin->createdBy->name : '').'. If this is another one, tick the box and save again.');
-
-            return;
-        }
         try {
             $customer = Customer::findOrFail($this->customerId);
             $service->record(
@@ -106,6 +97,7 @@ new class extends Component
                 reason: $validated['reason'],
                 reference: filled($validated['reference'] ?? null) ? $validated['reference'] : null,
                 operationKey: $this->operationKey,
+                askIfRepeated: ! $this->confirmRepeat,
             );
         } catch (ValidationException|AuthorizationException $e) {
             throw $e;

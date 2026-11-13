@@ -33,6 +33,7 @@ class AccountAdjustmentService
         ?string $operationKey = null,
         ?string $category = null,
         ?string $refundMethod = null,
+        bool $askIfRepeated = false,
     ): AccountAdjustment {
         Idempotency::assertValidKey($operationKey);
         if ($category !== null && ! in_array([$category, $type], [['REFUND', 'DEBIT_ADJUSTMENT'], ['WRITE_OFF', 'CREDIT_ADJUSTMENT']], true)) {
@@ -72,11 +73,22 @@ class AccountAdjustmentService
         ] + ($category !== null ? ['category' => $category] : []) + ($refundMethod !== null ? ['refund_method' => $refundMethod] : []));
 
         try {
-            return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category, $refundMethod) {
+            return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category, $refundMethod, $askIfRepeated) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
                 $createdBy = Staff::admin($createdBy);
                 if ($existing = Idempotency::replay(AccountAdjustment::query(), $operationKey, $hash)) {
                     return $existing;
+                }
+                // The same adjustment, refund or write-off for this customer a few minutes ago, asked under the lock (two
+                // admins at once both recorded it). Asked by the forms; refunds and write-offs are refused outright
+                // within two minutes (their forms have no box to confirm).
+                $twin = AccountAdjustment::query()->with('createdBy:id,name')->where('customer_id', $customer->id)->where('type', $type)
+                    ->where('amount', $amount)->where(fn ($q) => $category === null ? $q->whereNull('category') : $q->where('category', $category))
+                    ->where('created_at', '>=', now()->subMinutes($category === null ? 10 : 2))->latest('id')->first();
+                if ($twin !== null && ($askIfRepeated || $category !== null)) {
+                    throw ValidationException::withMessages([$category === null ? 'confirmRepeat' : 'amount' => 'The same '.($category === 'REFUND' ? 'refund' : ($category === 'WRITE_OFF' ? 'write-off' : 'adjustment'))
+                        .' (KES '.Decimal::format((string) $twin->amount).') was recorded for this customer at '.$twin->created_at?->timezone(BusinessDate::timezone())->format('H:i')
+                        .($twin->createdBy ? ' by '.$twin->createdBy->name : '').'.'.($category === null ? ' If this is another one, tick the box and save again.' : ' Reload the account to see it.')]);
                 }
                 // No new debt on an inactive account: nobody chases it (refunds of credit are still allowed).
                 // (A credit as well: it would sit where no list shows it, as a payment would.)

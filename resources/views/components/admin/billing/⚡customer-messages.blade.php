@@ -38,8 +38,14 @@ new class extends Component
         }
         $message = $messenger->sendFromStaff($customer, $filled, $actor);
         $this->reset('body');
-        $this->dispatch('toast', type: $message->status === 'SKIPPED' ? 'warning' : 'success',
-            message: $message->status === 'SKIPPED' ? 'Not sent: this customer has no usable mobile number.' : 'Message queued for '.$customer->name.'.');
+        // What really happens to it (an inactive customer's or a paused one read as "queued").
+        $hold = \App\Sms\SendingControls::holdReason();
+        $this->dispatch('toast', type: $message->status === 'SKIPPED' || $hold !== null ? 'warning' : 'success',
+            message: match (true) {
+                $message->status === 'SKIPPED' => 'Not sent: '.lcfirst(\Illuminate\Support\Str::after((string) ($message->error ?? 'this customer has no usable mobile number.'), 'Not sent: ')),
+                $hold !== null => 'Message for '.$customer->name.' is waiting: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')),
+                default => 'Message queued for '.$customer->name.'.',
+            });
     }
 
     public function setOptOut(bool $optOut): void

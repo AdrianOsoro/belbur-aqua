@@ -25,6 +25,7 @@ use App\Services\MeterReadingCorrectionService;
 use App\Services\MeterStockService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Services\ServiceFeeService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
@@ -447,4 +448,22 @@ it('takes a little water read on the 1st into the previous month instead of bill
 
     expect(Bill::query()->where('connection_id', $installation->connection_id)->where('status', '!=', 'VOID')->pluck('billing_period')->map(fn ($d) => $d->format('Y-m'))->all())->toBe(['2026-10'])
         ->and(Bill::query()->where('connection_id', $installation->connection_id)->where('status', '!=', 'VOID')->value('current_reading'))->toBe('5.5000');
+});
+
+// Round 14.
+
+it('asks before recording the same cash payment twice, even from two screens at once', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $pay = fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '1100.00', 'CASH', now(), $this->admin, askIfRepeated: true);
+    $pay();
+
+    expect($pay)->toThrow(ValidationException::class);
+    expect(Payment::query()->where('customer_id', $customer->id)->count())->toBe(1);
+});
+
+it('refuses a new service fee on an inactive customer', function () {
+    $installation = ($this->installation)();
+    $installation->connection->customer->update(['status' => 'INACTIVE']);
+
+    expect(fn () => app(ServiceFeeService::class)->create($installation->connection->fresh(), '2500', '0', now(), $this->admin))->toThrow(ValidationException::class);
 });

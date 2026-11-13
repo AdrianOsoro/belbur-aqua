@@ -2,10 +2,12 @@
 
 namespace App\Services;
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\BusinessDate;
@@ -32,6 +34,24 @@ class CustomerConnectionLifecycleService
                 throw ValidationException::withMessages(['name' => 'Someone else changed this customer since you opened the form. Close it and open Edit details again to see their changes.']);
             }
 
+            // (Also a disconnected one: its last water may still be unbilled, and once inactive it dropped off the
+            // missing list, or its final bill landed on an account that cannot take a payment.)
+            if ($attributes['status'] === 'INACTIVE' && $customer->exists) {
+                foreach ($customer->connections()->where('status', 'DISCONNECTED')->get() as $disconnected) {
+                    $off = $disconnected->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('effective_date')->orderByDesc('id')->value('effective_date');
+                    if ($off === null) {
+                        continue;
+                    }
+                    $offDay = CarbonImmutable::parse((string) $off);
+                    $month = $offDay->day === 1 ? $offDay->startOfMonth()->subMonth() : $offDay->startOfMonth();
+                    $readBefore = MeterReading::query()->whereHas('meterInstallation', fn ($q) => $q->where('connection_id', $disconnected->id))
+                        ->where('reading_purpose', 'BILLING')->whereDate('billing_period', '<', $month->toDateString())->exists();
+                    $billed = Bill::query()->where('connection_id', $disconnected->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $month->toDateString())->exists();
+                    if ($readBefore && ! $billed) {
+                        throw ValidationException::withMessages(['status' => $disconnected->connection_number.' had water in '.$month->format('F Y').' before it was disconnected, not billed yet. Close the connection with its final reading (or bill that month) before deactivating the customer.']);
+                    }
+                }
+            }
             if ($attributes['status'] === 'INACTIVE' && $customer->exists
                 && $customer->connections()->where('status', 'ACTIVE')->exists()) {
                 throw ValidationException::withMessages([

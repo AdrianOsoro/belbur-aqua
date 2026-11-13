@@ -51,12 +51,17 @@ class ServiceFeeService
             if ($connection->customer_id !== $customer->id) {
                 throw ValidationException::withMessages(['connection' => 'Connection ownership changed while assessing the fee. Please retry.']);
             }
+            // Not on an inactive (closed) account: the debt could not be paid there, and no list shows it.
+            if ($customer->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['connection' => $customer->name.' is inactive: reactivate the customer before charging a fee.']);
+            }
             $standardFee = $this->money($standardFee, 'standard_fee');
             $pipingFee = $this->money($pipingFee, 'piping_fee');
 
-            if ($connection->serviceFee()->exists()) {
+            if (($existing = $connection->serviceFee()->with('createdBy:id,name')->first()) !== null) {
                 throw ValidationException::withMessages([
-                    'connection' => 'This connection already has a New Service Fee.',
+                    'connection' => 'This connection already has a New Service Fee (KES '.Decimal::format(Decimal::add((string) $existing->standard_fee, (string) $existing->piping_fee))
+                        .($existing->createdBy ? ', charged by '.$existing->createdBy->name : '').'). Nothing more was charged.',
                 ]);
             }
 

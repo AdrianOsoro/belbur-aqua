@@ -250,6 +250,12 @@ new class extends Component
             {{ $message }}
         </div>
     @enderror
+    {{-- (A refusal from the fee itself, e.g. already charged by another admin, was shown nowhere.) --}}
+    @error('connection')
+        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+            {{ $message }}
+        </div>
+    @enderror
 
     <div class="flex flex-wrap items-end gap-3">
         <div class="min-w-64 flex-1">

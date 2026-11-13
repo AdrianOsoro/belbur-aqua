@@ -480,6 +480,7 @@ class PaymentService
         ?ServiceFee $serviceFee = null,
         bool $allowRepeatedReference = false,
         bool $receiptRemainder = false,
+        bool $askIfRepeated = false,
     ): Payment {
         Idempotency::assertValidKey($operationKey);
         // Amounts are rounded to cents here (an established contract, see ServiceFeePaymentIdempotencyTest);
@@ -519,7 +520,7 @@ class PaymentService
         $hash = Idempotency::hash($payload);
 
         try {
-            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference, $receiptRemainder) {
+            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference, $receiptRemainder, $askIfRepeated) {
                 // Lock order everywhere: the receipt first, then customers. A split held the receipt and one
                 // customer and waited for a second customer that a manual entry held while waiting for the
                 // receipt: a database deadlock.
@@ -535,6 +536,13 @@ class PaymentService
                 // waits and then replays it, rather than being refused as a repeated reference.
                 if ($existing = Idempotency::replay(Payment::query(), $operationKey, $hash)) {
                     return $existing;
+                }
+                // The same amount and method for this customer a few minutes ago, asked under the customer's lock (two
+                // admins at the desk at the same moment both recorded it, and the customer got two receipts).
+                if ($askIfRepeated && ($twin = Payment::query()->with('recordedBy:id,name')->where('customer_id', $customer->id)->where('method', $method)->whereNull('reversed_at')
+                    ->where('amount', $amount)->where('created_at', '>=', now()->subMinutes(10))->latest('id')->first()) !== null) {
+                    throw ValidationException::withMessages(['confirmRepeat' => 'KES '.Decimal::format((string) $twin->amount).' '.(['MPESA' => 'M-Pesa', 'CASH' => 'cash', 'BANK' => 'bank', 'OTHER' => 'other'][$twin->method] ?? $twin->method).' was recorded for this customer at '
+                        .$twin->created_at?->timezone(BusinessDate::timezone())->format('H:i').($twin->recordedBy ? ' by '.$twin->recordedBy->name : '').' ('.$twin->payment_number.'). If this is another payment, tick "This is another payment" and save again.']);
                 }
                 // Not onto an inactive (closed) account: its credit sits where no list or total shows it.
                 if ($customer->status !== 'ACTIVE') {

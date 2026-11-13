@@ -196,6 +196,7 @@ new class extends Component
                 accountAdjustment: $adjustment,
                 serviceFee: $serviceFee,
                 allowRepeatedReference: $this->differentPayment,
+                askIfRepeated: ! $this->confirmRepeat,
             );
             $this->operationKey = (string) Str::uuid();
             $this->differentPayment = false;
@@ -294,19 +295,6 @@ new class extends Component
 
             return false;
         }
-        // The same amount and method for this customer a few minutes ago (two admins at the desk, or one entered
-        // twice): asked, not recorded twice unseen.
-        if (! $this->confirmRepeat && is_numeric($this->amount) && ($twin = Payment::query()->with('recordedBy:id,name')->where('customer_id', $this->selectedCustomerId)
-            ->where('method', $this->method)->whereNull('reversed_at')->where('amount', \App\Support\Decimal::normalize((string) $this->amount))
-            // (not this very payment sent again after a lost reply: that replays it)
-            ->where(fn ($q) => $q->whereNull('operation_key')->orWhere('operation_key', '!=', $this->operationKey))
-            ->where('created_at', '>=', now()->subMinutes(10))->latest('id')->first()) !== null) {
-            $this->addError('confirmRepeat', 'KES '.\App\Support\Decimal::format((string) $twin->amount).' '.strtolower((string) $twin->method).' was recorded for this customer at '
-                .$twin->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i').($twin->recordedBy ? ' by '.$twin->recordedBy->name : '').' ('.$twin->payment_number.'). If this is another payment, tick the box and save again.');
-
-            return false;
-        }
-
         return true;
     }
 
