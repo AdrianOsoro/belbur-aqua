@@ -8,6 +8,7 @@ use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
 use App\Models\Meter;
 use App\Models\User;
+use App\Models\Zone;
 use App\Services\ConnectionStatusService;
 use App\Services\CustomerConnectionLifecycleService;
 use App\Support\BusinessDate;
@@ -38,6 +39,9 @@ final class CustomerImporter
 {
     /** Warnings that do not need a person's attention, so are not shown as notes on the plan. */
     private const QUIET_WARNINGS = ['TEXT_TRIMMED', 'STATUS_NORMALIZED', 'NUMERIC_IDENTIFIER_CONVERTED'];
+
+    /** Columns the import does not act on: a bad value there is left out, not a reason to skip the customer. */
+    private const OPTIONAL_FIELDS = ['OpeningArrears', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote'];
 
     public const CREATE = 'CREATE';
 
@@ -74,7 +78,7 @@ final class CustomerImporter
                 $idCounts[$values['CustomerID']] = ($idCounts[$values['CustomerID']] ?? 0) + 1;
             }
             if ($values['MeterNo'] !== null) {
-                $meterCounts[$values['MeterNo']] = ($meterCounts[$values['MeterNo']] ?? 0) + 1;
+                $meterCounts[self::meterKey($values['MeterNo'])] = ($meterCounts[self::meterKey($values['MeterNo'])] ?? 0) + 1;
             }
             if ($values['Phone'] !== null) {
                 $phones[$values['Phone']] = true;
@@ -84,7 +88,8 @@ final class CustomerImporter
         $existing = [];
         foreach (array_chunk(array_map('strval', array_keys($idCounts)), 1000) as $chunk) {
             Customer::query()->whereIn('legacy_customer_id', $chunk)->withCount('connections')
-                ->get(['id', 'customer_number', 'name', 'legacy_customer_id'])
+                ->with(['connections:id,customer_id,status,zone', 'connections.meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter:id,meter_number')])
+                ->get(['id', 'customer_number', 'name', 'phone', 'legacy_customer_id'])
                 ->each(function (Customer $customer) use (&$existing): void {
                     $existing[(string) $customer->legacy_customer_id] = $customer;
                 });
@@ -103,10 +108,11 @@ final class CustomerImporter
                 });
         }
 
+        // Compared without leading zeros when all digits: "023103325" is the meter registered as 23103325.
         $existingMeters = [];
         foreach (array_chunk(array_map('strval', array_keys($meterCounts)), 1000) as $chunk) {
-            foreach (Meter::query()->whereIn('meter_number', $chunk)->pluck('meter_number') as $meter) {
-                $existingMeters[$meter] = true;
+            foreach (Meter::query()->whereIn(DB::raw("CASE WHEN meter_number ~ '^[0-9]+$' THEN COALESCE(NULLIF(LTRIM(meter_number, '0'), ''), '0') ELSE meter_number END"), $chunk)->pluck('meter_number') as $meter) {
+                $existingMeters[self::meterKey((string) $meter)] = true;
             }
         }
 
@@ -115,9 +121,11 @@ final class CustomerImporter
         $unlinked = [];
         $lastNine = array_values(array_unique(array_filter(array_map(fn ($phone) => self::lastNine((string) $phone), array_keys($phones)))));
         foreach (array_chunk($lastNine, 1000) as $chunk) {
-            Customer::query()->whereNull('legacy_customer_id')
+            // Imported customers too: someone re-submitted through the Google Form gets a new CustomerID and was
+            // imported a second time.
+            Customer::query()
                 ->whereIn(DB::raw("RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9)"), $chunk)
-                ->get(['id', 'customer_number', 'name', 'phone'])
+                ->get(['id', 'customer_number', 'name', 'phone', 'legacy_customer_id'])
                 ->each(function (Customer $customer) use (&$unlinked): void {
                     $unlinked[$this->namePhoneKey($customer->name, $customer->phone)] ??= $customer;
                 });
@@ -195,10 +203,20 @@ final class CustomerImporter
         $values = $result['normalized'];
         $legacyId = $values['CustomerID'];
         $errors = [];
+        $setAside = [];
         foreach ($result['issues'] as $issue) {
-            if ($issue['severity'] === 'error') {
-                $errors[] = $issue['field'].': '.$issue['message'];
+            if ($issue['severity'] !== 'error') {
+                continue;
             }
+            // A value the import does not use (arrears are confirmed on the go-live checklist; reconnection and
+            // "disconnected by" details are history) no longer stops the whole customer from being imported.
+            if (in_array($issue['field'], self::OPTIONAL_FIELDS, true)) {
+                $values[$issue['field']] = null;
+                $setAside[] = $issue['field'].' was left out ('.$issue['message'].')';
+
+                continue;
+            }
+            $errors[] = $issue['field'].': '.$issue['message'];
         }
         if ($legacyId !== null && mb_strlen($legacyId) > 50) {
             $errors[] = 'CustomerID: must be at most 50 characters.';
@@ -225,7 +243,12 @@ final class CustomerImporter
                 $customerId = $customer->id;
                 $customerNumber = $customer->customer_number;
                 if ($customer->connections_count > 0) {
-                    $notes = ['Already imported as '.$customerNumber.' with a connection; nothing to change.'];
+                    // An updated workbook is not applied to customers already imported: say what differs, so the
+                    // office does not assume a re-upload changed a phone, a meter or a disconnection.
+                    $changes = $this->differences($customer, $values);
+                    $notes = [$changes === []
+                        ? 'Already imported as '.$customerNumber.' with a connection; nothing to change.'
+                        : 'Already imported as '.$customerNumber.'. Changed in the file but NOT applied (change it on the customer\'s page): '.implode('; ', $changes).'.'];
                 } elseif ($service === null) {
                     array_unshift($notes, 'Already imported as '.$customerNumber.'; no service data to add.');
                 } else {
@@ -236,7 +259,9 @@ final class CustomerImporter
                     }
                 }
             } elseif ($match !== null) {
-                $notes = ['Possible duplicate of existing customer '.$match->customer_number.' (same name and phone, added manually). Not imported, to avoid a duplicate account.'];
+                $notes = [$match->legacy_customer_id === null
+                    ? 'Possible duplicate of existing customer '.$match->customer_number.' (same name and phone, added manually). Not imported, to avoid a duplicate account.'
+                    : 'Possible duplicate of '.$match->customer_number.' (same name and phone, imported with CustomerID '.$match->legacy_customer_id.'). Not imported: if it is the same person submitted again, keep their first CustomerID in the file.'];
             } elseif ($legacyId !== null && ctype_digit($legacyId) && ($twin = $loose[ltrim($legacyId, '0') ?: '0'] ?? null) !== null) {
                 $notes = ['CustomerID '.$legacyId.' matches '.$twin->customer_number.' (imported as '.$twin->legacy_customer_id.') once leading zeros are ignored: Excel may have dropped them. Not imported, to avoid a duplicate. Fix the ID in the file.'];
             } else {
@@ -251,8 +276,12 @@ final class CustomerImporter
                 }
             }
 
-            if ($action !== self::SKIP && $values['OpeningArrears'] !== null && (float) $values['OpeningArrears'] !== 0.0) {
-                $notes[] = 'OpeningArrears is not imported. Record the opening balance separately once reconciled.';
+            // (OpeningArrears is confirmed on the go-live checklist; the import dialog says so once, not on every row.)
+            // A zone not on the zones list is created as a new one: a typo ("Belbu") split a zone in two.
+            $zone = $values['Zone'] ?? null;
+            if ($action !== self::SKIP && $zone !== null && $zone !== '' && ! in_array(mb_strtolower($zone), array_map('mb_strtolower', $this->knownZones()), true)) {
+                $near = collect($this->knownZones())->first(fn (string $known) => levenshtein(mb_strtolower($known), mb_strtolower($zone)) <= 2);
+                $notes[] = 'Zone "'.$zone.'" is not on the zones list and will be created'.($near !== null ? ': did you mean '.$near.'?' : '.');
             }
         }
 
@@ -267,7 +296,7 @@ final class CustomerImporter
             'customer_number' => $customerNumber,
             'service' => $action === self::SKIP ? null : $service,
             'errors' => $errors,
-            'notes' => $notes,
+            'notes' => [...$notes, ...($errors === [] ? $setAside : [])],
         ];
     }
 
@@ -287,8 +316,8 @@ final class CustomerImporter
             $meter === null => 'No meter number, so no connection is created.',
             preg_match('/\A0+\z/', $meter) === 1 => 'Meter number is a placeholder (all zeros); add the connection manually.',
             mb_strlen($meter) > 50 => 'Meter number is longer than 50 characters; add the connection manually.',
-            ($meterCounts[$meter] ?? 0) > 1 => 'Meter '.$meter.' appears on '.$meterCounts[$meter].' rows in this file; add the connection manually to the correct customer.',
-            isset($existingMeters[$meter]) => 'Meter '.$meter.' is already registered; add the connection manually.',
+            ($meterCounts[self::meterKey($meter)] ?? 0) > 1 => 'Meter '.$meter.' appears on '.$meterCounts[self::meterKey($meter)].' rows in this file (counting leading zeros as the same); add the connection manually to the correct customer.',
+            isset($existingMeters[self::meterKey($meter)]) => 'Meter '.$meter.' is already registered; add the connection manually.',
             $values['ConnectionDate'] === null => 'ConnectionDate is missing, so no connection was created.',
             $values['OpeningReading'] === null => 'OpeningReading is missing, so no meter was installed.',
             ! in_array($status, ['ACTIVE', 'DISCONNECTED'], true) => 'Status '.$status.' is not imported; add the connection manually.',
@@ -414,6 +443,54 @@ final class CustomerImporter
         }
 
         return 'That meter or customer number is already in use.';
+    }
+
+    /**
+     * What the file says differently about a customer already imported.
+     *
+     * @param  array<string, mixed>  $values
+     * @return list<string>
+     */
+    private function differences(Customer $customer, array $values): array
+    {
+        $changes = [];
+        if (mb_strtolower(trim($customer->name)) !== mb_strtolower(trim((string) $values['Name']))) {
+            $changes[] = 'name "'.$customer->name.'" → "'.$values['Name'].'"';
+        }
+        if ($values['Phone'] !== null && self::lastNine((string) $customer->phone) !== self::lastNine((string) $values['Phone'])) {
+            $changes[] = 'phone '.($customer->phone ?: 'none').' → '.$values['Phone'];
+        }
+        $connection = $customer->connections->first();
+        if ($connection !== null) {
+            $fileStatus = $values['Status'] ?? 'ACTIVE';
+            if (in_array($fileStatus, ['ACTIVE', 'DISCONNECTED'], true) && $fileStatus !== $connection->status) {
+                $changes[] = 'connection '.strtolower($connection->status).' → '.strtolower($fileStatus);
+            }
+            $meter = $connection->meterInstallations->first()?->meter?->meter_number;
+            if ($values['MeterNo'] !== null && $meter !== null && self::meterKey((string) $values['MeterNo']) !== self::meterKey((string) $meter)) {
+                $changes[] = 'meter '.$meter.' → '.$values['MeterNo'];
+            }
+            if ($values['Zone'] !== null && $connection->zone !== null && mb_strtolower(trim((string) $values['Zone'])) !== mb_strtolower(trim($connection->zone))) {
+                $changes[] = 'zone '.$connection->zone.' → '.$values['Zone'];
+            }
+        }
+
+        return $changes;
+    }
+
+    /** @var list<string>|null */
+    private ?array $zoneNames = null;
+
+    /** @return list<string> */
+    private function knownZones(): array
+    {
+        return $this->zoneNames ??= Zone::names();
+    }
+
+    /** A meter number as compared: all-digit numbers without leading zeros. */
+    private static function meterKey(string $meter): string
+    {
+        return ctype_digit($meter) ? (ltrim($meter, '0') ?: '0') : $meter;
     }
 
     private function namePhoneKey(string $name, ?string $phone): string

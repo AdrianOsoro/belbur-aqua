@@ -161,9 +161,17 @@ final class CutoverChecklist
         $balances = array_diff_key($balances, $attention);
         $readings = array_filter($readings, fn (array $reading): bool => ! isset($attention[$reading['customer_id']]));
 
-        // Missing amounts first (they need a decision), then the largest balances.
-        uksort($attention, fn (int $a, int $b): int => [($sortKey[$a] ?? null) !== null, Decimal::compare('0', $sortKey[$a] ?? '0'), $a]
-            <=> [($sortKey[$b] ?? null) !== null, Decimal::compare('0', $sortKey[$b] ?? '0'), $b]);
+        // Missing amounts first (they need a decision), then the largest balances (comparing against zero
+        // only split them into zero and non-zero, so the rest came out in customer order).
+        uksort($attention, function (int $a, int $b) use ($sortKey): int {
+            $amountA = $sortKey[$a] ?? null;
+            $amountB = $sortKey[$b] ?? null;
+            if ($amountA === null || $amountB === null) {
+                return [$amountA !== null, $a] <=> [$amountB !== null, $b];
+            }
+
+            return Decimal::compare((string) $amountB, (string) $amountA) ?: $a <=> $b;
+        });
 
         $owed = '0.00';
         $credit = '0.00';

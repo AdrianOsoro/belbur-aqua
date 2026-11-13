@@ -323,7 +323,19 @@ new class extends Component
                                 <div wire:key="reading-{{ $installation->id }}" class="space-y-1">
                                     <div class="text-xs text-zinc-500">Meter {{ $installation->meter?->meter_number }}</div>
                                     @if (in_array($installation->id, $customer->verified_installation_ids, true))
-                                        <flux:badge color="green" size="sm">Verified · {{ $installation->initial_reading }}</flux:badge>
+                                        {{-- Correctable until a reading depends on it (a typo confirmed in bulk). --}}
+                                        <div x-data="{ correcting: false }" class="space-y-1">
+                                            <div class="flex items-center gap-2">
+                                                <flux:badge color="green" size="sm">Verified · {{ $installation->initial_reading }}</flux:badge>
+                                                <button type="button" class="ba-tap text-xs underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
+                                            </div>
+                                            <div x-show="correcting" x-cloak class="flex flex-wrap items-start gap-2">
+                                                <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-36" aria-label="Corrected opening reading" />
+                                                <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the correction" class="w-64" />
+                                                <flux:button size="sm" wire:click="verifyReading({{ $installation->id }})">Save correction</flux:button>
+                                            </div>
+                                            @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                        </div>
                                     @else
                                         <div class="flex flex-wrap items-start gap-2">
                                             <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-36" aria-label="Opening reading" />

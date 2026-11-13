@@ -43,6 +43,9 @@ final class WaterBalance
     /** @var array<string, array<string, int>> meter code => [period => months its volume covers, when more than one] */
     private array $gaps = [];
 
+    /** @var array<string, array<string, true>> meter code => [period => true]: a first reading with no opening reading */
+    private array $startingPoints = [];
+
     /**
      * The water balance for each month from $from to $to, oldest first.
      *
@@ -190,10 +193,17 @@ final class WaterBalance
         $meters = SourceMeter::query()->with(['readings' => fn ($query) => $query->whereDate('period', '<=', $to->toDateString())->orderBy('period')])->get();
         $volumes = [];
         $this->gaps = [];
+        $this->startingPoints = [];
         foreach ($meters as $meter) {
             $previous = (string) $meter->opening_reading;
             $previousPeriod = null;
+            // No opening reading was ever set (0, no install date): the first month counts everything the meter
+            // ever measured. For the borehole that put its lifetime total into one month (48,250 m³, "98% lost").
+            $unknownStart = $meter->installed_on === null && Decimal::compare((string) $meter->opening_reading, '0', 4) === 0;
             foreach ($meter->readings as $reading) {
+                if ($unknownStart && $previousPeriod === null) {
+                    $this->startingPoints[$meter->code][$reading->period->toDateString()] = true;
+                }
                 $volumes[$meter->code][$reading->period->toDateString()] = Decimal::subtract((string) $reading->reading_value, $previous, 4);
                 // A month without a reading puts its pumping into the next reading's volume: say so.
                 $span = $previousPeriod === null ? 1 : (int) round(CarbonImmutable::parse($previousPeriod)->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth()));
@@ -213,6 +223,9 @@ final class WaterBalance
     {
         $warnings = [];
         foreach ([SourceMeter::EXTRACTION => 'borehole', SourceMeter::DOMESTIC => 'domestic homestead', SourceMeter::BULK_SUPPLY => 'bulk supply'] as $code => $label) {
+            if (isset($this->startingPoints[$code][$period->toDateString()])) {
+                $warnings[] = 'The '.$label.' meter has no opening reading, so this first month counts everything it ever measured. Set its opening reading on Source readings.';
+            }
             if (($span = $this->gaps[$code][$period->toDateString()] ?? 1) > 1) {
                 $warnings[] = 'The '.$label.' meter has no reading for '.$period->subMonth()->format('F Y').", so this month's figure covers {$span} months of water.";
             }
@@ -225,7 +238,9 @@ final class WaterBalance
         $transmission = $extracted !== null && $bulk !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $bulk, 4) : null;
         $distribution = $bulk !== null ? Decimal::subtract($bulk, $billed, 4) : null;
         $total = $extracted !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $billed, 4) : null;
+        // Not with a borehole figure that is really its lifetime total (no opening reading).
         $nrw = $extracted !== null && Decimal::compare($extracted, '0', 4) > 0 && $total !== null
+            && ! isset($this->startingPoints[SourceMeter::EXTRACTION][$period->toDateString()])
             ? round((float) $total / (float) $extracted * 100, 1)   // a display percentage, never money
             : null;
 

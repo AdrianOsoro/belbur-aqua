@@ -56,6 +56,7 @@ it('matches the workbook water balance: September without a bulk meter, October 
 
     // October, as in the spreadsheet dashboard: extraction 2,001, domestic 0.1, bulk supply 1,243, billed 951.2777.
     SourceMeter::where('code', 'BULK_SUPPLY')->first()->update(['opening_reading' => '500.0000', 'installed_on' => '2026-10-01']);
+    SourceMeter::where('code', 'DOMESTIC')->first()->update(['installed_on' => '2026-10-01']); // new meter, starting at 0
     $this->sources->recordMonth(['EXTRACTION' => '22107', 'DOMESTIC' => '0.1', 'BULK_SUPPLY' => '1743'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
     ($this->bill)('2', 'North', '2026-10-01', '951.2777');
     $october = app(WaterBalance::class)->month(Carbon::parse('2026-10-01'));
@@ -122,6 +123,8 @@ it('records source readings from the screen after a confirmation, for meter agen
 });
 
 it('shows the water statistics with charts, data tables and the month\'s money', function () {
+    // New meters starting at 0 (with an install date, so their first month is a real volume).
+    SourceMeter::query()->whereIn('code', ['EXTRACTION', 'DOMESTIC'])->update(['installed_on' => '2026-10-01']);
     $this->sources->recordMonth(['EXTRACTION' => '2001', 'DOMESTIC' => '0.1'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
     ($this->bill)('1', 'North', '2026-10-01', '12');
     ($this->bill)('2', 'South', '2026-10-01', '3');

@@ -51,9 +51,9 @@ new #[Title('Financial reports')] class extends Component
     {
         return response()->streamDownload(function () use ($reports): void {
             $out = fopen('php://output', 'wb');
-            \App\Support\Csv::row($out, ['month', 'water_bills', 'fees', 'debit_adjustments', 'total_billed', 'collected', 'collection_efficiency_percent'], ',', '"', '');
+            \App\Support\Csv::row($out, ['month', 'water_bills_issued', 'fees', 'adjustments', 'total_billed', 'collected', 'collection_efficiency_percent', 'partial_month'], ',', '"', '');
             foreach ($reports->billingAndCollections($this->months) as $row) {
-                \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['efficiency']], ',', '"', '');
+                \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['efficiency'], $row['partial'] ? 'yes' : 'no'], ',', '"', '');
             }
             fclose($out);
         }, 'billing-and-collections-'.BusinessDate::today()->format('Y-m').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
@@ -138,7 +138,7 @@ new #[Title('Financial reports')] class extends Component
         <flux:text>Billed: water bills by billing month, plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month. Efficiency above 100% means arrears were paid off.</flux:text>
         <div class="overflow-x-auto rounded-xl border">
             <table class="min-w-full text-right text-sm">
-                <thead class="bg-zinc-50"><tr><th class="p-3 text-left">Month</th><th class="p-3">Water bills</th><th class="p-3">Fees</th><th class="p-3">Adjustments</th><th class="p-3">Total billed</th><th class="p-3">Collected</th><th class="p-3">Efficiency</th></tr></thead>
+                <thead class="bg-zinc-50"><tr><th class="p-3 text-left">Month</th><th class="p-3">Water bills issued</th><th class="p-3">Fees</th><th class="p-3">Adjustments</th><th class="p-3">Total billed</th><th class="p-3">Collected</th><th class="p-3">Efficiency</th></tr></thead>
                 <tbody class="divide-y">
                     @foreach ($collections as $row)
                         <tr wire:key="month-{{ $row['month']->format('Y-m') }}">
@@ -148,7 +148,7 @@ new #[Title('Financial reports')] class extends Component
                             <td class="p-3 tabular-nums">{{ number_format((float) $row['adjustments'], 2) }}</td>
                             <td class="p-3 font-semibold tabular-nums">{{ number_format((float) $row['billed'], 2) }}</td>
                             <td class="p-3 tabular-nums text-green-700">{{ number_format((float) $row['collected'], 2) }}</td>
-                            <td @class(['p-3 tabular-nums', 'text-amber-700' => $row['efficiency'] !== null && (float) $row['efficiency'] < 80])>{{ $row['efficiency'] !== null ? $row['efficiency'].'%' : '—' }}</td>
+                            <td @class(['p-3 tabular-nums', 'text-amber-700' => $row['efficiency'] !== null && (float) $row['efficiency'] < 80])>{{ $row['efficiency'] !== null ? $row['efficiency'].'%' : ($row['partial'] ? 'month so far' : '—') }}</td>
                         </tr>
                     @endforeach
                 </tbody>

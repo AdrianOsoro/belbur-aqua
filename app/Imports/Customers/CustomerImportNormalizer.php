@@ -229,6 +229,16 @@ final class CustomerImportNormalizer
             $issues[] = $this->issue('TEXT_TOO_LONG', $field, 'The exact-text field exceeds its '.$limit.'-character limit.');
         }
 
+        // Excel re-saves turn identifiers into "1781431429743.0" or "1,781,432,392,467": the same ID, which
+        // used to be imported as a new customer (or a second meter). Read them as the plain number, with a note.
+        if ($field !== 'Phone' && preg_match('/\A[0-9]+\.0+\z/', $value) === 1) {
+            $issues[] = $this->issue('IDENTIFIER_DECIMAL_DROPPED', $field, 'Read "'.$value.'" as '.strstr($value, '.', true).' (Excel had added ".0").', 'warning');
+            $value = (string) strstr($value, '.', true);
+        } elseif ($field !== 'Phone' && preg_match('/\A[0-9]{1,3}(?:,[0-9]{3})+\z/', $value) === 1) {
+            $issues[] = $this->issue('IDENTIFIER_COMMAS_DROPPED', $field, 'Read "'.$value.'" as '.str_replace(',', '', $value).' (Excel had added thousands commas).', 'warning');
+            $value = str_replace(',', '', $value);
+        }
+
         if ($field === 'Phone') {
             if (preg_match('/\A[0-9]{10}\z/', $value) !== 1) {
                 $issues[] = $this->issue('PHONE_FORMAT', $field, 'The source phone is not ten digits; it was preserved without padding or reformatting.', 'warning');

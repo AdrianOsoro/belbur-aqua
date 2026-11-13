@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\CutoverEvent;
 use App\Models\MeterInstallation;
 use App\Models\User;
+use App\Support\ActivityLog;
 use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonInterface;
@@ -38,8 +39,23 @@ class CutoverService
             $customer = Customer::query()->whereHas('connections', fn ($query) => $query->whereKey($connectionId))->lockForUpdate()->firstOrFail();
             $actor = Staff::admin($actor);
             $installation = MeterInstallation::query()->lockForUpdate()->findOrFail($installation->id);
-            if (CutoverEvent::query()->where('meter_installation_id', $installation->id)->where('type', CutoverEvent::OPENING_READING)->exists()) {
-                throw ValidationException::withMessages(['openingReading' => 'This opening reading is already verified.']);
+            $verified = CutoverEvent::query()->where('meter_installation_id', $installation->id)->where('type', CutoverEvent::OPENING_READING)->lockForUpdate()->first();
+            if ($verified !== null) {
+                // A verified opening reading can still be corrected while nothing has been read against it: a typo
+                // confirmed in bulk otherwise blocked the meter for good (too high) or overbilled it (too low).
+                if (Decimal::compare((string) $installation->initial_reading, $reading, 4) === 0 || $installation->readings()->exists()) {
+                    throw ValidationException::withMessages(['openingReading' => 'This opening reading is already verified'
+                        .($installation->readings()->exists() ? ' and readings are recorded against it. Use Reading Corrections instead.' : '.')]);
+                }
+                if (blank($reason)) {
+                    throw ValidationException::withMessages(['openingReading' => 'Give a reason for correcting the verified opening reading.']);
+                }
+                $previous = (string) $installation->initial_reading;
+                $installation->update(['initial_reading' => $reading]);
+                $verified->update(['previous_value' => $previous, 'confirmed_value' => $reading, 'reason' => trim((string) $reason), 'recorded_by' => $actor->id]);
+                ActivityLog::record('corrected', $installation, ['initial_reading' => [$previous, $reading]], 'Verified opening reading corrected: '.trim((string) $reason));
+
+                return $verified;
             }
 
             $previous = (string) $installation->initial_reading;

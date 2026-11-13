@@ -113,3 +113,16 @@ it('uses the Nairobi operating day for future-date rules', function () {
     expect(BusinessDate::today()->toDateString())->toBe('2026-11-01')
         ->and(BusinessDate::isFuture(Carbon::parse('2026-11-01')))->toBeFalse();
 });
+
+it('corrects a verified opening reading while nothing has been read against the meter', function () {
+    // Confirmed in bulk with a typo (1041.4256 for 41.4256): the meter would be blocked for good.
+    $this->installation->update(['initial_reading' => '1041.4256']);
+    $this->cutover->verifyOpeningReading($this->installation, '1041.4256', $this->admin);
+
+    expect(fn () => $this->cutover->verifyOpeningReading($this->installation, '41.4256', $this->admin))->toThrow(ValidationException::class, 'reason');
+    $event = $this->cutover->verifyOpeningReading($this->installation, '41.4256', $this->admin, 'Typo in the spreadsheet');
+
+    expect($this->installation->fresh()->initial_reading)->toBe('41.4256')
+        ->and($event->previous_value)->toBe('1041.4256')
+        ->and(CutoverEvent::query()->where('type', 'OPENING_READING')->count())->toBe(1);
+});
