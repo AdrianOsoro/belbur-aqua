@@ -2,6 +2,7 @@
 
 namespace App\Imports\Customers;
 
+use App\Sms\PhoneNumber;
 use App\Support\BusinessDate;
 
 /**
@@ -240,8 +241,9 @@ final class CustomerImportNormalizer
         }
 
         if ($field === 'Phone') {
-            if (preg_match('/\A[0-9]{10}\z/', $value) !== 1) {
-                $issues[] = $this->issue('PHONE_FORMAT', $field, 'The source phone is not ten digits; it was preserved without padding or reformatting.', 'warning');
+            // Only a number texts cannot reach is worth a note: "0725 597 104" and "+254 725 597 104" are fine.
+            if (preg_match('/\A[0-9]{10}\z/', $value) !== 1 && PhoneNumber::kenyan($value) === null) {
+                $issues[] = $this->issue('PHONE_FORMAT', $field, 'This phone is not a Kenyan mobile number texts can reach; it was kept as written.', 'warning');
             }
         } elseif (preg_match('/\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][+-]?[0-9]+\z/', $value) === 1) {
             $issues[] = $this->issue('SCIENTIFIC_TEXT_IDENTIFIER', $field, 'Scientific notation in a text identifier cannot be safely interpreted.');

@@ -31,11 +31,13 @@ class RunCustomerImport implements ShouldQueue
 
     public function handle(CustomerImporter $importer): void
     {
-        $task = CustomerImportTask::query()->find($this->taskId);
-        if ($task === null || $task->status !== CustomerImportTask::QUEUED) {
+        // Claimed in one conditional UPDATE: two copies of this job that both read QUEUED ran the import twice.
+        $claimed = CustomerImportTask::query()->whereKey($this->taskId)->where('status', CustomerImportTask::QUEUED)
+            ->update(['status' => CustomerImportTask::RUNNING, 'started_at' => now(), 'updated_at' => now()]);
+        if ($claimed !== 1) {
             return;
         }
-        $task->update(['status' => CustomerImportTask::RUNNING, 'started_at' => now()]);
+        $task = CustomerImportTask::query()->findOrFail($this->taskId);
 
         try {
             $result = $importer->import(

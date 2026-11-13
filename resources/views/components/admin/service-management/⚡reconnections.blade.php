@@ -1,15 +1,15 @@
 <?php
 
-use Illuminate\Support\Facades\Gate;
-use App\Queries\ConnectionSearch;
-use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Models\ReconnectionRequest;
+use App\Queries\ConnectionSearch;
 use App\Services\AccountService;
 use App\Services\ReconnectionService;
 use Carbon\Carbon;
 use Flux\Flux;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -22,11 +22,14 @@ new class extends Component
 
     #[\Livewire\Attributes\Url]
     public string $search = '';
+
     /** all | ready (paid up, nothing started) | started (fee assessed or approved) */
     #[\Livewire\Attributes\Url]
     public string $show = 'all';
+
     /** The review window is open. */
     public bool $showDetail = false;
+
     /** What was just done, shown as a green banner (in the window, or on the page once the list is finished). */
     public ?string $doneMessage = null;
 
@@ -56,19 +59,29 @@ new class extends Component
         }
         $this->dispatch('toast', message: $this->doneMessage, type: 'success');
     }
+
     #[Locked]
     public ?int $selectedConnectionId = null;
+
     #[Locked]
     public ?int $selectedRequestId = null;
+
     #[Locked]
     public ?int $selectedDisconnectionId = null;
+
     #[Locked]
     public ?string $requestOperationKey = null;
+
     public string $effectiveDate = '';
+
     public string $notes = '';
+
     public bool $allowWaterArrears = false;
+
     public bool $allowUnpaidFee = false;
+
     public string $approvalReason = '';
+
     public ?string $successMessage = null;
 
     public function mount(): void
@@ -202,7 +215,13 @@ new class extends Component
 
     private function selectedRequest(): ReconnectionRequest
     {
-        return ReconnectionRequest::query()->where('connection_id', $this->selectedConnectionId)->findOrFail($this->selectedRequestId);
+        // Only an open request: one cancelled meanwhile by another admin is not acted on from a stale screen.
+        $request = ReconnectionRequest::query()->where('connection_id', $this->selectedConnectionId)->findOrFail($this->selectedRequestId);
+        if (! in_array($request->status, ['PENDING', 'APPROVED'], true)) {
+            throw ValidationException::withMessages(['request' => 'This request was '.strtolower($request->status).' meanwhile. Reopen the customer to see where it stands.']);
+        }
+
+        return $request;
     }
 
     private function perform(callable $action): void
@@ -255,7 +274,6 @@ new class extends Component
             'started' => $connections->filter(fn ($c) => $c->open_request !== null)->values(),
             default => $connections,
         };
-
 
         return [$filtered, $counts];
     }

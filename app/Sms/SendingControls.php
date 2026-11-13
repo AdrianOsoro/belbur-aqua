@@ -30,8 +30,10 @@ final class SendingControls
     {
         // sent_at holds UTC without a zone: compare with the business midnight in UTC (comparing with the
         // Nairobi time itself left the limit off between midnight and 3 am).
-        return SmsMessage::query()->where('sent_at', '>=', BusinessDate::today()->startOfDay()->utc()->format('Y-m-d H:i:s'))
-            ->where('status', '!=', SmsMessage::LOGGED)->count();
+        // Texts being handed over right now count too: a second send started during the first one's hand-over
+        // passed the limit check and both went.
+        return SmsMessage::query()->where(fn ($q) => $q->where('sent_at', '>=', BusinessDate::today()->startOfDay()->utc()->format('Y-m-d H:i:s'))
+            ->where('status', '!=', SmsMessage::LOGGED)->orWhere('status', SmsMessage::SENDING))->count();
     }
 
     /** In test mode, whether this number must not receive a real text. */

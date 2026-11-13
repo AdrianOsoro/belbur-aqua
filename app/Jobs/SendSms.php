@@ -2,11 +2,15 @@
 
 namespace App\Jobs;
 
+use App\Http\Controllers\SmsDeliveryReportController;
 use App\Models\SmsMessage;
+use App\Sms\Messenger;
 use App\Sms\SendingControls;
 use App\Sms\SmsGateway;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Sends one recorded message, at most once. The message is claimed (QUEUED/FAILED → SENDING) in a single
@@ -34,22 +38,34 @@ class SendSms implements ShouldQueue
         // Test mode first: a text it holds back is LOGGED for good. Checked after the pause, such texts were
         // PAUSED instead, and "Send paused texts" later sent them for real, with weeks-old figures.
         if (SendingControls::blockedByTestMode($message->phone, $message->kind)) {
-            SmsMessage::query()->whereKey($message->id)->whereIn('status', [SmsMessage::QUEUED, SmsMessage::FAILED])
+            SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED)
                 ->update(['status' => SmsMessage::LOGGED, 'error' => 'Test mode: not sent to the customer.', 'sent_at' => null, 'updated_at' => now()]);
 
             return;
         }
 
-        // Staff alerts are not held by the pause or the daily limit: they may be about why texts are held.
-        if ($message->kind !== 'system_alert' && ($reason = SendingControls::holdReason()) !== null) {
-            SmsMessage::query()->whereKey($message->id)->whereIn('status', [SmsMessage::QUEUED, SmsMessage::FAILED])
-                ->update(['status' => SmsMessage::PAUSED, 'error' => $reason, 'updated_at' => now()]);
-
+        // Still right to send, as things are now (STOP, deactivated, new phone, paid, too old).
+        if ($message->status === SmsMessage::QUEUED && ! app(Messenger::class)->checkBeforeSend($message)) {
             return;
         }
 
-        $claimed = SmsMessage::query()->whereKey($message->id)->whereIn('status', [SmsMessage::QUEUED, SmsMessage::FAILED])
-            ->update(['status' => SmsMessage::SENDING, 'updated_at' => now()]);
+        // The limit check and the claim together, one sender at a time: checked apart, two texts both saw room
+        // for one more under the daily limit. Staff alerts are not held by the pause or the limit: they may be
+        // about why texts are held. Only a QUEUED text is claimed: FAILED is the provider's word on an attempt
+        // (a failed-delivery report), and a second copy of this job used to claim it and text the customer
+        // again. A deliberate retry (Messenger::retry) puts it back to QUEUED first.
+        $claimed = DB::transaction(function () use ($message): int {
+            DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-sms-claim'))");
+            if ($message->kind !== 'system_alert' && ($reason = SendingControls::holdReason()) !== null) {
+                SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED)
+                    ->update(['status' => SmsMessage::PAUSED, 'error' => $reason, 'updated_at' => now()]);
+
+                return 0;
+            }
+
+            return SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED)
+                ->update(['status' => SmsMessage::SENDING, 'updated_at' => now()]);
+        });
         if ($claimed !== 1) {
             return; // Already sent, being sent, or no longer meant to be sent.
         }
@@ -82,5 +98,9 @@ class SendSms implements ShouldQueue
             // When it was handed over: also for UNCONFIRMED, which may have gone out and counts toward the daily limit.
             'sent_at' => in_array($result['status'], [SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::LOGGED], true) ? now() : null,
         ]);
+        // A delivery report that beat the send's reply here.
+        if (filled($result['provider_message_id'] ?? null) && ($early = Cache::pull(SmsDeliveryReportController::EARLY.$result['provider_message_id'])) !== null) {
+            SmsDeliveryReportController::apply($message->refresh(), (string) $early['status'], (string) $early['reason']);
+        }
     }
 }

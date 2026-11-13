@@ -16,7 +16,6 @@ use Livewire\Attributes\On;
  */
 new class extends CustomerEditingComponent
 {
-
     public Customer $customer;
 
     /** @var array<string, string> the Customers list this page was opened from */
@@ -123,7 +122,7 @@ new class extends CustomerEditingComponent
         // Same rule, same figures as the Disconnections list (one definition, so the two cannot disagree).
         // The list's own row: its amount is what is overdue past the disconnection days, as in the warning text
         // (all overdue water, a bigger figure, was shown here).
-        $active->isNotEmpty() && ($due = app(\App\Queries\CollectionsWorklist::class)->dueForDisconnection()->where('customers.id', $customer->id)->first()) !== null
+        $active->isNotEmpty() && ($due = app(\App\Queries\CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->first()) !== null
             ? ['red', 'exclamation-triangle', 'Due for disconnection: KES '.\App\Support\Decimal::format((string) $due->overdue).' overdue since '.\Carbon\CarbonImmutable::parse($due->since)->format('j M Y').'.'] : null,
         $estimated ? ['amber', 'calculator', 'The last bill used an estimated reading. Read the meter on the next round.'] : null,
         ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,

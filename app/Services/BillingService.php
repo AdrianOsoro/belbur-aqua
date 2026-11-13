@@ -14,6 +14,7 @@ use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -38,8 +39,10 @@ class BillingService
                     ->orWhereDate('effective_to', '>=', $billingPeriod);
             })
             ->orderByDesc('effective_from');
+        // A share lock: bill writers for different customers read the same tariff side by side (an exclusive
+        // lock queued every bill behind the last one); a supersession (FOR UPDATE) still waits for them.
         if (DB::transactionLevel() > 0) {
-            $query->lockForUpdate();
+            $query->sharedLock();
         }
         $tariff = $query->first();
         // READ COMMITTED may recheck a closed predecessor after a lock wait;
@@ -151,27 +154,61 @@ class BillingService
         $previous = MeterReading::query()->where('reading_purpose', 'BILLING')
             ->whereIn('meter_installation_id', MeterInstallation::query()->where('connection_id', $connection->id)->select('id'))
             ->where('billing_period', '<', $period->toDateString())->max('billing_period');
-        if ($previous === null) {
+        $from = $previous !== null ? CarbonImmutable::parse((string) $previous)->startOfMonth()->addMonth() : $this->firstBillableMonth($connection);
+        if ($from === null) {
             return 1;
         }
+        // The status history once, not once per month (a long gap ran a query for every month).
+        $events = $this->statusEvents($connection, $period);
         $months = 0;
-        for ($month = CarbonImmutable::parse((string) $previous)->startOfMonth()->addMonth(); $month->lessThanOrEqualTo($period); $month = $month->addMonth()) {
-            $this->disconnectedAllMonth($connection, $month) || $months++;
+        for ($month = $from; $month->lessThanOrEqualTo($period); $month = $month->addMonth()) {
+            $this->disconnectedAllMonth($connection, $month, $events) || $months++;
         }
 
         return max(1, $months);
     }
 
     /**
+     * The first month a connection's first bill covers: from when its meter's starting reading was taken in
+     * the app (fitted, or entered), never before the connection's billing start. A new meter missed on its
+     * first round was billed as one month at the band for all its water, and the missed month stayed
+     * "missing" for good. Null when there is no meter.
+     */
+    public function firstBillableMonth(Connection $connection): ?CarbonImmutable
+    {
+        $installation = MeterInstallation::query()->where('connection_id', $connection->id)->orderBy('installed_at')->orderBy('id')->first(['installed_at', 'created_at']);
+        if ($installation === null) {
+            return null;
+        }
+        $months = array_filter([
+            $installation->installed_at->format('Y-m'),
+            // The starting reading is the one entered then (an imported meter's is the spreadsheet's last).
+            $installation->created_at?->timezone(BusinessDate::timezone())->format('Y-m'),
+            $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->format('Y-m') : null,
+        ]);
+
+        return CarbonImmutable::createFromFormat('!Y-m', max($months)) ?: null;
+    }
+
+    /** @return Collection<int, \stdClass> */
+    private function statusEvents(Connection $connection, CarbonInterface $until): Collection
+    {
+        return DB::table('connection_status_events')->where('connection_id', $connection->id)
+            ->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])->whereDate('effective_date', '<=', CarbonImmutable::parse($until->toDateString())->endOfMonth()->toDateString())
+            ->orderBy('effective_date')->orderBy('id')->get(['event_type', 'effective_date']);
+    }
+
+    /**
      * Whether the connection had no supply for the whole month: disconnected on or before the 1st and not
      * reconnected during it. Such a month has no water and no standing fee to bill.
+     *
+     * @param  Collection<int, \stdClass>|null  $events  the connection's status history, when already loaded
      */
-    public function disconnectedAllMonth(Connection $connection, CarbonInterface $month): bool
+    public function disconnectedAllMonth(Connection $connection, CarbonInterface $month, ?Collection $events = null): bool
     {
         $start = CarbonImmutable::parse($month->toDateString())->startOfMonth();
-        $events = DB::table('connection_status_events')->where('connection_id', $connection->id)
-            ->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])->whereDate('effective_date', '<=', $start->endOfMonth()->toDateString())
-            ->orderBy('effective_date')->orderBy('id')->get(['event_type', 'effective_date']);
+        $events = ($events ?? $this->statusEvents($connection, $start))
+            ->filter(fn ($e) => substr((string) $e->effective_date, 0, 10) <= $start->endOfMonth()->toDateString());
         // A disconnection that takes effect on the 1st leaves the whole month without water.
         $before = $events->filter(fn ($e) => substr((string) $e->effective_date, 0, 10) <= $start->toDateString())->last();
 

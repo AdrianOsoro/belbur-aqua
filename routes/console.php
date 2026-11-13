@@ -241,6 +241,14 @@ Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(Busine
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 
+// This month's and next month's billing-period rows exist before anyone bills: created on first use, two
+// bills at once waited on each other for the new row.
+Schedule::call(function () {
+    foreach ([BusinessDate::today()->startOfMonth(), BusinessDate::today()->startOfMonth()->addMonth()] as $month) {
+        DB::table('billing_periods')->insertOrIgnore(['period' => $month->toDateString(), 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
+    }
+})->dailyAt('00:05')->timezone(BusinessDate::timezone())->name('billing-period-rows');
+
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue
 // worker, and a text to the staff alert phones (at most once a day for the same problems).
 Schedule::call(fn () => SystemHealth::beat('scheduler'))->everyFiveMinutes()->name('scheduler-heartbeat');

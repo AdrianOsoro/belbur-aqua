@@ -99,6 +99,9 @@ class WorkOrderService
         if ($order->type === 'RECONNECTION' && $connection !== null && $connection->status === 'DISCONNECTED') {
             throw ValidationException::withMessages(['outcome' => 'Confirm the reconnection on the Reconnections page: that closes this job.']);
         }
+        if ($order->type === 'INSTALLATION' && $connection !== null && $connection->status === 'PENDING') {
+            throw ValidationException::withMessages(['outcome' => 'Record the meter installation on the customer\'s Connections tab: that closes this job.']);
+        }
 
         return $this->close($order, 'DONE', $outcome, $actor, $photoPath);
     }

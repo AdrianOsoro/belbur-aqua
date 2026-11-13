@@ -59,7 +59,7 @@ class AccountAdjustmentService
             'customer' => $customer->id, 'connection' => $connection?->id, 'actor' => $createdBy->id,
             'type' => $type, 'amount' => $amount, 'date' => $date,
             'reference' => $reference, 'reason' => $reason,
-        ] + ($category !== null ? ['category' => $category] : []));
+        ] + ($category !== null ? ['category' => $category] : []) + ($refundMethod !== null ? ['refund_method' => $refundMethod] : []));
 
         try {
             return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category, $refundMethod) {

@@ -6,6 +6,7 @@ use App\Models\CollectionHold;
 use App\Models\Customer;
 use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
+use App\Models\SmsMessage;
 use App\Models\User;
 use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
@@ -128,8 +129,12 @@ class CollectionAgreementService
         $graceCutoff = $on->subDays(self::GRACE_DAYS)->toDateString();
         $start = $plan->created_at->copy()->utc();
 
+        // Paid after the plan was agreed, or recorded after it (the payment form keeps minutes only: a payment
+        // entered a few seconds after agreeing was dated 10:00:00 and did not count). And not after the day
+        // asked about (a review "as at 22 Nov" counted a payment of 25 Nov).
         $payments = DB::table('payments')->where('customer_id', $plan->customer_id)->whereNull('reversed_at')
-            ->where('paid_at', '>=', BusinessDate::instant($start));
+            ->where(fn ($q) => $q->where('paid_at', '>=', BusinessDate::instant($start))->orWhere('created_at', '>=', $start->format('Y-m-d H:i:s')))
+            ->where('paid_at', '<', BusinessDate::instant(CarbonImmutable::parse($on->toDateString(), BusinessDate::timezone())->addDay()));
         // A water plan is kept with money for water: what went to a reconnection or new-service fee does not
         // count (a 3,000 new-service fee once "completed" a 3,000 water plan).
         $toFees = (string) DB::table('payment_allocations')->whereIn('payment_id', (clone $payments)->select('id'))
@@ -231,9 +236,13 @@ class CollectionAgreementService
                 }
                 $due = $next->due_date->toDateString();
                 if ($due >= $on->toDateString() && $due <= $on->addDays(2)->toDateString()) {
-                    app(CustomerNotifications::class)->instalmentReminder($plan->customer, $next);
-                    $next->update(['reminded_at' => now()]);
-                    $sent++;
+                    // Marked as reminded only when a text is on its way: one skipped (no phone yet) is tried again
+                    // on the next run, after the phone is corrected.
+                    $message = app(CustomerNotifications::class)->instalmentReminder($plan->customer, $next);
+                    if ($message !== null && $message->status !== SmsMessage::SKIPPED) {
+                        $next->update(['reminded_at' => now()]);
+                        $sent++;
+                    }
                 }
             });
 

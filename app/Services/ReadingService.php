@@ -97,6 +97,11 @@ class ReadingService
             if ($readingDate->toDateString() < $installation->installed_at->toDateString()) {
                 throw ValidationException::withMessages(['readingDate' => 'The reading date cannot be before the meter installation date.']);
             }
+            // Billing starts with the connection's own first month: after a change of owner the new owner's
+            // connection starts the next month (the outgoing owner's final bill covers the month of the change).
+            if ($readingPurpose === 'BILLING' && $connection->connected_at !== null && $billingPeriod->format('Y-m') < CarbonImmutable::parse((string) $connection->connected_at)->format('Y-m')) {
+                throw ValidationException::withMessages(['billingPeriod' => 'Billing for this connection starts in '.CarbonImmutable::parse((string) $connection->connected_at)->format('F Y').': '.$billingPeriod->format('F Y').' is billed to the previous owner.']);
+            }
             if ($readingPurpose === 'BILLING' && $billingPeriod->format('Y-m') < $installation->installed_at->format('Y-m')) {
                 throw ValidationException::withMessages(['billingPeriod' => 'This meter was installed in '.$installation->installed_at->format('F Y').': there is nothing to bill for '.$billingPeriod->format('F Y').'.']);
             }
@@ -127,11 +132,15 @@ class ReadingService
                 $this->trueUpEstimates($installation, $billingPeriod, $readingValue, $recordedBy);
             }
 
-            $previousReading = $installation->readings()
+            $previous = $installation->readings()
                 ->where('reading_purpose', 'BILLING')
                 ->where('billing_period', '<', $billingPeriod->toDateString())
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value')
-                ?? $installation->initial_reading;
+                ->orderByDesc('billing_period')->orderByDesc('id')->first(['reading_value', 'reading_date', 'billing_period']);
+            $previousReading = $previous->reading_value ?? $installation->initial_reading;
+            // Months are read in order on the dial too: September's reading cannot be taken before August's.
+            if ($readingPurpose === 'BILLING' && $previous !== null && $readingDate->toDateString() < $previous->reading_date->toDateString()) {
+                throw ValidationException::withMessages(['readingDate' => $previous->billing_period->format('F Y').'\'s reading was taken on '.$previous->reading_date->format('j M Y').': this one cannot be dated before it.']);
+            }
 
             $minimumReading = $readingPurpose === 'BILLING' ? $previousReading : $installation->initial_reading;
             if (Decimal::compare($readingValue, (string) $minimumReading, 4) < 0) {

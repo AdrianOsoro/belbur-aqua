@@ -91,7 +91,11 @@ class BillingPeriodService
     private function lockedPeriod(CarbonInterface $month, bool $forUpdate): BillingPeriod
     {
         $period = $this->month($month)->toDateString();
-        DB::table('billing_periods')->insertOrIgnore(['period' => $period, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
+        // Created only when missing: inserting it every time made concurrent bill writers wait on each other.
+        // Rows for this month and the next are made ahead of time (routes/console.php), so this is rare.
+        if (! DB::table('billing_periods')->whereDate('period', $period)->exists()) {
+            DB::table('billing_periods')->insertOrIgnore(['period' => $period, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
+        }
         $query = BillingPeriod::query()->whereDate('period', $period);
 
         return ($forUpdate ? $query->lockForUpdate() : $query->sharedLock())->firstOrFail();

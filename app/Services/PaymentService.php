@@ -6,12 +6,14 @@ use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\MpesaTransaction;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\PaymentAllocationAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Models\User;
+use App\Mpesa\MpesaPayments;
 use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
@@ -388,13 +390,23 @@ class PaymentService
      *
      * @return bool whether the reference is a confirmed share of an earlier payment's
      */
-    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer): bool
+    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer, string $amount = '0.00'): bool
     {
         if ($reference === null) {
             return false;
         }
-        // A reversed payment no longer holds its reference: the money can be recorded again correctly.
-        $existing = Payment::query()->with('customer:id,customer_number,name')->whereNull('reversed_at')
+        // A known M-Pesa receipt never pays out more than it brought in, whichever screen records it (a split
+        // receipt of 1,000 took another 500 through Record payment with "confirm the split" ticked).
+        if ($method === 'MPESA' && ($received = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->max('amount')) !== null) {
+            $recorded = MpesaPayments::liveTotal($reference);
+            if (Decimal::compare(Decimal::add($recorded, $amount), Decimal::normalize((string) $received)) > 0) {
+                throw ValidationException::withMessages(['transactionReference' => 'M-Pesa '.strtoupper(trim($reference)).' brought in KES '.Decimal::format(Decimal::normalize((string) $received))
+                    .' and KES '.Decimal::format($recorded).' of it is already recorded: at most KES '.Decimal::format(Decimal::subtract(Decimal::normalize((string) $received), $recorded)).' is left.']);
+            }
+        }
+        // A reversed payment no longer holds its reference: the money can be recorded again correctly. Only the
+        // same kind of payment counts: a bank slip number can equal an unrelated M-Pesa code.
+        $existing = Payment::query()->with('customer:id,customer_number,name')->whereNull('reversed_at')->where('method', $method)
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->orderBy('id')->get();
         if ($existing->isEmpty()) {
             return false;
@@ -475,20 +487,23 @@ class PaymentService
 
         try {
             return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference) {
+                // Lock order everywhere: the receipt first, then customers. A split held the receipt and one
+                // customer and waited for a second customer that a manual entry held while waiting for the
+                // receipt: a database deadlock.
+                $this->lockReference($transactionReference);
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
                 $recordedBy = Staff::admin($recordedBy);
                 [$target, $column] = $targets === [] ? [null, null] : $this->lockTarget($customer, $targets[0]);
                 $connectionId = $target !== null
                     ? $target->connection_id
                     : $customer->connections()->where('status', 'ACTIVE')->orderBy('id')->lockForUpdate()->first()?->id;
-                // An exact receipt replay only returns the original receipt; it never reapplies credit.
-                // Lock the reference before the replay check, so a concurrent retry of this same payment waits
-                // here and then replays it, rather than being refused as a repeated reference.
-                $this->lockReference($transactionReference);
+                // An exact receipt replay only returns the original receipt; it never reapplies credit. The
+                // reference is locked (above) before the replay check, so a concurrent retry of this same payment
+                // waits and then replays it, rather than being refused as a repeated reference.
                 if ($existing = Idempotency::replay(Payment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
-                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer);
+                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer, $amount);
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,

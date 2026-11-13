@@ -145,7 +145,7 @@ it('compares re-uploaded arrears with the balance confirmed at go-live', functio
     expect($same[2]['notes'][0])->toContain('nothing to change');
 
     $changed = ($this->plan)([($this->row)('1781431429743', ['OpeningArrears' => '2500.00'])]);
-    expect($changed[2]['notes'][0])->toContain('opening arrears 2477.42 → 2500.00 (confirmed at go-live as 2477.42');
+    expect($changed[2]['notes'][0])->toContain('opening arrears 2477.42 → 2500.00 (the account\'s opening balance is 2477.42');
 });
 
 it('imports the second of two rows for one person when the first cannot be imported', function () {

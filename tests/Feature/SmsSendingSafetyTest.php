@@ -92,7 +92,8 @@ describe('sending each text at most once', function () {
     it('records a retried message that fails again as failed, not stuck sending', function () {
         $message = ($this->message)('FAILED', extra: ['error' => 'InsufficientBalance', 'attempts' => 1]);
         $this->gateway->script = [['status' => 'FAILED', 'error' => 'InsufficientBalance']];
-        ($this->run)($message);
+        // A failed text goes again only by a deliberate retry (the send job itself claims only QUEUED texts).
+        app(\App\Sms\Messenger::class)->retry($message);
 
         expect($message->fresh())->status->toBe('FAILED')->attempts->toBe(2);
     });

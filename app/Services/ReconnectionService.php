@@ -90,6 +90,11 @@ class ReconnectionService
             if ($request->status === 'CONFIRMED') {
                 throw ValidationException::withMessages(['request' => 'This request is already confirmed.']);
             }
+            // A cancelled request (another admin, or a stale screen) is not approved: water went back on with
+            // no fee and no reason.
+            if (! in_array($request->status, ['PENDING', 'APPROVED'], true) || $request->cancelled_at !== null) {
+                throw ValidationException::withMessages(['request' => 'This request was cancelled. Start a new request to reconnect.']);
+            }
             $reason = $reason === null ? null : trim($reason);
             if (($allowWaterArrears || $allowUnpaidFee) && ! filled($reason)) {
                 throw ValidationException::withMessages(['reason' => 'A reason is required for each requested financial exception.']);
@@ -119,6 +124,9 @@ class ReconnectionService
             $actor = Staff::admin($actor);
             $this->lifecycle->assertActiveCustomer($customer);
             $this->currentCycle($request, $connection);
+            if ($request->status === 'CANCELLED' || $request->cancelled_at !== null) {
+                throw ValidationException::withMessages(['request' => 'This request was cancelled. Start a new request to reconnect.']);
+            }
             if ($request->status === 'CONFIRMED') {
                 $this->currentConfirmation($request, $connection);
                 $event = ConnectionStatusEvent::query()->findOrFail($request->status_event_id);

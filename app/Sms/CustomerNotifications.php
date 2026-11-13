@@ -139,13 +139,22 @@ final class CustomerNotifications
     {
         $this->safely('overdue_reminder', function () use ($bill, $outstanding) {
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
-            $body = $this->render('overdue_reminder', $customer, [
-                '{month}' => $bill->billing_period->format('F Y'),
-                '{outstanding}' => Decimal::format($outstanding),
-                '{due}' => $bill->due_date->format('j M Y'),
-            ]);
-            $this->messenger->queue($customer, 'overdue_reminder', $body, 'bill:'.$bill->id);
+            $this->messenger->queue($customer, 'overdue_reminder', $this->reminderBody($bill, $outstanding), 'bill:'.$bill->id);
         });
+    }
+
+    public function reminderBody(Bill $bill, string $outstanding): string
+    {
+        return $this->render('overdue_reminder', $bill->connection()->firstOrFail()->customer()->firstOrFail(), [
+            '{month}' => $bill->billing_period->format('F Y'),
+            '{outstanding}' => Decimal::format($outstanding),
+            '{due}' => $bill->due_date->format('j M Y'),
+        ]);
+    }
+
+    public function warningBody(Customer $customer, string $overdue, string $since): string
+    {
+        return $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
     }
 
     /** One warning per debt (its oldest due date) while the customer stays on the disconnection list. */
@@ -161,7 +170,7 @@ final class CustomerNotifications
             return;
         }
         $this->safely('disconnection_warning', function () use ($customer, $overdue, $since) {
-            $body = $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
+            $body = $this->warningBody($customer, $overdue, $since);
             // Once per debt: a customer who pays up and falls behind again (a new "since" date) is warned about the
             // new debt. Keyed by calendar month, a customer listed on 30 Nov was warned again on 1 Dec.
             $sinceDate = CarbonImmutable::createFromFormat('!j M Y', $since);
@@ -215,14 +224,18 @@ final class CustomerNotifications
         });
     }
 
-    public function instalmentReminder(Customer $customer, PaymentArrangementInstalment $instalment): void
+    /** @return SmsMessage|null the reminder (null when switched off, failed to queue, or already sent) */
+    public function instalmentReminder(Customer $customer, PaymentArrangementInstalment $instalment): ?SmsMessage
     {
-        $this->safely('instalment_reminder', function () use ($customer, $instalment) {
+        $message = null;
+        $this->safely('instalment_reminder', function () use ($customer, $instalment, &$message) {
             $body = $this->render('instalment_reminder', $customer, [
                 '{amount}' => Decimal::format((string) $instalment->amount), '{due}' => $instalment->due_date->format('j M Y'),
             ]);
-            $this->messenger->queue($customer, 'instalment_reminder', $body, 'instalment:'.$instalment->id);
+            $message = $this->messenger->queue($customer, 'instalment_reminder', $body, 'instalment:'.$instalment->id);
         });
+
+        return $message?->fresh();
     }
 
     /**

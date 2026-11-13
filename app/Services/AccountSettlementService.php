@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\User;
+use App\Queries\CashUp;
 use App\Queries\CollectionsWorklist;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -28,8 +29,24 @@ class AccountSettlementService
         }
 
         // The customer is locked before the credit is read, so two refunds at once cannot both pass.
-        return DB::transaction(function () use ($customer, $amount, $method, $reference, $reason, $actor, $operationKey) {
+        $refundMethod = match (strtolower(trim($method))) {
+            'cash' => 'CASH', 'bank transfer', 'bank' => 'BANK', default => 'MPESA'
+        };
+
+        return DB::transaction(function () use ($customer, $amount, $method, $reference, $reason, $actor, $operationKey, $refundMethod) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            // A retry of a refund already made returns it (a full refund's retry was refused: no credit left).
+            if (($done = $this->replayed($operationKey, $customer, 'REFUND', $amount, $refundMethod)) !== null) {
+                return $done;
+            }
+            // Cash refunds come out of the drawer: one at a time with deposits, and never more than is in it.
+            if ($refundMethod === 'CASH') {
+                CashDepositService::lockCashbook();
+                $inDrawer = app(CashUp::class)->lowestCashOnHandFrom(BusinessDate::today());
+                if (Decimal::compare($amount, $inDrawer) > 0) {
+                    throw ValidationException::withMessages(['amount' => 'Only KES '.Decimal::format(Decimal::compare($inDrawer, '0') > 0 ? $inDrawer : '0.00').' cash is in the drawer (not yet banked). Refund by M-Pesa or bank instead.']);
+                }
+            }
             $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
             if (Decimal::compare($amount, $credit) > 0) {
                 throw ValidationException::withMessages(['amount' => 'The customer only has KES '.Decimal::format(Decimal::compare($credit, '0') > 0 ? $credit : '0.00').' in credit.']);
@@ -37,9 +54,7 @@ class AccountSettlementService
 
             return $this->adjustments->record($customer, 'DEBIT_ADJUSTMENT', $amount, BusinessDate::today(), $actor,
                 'Credit refunded by '.$method.': '.trim($reason), reference: trim($reference), operationKey: $operationKey, category: 'REFUND',
-                refundMethod: match (strtolower(trim($method))) {
-                    'cash' => 'CASH', 'bank transfer', 'bank' => 'BANK', default => 'MPESA'
-                });
+                refundMethod: $refundMethod);
         });
     }
 
@@ -52,6 +67,10 @@ class AccountSettlementService
 
         return DB::transaction(function () use ($customer, $amount, $reason, $actor, $operationKey) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            // A retry (even after midnight, when "today" changed) returns the write-off already made.
+            if (($done = $this->replayed($operationKey, $customer, 'WRITE_OFF', $amount)) !== null) {
+                return $done;
+            }
             $owed = $this->accounts->accountBalance($customer);
             if (Decimal::compare($amount, $owed) > 0) {
                 throw ValidationException::withMessages(['amount' => 'The customer owes KES '.Decimal::format(Decimal::compare($owed, '0') > 0 ? $owed : '0.00').'; you cannot write off more.']);
@@ -62,6 +81,27 @@ class AccountSettlementService
 
             return $adjustment;
         });
+    }
+
+    /**
+     * The adjustment already made under this retry key, or null when there is none. The same key with a
+     * different customer, kind, amount or refund method is refused rather than returning the wrong one.
+     */
+    private function replayed(?string $operationKey, Customer $customer, string $category, string $amount, ?string $refundMethod = null): ?AccountAdjustment
+    {
+        if ($operationKey === null) {
+            return null;
+        }
+        $existing = AccountAdjustment::query()->where('operation_key', $operationKey)->first();
+        if ($existing === null) {
+            return null;
+        }
+        if ($existing->customer_id !== $customer->id || $existing->category !== $category || Decimal::compare((string) $existing->amount, $amount) !== 0
+            || ($refundMethod !== null && $existing->refund_method !== $refundMethod)) {
+            throw ValidationException::withMessages(['amount' => 'This request was already used for a different adjustment. Refresh the page and try again.']);
+        }
+
+        return $existing;
     }
 
     private function amount(string $amount): string

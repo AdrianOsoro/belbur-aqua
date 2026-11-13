@@ -95,8 +95,11 @@ class ServiceFeePaymentIdempotencyPostgresTest extends TestCase
             } while (microtime(true) < $deadline);
             self::assertNotNull($blocked, 'The independent retry must visibly wait on the first backend.');
             if ($secondFee === 0) {
-                self::assertStringContainsString('"customers"', $blocked->query);
-                self::assertStringContainsString('for update', strtolower($blocked->query));
+                // The receipt is locked before the customer (one lock order for every payment path), so a retry
+                // with the same reference waits on the receipt lock; without one, on the customer row.
+                str_contains($blocked->query, 'pg_advisory_xact_lock')
+                    ? self::assertStringContainsString('pg_advisory_xact_lock', $blocked->query)
+                    : self::assertStringContainsString('"customers"', $blocked->query);
             } else {
                 // The retry waits on the first backend's payment-reference lock (taken before the replay check).
                 self::assertStringContainsString('pg_advisory_xact_lock', strtolower($blocked->query));

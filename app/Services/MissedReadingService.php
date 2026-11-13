@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Connection;
 use App\Models\MeterInstallation;
 use App\Models\MissedReading;
 use App\Models\User;
@@ -36,6 +37,14 @@ class MissedReadingService
             $installation = MeterInstallation::query()->lockForUpdate()->findOrFail($installation->id);
             if ($installation->removed_at !== null) {
                 throw ValidationException::withMessages(['missedReason' => 'This meter has been removed.']);
+            }
+            if ($period->format('Y-m') < $installation->installed_at->format('Y-m')) {
+                throw ValidationException::withMessages(['missedReason' => 'This meter was fitted in '.$installation->installed_at->format('F Y').': there was nothing to read in '.$period->format('F Y').'.']);
+            }
+            // Only for a connection on the round (an agent's screen opened before the disconnection).
+            $status = Connection::query()->whereKey($installation->connection_id)->value('status');
+            if ($status !== 'ACTIVE' && ! Staff::permits($actor, 'manage')) {
+                throw ValidationException::withMessages(['missedReason' => 'This connection is no longer active, so it is not on the reading round. Tell the office.']);
             }
             $hasReading = $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $period->toDateString())->exists();
             if ($hasReading) {

@@ -9,10 +9,12 @@ use App\Models\Payment;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Queries\BillTextInbox;
+use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
@@ -52,6 +54,9 @@ final class Messenger
         // The same test as the gateway binding in AppServiceProvider.
         return config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key')) && ! config('sms.test_mode', false);
     }
+
+    /** @var array<int, string> current wording for collections texts checked on release, by message id */
+    private array $freshBodies = [];
 
     /** Whether the texts being released were each chosen on their own (Send on one text) rather than in bulk. */
     private bool $oneByOne = false;
@@ -208,6 +213,44 @@ final class Messenger
      * Each step is a conditional UPDATE on the row as it is now, so a text another administrator just
      * skipped is not sent, and one they just edited keeps their wording.
      */
+    /**
+     * The last check before a queued text is handed to the provider, with the account as it is now: a text
+     * queued a while ago (a busy queue, a retry) still went to a customer who had since texted STOP, been
+     * deactivated, changed phone, paid, or agreed a plan. Skips it (with the reason) or brings its phone and
+     * collections figures up to date. Returns whether it may be sent.
+     */
+    public function checkBeforeSend(SmsMessage $message): bool
+    {
+        $queued = fn () => SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED);
+        if (($reason = $this->outOfDate($message, SmsMessage::QUEUED)) !== null) {
+            $queued()->update(['status' => SmsMessage::SKIPPED, 'error' => $reason, 'updated_at' => now()]);
+
+            return false;
+        }
+        $changes = [];
+        if (! in_array($message->kind, ['self_service', 'system_alert'], true) && $message->customer !== null) {
+            $phone = PhoneNumber::kenyan($message->customer->phone);
+            if ($phone === null) {
+                $queued()->update(['status' => SmsMessage::SKIPPED, 'error' => 'No valid mobile number on the customer\'s account.', 'updated_at' => now()]);
+
+                return false;
+            }
+            if ($phone !== $message->phone) {
+                $changes['phone'] = $phone; // the customer's number was corrected after it was queued
+            }
+        }
+        if (isset($this->freshBodies[$message->id])) {
+            $changes['body'] = self::plain($this->freshBodies[$message->id]);
+            unset($this->freshBodies[$message->id]);
+        }
+        if ($changes !== []) {
+            $queued()->update($changes + ['updated_at' => now()]);
+            $message->refresh();
+        }
+
+        return true;
+    }
+
     private function sendWaiting(SmsMessage $message, string $from): bool
     {
         $waiting = fn () => SmsMessage::query()->whereKey($message->id)->where('status', $from);
@@ -225,6 +268,11 @@ final class Messenger
                 return false;
             }
             $changes['phone'] = $phone;
+        }
+        // Collections texts go with today's figures, dated when they go (the field countdown runs from then).
+        if (isset($this->freshBodies[$message->id])) {
+            $changes += ['body' => self::plain($this->freshBodies[$message->id]), 'created_at' => now()];
+            unset($this->freshBodies[$message->id]);
         }
         $released = 0;
         if ($message->edited_at === null && ($bill = $this->billOf($message)) !== null) {
@@ -251,6 +299,9 @@ final class Messenger
         $customer = $message->customer;
         if ($customer !== null && $customer->status !== 'ACTIVE' && $message->kind !== 'system_alert') {
             return 'Not sent: the customer is no longer active.';
+        }
+        if ($customer !== null && $message->kind === 'announcement' && $customer->sms_opt_out) {
+            return 'Not sent: the customer texted STOP for announcements.';
         }
         if ($message->kind === 'bill_issued') {
             $bill = $this->billOf($message);
@@ -300,6 +351,27 @@ final class Messenger
             if ($customer !== null && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)
                 && Decimal::compare(app(AccountService::class)->accountBalance($customer), '0') <= 0) {
                 return 'Not sent: the customer no longer owes anything.';
+            }
+            // Still true now, with today's figures: a customer who paid the overdue part, or agreed a plan, while
+            // the text waited was still warned "to avoid disconnection" with the old amount.
+            if ($customer !== null && $message->kind === 'disconnection_warning') {
+                $due = app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->first();
+                if ($due === null) {
+                    return 'Not sent: the customer is no longer due for disconnection (paid, on a plan or on hold).';
+                }
+                $this->freshBodies[$message->id] = app(CustomerNotifications::class)->warningBody($customer, (string) $due->overdue, CarbonImmutable::parse($due->since)->format('j M Y'));
+            }
+            if ($customer !== null && $message->kind === 'overdue_reminder') {
+                $bill = preg_match('/\Abill:(\d+)\z/', (string) $message->subject, $match) === 1 ? Bill::query()->find((int) $match[1]) : null;
+                $owed = $bill === null ? '0.00' : Decimal::subtract((string) $bill->total_charges, (string) $bill->paymentAllocations()->sum('amount'));
+                $water = app(AccountService::class)->overdueWaterArrears($customer);
+                $owed = Decimal::compare($owed, $water) > 0 ? $water : $owed;
+                if ($bill === null || ! in_array($bill->status, Bill::OPEN_STATUSES, true)
+                    || Decimal::compare($owed, (string) config('billing.collections.reminder_min_amount', '100.00')) < 0
+                    || app(CollectionsWorklist::class)->protectedCustomers()->contains('id', $customer->id)) {
+                    return 'Not sent: the bill is paid, or the customer is on a plan or hold.';
+                }
+                $this->freshBodies[$message->id] = app(CustomerNotifications::class)->reminderBody($bill, $owed);
             }
         }
 

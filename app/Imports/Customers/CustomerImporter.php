@@ -74,22 +74,39 @@ final class CustomerImporter
         }
 
         $idCounts = $meterCounts = $phones = [];
-        $this->firstRowByPerson = $this->fileZones = [];
+        $this->firstRowByPerson = $this->fileZones = $this->looseIds = [];
         $spellings = [];
-        foreach ($rows as [$sourceRow, $result]) {
+        foreach ($rows as [, $result]) {
             $values = $result['normalized'];
-            // Only a row that can be imported counts as the person's first: a duplicate of a row refused for
-            // an error used to be skipped too, and neither was imported.
-            $blocked = collect($result['issues'])->contains(fn (array $issue) => $issue['severity'] === 'error' && ! in_array($issue['field'], self::OPTIONAL_FIELDS, true));
-            if (! $blocked && $values['Name'] !== null && $values['Phone'] !== null) {
-                $this->firstRowByPerson[$this->namePhoneKey((string) $values['Name'], $values['Phone'])] ??= $sourceRow;
-            }
             if (filled($values['Zone'] ?? null)) {
                 $spelling = trim((string) $values['Zone']);
                 $spellings[mb_strtolower($spelling)][$spelling] = ($spellings[mb_strtolower($spelling)][$spelling] ?? 0) + 1;
             }
             if ($values['CustomerID'] !== null) {
                 $idCounts[$values['CustomerID']] = ($idCounts[$values['CustomerID']] ?? 0) + 1;
+                // "007" and "7" in one file: the same number once Excel drops the zeros (a later upload already
+                // treats them as one customer, so the same file must not create two).
+                if (ctype_digit($values['CustomerID'])) {
+                    $this->looseIds[ltrim($values['CustomerID'], '0') ?: '0'][$values['CustomerID']] = true;
+                }
+            }
+        }
+        // Only a row that can be imported counts: as a person's first row (a duplicate of a refused row was
+        // skipped too, and neither imported), and as holding a meter (a refused or repeated row kept the valid
+        // row's meter from being installed).
+        foreach ($rows as [$sourceRow, $result]) {
+            $values = $result['normalized'];
+            $id = $values['CustomerID'];
+            $blocked = collect($result['issues'])->contains(fn (array $issue) => $issue['severity'] === 'error' && ! in_array($issue['field'], self::OPTIONAL_FIELDS, true))
+                || ($id !== null && (($idCounts[$id] ?? 0) > 1 || count($this->looseIds[ctype_digit($id) ? (ltrim($id, '0') ?: '0') : ''] ?? []) > 1));
+            $repeat = false;
+            if (! $blocked && $values['Name'] !== null && $values['Phone'] !== null) {
+                $key = $this->namePhoneKey((string) $values['Name'], $values['Phone']);
+                $repeat = isset($this->firstRowByPerson[$key]);
+                $this->firstRowByPerson[$key] ??= $sourceRow;
+            }
+            if (! $blocked && ! $repeat && $values['MeterNo'] !== null) {
+                $meterCounts[self::meterKey($values['MeterNo'])] = ($meterCounts[self::meterKey($values['MeterNo'])] ?? 0) + 1;
             }
         }
         // Each zone under its most common spelling in the file ("Kikapu" on 30 rows, not "kikapu" on the first).
@@ -99,9 +116,6 @@ final class CustomerImporter
         }
         foreach ($rows as [, $result]) {
             $values = $result['normalized'];
-            if ($values['MeterNo'] !== null) {
-                $meterCounts[self::meterKey($values['MeterNo'])] = ($meterCounts[self::meterKey($values['MeterNo'])] ?? 0) + 1;
-            }
             if ($values['Phone'] !== null) {
                 $phones[$values['Phone']] = true;
             }
@@ -145,9 +159,14 @@ final class CustomerImporter
         $this->confirmedArrears = [];
         foreach (array_chunk(array_values(array_map(fn (Customer $c) => $c->id, $existing)), 1000) as $chunk) {
             DB::table('cutover_events')->whereIn('customer_id', $chunk)->where('type', 'OPENING_BALANCE')->orderBy('id')
-                ->get(['customer_id', 'confirmed_value'])
+                ->get(['customer_id', 'confirmed_value', 'created_at'])
                 ->each(function ($event): void {
-                    $this->confirmedArrears[(int) $event->customer_id] = Decimal::normalize((string) $event->confirmed_value);
+                    // Hand-posted corrections since go-live (not refunds or write-offs) count towards it.
+                    $since = DB::table('account_adjustments')->where('customer_id', $event->customer_id)->whereNull('category')
+                        ->whereIn('type', ['DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])->where('created_at', '>=', $event->created_at)
+                        ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))
+                        ->selectRaw("COALESCE(SUM(CASE WHEN type = 'DEBIT_ADJUSTMENT' THEN amount ELSE -amount END), 0) AS net")->value('net');
+                    $this->confirmedArrears[(int) $event->customer_id] = Decimal::add(Decimal::normalize((string) $event->confirmed_value), Decimal::normalize((string) $since));
                 });
         }
 
@@ -214,21 +233,27 @@ final class CustomerImporter
             $counts = ['created' => 0, 'service_added' => 0, 'skipped' => 0, 'failed' => 0];
 
             foreach ($this->plan($batch) as $item) {
-                [$outcome, $customerId, $connectionId, $messages] = $item['action'] === self::SKIP
-                    ? [CustomerImportResult::SKIPPED, $item['customer_id'], null, [...$item['errors'], ...$item['notes']]]
-                    : $this->executeRow($item, $actor);
+                // The row's records and its outcome together, or neither: a failure in between left a customer
+                // with no record of which run created it.
+                $outcome = DB::transaction(function () use ($item, $actor, $runId, $batch): string {
+                    [$outcome, $customerId, $connectionId, $messages] = $item['action'] === self::SKIP
+                        ? [CustomerImportResult::SKIPPED, $item['customer_id'], null, [...$item['errors'], ...$item['notes']]]
+                        : $this->executeRow($item, $actor);
 
-                CustomerImportResult::query()->create([
-                    'run_id' => $runId,
-                    'batch_id' => $batch->id,
-                    'source_row' => $item['source_row'],
-                    'legacy_customer_id' => $item['legacy_customer_id'],
-                    'outcome' => $outcome,
-                    'customer_id' => $customerId,
-                    'connection_id' => $connectionId,
-                    'messages' => $messages,
-                    'imported_by' => $actor->id,
-                ]);
+                    CustomerImportResult::query()->create([
+                        'run_id' => $runId,
+                        'batch_id' => $batch->id,
+                        'source_row' => $item['source_row'],
+                        'legacy_customer_id' => $item['legacy_customer_id'],
+                        'outcome' => $outcome,
+                        'customer_id' => $customerId,
+                        'connection_id' => $connectionId,
+                        'messages' => $messages,
+                        'imported_by' => $actor->id,
+                    ]);
+
+                    return $outcome;
+                });
 
                 $counts[match ($outcome) {
                     CustomerImportResult::CREATED => 'created',
@@ -279,6 +304,9 @@ final class CustomerImporter
         }
         if ($values['Phone'] !== null && mb_strlen($values['Phone']) > 30) {
             $errors[] = 'Phone: must be at most 30 characters.';
+        }
+        if ($legacyId !== null && ctype_digit($legacyId) && count($aliases = $this->looseIds[ltrim($legacyId, '0') ?: '0'] ?? []) > 1) {
+            $errors[] = 'CustomerID: '.implode(' and ', array_keys($aliases)).' are the same number once leading zeros are dropped. Give each customer a different ID.';
         }
         if ($legacyId !== null && ($idCounts[$legacyId] ?? 0) > 1) {
             $errors[] = 'CustomerID: appears on '.$idCounts[$legacyId].' rows in this file. Keep one row per customer.';
@@ -342,6 +370,8 @@ final class CustomerImporter
             // On a first import (no zones yet) every zone is new: only a spelling close to a more common one in the
             // file is worth a note ("Belbu" on one row, "Belbur" on forty).
             $zone = $values['Zone'] ?? null;
+            // Compared as Zone::ensure stores it (spaces collapsed): "Belbur  West" is the existing Belbur West.
+            $zone = $zone !== null ? (string) preg_replace('/\s+/u', ' ', trim($zone)) : null;
             if ($action !== self::SKIP && $zone !== null && $zone !== '' && ! in_array(mb_strtolower($zone), array_map('mb_strtolower', $this->knownZones()), true)) {
                 $near = collect($this->knownZones())->first(fn (string $known) => levenshtein(mb_strtolower($known), mb_strtolower($zone)) <= 2);
                 $ownCount = $this->fileZones[mb_strtolower(trim($zone))][1] ?? 1;
@@ -368,7 +398,8 @@ final class CustomerImporter
             'customer_number' => $customerNumber,
             'service' => $action === self::SKIP ? null : $service,
             'errors' => $errors,
-            'notes' => [...$notes, ...($errors === [] ? $setAside : [])],
+            // "Left out" only matters on a row that creates something (not on a customer already imported).
+            'notes' => [...$notes, ...($errors === [] && $action !== self::SKIP ? $setAside : [])],
         ];
     }
 
@@ -559,9 +590,18 @@ final class CustomerImporter
             }
             // Against the imported row when there is one; otherwise (imported before rows were kept) the app.
             $before = $original !== null ? ($original[$field] ?? ($field === 'Status' ? 'ACTIVE' : null)) : ($live[$field] ?? null);
-            // The opening balance confirmed at go-live is what the account started with, whatever the sheet said.
+            // Arrears unchanged in the file since the import: nothing to say, even when go-live confirmed another
+            // figure on purpose (re-uploading the same file suggested undoing that decision).
+            if ($field === 'OpeningArrears' && $original !== null && isset($original['OpeningArrears']) && $same($field, $original['OpeningArrears'], $file)) {
+                continue;
+            }
+            // The opening balance confirmed at go-live is what the account started with, whatever the sheet said,
+            // plus adjustments posted since to correct it (else the note asked for the same adjustment again).
             if ($field === 'OpeningArrears' && isset($this->confirmedArrears[$customer->id])) {
                 $before = $this->confirmedArrears[$customer->id];
+                if ($same($field, $before, $file)) {
+                    continue;
+                }
             }
             // An opening amount added to the file after the import is a change too (shown as "none").
             if ($before === null && $original !== null && in_array($field, ['OpeningArrears', 'OpeningReading'], true)) {
@@ -577,7 +617,7 @@ final class CustomerImporter
             }
             if ($field === 'OpeningArrears') {
                 $line .= match (true) {
-                    isset($this->confirmedArrears[$customer->id]) => ' (confirmed at go-live as '.$before.': post an adjustment for the difference if '.$file.' is right)',
+                    isset($this->confirmedArrears[$customer->id]) => ' (the account\'s opening balance is '.$before.', as confirmed at go-live and adjusted since: post an adjustment for the difference only if '.$file.' is right)',
                     $before === 'none' => ' (go-live is not confirmed yet: enter '.$file.' on the go-live checklist if it is right)',
                     default => ' (go-live is not confirmed yet and its checklist shows '.$before.': enter '.$file.' there if it is right)',
                 };
@@ -599,6 +639,9 @@ final class CustomerImporter
 
     /** @var list<string>|null */
     private ?array $zoneNames = null;
+
+    /** @var array<array-key, array<array-key, true>> all-digit CustomerIDs in the file, by their value without leading zeros */
+    private array $looseIds = [];
 
     /** @var array<string, int> the first source row for each name and phone in the file being planned */
     private array $firstRowByPerson = [];

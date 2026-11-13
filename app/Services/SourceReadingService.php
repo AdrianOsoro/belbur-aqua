@@ -30,7 +30,9 @@ final class SourceReadingService
     public function recordMonth(array $values, CarbonInterface $period, CarbonInterface $readOn, User $recordedBy, ?string $notes = null): Collection
     {
         $period = CarbonImmutable::parse($period->toDateString())->startOfMonth();
-        if ($period->greaterThan(BusinessDate::today()->startOfMonth())) {
+        // Calendar months as text: the month parsed at UTC midnight is "after" Nairobi's 1st (21:00 UTC the day
+        // before), so this month's reading was refused as in the future all month.
+        if ($period->format('Y-m') > BusinessDate::today()->format('Y-m')) {
             throw ValidationException::withMessages(['period' => 'The month cannot be in the future.']);
         }
         if (BusinessDate::isFuture($readOn)) {
@@ -59,11 +61,11 @@ final class SourceReadingService
             $saved = collect();
             foreach ($meters->sortBy('sort_order') as $code => $meter) {
                 $value = $this->value($values[$code], "values.{$code}");
-                $this->assertInstalled($meter, $period, "values.{$code}");
+                $this->assertInstalled($meter, $period, "values.{$code}", $readOn);
                 if ($meter->readings()->whereDate('period', $period->toDateString())->exists()) {
                     throw ValidationException::withMessages(["values.{$code}" => "{$meter->name} already has a reading for {$period->format('F Y')}. An administrator can correct it."]);
                 }
-                $this->assertInSequence($meter, $period, $value, null, "values.{$code}");
+                $this->assertInSequence($meter, $period, $value, null, "values.{$code}", $readOn);
 
                 $saved->push(SourceReading::query()->create([
                     'source_meter_id' => $meter->id,
@@ -127,6 +129,10 @@ final class SourceReadingService
             if ($first !== null && Decimal::compare($opening, (string) $first->reading_value, 4) > 0) {
                 throw ValidationException::withMessages(['openingReading' => "The opening reading cannot be higher than the first monthly reading ({$first->period->format('M Y')}: ".Decimal::format((string) $first->reading_value, 4).').']);
             }
+            $earliestRead = $meter->readings()->min('read_on');
+            if ($earliestRead !== null && $installedOn !== null && $installedOn->toDateString() > CarbonImmutable::parse((string) $earliestRead)->toDateString()) {
+                throw ValidationException::withMessages(['installedOn' => 'The meter was already read on '.CarbonImmutable::parse((string) $earliestRead)->format('j M Y').', so it was installed by then.']);
+            }
             if ($first !== null && $installedOn !== null && $installedOn->copy()->startOfMonth()->toDateString() > $first->period->toDateString()) {
                 throw ValidationException::withMessages(['installedOn' => "The meter already has a reading for {$first->period->format('F Y')}, so it was installed by then."]);
             }
@@ -147,19 +153,29 @@ final class SourceReadingService
         }
     }
 
-    private function assertInstalled(SourceMeter $meter, CarbonImmutable $period, string $field): void
+    private function assertInstalled(SourceMeter $meter, CarbonImmutable $period, string $field, ?CarbonInterface $readOn = null): void
     {
         if ($meter->installed_on !== null && $period->toDateString() < $meter->installed_on->copy()->startOfMonth()->toDateString()) {
             throw ValidationException::withMessages([$field => "{$meter->name} was installed in {$meter->installed_on->format('F Y')}; it has no reading for {$period->format('F Y')}."]);
         }
+        if ($meter->installed_on !== null && $readOn !== null && $readOn->toDateString() < $meter->installed_on->toDateString()) {
+            throw ValidationException::withMessages([$field => "{$meter->name} was installed on {$meter->installed_on->format('j M Y')}: it cannot have been read before that."]);
+        }
     }
 
     /** A cumulative reading must sit between the readings either side of it (or the opening reading). */
-    private function assertInSequence(SourceMeter $meter, CarbonImmutable $period, string $value, ?int $ignoreId, string $field): void
+    private function assertInSequence(SourceMeter $meter, CarbonImmutable $period, string $value, ?int $ignoreId, string $field, ?CarbonInterface $readOn = null): void
     {
         $others = $meter->readings()->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId));
         $before = (clone $others)->whereDate('period', '<', $period->toDateString())->orderByDesc('period')->first();
         $after = (clone $others)->whereDate('period', '>', $period->toDateString())->orderBy('period')->first();
+        // Months follow one another in the days they were read too (September's reading taken before August's).
+        if ($readOn !== null && $before !== null && $readOn->toDateString() < $before->read_on->toDateString()) {
+            throw ValidationException::withMessages([$field => "{$meter->name}: the {$before->period->format('F Y')} reading was taken on {$before->read_on->format('j M Y')}, after this date. Check the date."]);
+        }
+        if ($readOn !== null && $after !== null && $readOn->toDateString() > $after->read_on->toDateString()) {
+            throw ValidationException::withMessages([$field => "{$meter->name}: the {$after->period->format('F Y')} reading was taken on {$after->read_on->format('j M Y')}, before this date. Check the date."]);
+        }
 
         $floor = $before === null ? $meter->opening_reading : $before->reading_value;
         if (Decimal::compare($value, (string) $floor, 4) < 0) {

@@ -39,12 +39,20 @@ class CashDepositService
 
         return DB::transaction(function () use ($date, $amount, $reference, $actor, $notes, $moreThanOnHand) {
             $actor = Staff::admin($actor);
-            // The least cash on hand from that day to today: a back-dated deposit also lowers every later day, so
-            // cash already banked on a later day could be banked a second time.
-            $days = DB::table('cash_deposits')->where('deposited_on', '>', $date->toDateString())->distinct()->pluck('deposited_on')
-                ->map(fn ($day) => CarbonImmutable::parse((string) $day))->push(CarbonImmutable::parse($date->toDateString()), BusinessDate::today());
-            $onHand = $days->map(fn (CarbonImmutable $day) => app(CashUp::class)->day($day)['cashOnHand'])
-                ->reduce(fn (?string $least, string $value) => $least === null || Decimal::compare($value, $least) < 0 ? $value : $least);
+            // One drawer: deposits are checked and recorded one at a time (two admins each banked 800 of 1,000).
+            self::lockCashbook();
+            // A deposit slip is banked once: the same slip again (a retry after a lost reply, a double entry) is
+            // the deposit already recorded, not a second one that takes the cash out twice.
+            $same = DB::table('cash_deposits')->whereRaw('UPPER(TRIM(bank_reference)) = ?', [mb_strtoupper(trim($reference))])->first();
+            if ($same !== null) {
+                if ((string) $same->deposited_on === $date->toDateString() && Decimal::compare((string) $same->amount, $amount) === 0) {
+                    return (int) $same->id;
+                }
+                throw ValidationException::withMessages(['depositReference' => 'Slip '.trim($reference).' is already recorded (KES '.Decimal::format((string) $same->amount).' on '.CarbonImmutable::parse((string) $same->deposited_on)->format('j M Y').').']);
+            }
+            // The least cash on hand from that day to now, over every cash movement: a back-dated deposit lowers
+            // every later day, including one where a refund already took cash out.
+            $onHand = app(CashUp::class)->lowestCashOnHandFrom($date);
             if (! $moreThanOnHand && Decimal::compare($amount, (string) $onHand) > 0) {
                 throw ValidationException::withMessages(['depositAmount' => 'That is more than the KES '.Decimal::format((string) $onHand).' cash not yet banked on '.$date->format('j M Y').' and since'
                     .'. Check the amount; if it is right (cash recorded on a later day, or from elsewhere), tick the box and record it again.']);
@@ -57,6 +65,12 @@ class CashDepositService
 
             return $id;
         });
+    }
+
+    /** Serializes everything that takes cash out of the drawer, for the rest of the transaction. */
+    public static function lockCashbook(): void
+    {
+        DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-cashbook'))");
     }
 
     /** Take back a deposit entered by mistake (the wrong amount or day): it is removed and the removal logged. */

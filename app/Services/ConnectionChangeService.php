@@ -83,6 +83,10 @@ class ConnectionChangeService
             if ($connection->status !== 'PENDING') {
                 throw ValidationException::withMessages(['meterNumber' => 'Only a pending connection can be installed.']);
             }
+            // Water is turned on only for an active customer (one deactivated after applying got service).
+            if ($customer->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['meterNumber' => 'This customer is no longer active. Reactivate them before installing the meter.']);
+            }
             if ($meterNumber === '' || mb_strlen($meterNumber) > 50) {
                 throw ValidationException::withMessages(['meterNumber' => 'Enter the meter number.']);
             }
@@ -119,6 +123,8 @@ class ConnectionChangeService
         return DB::transaction(function () use ($connection, $finalReading, $date, $reason, $actor) {
             $event = $this->finish($connection, $finalReading, $date, $reason, $actor);
             $this->jobs->closeFor($connection->id, 'DISCONNECTION', 'Connection closed.', $actor, 'CANCELLED');
+            // A cancelled application's installation visit is not left on the field list.
+            $this->jobs->closeFor($connection->id, 'INSTALLATION', 'Application closed.', $actor, 'CANCELLED');
             // A closed connection is never reconnected: end its open request and field job too. The fee of a
             // reconnection that never happened is not charged (owner's decision, 13 Nov 2026).
             $this->jobs->closeFor($connection->id, 'RECONNECTION', 'Connection closed.', $actor, 'CANCELLED');
@@ -188,6 +194,12 @@ class ConnectionChangeService
 
         $installation = $connection->meterInstallations()->whereNull('removed_at')->lockForUpdate()->first();
         if ($installation !== null) {
+            // Not before the meter was fitted or last read: the meter's history would end before it happened.
+            $lastRead = $installation->readings()->max('reading_date');
+            $earliest = max($installation->installed_at->toDateString(), $lastRead !== null ? CarbonImmutable::parse((string) $lastRead)->toDateString() : '0000-00-00');
+            if ($date->toDateString() < $earliest) {
+                throw ValidationException::withMessages(['closedAt' => 'Choose '.CarbonImmutable::parse($earliest)->format('j M Y').' or later: the meter was fitted or read on that day.']);
+            }
             $final = $this->finalReading($installation, $connection, $finalReading, $date, $actor);
             $installation->update(['removed_at' => $date->toDateString(), 'final_reading' => $final, 'removal_reason' => $reason]);
             if (! $keepMeterInstalled) {
@@ -217,7 +229,16 @@ class ConnectionChangeService
                 throw ValidationException::withMessages(['finalReading' => 'Enter the final meter reading.']);
             }
 
-            return $value !== null && trim($value) !== '' ? $this->reading($value, 'finalReading') : $baseline;
+            if ($value === null || trim($value) === '') {
+                return $baseline;
+            }
+            // A meter only counts up: a final reading below the last billed one is a misread.
+            $value = $this->reading($value, 'finalReading');
+            if (Decimal::compare($value, $baseline, 4) < 0) {
+                throw ValidationException::withMessages(['finalReading' => 'The final reading cannot be lower than the last reading ('.Decimal::format($baseline, 4).').']);
+            }
+
+            return $value;
         }
         $value = $this->reading($value, 'finalReading');
         $month = CarbonImmutable::parse($date->toDateString())->startOfMonth();

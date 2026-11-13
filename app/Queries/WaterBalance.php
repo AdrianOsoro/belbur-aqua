@@ -64,6 +64,19 @@ final class WaterBalance
             ->mapWithKeys(fn ($m3, $period) => [CarbonImmutable::parse($period)->toDateString() => Decimal::normalize((string) $m3, 4)]);
         // A month with no bills has no billing data at all, which is not the same as zero use.
 
+        // Months whose household water sits in a bill covering several months (missed readings): that bill's
+        // water lands in its last month only, so neither month can be set against one month of pumping.
+        $spread = [];
+        DB::table('bills')->where('status', '<>', 'VOID')->where('months_covered', '>', 1)
+            ->where('billing_period', '>=', $from->toDateString())->where('billing_period', '<=', $to->addMonths(24)->toDateString())
+            ->get(['billing_period', 'months_covered'])
+            ->each(function ($bill) use (&$spread): void {
+                $last = CarbonImmutable::parse((string) $bill->billing_period)->startOfMonth();
+                for ($i = 0; $i < (int) $bill->months_covered; $i++) {
+                    $spread[$last->subMonths($i)->toDateString()] = true;
+                }
+            });
+
         $months = [];
         for ($period = $from; $period->lessThanOrEqualTo($to); $period = $period->addMonth()) {
             $key = $period->toDateString();
@@ -74,6 +87,7 @@ final class WaterBalance
                 $volumes[SourceMeter::BULK_SUPPLY][$key] ?? null,
                 $billed[$key] ?? '0.0000',
                 $billed->has($key),
+                isset($spread[$key]),
             );
         }
 
@@ -223,9 +237,13 @@ final class WaterBalance
     }
 
     /** @return Month */
-    private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, string $billed, bool $hasBills): array
+    private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, string $billed, bool $hasBills, bool $spread = false): array
     {
         $warnings = [];
+        $comparable = ! $spread;
+        if ($spread) {
+            $warnings[] = 'Some household bills cover several months (missed readings), so this month\'s billed water is not one month\'s use: no loss is worked out.';
+        }
         foreach ([SourceMeter::EXTRACTION => 'borehole', SourceMeter::DOMESTIC => 'domestic homestead', SourceMeter::BULK_SUPPLY => 'bulk supply'] as $code => $label) {
             if (isset($this->startingPoints[$code][$period->toDateString()])) {
                 $warnings[] = 'The '.$label.' meter has no opening reading, so this first month counts everything it ever measured. Set its opening reading on Source readings.';
@@ -246,8 +264,8 @@ final class WaterBalance
         $extractedKnown = $extracted !== null && ! $unknown(SourceMeter::EXTRACTION) && ! $unknown(SourceMeter::DOMESTIC);
         $bulkKnown = $bulk !== null && ! $unknown(SourceMeter::BULK_SUPPLY);
         $transmission = $extractedKnown && $bulkKnown ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), (string) $bulk, 4) : null;
-        $distribution = $bulkKnown && $hasBills ? Decimal::subtract((string) $bulk, $billed, 4) : null;
-        $total = $extractedKnown && $hasBills ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), $billed, 4) : null;
+        $distribution = $bulkKnown && $hasBills && $comparable ? Decimal::subtract((string) $bulk, $billed, 4) : null;
+        $total = $extractedKnown && $hasBills && $comparable ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), $billed, 4) : null;
         $nrw = $extractedKnown && Decimal::compare((string) $extracted, '0', 4) > 0 && $total !== null
             ? round((float) $total / (float) $extracted * 100, 1)   // a display percentage, never money
             : null;

@@ -124,11 +124,18 @@ final class BillingRun
             ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('bills')
                 ->whereColumn('bills.connection_id', 'connections.id')
                 ->whereDate('bills.billing_period', $start))
-            // Nor a month a later bill already covers (October not read, November's reading billed both).
+            // Nor a month a later bill already covers (October not read, November's reading billed both): there is
+            // no billing reading from this month up to that bill, and the bill's span starts by this month (after
+            // an earlier reading, or the meter's first billable month). months_covered leaves out disconnected
+            // months, so it cannot be counted back as a span.
             ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('bills')
                 ->whereColumn('bills.connection_id', 'connections.id')->where('bills.status', '<>', 'VOID')
                 ->whereDate('bills.billing_period', '>', $start)
-                ->whereRaw('bills.billing_period - make_interval(months => GREATEST(bills.months_covered, 1) - 1) <= CAST(? AS DATE)', [$start]));
+                ->whereRaw("NOT EXISTS (SELECT 1 FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = connections.id AND r.reading_purpose = 'BILLING' AND r.billing_period >= ? AND r.billing_period < bills.billing_period)", [$start])
+                ->whereRaw("(EXISTS (SELECT 1 FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = connections.id AND r.reading_purpose = 'BILLING' AND r.billing_period < ?)"
+                    ." OR (SELECT GREATEST(date_trunc('month', mi.installed_at), date_trunc('month', (mi.created_at AT TIME ZONE 'UTC') AT TIME ZONE ?), date_trunc('month', COALESCE(connections.connected_at, mi.installed_at)))"
+                    .' FROM meter_installations mi WHERE mi.connection_id = connections.id ORDER BY mi.installed_at, mi.id LIMIT 1) <= CAST(? AS DATE))',
+                    [$start, \App\Support\BusinessDate::timezone(), $start]));
     }
 
     private function period(CarbonInterface $month): CarbonImmutable

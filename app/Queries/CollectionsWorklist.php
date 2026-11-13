@@ -25,12 +25,16 @@ final class CollectionsWorklist
      * disconnection threshold and add up to at least the minimum: overdue amount, oldest due date,
      * one active connection to act on, and when they were last warned.
      */
-    public function dueForDisconnection(): Builder
+    /**
+     * @param  array<int, int>|null  $customerIds  only these customers (a decision about one account works out
+     *                                             only that account, not every overdue one)
+     */
+    public function dueForDisconnection(?array $customerIds = null): Builder
     {
         $cutoff = BusinessDate::today()->subDays((int) config('billing.collections.disconnect_after_days', 30))->toDateString();
         // Overdue by the setting's days or more (due on the cutoff day is exactly that many days overdue):
         // water bills and unpaid opening or debit balances alike (AccountService::overdueChargesQuery).
-        $overdue = app(AccountService::class)->overdueChargesQuery($cutoff);
+        $overdue = app(AccountService::class)->overdueChargesQuery($cutoff, customerIds: $customerIds);
 
         $min = (string) config('billing.collections.disconnect_min_arrears', '1000.00');
         // Overdue bills count only as far as the customer really owes for water: credit adjustments (an
@@ -107,7 +111,7 @@ final class CollectionsWorklist
     /** Whether a customer currently meets the disconnection rule (and is not on a plan or hold). */
     public function isDue(int $customerId): bool
     {
-        return DB::query()->fromSub($this->dueForDisconnection(), 'due')->where('id', $customerId)->exists();
+        return DB::query()->fromSub($this->dueForDisconnection([$customerId]), 'due')->where('id', $customerId)->exists();
     }
 
     /**

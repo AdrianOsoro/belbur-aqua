@@ -58,8 +58,9 @@ final class MpesaPayments
             $import = MpesaImport::query()->create(['file_name' => mb_substr($file->getClientOriginalName(), 0, 200), 'uploaded_by' => $actor->id]);
             $summary = ['rows' => count($statement['rows']), 'seen_before' => 0, MpesaTransaction::MATCHED => 0, MpesaTransaction::NEEDS_REVIEW => 0, MpesaTransaction::ALREADY_RECORDED => 0];
             foreach ($statement['rows'] as $row) {
-                if (MpesaTransaction::query()->where('trans_id', $row['receipt'])->exists()) {
+                if (($seen = MpesaTransaction::query()->where('trans_id', $row['receipt'])->first()) !== null) {
                     $summary['seen_before']++; // in an earlier statement or notification
+                    $this->flagConflictingAmount($seen, $row['amount'], 'statement');
 
                     continue;
                 }
@@ -76,7 +77,7 @@ final class MpesaPayments
                         ? ['status' => MpesaTransaction::IGNORED, 'note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'): no money was received.']
                         : ['note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'), but it is recorded as a payment: reverse that payment in the customer\'s Payments tab.']);
                 }
-                if (Payment::query()->whereNull('reversed_at')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$reversal['receipt']])->exists()) {
+                if (Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$reversal['receipt']])->exists()) {
                     $reversedButRecorded[] = $reversal['receipt'];
                 }
             }
@@ -118,6 +119,7 @@ final class MpesaPayments
     public function assign(MpesaTransaction $transaction, Customer $customer, User $actor, ?string $targetType = null, ?int $targetId = null, ?string $reason = null): MpesaTransaction
     {
         $actor = Staff::admin($actor);
+        $transaction = $transaction->fresh() ?? $transaction; // as it is now, not as an older screen loaded it
         if (! in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
             throw ValidationException::withMessages(['assign' => 'This payment has already been dealt with.']);
         }
@@ -143,6 +145,7 @@ final class MpesaPayments
     public function split(MpesaTransaction $transaction, array $parts, User $actor): MpesaTransaction
     {
         $actor = Staff::admin($actor);
+        $transaction = $transaction->fresh() ?? $transaction;
         if (! in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
             throw ValidationException::withMessages(['split' => 'This payment has already been dealt with.']);
         }
@@ -195,10 +198,32 @@ final class MpesaPayments
         if (trim($reason) === '') {
             throw ValidationException::withMessages(['reason' => 'Say why this is not a customer payment.']);
         }
-        if (! in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
+        // Decided on the row as it is now, not as an older screen saw it: a second admin's stale "Ignore" turned a
+        // receipt already assigned (its payment recorded) into IGNORED.
+        if (Decimal::compare(self::liveTotal($transaction->trans_id), '0') > 0) {
+            throw ValidationException::withMessages(['assign' => 'Payments are recorded under this receipt. Reverse them first if it was not a customer payment.']);
+        }
+        $ignored = MpesaTransaction::query()->whereKey($transaction->id)->whereIn('status', [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW])
+            ->update(['status' => MpesaTransaction::IGNORED, 'note' => trim($reason), 'resolved_by' => $actor->id, 'resolved_at' => now(), 'updated_at' => now()]);
+        if ($ignored !== 1) {
             throw ValidationException::withMessages(['assign' => 'This payment has already been dealt with.']);
         }
-        $transaction->update(['status' => MpesaTransaction::IGNORED, 'note' => trim($reason), 'resolved_by' => $actor->id, 'resolved_at' => now()]);
+        $transaction->refresh();
+    }
+
+    /**
+     * The same receipt again with a different amount (a later statement, a repeated notification): the stored
+     * row is not trusted silently. It goes back for review with both amounts, nothing recorded changes.
+     */
+    private function flagConflictingAmount(MpesaTransaction $existing, string $amount, string $source): MpesaTransaction
+    {
+        if (Decimal::compare($amount, (string) $existing->amount) !== 0 && $existing->status !== MpesaTransaction::IGNORED) {
+            $existing->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'resolved_by' => null, 'resolved_at' => null,
+                'note' => 'A later '.$source.' shows KES '.Decimal::format($amount).' for this receipt, but KES '.Decimal::format((string) $existing->amount)
+                    .' was filed (KES '.Decimal::format(self::liveTotal($existing->trans_id)).' recorded). Check the receipt with M-Pesa before changing anything.']);
+        }
+
+        return $existing;
     }
 
     /**
@@ -229,7 +254,7 @@ final class MpesaPayments
         }
         $existing = MpesaTransaction::query()->where('trans_id', $receipt)->first();
         if ($existing !== null) {
-            return $existing;
+            return $this->flagConflictingAmount($existing, $amount, 'payment notification');
         }
         $payer = trim(implode(' ', array_filter([$payload['FirstName'] ?? null, $payload['MiddleName'] ?? null, $payload['LastName'] ?? null]))).(filled($payload['MSISDN'] ?? null) ? ' ('.$payload['MSISDN'].')' : '');
         try {
@@ -302,7 +327,7 @@ final class MpesaPayments
     {
         // A payment that was reversed no longer holds the receipt (as in PaymentService): its money must be
         // matched again, not hidden as "already recorded". Repeats of the same receipt are caught earlier, by trans_id.
-        $recorded = Payment::query()->whereNull('reversed_at')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->value('id');
+        $recorded = Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->value('id');
         // "Already recorded" only when what was recorded is what the statement shows: a code typed with the
         // wrong amount (1,500 for 150), or entered for two customers as a "split", used to pass unnoticed.
         $recordedTotal = $recorded === null ? '0.00' : self::liveTotal($receipt);
@@ -339,7 +364,7 @@ final class MpesaPayments
     /** What is recorded in the app (live payments) under an M-Pesa code. */
     public static function liveTotal(string $receipt): string
     {
-        return Decimal::normalize((string) Payment::query()->whereNull('reversed_at')
+        return Decimal::normalize((string) Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($receipt))])->sum('amount'));
     }
 
