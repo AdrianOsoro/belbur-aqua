@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -68,10 +67,11 @@ class CustomerConnectionLifecycleService
             // An inactive customer drops out of the Customers page totals and the dashboard, so a debt (or a credit
             // owed back) would quietly disappear. Settle it first: write it off, or refund the credit.
             // (Credit that only exists because debt was written off is not owed back: it can stay.)
-            $writtenOff = Decimal::normalize((string) AccountAdjustment::query()->where('customer_id', $customer->id)->where('category', 'WRITE_OFF')->sum('amount'));
+
             if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE'
                 && ($balance = app(AccountService::class)->accountBalance($customer)) !== '0.00'
-                && ! (Decimal::compare($balance, '0') < 0 && Decimal::compare(Decimal::subtract('0', $balance), $writtenOff) <= 0)) {
+                // (credit none of which is money they paid, only debt written off, can stay)
+                && ! (Decimal::compare($balance, '0') < 0 && Decimal::compare(AccountSettlementService::refundableCredit($customer, Decimal::subtract('0', $balance)), '0') === 0)) {
                 throw ValidationException::withMessages(['status' => Decimal::compare($balance, '0') > 0
                     ? 'This customer still owes KES '.Decimal::format($balance).'. Collect it, or write it off (More → Write off debt on the customer\'s account), before deactivating.'
                     : 'This customer has KES '.Decimal::format(ltrim($balance, '-')).' in credit. Refund it (More → Refund credit on the customer\'s account) before deactivating.']);

@@ -84,8 +84,8 @@ new class extends Component
         $this->dispatch('toast', message: 'Opening reading verified.', type: 'success');
     }
 
-    /** @var array<int, bool> ticked: the adjustments typed by hand are not this customer's opening balance */
-    public array $notOpeningBalance = [];
+    /** @var array<int, string> per customer: the hand adjustment that is the opening balance (its id), or 'none' */
+    public array $handChoice = [];
 
     public ?int $askNotOpening = null;
 
@@ -98,11 +98,14 @@ new class extends Component
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         try {
+            // The choice counts only while it is on screen for this customer (a hidden one stayed set).
+            $shown = $this->askNotOpening === $customerId || str_contains(implode(' ', (array) ($this->batchFailures[$customerId] ?? [])), CutoverService::HAND_QUESTION);
+            $choice = $shown ? (string) ($this->handChoice[$customerId] ?? '') : '';
             $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(), $this->balanceSource,
-                postOverHandAdjustments: (bool) ($this->notOpeningBalance[$customerId] ?? false));
+                postOverHandAdjustments: $choice === 'none', linkAdjustmentId: ctype_digit($choice) ? (int) $choice : null);
         } catch (\Illuminate\Validation\ValidationException $exception) {
             // The "none of these" box shows on this customer's row when the refusal is about hand adjustments.
-            $this->askNotOpening = str_contains((string) collect($exception->errors())->flatten()->first(), 'None of these is the opening balance') ? $customerId : null;
+            $this->askNotOpening = str_starts_with((string) collect($exception->errors())->flatten()->first(), CutoverService::HAND_QUESTION) ? $customerId : null;
             throw $exception;
         }
         $this->askNotOpening = null;
@@ -382,7 +385,17 @@ new class extends Component
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
-                                    @if ($askNotOpening === $customer->id)<flux:checkbox wire:model="notOpeningBalance.{{ $customer->id }}" label="None of these is the opening balance" class="mt-1" />@endif
+                                    {{-- Which hand adjustment is the sheet's balance (linked), or none (the amount is posted). Also
+                                         for a row a bulk confirm left here for that reason. --}}
+                                    @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($batchFailures[$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))
+                                        <flux:select wire:model="handChoice.{{ $customer->id }}" class="mt-1 w-72" aria-label="Which adjustment is the opening balance">
+                                            <flux:select.option value="">Which adjustment is the opening balance?</flux:select.option>
+                                            @foreach (\App\Models\AccountAdjustment::query()->where('customer_id', $customer->id)->whereNull('category')->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->orderBy('id')->get() as $hand)
+                                                <flux:select.option :value="$hand->id">{{ $hand->type === 'CREDIT_ADJUSTMENT' ? 'Credit' : 'Debit' }} KES {{ \App\Support\Decimal::format((string) $hand->amount) }} · {{ $hand->adjustment_date->format('j M') }} · {{ \Illuminate\Support\Str::limit($hand->reason, 30) }}</flux:select.option>
+                                            @endforeach
+                                            <flux:select.option value="none">None of these is the opening balance</flux:select.option>
+                                        </flux:select>
+                                    @endif
                                 </div>
                                 <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
                             @endif

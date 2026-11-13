@@ -94,7 +94,10 @@ class CutoverService
      * Confirm a customer's reconciled opening balance once. Positive = the customer owes
      * (OPENING_BALANCE), negative = credit (CREDIT_ADJUSTMENT), zero = nothing owed.
      */
-    public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason, bool $postOverHandAdjustments = false): CutoverEvent
+    /** Start of the refusal that asks which hand adjustment, if any, is the opening balance (the screen offers the choice). */
+    public const HAND_QUESTION = 'This account already has adjustments typed by hand. Say whether one of them is the sheet\'s balance';
+
+    public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason, bool $postOverHandAdjustments = false, ?int $linkAdjustmentId = null): CutoverEvent
     {
         // Cents only (100.005 was rounded quietly).
         if (preg_match('/\.\d{3,}\s*\z/', trim($amount)) === 1) {
@@ -109,7 +112,7 @@ class CutoverService
             throw ValidationException::withMessages(['openingBalance' => 'Note where this balance was reconciled from.']);
         }
 
-        return DB::transaction(function () use ($customer, $amount, $asOf, $actor, $reason, $postOverHandAdjustments) {
+        return DB::transaction(function () use ($customer, $amount, $asOf, $actor, $reason, $postOverHandAdjustments, $linkAdjustmentId) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
             $actor = Staff::admin($actor);
             if (CutoverEvent::query()->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
@@ -117,41 +120,31 @@ class CutoverService
             }
 
             $adjustment = null;
-            // Adjustments already typed by hand. Linked, never posted on top, only when they are the opening
-            // balance: an opening balance typed by hand (the confirmed amount must be it, or it with the hand
-            // adjustments since), or hand debits and credits coming to exactly the confirmed amount (the sheet's
-            // debt or credit typed as an adjustment). Any other hand adjustment is a charge or correction of its
-            // own, and the confirmed amount is posted as usual (one was taken as the opening balance, and the
-            // sheet's debt was lost).
+            // Adjustments already typed by hand. Never guessed: an amount that happened to match the sheet was a
+            // tap charge, and the sheet's debt was lost. Linked only when it is plainly the opening balance (one
+            // typed as an opening balance, for exactly the confirmed amount), or when staff say which one it is;
+            // posted on top only when staff say none of them is; otherwise asked.
             $hand = AccountAdjustment::query()->where('customer_id', $customer->id)->whereNull('category')
                 ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
                 ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->orderBy('id')->get();
             $signed = fn (AccountAdjustment $a) => $a->type === 'CREDIT_ADJUSTMENT' ? Decimal::subtract('0', (string) $a->amount) : (string) $a->amount;
-            $position = $hand->reduce(fn (string $sum, AccountAdjustment $a) => Decimal::add($sum, $signed($a)), '0.00');
             $typed = $hand->where('type', 'OPENING_BALANCE');
             $typedAmount = $typed->reduce(fn (string $sum, AccountAdjustment $a) => Decimal::add($sum, (string) $a->amount), '0.00');
             $link = null;
-            $matching = $hand->filter(fn (AccountAdjustment $a) => Decimal::compare($signed($a), $amount) === 0);
-            if ($typed->isNotEmpty()) {
-                if (Decimal::compare($amount, $typedAmount) !== 0 && Decimal::compare($amount, $position) !== 0) {
-                    throw ValidationException::withMessages(['openingBalance' => 'An opening balance of KES '.Decimal::format($typedAmount).' was typed by hand on this account'
-                        .(Decimal::compare($typedAmount, $position) !== 0 ? ' (KES '.Decimal::format($position).' with the other adjustments typed by hand)' : '')
-                        .'. Confirm that amount; nothing more is posted. If the sheet is right instead, add the difference as a debit or credit adjustment first.']);
+            if ($linkAdjustmentId !== null) {
+                $chosen = $hand->firstWhere('id', $linkAdjustmentId);
+                if ($chosen === null || Decimal::compare($signed($chosen), $amount) !== 0) {
+                    throw ValidationException::withMessages(['openingBalance' => 'The adjustment chosen is not KES '.Decimal::format($amount).' on this account. Choose the one typed for the sheet\'s balance.']);
                 }
-                // The typed opening balance alone, or it with every hand adjustment (then all of them are it).
-                $link = Decimal::compare($amount, $typedAmount) === 0 ? $typed : $hand;
-            } elseif ($hand->isNotEmpty() && Decimal::compare($amount, '0') !== 0) {
-                if (Decimal::compare($amount, $position) === 0) {
-                    $link = $hand;
-                } elseif ($matching->count() === 1) {
-                    // The sheet's balance typed as one adjustment, beside other charges or corrections.
-                    $link = $matching;
-                } elseif (! $postOverHandAdjustments) {
-                    // Cannot tell whether the sheet's balance is among them: asked, never posted twice or lost.
-                    throw ValidationException::withMessages(['openingBalance' => 'This account already has adjustments typed by hand ('
-                        .$hand->map(fn (AccountAdjustment $a) => strtolower(str_replace('_', ' ', $a->type)).' KES '.Decimal::format((string) $a->amount))->implode(', ')
-                        .'). If one of them is the sheet\'s balance, confirm exactly that amount; if none is, tick "None of these is the opening balance" and confirm again.']);
-                }
+                $link = collect([$chosen]);
+            } elseif ($typed->isNotEmpty() && Decimal::compare($amount, $typedAmount) === 0) {
+                $link = $typed;
+            } elseif ($typed->isNotEmpty()) {
+                throw ValidationException::withMessages(['openingBalance' => 'An opening balance of KES '.Decimal::format($typedAmount).' was typed by hand on this account. Confirm KES '
+                    .Decimal::format($typedAmount).' (it is linked, nothing more is posted), then put any difference on as a debit or credit adjustment.']);
+            } elseif ($hand->isNotEmpty() && Decimal::compare($amount, '0') !== 0 && ! $postOverHandAdjustments) {
+                throw ValidationException::withMessages(['openingBalance' => self::HAND_QUESTION.' ('
+                    .$hand->map(fn (AccountAdjustment $a) => strtolower(str_replace('_', ' ', $a->type)).' KES '.Decimal::format($signed($a)).' on '.$a->adjustment_date->format('j M'))->implode('; ').').']);
             }
             if ($link !== null) {
                 // Marked as the opening balance they are: reported as such and due at once, like a posted one.

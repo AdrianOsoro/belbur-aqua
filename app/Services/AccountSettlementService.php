@@ -79,16 +79,14 @@ class AccountSettlementService
                 throw ValidationException::withMessages(['amount' => 'M-Pesa '.$doubtful.' on this account '.$why.'. Deal with it on the M-Pesa page first, then refund.']);
             }
             $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
-            // Credit that only exists because debt was written off (and a charge was later cancelled or corrected
-            // down) is not money received: never paid out (it was refundable in cash).
-            $writtenOff = Decimal::normalize((string) AccountAdjustment::query()->where('customer_id', $customer->id)->where('category', 'WRITE_OFF')->sum('amount'));
-            if (Decimal::compare($writtenOff, '0') > 0 && Decimal::compare($amount, Decimal::subtract($credit, $writtenOff)) > 0) {
-                throw ValidationException::withMessages(['amount' => 'KES '.Decimal::format($writtenOff).' of debt was written off on this account, so only KES '
-                    .Decimal::format(Decimal::compare(Decimal::subtract($credit, $writtenOff), '0') > 0 ? Decimal::subtract($credit, $writtenOff) : '0.00')
-                    .' of its credit is money the customer paid. The rest came from the write-off and cannot be refunded.']);
-            }
             if (Decimal::compare($amount, $credit) > 0) {
                 throw ValidationException::withMessages(['amount' => 'The customer only has KES '.Decimal::format(Decimal::compare($credit, '0') > 0 ? $credit : '0.00').' in credit.']);
+            }
+            // Credit that only exists because debt was written off (and a charge was later cancelled or corrected
+            // down) is not money received: never paid out. Money paid in after the write-off is, in full.
+            $refundable = self::refundableCredit($customer, $credit);
+            if (Decimal::compare($amount, $refundable) > 0) {
+                throw ValidationException::withMessages(['amount' => 'Only KES '.Decimal::format($refundable).' of this customer\'s credit is money they paid. The rest came from debt written off and cannot be refunded.']);
             }
 
             return $this->adjustments->record($customer, 'DEBIT_ADJUSTMENT', $amount, BusinessDate::today(), $actor,
@@ -141,6 +139,31 @@ class AccountSettlementService
         }
 
         return $existing;
+    }
+
+    /**
+     * The part of a customer's credit that is money they paid: all of it with no write-off; after a write-off,
+     * the credit beyond the amount written off, or (if more) what they have paid since the last write-off.
+     */
+    public static function refundableCredit(Customer $customer, string $credit): string
+    {
+        if (Decimal::compare($credit, '0') <= 0) {
+            return '0.00';
+        }
+        $writeOffs = AccountAdjustment::query()->where('customer_id', $customer->id)->where('category', 'WRITE_OFF');
+        $writtenOff = Decimal::normalize((string) (clone $writeOffs)->sum('amount'));
+        if (Decimal::compare($writtenOff, '0') <= 0) {
+            return $credit;
+        }
+        $lastWriteOff = (clone $writeOffs)->max('created_at');
+        $paidSince = Decimal::normalize((string) Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('created_at', '>', $lastWriteOff)->sum('amount'));
+        $beyond = Decimal::subtract($credit, $writtenOff);
+        $refundable = Decimal::compare($beyond, $paidSince) > 0 ? $beyond : $paidSince;
+        if (Decimal::compare($refundable, '0') < 0) {
+            return '0.00';
+        }
+
+        return Decimal::compare($refundable, $credit) > 0 ? $credit : $refundable;
     }
 
     private function amount(string $amount): string

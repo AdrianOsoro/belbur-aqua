@@ -16,11 +16,13 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\MpesaPayments;
 use App\Services\AccountAdjustmentService;
+use App\Services\AccountService;
 use App\Services\AccountSettlementService;
 use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
+use App\Services\CutoverService;
 use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\MeterStockService;
@@ -481,4 +483,32 @@ it('does not refund credit that only came from a write-off', function () {
         'reason' => 'Bill corrected', 'created_by' => $this->admin->id]);
 
     expect(fn () => $settle->refundCredit($customer, '300', 'cash', '', 'Moving away', $this->admin))->toThrow(ValidationException::class);
+});
+
+// Round 16.
+
+it('refunds money paid after a write-off', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $customer = $installation->connection->customer;
+    $settle = app(AccountSettlementService::class);
+    $settle->writeOff($customer, '700', 'Customer moved away, untraceable', $this->admin);
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', now(), $this->admin);
+
+    expect($settle->refundCredit($customer, '500', 'cash', '', 'Overpaid', $this->admin)->amount)->toBe('500.00');
+});
+
+it('asks which hand adjustment is the opening balance instead of guessing', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $customer->update(['legacy_customer_id' => 'R16-1']);
+    $tap = AccountAdjustment::query()->create(['customer_id' => $customer->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => '200.00', 'adjustment_date' => now()->toDateString(),
+        'reason' => 'Tap replaced: parts', 'created_by' => $this->admin->id]);
+    $cutover = app(CutoverService::class);
+
+    expect(fn () => $cutover->confirmOpeningBalance($customer, '200.00', now(), $this->admin, 'Sheet'))->toThrow(ValidationException::class);
+    $cutover->confirmOpeningBalance($customer, '200.00', now(), $this->admin, 'Sheet', postOverHandAdjustments: true);
+
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('400.00')
+        ->and($tap->fresh()->type)->toBe('DEBIT_ADJUSTMENT');
 });
