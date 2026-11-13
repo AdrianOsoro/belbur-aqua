@@ -46,15 +46,26 @@ final class DiscoveryMoneyConcurrencyTest extends TestCase
             $workers[] = $a = $this->start($fixture, 'cash', 1);
             $first = $this->event($a, 'validated');
             $workers[] = $b = $this->start($fixture, 'cash', 2);
-            $second = $this->event($b, 'validated');
-            // Both real service invocations reached INSERT after reading the same committed drawer.
+            $second = $this->event($b, 'cash_attempt');
             self::assertNotSame($first['pid'], $second['pid']);
             self::assertGreaterThan(0, $first['transaction_level']);
-            self::assertGreaterThan(0, $second['transaction_level']);
+            // The second deposit cannot validate against the same drawer while the first is undecided: it
+            // visibly waits on the cashbook lock held by the first backend.
+            $blocked = null;
+            $deadline = microtime(true) + 6;
+            do {
+                $blocked = DB::selectOne("SELECT query FROM pg_stat_activity WHERE pid = ? AND ? = ANY(pg_blocking_pids(pid)) AND wait_event_type = 'Lock'", [$second['pid'], $first['pid']]);
+                if ($blocked !== null) {
+                    break;
+                }
+                usleep(10000);
+            } while (microtime(true) < $deadline);
+            self::assertNotNull($blocked, 'The second deposit must wait for the first to finish before checking the drawer.');
+            self::assertStringContainsString('belbur-cashbook', $blocked->query);
             self::assertSame(0, DB::table('cash_deposits')->where('recorded_by', $fixture['actor'])->count());
             $this->release($a);
             $one = $this->event($a, 'done');
-            $this->release($b);
+            // Released, it reads the drawer after the first deposit and is refused (only KES 200 is left).
             $two = $this->event($b, 'done');
             $deposits = DB::table('cash_deposits')->where('recorded_by', $fixture['actor'])->sum('amount');
             $cash = app(CashUp::class)->day(CarbonImmutable::parse('2026-11-13'))['cashOnHand'];

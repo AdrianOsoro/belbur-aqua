@@ -68,6 +68,7 @@ try {
     }
     try {
         if ($request['mode'] === 'cash') {
+            discoveryMoneyEmit(['event' => 'cash_attempt', 'pid' => $pid]);
             $id = app(CashDepositService::class)->record(CarbonImmutable::parse('2026-11-12'), '800.00', $request['marker'].'-'.$request['index'], $actor);
         } elseif ($request['mode'] === 'split') {
             $id = app(MpesaPayments::class)->split(MpesaTransaction::query()->findOrFail($request['receipt']), [
