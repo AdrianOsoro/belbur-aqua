@@ -15,7 +15,7 @@ class MeterStockService
     /** @return array{added: list<string>, skipped: list<string>} */
     public function addToStock(string $numbers, User $actor, ?string $notes = null): array
     {
-        $list = collect(preg_split('/[\s,;]+/', $numbers) ?: [])->map(fn ($n) => Meter::clean((string) $n))->filter()->unique(fn ($n) => Meter::key($n))->values();
+        $list = collect(preg_split('/[\r\n,;]+/', $numbers) ?: [])->map(fn ($n) => Meter::clean((string) $n))->filter()->unique(fn ($n) => Meter::key($n))->values();
         if ($list->isEmpty()) {
             throw ValidationException::withMessages(['newMeters' => 'Enter one or more meter numbers.']);
         }

@@ -57,12 +57,16 @@ class SmsDeliveryReportController extends Controller
     }
 
     /** Africa's Talking failure reasons in plain words. */
-    private static function explain(string $reason): string
+    public static function explain(string $reason): string
     {
         return match ($reason) {
             'AbsentSubscriber' => 'the phone was off or out of coverage',
             'UserInBlacklist', 'UserInBlackList' => 'the customer has blocked promotional texts (needs a transactional sender ID)',
-            'DeliveryFailure', 'SystemFailure' => 'the network could not deliver it',
+            'DeliveryFailure', 'SystemFailure', 'SystemError' => 'the network could not deliver it',
+            'InvalidSenderId' => 'the sender ID is not set up on Africa\'s Talking (check the sender ID in settings)',
+            'NotNetworkSubscriber', 'NotNetworkSubcriber' => 'the number is not on a network Africa\'s Talking reaches',
+            'UserIsInactive', 'UserDoesNotExist' => 'the phone number is not in use',
+            'DoNotDisturbRejection' => 'the customer has turned on Do Not Disturb for texts',
             'InsufficientBalance', 'InsufficientCredit' => 'not enough SMS credit',
             'InvalidPhoneNumber', 'UnsupportedNumberType' => 'the phone number is not valid',
             'UserAccountSuspended' => 'the phone line is suspended',

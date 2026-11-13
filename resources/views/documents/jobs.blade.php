@@ -15,7 +15,7 @@
                     <td><strong>{{ $order->number() }}</strong><br>{{ $order->typeLabel() }}@if ($order->priority === 'URGENT')<br><strong>URGENT</strong>@endif</td>
                     <td>
                         @if ($order->customer){{ $order->customer->name }}<br>{{ $order->customer->customer_number }}@if ($order->customer->phone) · {{ $order->customer->phone }}@endif<br>@endif
-                        @if ($order->connection){{ $order->connection->connection_number }}@if ($order->connection->address) · {{ $order->connection->address }}@endif<br>@endif
+                        @if ($order->connection){{ $order->connection->connection_number }}@if (\App\Models\Connection::usableAddress($order->connection->address)) · {{ \App\Models\Connection::usableAddress($order->connection->address) }}@endif<br>@endif
                         {{ $order->zone }}
                     </td>
                     <td>{{ $order->title }}@if ($order->description)<br><span class="muted">{{ Str::limit($order->description, 160) }}</span>@endif</td>

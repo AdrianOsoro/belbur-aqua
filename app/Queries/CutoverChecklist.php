@@ -225,7 +225,11 @@ final class CutoverChecklist
             // A meter fitted later to replace another was set up by staff, not imported: it has no opening
             // reading to verify (replacements reopened the checklist and could be "verified as imported").
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('meter_installations as replaced')
-                ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
+                ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'))
+            // A connection staff added later to an imported customer was not imported either: when the import
+            // recorded which connections it created for the customer, only those count.
+            ->where(fn ($query) => $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.connection_id', 'connections.id'))
+                ->orWhereNotExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.customer_id', 'customers.id')->whereNotNull('r.connection_id')));
     }
 
     /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */

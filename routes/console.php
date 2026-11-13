@@ -123,11 +123,11 @@ Artisan::command('collections:field-list', function (CollectionsWorklist $workli
         $sent = 0;
         foreach ($worklist->dueForDisconnection()->get() as $row) {
             // Counted from the warning text; with warning texts switched off, from when the debt became due.
-            $from = config('sms.send.disconnection_warning', true) ? $row->warned_at : $row->since;
+            $from = config('sms.send.disconnection_warning', true) ? ($row->warned_at ?? $row->unreachable_at) : $row->since;
             if ($row->connection_id && $from && CarbonImmutable::parse($from)->lte(now()->subDays($days))) {
                 $job = app(WorkOrderService::class)->raise('disconnection:'.$row->connection_id, [
                     'type' => 'DISCONNECTION', 'connection_id' => (int) $row->connection_id,
-                    'title' => 'Disconnect for arrears ('.($row->warned_at ? 'warned '.CarbonImmutable::parse($row->warned_at)->format('j M') : 'overdue since '.CarbonImmutable::parse($row->since)->format('j M')).')',
+                    'title' => 'Disconnect for arrears ('.($row->warned_at ? 'warned '.CarbonImmutable::parse($row->warned_at)->format('j M') : ($row->unreachable_at ? 'could not be texted a warning: tell them in person' : 'overdue since '.CarbonImmutable::parse($row->since)->format('j M'))).')',
                     'description' => 'Added automatically: KES '.Decimal::format((string) $row->overdue).' overdue since '.CarbonImmutable::parse($row->since)->format('j M Y').'. Record the disconnection once the water is off.',
                 ], $system);
                 $job->wasRecentlyCreated && $sent++;

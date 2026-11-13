@@ -45,6 +45,7 @@ new #[Title('Messages')] class extends Component
         $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: match (true) {
             $queued => 'Message queued to send again.',
             $skipped !== null => (string) $skipped,
+            $messenger->backForReview > 0 => 'Back on Bill texts to check. '.$message->fresh()?->error,
             default => 'This message cannot be sent again from here.',
         });
     }
@@ -57,6 +58,18 @@ new #[Title('Messages')] class extends Component
         $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
     }
 
+    public function retryFailed(Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        if (SendingControls::holdReason() !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
+
+            return;
+        }
+        $queued = $messenger->retryFailed();
+        $this->dispatch('toast', type: 'success', message: $queued.' failed '.Str::plural('text', $queued).' queued to send again.'.$messenger->leftOutNote());
+    }
+
     public function resumePaused(Messenger $messenger): void
     {
         Staff::admin(Auth::user());
@@ -66,7 +79,7 @@ new #[Title('Messages')] class extends Component
             return;
         }
         $resumed = $messenger->resumePaused();
-        $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.'.($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
+        $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.'.$messenger->leftOutNote());
     }
 
     public function with(): array
@@ -88,6 +101,7 @@ new #[Title('Messages')] class extends Component
             'sending' => config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key')),
             'counts' => SmsMessage::query()->where('created_at', '>=', now()->subDays(30))->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status'),
             'paused' => SmsMessage::query()->where('status', SmsMessage::PAUSED)->count(),
+            'recentlyFailed' => SmsMessage::query()->where('status', SmsMessage::FAILED)->whereNotNull('phone')->where('updated_at', '>=', now()->subDays(3))->count(),
             'holdReason' => SendingControls::holdReason(),
             'testMode' => (bool) config('sms.test_mode'),
             'testNumbers' => SendingControls::testNumbers(),
@@ -117,6 +131,14 @@ new #[Title('Messages')] class extends Component
                 Real texts go only to {{ implode(', ', $testNumbers) }}. Texts to customers are recorded as "Logged" and not sent.
             @endif
             Turn it off on <a class="underline" href="{{ route('admin.settings.index') }}" wire:navigate>Settings → Text messages</a>.
+        </x-ui.notice>
+    @endif
+
+    @if ($recentlyFailed > 1 && $holdReason === null)
+        {{-- A whole batch failed (wrong sender ID, key or credit at go-live): one click, not one per text. --}}
+        <x-ui.notice variant="warning">
+            {{ number_format($recentlyFailed) }} texts failed in the last 3 days. Once the cause is fixed (Africa's Talking credit, key or sender ID), send them again together; numbers the network refuses for good are left out.
+            <flux:button size="sm" class="ml-2" wire:click="retryFailed" wire:confirm="Try the failed texts of the last 3 days again?">Try failed texts again</flux:button>
         </x-ui.notice>
     @endif
 

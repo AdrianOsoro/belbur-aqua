@@ -7,6 +7,7 @@ use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
+use App\Sms\Messenger;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -60,6 +61,16 @@ final class CollectionsWorklist
                 // Paused, held or only logged (texts not live yet) has not reached anyone either.
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                 ->whereColumn('created_at', '>=', 'o.since'), 'warned_at')
+            // A warning that could never reach them (no mobile number, or one the network refuses for good): the
+            // field countdown runs from that attempt, or such a customer never reached the field list.
+            ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
+                ->whereColumn('created_at', '>=', 'o.since')
+                ->where(fn ($q) => $q->where(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'No valid mobile number%'))
+                    ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where(function ($q) {
+                        foreach (Messenger::PERMANENT_FAILURES as $code) {
+                            $q->orWhere('error', 'ilike', '%'.$code.'%');
+                        }
+                    }))), 'unreachable_at')
             ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
             // Customers on an agreed payment plan or a collections hold are left alone on purpose.
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));

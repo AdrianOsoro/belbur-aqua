@@ -62,7 +62,9 @@ new #[Title('Bill texts to approve')] class extends Component
         \App\Sms\Messenger::skipPastDueHeld();
         if ($this->month === '' && ! request()->query->has('month')) {
             $latest = SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
-                ->join('bills', DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                ->join('bills', fn ($join) => $join->on(DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                    // (Corrected-bill texts too: one for an older month was never offered.)
+                    ->orOn('sms_messages.subject', 'like', DB::raw("CONCAT('bill:', bills.id, ':corrected:%')")))
                 ->max('bills.billing_period');
             $this->month = $latest !== null ? substr((string) $latest, 0, 7) : '';
         }
@@ -86,7 +88,18 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $sent = $messenger->release($this->held()->whereKey($id)->get(), oneByOne: true);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
-        $this->dispatch('toast', type: $sent === 1 ? 'success' : 'warning', message: $sent === 1 ? ($this->held()->getModel()->newQuery()->whereKey($id)->value('status') === SmsMessage::PAUSED ? 'Bill text approved; sending is paused, so it waits as Paused. After turning the pause off, use Send paused texts on Messages.' : 'Bill text approved and sent.') : ($messenger->skipped > 0 ? 'Not sent: that text is out of date. See Messages for why.' : 'That text was already dealt with.'));
+        // What happens next is known now, not from the text's status (the send job has not run yet).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $phone = (string) SmsMessage::query()->whereKey($id)->value('phone');
+        $this->dispatch('toast', type: $sent === 1 ? 'success' : 'warning', message: match (true) {
+            $sent === 1 && $hold !== null => 'Bill text approved; it is not sent yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
+            $sent === 1 && \App\Sms\SendingControls::blockedByTestMode($phone, 'bill_issued') => 'Bill text approved and logged: test mode sends only to the test numbers.',
+            $sent === 1 && (config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key'))) => 'Bill text approved and logged: texts are not connected to Africa\'s Talking yet, so it was not sent.',
+            $sent === 1 => 'Bill text approved and sent.',
+            $messenger->backForReview > 0 => 'Not sent. '.SmsMessage::query()->whereKey($id)->value('error'),
+            $messenger->skipped > 0 => 'Not sent: that text is out of date. See Messages for why.',
+            default => 'That text was already dealt with.',
+        });
     }
 
     public function skip(int $id): void
@@ -142,7 +155,7 @@ new #[Title('Bill texts to approve')] class extends Component
         $this->selected = [];
         $this->sending = '';
         Flux::modal('confirm-send-bill-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.'.($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.'.$messenger->leftOutNote());
     }
 
     /** Bill texts approved while texts were only logged (test week), sent now that texts are live. */
@@ -151,7 +164,7 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $sent = $messenger->sendLogged($this->logged()->orderBy('id')->get());
         $this->dispatch('toast', type: 'success', message: $sent.' logged bill '.Str::plural('text', $sent).' sent.'
-            .($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
+            .$messenger->leftOutNote());
     }
 
     private function logged(): \Illuminate\Database\Eloquent\Builder
@@ -175,7 +188,9 @@ new #[Title('Bill texts to approve')] class extends Component
             'normal' => count($inbox->normalIds($this->month, $this->zone, $this->search)),
             'loggedWaiting' => Messenger::isLive() ? $this->logged()->count() : 0,
             'months' => SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
-                ->join('bills', DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                ->join('bills', fn ($join) => $join->on(DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                    // (Corrected-bill texts too: one for an older month was never offered.)
+                    ->orOn('sms_messages.subject', 'like', DB::raw("CONCAT('bill:', bills.id, ':corrected:%')")))
                 ->selectRaw("DISTINCT TO_CHAR(bills.billing_period, 'YYYY-MM') AS month")->orderBy('month')->pluck('month')->all(),
             'zones' => Zone::names(),
         ];

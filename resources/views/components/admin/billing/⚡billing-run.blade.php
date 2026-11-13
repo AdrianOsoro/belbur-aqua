@@ -107,7 +107,7 @@ new class extends Component
         $sent = $messenger->release($this->heldTexts()->orderBy('id')->get());
         $this->reset('editingTextId', 'textBody');
         Flux::modal('confirm-send-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' sent for '.$this->period()->format('F Y').'.'.($messenger->skipped > 0 ? ' '.$messenger->skipped.' out of date '.($messenger->skipped === 1 ? 'was' : 'were').' skipped: see Texts for why.' : ''));
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' sent for '.$this->period()->format('F Y').'.'.$messenger->leftOutNote());
     }
 
     /** Bill texts for this month still waiting for review. */

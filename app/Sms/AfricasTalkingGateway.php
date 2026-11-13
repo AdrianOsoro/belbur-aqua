@@ -2,6 +2,7 @@
 
 namespace App\Sms;
 
+use App\Http\Controllers\SmsDeliveryReportController;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -61,7 +62,10 @@ final class AfricasTalkingGateway implements SmsGateway
             return ['status' => 'RETRY', 'error' => 'Africa\'s Talking had a temporary fault ('.$recipientStatus.').'];
         }
 
-        return ['status' => 'FAILED', 'error' => $recipientStatus, 'provider_message_id' => $recipient['messageId'] ?? null];
+        // In plain words, with the code kept for checks that look for it (a number refused for good).
+        $explained = SmsDeliveryReportController::explain($recipientStatus);
+
+        return ['status' => 'FAILED', 'error' => $explained === $recipientStatus ? $recipientStatus : ucfirst($explained).' ('.$recipientStatus.')', 'provider_message_id' => $recipient['messageId'] ?? null];
     }
 
     /** Account credit from the user data API, e.g. "KES 1234.5000" → "1234.50". */

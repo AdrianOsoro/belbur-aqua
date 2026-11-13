@@ -246,11 +246,11 @@ final class CustomerNotifications
      *
      * @param  array<string, string>  $values
      */
-    private function render(string $kind, Customer $customer, array $values): string
+    private function render(string $kind, Customer $customer, array $values, ?string $name = null): string
     {
         $balance = $this->accounts->accountBalance($customer);
         $text = strtr((string) config('sms.templates.'.$kind, ''), $values + [
-            '{name}' => $customer->name,
+            '{name}' => $name ?? $customer->name,
             '{customer_number}' => (string) $customer->customer_number,
             // A customer in credit read "New balance: KES -6,084.31": say it in words.
             '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
@@ -259,7 +259,25 @@ final class CustomerNotifications
         ]);
 
         // Tidy what an empty setting leaves behind, e.g. "Queries: ." when no phone is configured.
-        return trim((string) preg_replace(['/ ?Queries: ?\.?$/m', '/Pay via M-Pesa:? ?(\n|$)/'], ['', '$1'], $text));
+        $text = trim((string) preg_replace(['/ ?Queries: ?\.?$/m', '/Pay via M-Pesa:? ?(\n|$)/'], ['', '$1'], $text));
+        // Too long for one text (a long name, a two-month fee line): the least needed words go first, the
+        // "Queries" phone then the full name, so the amounts, how to pay and the due date always fit (cutting
+        // from the end dropped the due date).
+        $fits = fn (string $body) => mb_strlen($plain = Messenger::plain($body, cut: false)) <= Messenger::MAX_LENGTH && MessageTemplate::parts($plain) <= Messenger::MAX_PARTS;
+        if (! $fits($text)) {
+            $text = trim((string) preg_replace('/ ?Queries: ?[^\n]*$/m', '', $text));
+        }
+        if (! $fits($text) && $name === null) {
+            $first = (string) strtok(trim($customer->name), ' /,');
+            foreach (array_filter([$first !== '' && $first !== trim($customer->name) ? $first : null, 'customer']) as $shorter) {
+                $short = $this->render($kind, $customer, $values, $shorter);
+                if ($fits($short) || $shorter === 'customer') {
+                    return $short;
+                }
+            }
+        }
+
+        return $text;
     }
 
     private function safely(string $kind, callable $send): void

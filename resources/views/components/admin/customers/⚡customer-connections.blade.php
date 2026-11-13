@@ -57,7 +57,7 @@ new class extends Component
         $connection = \App\Models\Connection::query()->where('customer_id', $this->customerId)->findOrFail($connectionId);
         $this->editingDetailsId = $connection->id;
         $this->editZone = (string) $connection->zone;
-        $this->editAddress = (string) $connection->address;
+        $this->editAddress = (string) \App\Models\Connection::usableAddress($connection->address); // not "0.0" from an import
         $this->editCategory = (string) ($connection->tariff_category ?? 'DOMESTIC');
     }
 

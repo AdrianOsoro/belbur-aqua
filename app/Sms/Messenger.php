@@ -53,7 +53,7 @@ final class Messenger
      * (no credit, a wrong sender ID or API key on go-live morning) is retried once fixed.
      */
     public const PERMANENT_FAILURES = ['UserInBlacklist', 'UserInBlackList', 'InvalidPhoneNumber', 'UnsupportedNumberType',
-        'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber', 'UserAccountSuspended', 'UserNotSubscribedToProduct'];
+        'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber', 'NotNetworkSubcriber', 'UserAccountSuspended', 'UserNotSubscribedToProduct'];
 
     /** Whether texts really go to customers now (a provider is set up and test mode is off). */
     public static function isLive(): bool
@@ -70,6 +70,9 @@ final class Messenger
 
     /** How many texts the last release() or resumePaused() skipped as out of date, for the screen to say so. */
     public int $skipped = 0;
+
+    /** Edited bill texts put back on Bill texts by the last release (the account changed since the edit). */
+    public int $backForReview = 0;
 
     /**
      * @param  string|null  $subject  what the message is about ("bill:12"); a subject is messaged once per kind
@@ -129,6 +132,12 @@ final class Messenger
             '–' => '-', '—' => '-', '…' => '...', "\u{00A0}" => ' ', '•' => '-', '×' => 'x',
             // Not in the SMS alphabet either: one "m³" in an interruption notice made 106 texts cost 4 parts each.
             '³' => '3', '²' => '2', '°' => ' deg', '`' => "'", '´' => "'"]);
+        // Letters with marks the SMS alphabet lacks ("Wanjirũ", "Kĩmani"): written without the mark. One of them
+        // made each part hold 70 characters and a bill text lost its amounts to fit.
+        if (preg_match('/[^\x00-\x7F]/u', $body) === 1 && class_exists(\Normalizer::class)) {
+            $body = (string) preg_replace('/(?<=[A-Za-z])\p{Mn}+/u', '', (string) \Normalizer::normalize($body, \Normalizer::FORM_D));
+            $body = (string) \Normalizer::normalize($body, \Normalizer::FORM_C);
+        }
 
         if (! $cut) {
             return $body;
@@ -151,6 +160,13 @@ final class Messenger
     public function sendFromStaff(Customer $customer, string $body, User $author): SmsMessage
     {
         return $this->queue($customer, 'manual', $body, null, $author) ?? throw new \LogicException('A staff message has no subject and cannot be a duplicate.');
+    }
+
+    /** What the last release left unsent, for the toast: " 2 out of date were skipped: …". */
+    public function leftOutNote(): string
+    {
+        return ($this->skipped > 0 ? ' '.$this->skipped.' out of date '.($this->skipped === 1 ? 'was' : 'were').' skipped: see Messages for why.' : '')
+            .($this->backForReview > 0 ? ' '.$this->backForReview.' '.($this->backForReview === 1 ? 'text is' : 'texts are').' back on Bill texts to check (see the note on each).' : '');
     }
 
     /**
@@ -176,6 +192,7 @@ final class Messenger
     {
         $sent = 0;
         $this->skipped = 0;
+        $this->backForReview = 0;
         $this->oneByOne = $oneByOne;
         foreach ($messages as $message) {
             if ($message->status === SmsMessage::HELD && $this->sendWaiting($message, SmsMessage::HELD)) {
@@ -196,6 +213,7 @@ final class Messenger
     {
         $sent = 0;
         $this->skipped = 0;
+        $this->backForReview = 0;
         if (! self::isLive()) {
             return 0;
         }
@@ -216,6 +234,8 @@ final class Messenger
      */
     public function retry(SmsMessage $message, ?User $evenIfMaybeSentBy = null): bool
     {
+        $this->skipped = 0;
+        $this->backForReview = 0;
         if ($message->phone === null) {
             return false;
         }
@@ -243,11 +263,38 @@ final class Messenger
         return $requeued;
     }
 
+    /**
+     * Try every text that failed in the last few days again (a wrong sender ID, key or credit at go-live failed
+     * a whole batch, and each had to be tried again by hand). Not one the network refuses for good.
+     */
+    public function retryFailed(int $days = 3): int
+    {
+        $queued = $skipped = $back = 0;
+        SmsMessage::query()->where('status', SmsMessage::FAILED)->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
+            ->where(fn ($q) => $q->whereNull('error')->orWhere(function ($q) {
+                foreach (self::PERMANENT_FAILURES as $code) {
+                    $q->where('error', 'not ilike', '%'.$code.'%');
+                }
+            }))
+            ->orderBy('id')->chunkById(200, function ($messages) use (&$queued, &$skipped, &$back) {
+                foreach ($messages as $message) {
+                    $this->retry($message) && $queued++;
+                    $skipped += $this->skipped;
+                    $back += $this->backForReview;
+                }
+            });
+        $this->skipped = $skipped;
+        $this->backForReview = $back;
+
+        return $queued;
+    }
+
     /** Send every paused text (after the pause switch is turned off, or the next day under the daily limit). */
     public function resumePaused(): int
     {
         $resumed = 0;
         $this->skipped = 0;
+        $this->backForReview = 0;
         SmsMessage::query()->where('status', SmsMessage::PAUSED)->orderBy('id')
             ->chunkById(500, function ($messages) use (&$resumed) {
                 foreach ($messages as $message) {
@@ -277,6 +324,11 @@ final class Messenger
     public function checkBeforeSend(SmsMessage $message): bool
     {
         $queued = fn () => SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED);
+        if ($this->originalOnItsWay($message)) {
+            $queued()->update(['status' => SmsMessage::HELD, 'error' => self::WAITING_ON_ORIGINAL, 'updated_at' => now()]);
+
+            return false;
+        }
         if (($reason = $this->outOfDate($message, SmsMessage::QUEUED)) !== null) {
             $queued()->update(['status' => SmsMessage::SKIPPED, 'error' => $reason, 'updated_at' => now()]);
 
@@ -315,14 +367,35 @@ final class Messenger
         return true;
     }
 
+    private const WAITING_ON_ORIGINAL = 'Waiting: the bill text itself is being sent now, with the corrected figures. If it goes out, skip this one; if it fails, send this one.';
+
+    /**
+     * A corrected-bill text while the bill text itself is queued or being sent, unedited (so built with the
+     * corrected figures): not sent as well, but kept for review rather than dropped (if that send then failed,
+     * the correction was lost too).
+     */
+    private function originalOnItsWay(SmsMessage $message): bool
+    {
+        return preg_match('/\Abill:(\d+):corrected:/', (string) $message->subject, $m) === 1
+            && SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$m[1])
+                ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING])->whereNull('edited_at')->exists();
+    }
+
     private function sendWaiting(SmsMessage $message, string $from): bool
     {
         $waiting = fn () => SmsMessage::query()->whereKey($message->id)->where('status', $from);
+        if ($this->originalOnItsWay($message)) {
+            $this->backForReview += $waiting()->update(['status' => SmsMessage::HELD, 'error' => self::WAITING_ON_ORIGINAL, 'updated_at' => now()]);
+
+            return false;
+        }
         // An edited bill text the account has moved on from, coming back from a pause, failure or test week: back
         // to Bill texts to be checked (it was skipped with advice no screen could follow, and never sent).
-        if (in_array($from, [SmsMessage::PAUSED, SmsMessage::FAILED, SmsMessage::LOGGED], true) && $message->kind === 'bill_issued' && $message->edited_at !== null
+        // (Also one sent with "Send all": it stays on Bill texts instead of being lost; sent on its own, it goes.)
+        if ((in_array($from, [SmsMessage::PAUSED, SmsMessage::FAILED, SmsMessage::LOGGED], true) || ($from === SmsMessage::HELD && ! $this->oneByOne))
+            && $message->kind === 'bill_issued' && $message->edited_at !== null
             && $message->customer_id !== null && BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
-            $this->skipped += $waiting()->update(['status' => SmsMessage::HELD, 'error' => 'Back for review: the account changed after the wording was edited. Edit it again or send it as it is.', 'updated_at' => now()]);
+            $this->backForReview += $waiting()->update(['status' => SmsMessage::HELD, 'error' => 'Back for review: the account changed after the wording was edited. Edit it again or send it on its own as it is.', 'updated_at' => now()]);
 
             return false;
         }
@@ -407,10 +480,6 @@ final class Messenger
                 // on its own: send the bill text itself instead (it shows the corrected figures).
                 if (self::isLive() && ! (clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', $reached)->exists()) {
                     return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Messages, Try again, or "Send logged bill texts" on Bill texts): it shows the corrected figures.';
-                }
-                // The bill text itself is on its way and, unedited, is built with the corrected figures.
-                if ((clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING])->whereNull('edited_at')->exists()) {
-                    return 'Not sent: the bill text being sent now already shows the corrected figures.';
                 }
                 // Replaced by a later correction that already went out (a "Try again" on an old one sent a duplicate).
                 if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {

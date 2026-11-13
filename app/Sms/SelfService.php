@@ -64,7 +64,8 @@ final class SelfService
         // Counted in texts sent: a balance goes once per account on a shared phone.
         $texts = $isBalance ? $customers->count() : 1;
         Cache::add('sms-self-service-day:'.$phone, 0, now()->addDay());
-        if ((int) Cache::get('sms-self-service-day:'.$phone, 0) + $texts > self::DAILY_REPLIES) {
+        // (A STOP or START that changed something is always confirmed: the customer must know it took.)
+        if (! $changed && (int) Cache::get('sms-self-service-day:'.$phone, 0) + $texts > self::DAILY_REPLIES) {
             return;
         }
         Cache::increment('sms-self-service-day:'.$phone, $texts);

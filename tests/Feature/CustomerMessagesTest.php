@@ -116,7 +116,7 @@ it('sends through Africa\'s Talking and records the outcome', function () {
 
     ($this->bill)(($this->meter)('6'), '2026-10-01', '10');
     $failed = SmsMessage::query()->latest('id')->first();
-    expect($failed->status)->toBe('FAILED')->and($failed->error)->toBe('InsufficientBalance');
+    expect($failed->status)->toBe('FAILED')->and($failed->error)->toBe('Not enough SMS credit (InsufficientBalance)');
 });
 
 it('reminds once about recently overdue bills and warns customers due for disconnection once per debt', function () {

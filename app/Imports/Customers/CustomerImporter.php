@@ -140,7 +140,7 @@ final class CustomerImporter
         $existing = [];
         foreach (array_chunk(array_map('strval', array_keys($idCounts)), 1000) as $chunk) {
             Customer::query()->whereIn('legacy_customer_id', $chunk)->withCount('connections')
-                ->with(['connections:id,customer_id,status,zone,address,connected_at', 'connections.meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter:id,meter_number')])
+                ->with(['connections' => fn ($q) => $q->select(['id', 'customer_id', 'status', 'zone', 'address', 'connected_at'])->orderBy('id'), 'connections.meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter:id,meter_number')])
                 ->get(['id', 'customer_number', 'name', 'phone', 'legacy_customer_id'])
                 ->each(function (Customer $customer) use (&$existing): void {
                     $existing[(string) $customer->legacy_customer_id] = $customer;
@@ -159,7 +159,9 @@ final class CustomerImporter
                 ->orderBy('customer_import_rows.created_at')->orderBy('customer_import_rows.id')
                 ->select(['customer_import_rows.id', 'customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values', 'customer_import_rows.issues'])
                 ->selectSub(DB::table('customer_import_results as o')->whereColumn('o.batch_id', 'customer_import_rows.batch_id')
-                    ->whereColumn('o.source_row', 'customer_import_rows.source_row')->orderByDesc('o.id')->limit(1)->select('o.outcome'), 'outcome')
+                    // The result that applied the row (a second run of the same upload adds a SKIPPED result after it).
+                    ->whereColumn('o.source_row', 'customer_import_rows.source_row')->whereIn('o.outcome', [CustomerImportResult::CREATED, CustomerImportResult::SERVICE_ADDED])
+                    ->orderByDesc('o.id')->limit(1)->select('o.outcome'), 'outcome')
                 ->get()
                 ->each(function (CustomerImportRow $row): void {
                     $values = array_filter($row->normalized_values, fn ($value) => $value !== null);
@@ -212,10 +214,11 @@ final class CustomerImporter
         }
 
         // Compared without leading zeros when all digits: "023103325" is the meter registered as 23103325.
+        // A meter waiting in stock is not taken: the import installs it (registered before the import, every row
+        // with one was refused and had to be added by hand).
         $existingMeters = [];
         foreach (array_chunk(array_map('strval', array_keys($meterCounts)), 1000) as $chunk) {
-            $key = "REGEXP_REPLACE(UPPER(meter_number), '\\s', '', 'g')";
-            foreach (Meter::query()->whereIn(DB::raw("CASE WHEN {$key} ~ '^[0-9]+$' THEN COALESCE(NULLIF(LTRIM({$key}, '0'), ''), '0') ELSE {$key} END"), $chunk)->pluck('meter_number') as $meter) {
+            foreach (Meter::query()->whereIn(DB::raw(Meter::KEY_SQL), $chunk)->where('status', '!=', 'AVAILABLE')->pluck('meter_number') as $meter) {
                 $existingMeters[self::meterKey((string) $meter)] = true;
             }
         }
@@ -365,6 +368,12 @@ final class CustomerImporter
                         : 'Already imported as '.$customerNumber.'. Changed in the file but NOT applied (change it on the customer\'s page): '.implode('; ', $changes).'.'];
                 } elseif ($service === null) {
                     array_unshift($notes, 'Already imported as '.$customerNumber.'; no service data to add.');
+                    // A changed name, phone or arrears is said here too (it was never reported for a customer
+                    // without a connection).
+                    $changes = array_values(array_filter($this->differences($customer, $values), fn (string $line) => preg_match('/\A(name|phone|opening arrears) /', $line) === 1));
+                    if ($changes !== []) {
+                        $notes[] = 'Changed in the file but NOT applied (change it on the customer\'s page): '.implode('; ', $changes).'.';
+                    }
                 } else {
                     $action = self::ADD_SERVICE;
                     array_unshift($notes, 'Customer '.$customerNumber.' already exists; its connection and meter will be added.');
@@ -489,7 +498,7 @@ final class CustomerImporter
         return [
             'connectedAt' => $values['ConnectionDate'],
             'zone' => $values['Zone'] !== null ? ($this->fileZones[mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $values['Zone'])))][0] ?? $values['Zone']) : null,
-            'address' => $values['Address'] === '0' ? null : $values['Address'],
+            'address' => Connection::usableAddress($values['Address']),
             // Stored as compared: without spaces, upper case ("9100 0001" and 91000001 are one meter, and the
             // manual form, search and the readings filter look it up exactly).
             'meterNumber' => mb_strtoupper((string) preg_replace('/\s+/u', '', (string) $meter)),

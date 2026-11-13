@@ -16,8 +16,10 @@ use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
 use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
+use App\Services\MeterStockService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Queue;
@@ -200,4 +202,54 @@ it('refuses to save customer details someone else changed since the form opened'
 
     $form->set('name', 'Renamed')->call('saveCustomer')->assertHasErrors('name');
     expect($customer->fresh()->phone)->toBe('0711222333');
+});
+
+// Round 8.
+
+it('writes letters with marks plainly so a text keeps the cheap alphabet', function () {
+    expect(Messenger::plain('Dear Wanjirũ Mũthoni Kĩmani, é'))->toBe('Dear Wanjiru Muthoni Kimani, e');
+});
+
+it('keeps the amounts, how to pay and the due date of a bill text for a very long name', function () {
+    config(['billing.business.phone' => '0700000000', 'billing.business.mpesa_paybill' => '522533', 'billing.business.mpesa_account' => '8104670']);
+    $installation = ($this->installation)();
+    $installation->connection->customer->update(['name' => mb_substr(str_repeat('Stanley Kipkurui Koskei Catherine Chelangat ', 4), 0, 150)]);
+    $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19');
+
+    $body = Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh()));
+
+    expect($body)->toContain('TOTAL DUE')->toContain('Paybill 522533')->toContain('Due date:');
+});
+
+it('keeps a correction on Bill texts while its bill text is being sent, instead of dropping it', function () {
+    config(['sms.bill_review' => false, 'sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k']);
+    Queue::fake();
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19');
+    app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '4', $this->admin, 'Misread');
+    $correction = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->sole();
+
+    $correction->update(['status' => SmsMessage::QUEUED]);
+
+    expect(app(Messenger::class)->checkBeforeSend($correction->fresh()))->toBeFalse()
+        ->and($correction->fresh()->status)->toBe(SmsMessage::HELD)->and($correction->fresh()->error)->toStartWith('Waiting:');
+});
+
+it('tries the failed texts again together, but not numbers the network refuses for good', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k']);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $make = fn (string $error) => SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'manual', 'phone' => '+254712345678', 'body' => 'Hello',
+        'status' => SmsMessage::FAILED, 'error' => $error]);
+    $credit = $make('Not enough SMS credit (InsufficientBalance)');
+    $blocked = $make('Not delivered: the customer has blocked promotional texts (UserInBlacklist)');
+
+    expect(app(Messenger::class)->retryFailed())->toBe(1)
+        ->and($credit->fresh()->status)->toBe(SmsMessage::QUEUED)->and($blocked->fresh()->status)->toBe(SmsMessage::FAILED);
+});
+
+it('adds a meter typed with a space to stock as one meter', function () {
+    $result = app(MeterStockService::class)->addToStock("2310 3325, AB 77\n4455", $this->admin);
+
+    expect($result['added'])->toBe(['23103325', 'AB77', '4455']);
 });

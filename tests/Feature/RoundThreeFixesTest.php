@@ -142,7 +142,9 @@ it('keeps "send all" from sending an edited bill text the account has moved on f
     app(PaymentService::class)->recordAndAllocate($installation->connection->customer, null, '500.00', 'CASH', now(), $this->admin);
 
     $messenger = app(Messenger::class);
-    expect($messenger->release([$text->fresh()]))->toBe(0)->and($text->fresh()->status)->toBe(SmsMessage::SKIPPED);
+    // Left on Bill texts to check, not dropped (round 8): its advice to send it on its own can be followed.
+    expect($messenger->release([$text->fresh()]))->toBe(0)->and($text->fresh()->status)->toBe(SmsMessage::HELD)
+        ->and($messenger->backForReview)->toBe(1);
 
     $text->fresh()->update(['status' => SmsMessage::HELD, 'error' => null]);
     expect($messenger->release([$text->fresh()], oneByOne: true))->toBe(1);

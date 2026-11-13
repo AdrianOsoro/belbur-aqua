@@ -104,7 +104,7 @@ new class extends CustomerEditingComponent
     $disconnected = $connections->where('status', 'DISCONNECTED');
     $overdueDays = $overdueSince ? (int) $overdueSince->diffInDays(\App\Support\BusinessDate::today()) : 0;
     $zones = $connections->pluck('zone')->filter()->unique()->join(', ');
-    $addresses = $connections->pluck('address')->filter()->unique()->join('; ');
+    $addresses = $connections->pluck('address')->map(fn ($a) => \App\Models\Connection::usableAddress($a))->filter()->unique()->join('; ');
     $digits = preg_replace('/[^0-9+]/', '', (string) $customer->phone);
     $reachable = strlen(preg_replace('/\D/', '', (string) $customer->phone)) >= 9;
     $initials = collect(preg_split('/\s+/', trim($customer->name)))->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->join('');
