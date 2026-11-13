@@ -58,6 +58,8 @@ final class Settings
             'help' => 'Every other text is recorded as "Logged" and not sent. Use it when first connecting Africa\'s Talking.'],
         'sms.test_numbers' => ['group' => 'messages', 'label' => 'Staff phones for test mode', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:500', 'regex:/^[0-9+\s,;]*$/'],
             'help' => 'Separate with commas, e.g. 0712 345 678, 0722 000 111.'],
+        'monitoring.alert_phones' => ['group' => 'messages', 'label' => 'Staff phones for system alerts', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:500', 'regex:/^[0-9+\s,;]*$/'],
+            'help' => 'Texted when something breaks: server errors, failed background tasks, or the queue worker or scheduler stopping. At most once a day for the same problems.'],
         'sms.low_balance' => ['group' => 'messages', 'label' => 'Warn when SMS credit falls below (KES)', 'type' => 'money', 'rules' => ['required', 'regex:/^\d{1,7}(\.\d{1,2})?$/', 'numeric', 'min:0', 'max:1000000']],
         'sms.bill_review' => ['group' => 'messages', 'label' => 'Hold bill texts for review on the billing run before sending', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.bill_issued' => ['group' => 'messages', 'label' => 'Text each customer their bill', 'type' => 'boolean', 'rules' => ['boolean']],

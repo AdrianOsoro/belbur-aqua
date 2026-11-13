@@ -155,6 +155,8 @@ new #[Title('Messages')] class extends Component
                             @if ($message->customer)
                                 <a class="underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
                                 <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}</div>
+                            @elseif ($message->kind === 'system_alert')
+                                Staff alert<div class="text-xs text-zinc-500">{{ $message->phone }}</div>
                             @endif
                         </td>
                         <td data-label="When" class="p-3 whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>

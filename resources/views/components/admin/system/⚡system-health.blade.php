@@ -1,0 +1,171 @@
+<?php
+
+use App\Models\ErrorReport;
+use App\Support\ActivityLog;
+use App\Support\BusinessDate;
+use App\Support\Staff;
+use App\Support\SystemHealth;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Title('System health')] class extends Component
+{
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    /** The problem behind an error is fixed (or understood): hide it until it happens again. */
+    public function markFixed(int $id): void
+    {
+        Staff::admin(Auth::user());
+        ErrorReport::query()->whereKey($id)->whereNull('resolved_at')->update(['resolved_at' => now()]);
+        $this->dispatch('toast', type: 'success', message: 'Marked as fixed. It comes back here if it happens again.');
+    }
+
+    public function markAllFixed(): void
+    {
+        Staff::admin(Auth::user());
+        $count = ErrorReport::query()->whereNull('resolved_at')->update(['resolved_at' => now()]);
+        $this->dispatch('toast', type: 'success', message: $count.' '.Str::plural('error', $count).' marked as fixed.');
+    }
+
+    /** Run a failed background task again (for example a text that failed while the network was down). */
+    public function retry(string $uuid): void
+    {
+        Staff::admin(Auth::user());
+        abort_unless(DB::table('failed_jobs')->where('uuid', $uuid)->exists(), 404);
+        Artisan::call('queue:retry', ['id' => [$uuid]]);
+        ActivityLog::record('retried', null, [], 'Ran a failed background task again ('.$uuid.').');
+        $this->dispatch('toast', type: 'success', message: 'Sent back to the queue to run again.');
+    }
+
+    /** Remove a failed task that should not run again. */
+    public function forget(string $uuid): void
+    {
+        Staff::admin(Auth::user());
+        abort_unless(DB::table('failed_jobs')->where('uuid', $uuid)->exists(), 404);
+        Artisan::call('queue:forget', ['id' => $uuid]);
+        ActivityLog::record('removed', null, [], 'Removed a failed background task without running it ('.$uuid.').');
+        \Flux\Flux::modal('forget-'.$uuid)->close();
+        $this->dispatch('toast', type: 'success', message: 'Removed. It will not run.');
+    }
+
+    public function with(): array
+    {
+        $tz = BusinessDate::timezone();
+
+        return [
+            'tz' => $tz,
+            'problems' => SystemHealth::problems(),
+            'expected' => (bool) config('monitoring.expected'),
+            'beats' => ['scheduler' => SystemHealth::lastBeat('scheduler'), 'queue' => SystemHealth::lastBeat('queue')],
+            'errors' => ErrorReport::query()->orderByRaw('resolved_at IS NOT NULL')->latest('last_seen_at')->limit(50)->get(),
+            'failed' => DB::table('failed_jobs')->latest('failed_at')->limit(50)->get(['uuid', 'queue', 'payload', 'exception', 'failed_at'])
+                ->map(fn ($job) => (object) [
+                    'uuid' => $job->uuid,
+                    'name' => class_basename((string) (json_decode($job->payload, true)['displayName'] ?? 'Task')),
+                    'error' => Str::limit(strtok((string) $job->exception, "\n"), 300),
+                    'failed_at' => \Carbon\CarbonImmutable::parse($job->failed_at, 'UTC')->setTimezone($tz),
+                ]),
+            'alertPhones' => \App\Sms\PhoneNumber::list((string) config('monitoring.alert_phones', '')),
+        ];
+    }
+};
+?>
+
+<div class="space-y-6">
+    <x-ui.page-header title="System health" description="Whether the website's background work is running, and anything that went wrong on the server. Problems here also show on the dashboard and are texted to the staff alert phones." />
+
+    @if ($problems === [])
+        <x-ui.notice variant="success">Nothing needs attention.</x-ui.notice>
+    @else
+        @foreach ($problems as $problem)
+            <x-ui.notice variant="error">{{ $problem }}</x-ui.notice>
+        @endforeach
+    @endif
+    @if ($alertPhones === [])
+        <x-ui.notice variant="warning">No staff phones get alert texts yet. Add them in <a class="underline" href="{{ route('admin.settings.index', ['tab' => 'messages']) }}" wire:navigate>Settings, Text messages</a>.</x-ui.notice>
+    @endif
+
+    <div class="grid gap-4 sm:grid-cols-2">
+        @foreach (['scheduler' => 'Scheduler (daily tasks)', 'queue' => 'Queue worker (texts, imports)'] as $what => $label)
+            <div class="rounded-xl border p-4">
+                <div class="text-xs font-medium text-zinc-500">{{ $label }}</div>
+                <div class="mt-1 text-lg font-semibold">{{ $beats[$what] ? 'Last ran '.$beats[$what]->timezone($tz)->format('j M H:i') : 'Not seen yet' }}</div>
+                @unless ($expected)<div class="text-xs text-zinc-500">Not checked on this computer (only on the server).</div>@endunless
+            </div>
+        @endforeach
+    </div>
+
+    <section class="space-y-3" aria-labelledby="errors-heading">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <flux:heading id="errors-heading" size="lg">Server errors</flux:heading>
+            @if ($errors->isNotEmpty() && $errors->whereNull('resolved_at')->isNotEmpty())
+                <flux:button size="sm" wire:click="markAllFixed">Mark all as fixed</flux:button>
+            @endif
+        </div>
+        <flux:text>Each kind of error is listed once, with how often it happened. Tell your system administrator about any you do not recognise; mark it as fixed once it is dealt with.</flux:text>
+        <div class="overflow-x-auto rounded-xl border">
+            <table class="ba-table-stack min-w-full text-left text-sm">
+                <thead class="bg-zinc-50"><tr><th class="p-3">Last seen</th><th class="p-3">What went wrong</th><th class="p-3">Times</th><th class="p-3"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody class="divide-y">
+                    @forelse ($errors as $error)
+                        <tr wire:key="error-{{ $error->id }}" @class(['align-top', 'text-zinc-400' => $error->resolved_at])>
+                            <td data-label="Last seen" class="p-3 whitespace-nowrap">{{ $error->last_seen_at->timezone($tz)->format('j M Y H:i') }}<div class="text-xs text-zinc-500">first {{ $error->first_seen_at->timezone($tz)->format('j M H:i') }}</div></td>
+                            <td data-label="What went wrong" class="p-3 max-w-xl">
+                                <div class="break-words">{{ Str::limit($error->message, 300) }}</div>
+                                <div class="text-xs text-zinc-500 break-all">{{ class_basename($error->exception) }} · {{ $error->location }}@if ($error->url) · {{ $error->url }}@endif</div>
+                            </td>
+                            <td data-label="Times" class="p-3 tabular-nums">{{ number_format($error->occurrences) }}</td>
+                            <td class="ba-table-actions p-3 whitespace-nowrap">
+                                @if ($error->resolved_at)
+                                    <flux:badge size="sm" color="zinc">Fixed {{ $error->resolved_at->timezone($tz)->format('j M') }}</flux:badge>
+                                @else
+                                    <button type="button" class="underline" wire:click="markFixed({{ $error->id }})">Mark as fixed</button>
+                                @endif
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="4" class="p-6 text-center text-zinc-500">No server errors recorded.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="space-y-3" aria-labelledby="failed-heading">
+        <flux:heading id="failed-heading" size="lg">Failed background tasks</flux:heading>
+        <flux:text>Work done in the background that stopped with an error. Run it again once the cause is fixed, or remove it if it should not run.</flux:text>
+        <div class="overflow-x-auto rounded-xl border">
+            <table class="ba-table-stack min-w-full text-left text-sm">
+                <thead class="bg-zinc-50"><tr><th class="p-3">Failed</th><th class="p-3">Task</th><th class="p-3">Error</th><th class="p-3"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody class="divide-y">
+                    @forelse ($failed as $job)
+                        <tr wire:key="failed-{{ $job->uuid }}" class="align-top">
+                            <td data-label="Failed" class="p-3 whitespace-nowrap">{{ $job->failed_at->format('j M Y H:i') }}</td>
+                            <td data-label="Task" class="p-3">{{ Str::headline($job->name) }}</td>
+                            <td data-label="Error" class="p-3 max-w-xl text-xs break-words">{{ $job->error }}</td>
+                            <td class="ba-table-actions p-3 whitespace-nowrap">
+                                <div class="flex gap-x-4">
+                                    <button type="button" class="underline" wire:click="retry('{{ $job->uuid }}')">Run again</button>
+                                    <flux:modal.trigger name="forget-{{ $job->uuid }}"><button type="button" class="text-red-700 underline">Remove</button></flux:modal.trigger>
+                                </div>
+                                <x-ui.confirm name="forget-{{ $job->uuid }}" title="Remove this failed task?" action="forget('{{ $job->uuid }}')" confirmLabel="Remove" danger>
+                                    <p>{{ Str::headline($job->name) }} will not run. Remove it only if the work is no longer needed, or was done another way.</p>
+                                </x-ui.confirm>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="4" class="p-6 text-center text-zinc-500">No failed background tasks.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>

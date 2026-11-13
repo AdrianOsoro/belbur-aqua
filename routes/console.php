@@ -2,8 +2,11 @@
 
 use App\Health\Checks\Integrity\CreditNotApplied;
 use App\Health\DataHealthScanner;
+use App\Jobs\QueueHeartbeat;
+use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Customer;
+use App\Models\SmsMessage;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
 use App\Queries\CollectionsWorklist;
@@ -11,10 +14,15 @@ use App\Services\CollectionAgreementService;
 use App\Services\PaymentService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
+use App\Sms\Messenger;
+use App\Sms\PhoneNumber;
+use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
+use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
@@ -138,7 +146,64 @@ Artisan::command('mpesa:register-urls', function (DarajaClient $daraja) {
     return 0;
 })->purpose('Register the M-Pesa C2B callback URLs with Safaricom');
 
+Artisan::command('staff:reset-two-factor {email : The staff member\'s sign-in email}', function (string $email) {
+    // For a lost phone with no recovery codes: they sign in with their password and set it up again.
+    $user = User::query()->where('email', $email)->first();
+    if ($user === null) {
+        $this->error('No staff member signs in with '.$email.'.');
+
+        return 1;
+    }
+    $user->forceFill(['two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null])->save();
+    $user->passkeys()->delete();
+    ActivityLog::record('updated', $user, [], 'Two-factor sign-in and passkeys removed from the server (lost phone).');
+    $this->info('Two-factor sign-in and passkeys removed for '.$user->name.'. They must set it up again at their next sign-in.');
+
+    return 0;
+})->purpose('Remove a staff member\'s two-factor sign-in and passkeys (lost phone, no recovery codes)');
+
+Artisan::command('system:alert', function () {
+    $problems = SystemHealth::problems();
+    if ($problems === []) {
+        $this->info('Nothing needs attention.');
+
+        return 0;
+    }
+    $phones = PhoneNumber::list((string) config('monitoring.alert_phones', ''));
+    if ($phones === []) {
+        $this->warn('Problems found, but no staff phones for system alerts are set (Settings, Text messages).');
+
+        return 0;
+    }
+    // Once a day for the same problems: a new problem texts again, the same one does not every hour.
+    $keys = array_keys($problems);
+    sort($keys);
+    $batch = BusinessDate::today()->toDateString().':'.substr(md5(implode(',', $keys)), 0, 8);
+    $body = Messenger::plain('Belbur Aqua needs attention, see '.route('admin.system.index').' - '.implode(' ', $problems));
+    $sent = 0;
+    foreach ($phones as $phone) {
+        try {
+            $message = DB::transaction(fn () => SmsMessage::query()->create(['kind' => 'system_alert', 'subject' => 'alert:'.$batch.':'.$phone,
+                'phone' => $phone, 'body' => $body, 'status' => SmsMessage::QUEUED]));
+        } catch (UniqueConstraintViolationException) {
+            continue; // Already texted about these problems today.
+        }
+        // Sent right here, not through the queue: the queue worker may be the thing that stopped.
+        SendSms::dispatchSync($message->id);
+        $sent++;
+    }
+    $this->info($sent.' alert '.Str::plural('text', $sent).' sent.');
+
+    return 0;
+})->purpose('Text the staff alert phones when something needs attention (errors, failed tasks, stopped worker)');
+
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+
+// Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue
+// worker, and a text to the staff alert phones (at most once a day for the same problems).
+Schedule::call(fn () => SystemHealth::beat('scheduler'))->everyFiveMinutes()->name('scheduler-heartbeat');
+Schedule::job(new QueueHeartbeat)->everyFiveMinutes();
+Schedule::command('system:alert')->hourly()->between('7:00', '21:00')->timezone(BusinessDate::timezone())->withoutOverlapping();

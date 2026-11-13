@@ -114,4 +114,10 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    | Administrators must use two-factor sign-in (an authenticator app code) or a passkey. On by default
+    | in production only (App\Http\Middleware\RequireAdminTwoFactor).
+    */
+    'admin_two_factor' => (bool) env('ADMIN_TWO_FACTOR_REQUIRED', env('APP_ENV') === 'production'),
+
 ];

@@ -62,6 +62,7 @@ class SmsMessage extends Model
         'disconnection_warning' => 'Disconnection warning',
         'manual' => 'Sent by staff',
         'announcement' => 'Announcement',
+        'system_alert' => 'System alert to staff',
     ];
 
     protected $guarded = ['id'];

@@ -14,6 +14,7 @@ use App\Sms\SmsGateway;
 use App\Support\BackupStatus;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -68,6 +69,11 @@ final class TodayChecklist
         $add('backup', $backup !== null, 'red', 'circle-stack', (string) $backup, 'Backups', route('admin.backups.index'));
         $restoreCheck = BackupStatus::restoreCheckProblem();
         $add('restore-check', $restoreCheck !== null, 'amber', 'circle-stack', (string) $restoreCheck, 'Backups', route('admin.backups.index'));
+
+        // The website itself: server errors, failed background tasks, a stopped queue worker or scheduler.
+        foreach (SystemHealth::problems() as $key => $problem) {
+            $add('system-'.$key, true, in_array($key, ['queue', 'scheduler'], true) ? 'red' : 'amber', 'exclamation-triangle', $problem, 'System health', route('admin.system.index'));
+        }
 
         // Texts: credit running out, and texts that did not reach the customer this week.
         $credit = Cache::remember('sms-credit', 1800, fn () => app(SmsGateway::class)->balance());

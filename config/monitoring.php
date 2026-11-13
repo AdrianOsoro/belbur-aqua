@@ -1,0 +1,14 @@
+<?php
+
+// Knowing when something breaks (App\Support\SystemHealth, the System health page and staff alert texts).
+return [
+    // Whether the queue worker and scheduler must be running, so that silence from them is a problem.
+    // On by default in production only: on a development machine they are often not started.
+    'expected' => (bool) env('MONITORING_EXPECTED', env('APP_ENV') === 'production'),
+
+    // Minutes without a sign of life before the queue worker or scheduler is reported as stopped.
+    'heartbeat_minutes' => (int) env('MONITORING_HEARTBEAT_MINUTES', 15),
+
+    // Staff phones that get a text when something needs attention (Settings → Text messages).
+    'alert_phones' => (string) env('MONITORING_ALERT_PHONES', ''),
+];
