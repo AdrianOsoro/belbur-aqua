@@ -82,8 +82,8 @@ final class CollectionsWorklist
     }
 
     /** When collections last resumed for customers.id: a broken or cancelled plan ended, or a hold ran out or was lifted. */
-    public const RESUMED_SQL = "(SELECT MAX(r) FROM (SELECT pa.ended_at AS r FROM payment_arrangements pa WHERE pa.customer_id = customers.id AND pa.status IN ('BROKEN', 'CANCELLED') "
-        ."UNION ALL SELECT COALESCE(ch.released_at, ch.until + INTERVAL '1 day') FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < CURRENT_DATE)) resumed)";
+    public const RESUMED_SQL = "(SELECT MAX(r) FROM (SELECT pa.ended_at AS r FROM payment_arrangements pa WHERE pa.customer_id = customers.id AND pa.status IN ('BROKEN', 'CANCELLED', 'COMPLETED') "
+        ."UNION ALL SELECT COALESCE(ch.released_at, ch.until + INTERVAL '1 day') FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < (CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Nairobi')::date)) resumed)";
 
     /**
      * Customers kept out of collections by an active plan or hold, with why.
