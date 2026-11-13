@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
+use App\Models\ReconnectionRequest;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\ActivityLog;
@@ -118,6 +119,14 @@ class ConnectionChangeService
         return DB::transaction(function () use ($connection, $finalReading, $date, $reason, $actor) {
             $event = $this->finish($connection, $finalReading, $date, $reason, $actor);
             $this->jobs->closeFor($connection->id, 'DISCONNECTION', 'Connection closed.', $actor);
+            // A closed connection is never reconnected: end its open request and field job too. A fee already
+            // charged stays on the account, like the rest of the balance.
+            $this->jobs->closeFor($connection->id, 'RECONNECTION', 'Connection closed.', $actor);
+            ReconnectionRequest::query()->where('connection_id', $connection->id)->whereIn('status', ['PENDING', 'APPROVED'])
+                ->get()->each(function (ReconnectionRequest $request) use ($reason) {
+                    $request->forceFill(['status' => 'CANCELLED', 'cancelled_at' => now()])->save();
+                    ActivityLog::record('cancelled', $request, ['status' => ['OPEN', 'CANCELLED']], 'Reconnection cancelled: the connection was closed ('.$reason.').');
+                });
 
             return $event;
         });

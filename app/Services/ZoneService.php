@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Connection;
+use App\Models\ServiceInterruption;
 use App\Models\User;
 use App\Models\Zone;
 use App\Support\ActivityLog;
@@ -30,10 +31,25 @@ class ZoneService
             Staff::admin($actor);
             $zone = Zone::query()->lockForUpdate()->findOrFail($zone->id);
             $name = $this->validName($name, $zone->id);
+            $old = $zone->name;
             $zone->update(['name' => $name]);
+            $this->renameInInterruptions($old, $name);
 
             return $zone;
         });
+    }
+
+    /**
+     * Interruptions name their zones; connections follow a rename by foreign key, these do not. Without
+     * this an open outage in a renamed zone texted nobody when supply was restored.
+     */
+    private function renameInInterruptions(string $old, string $new): void
+    {
+        ServiceInterruption::query()->whereNull('ended_at')->get()
+            ->filter(fn (ServiceInterruption $interruption) => in_array($old, $interruption->zones, true))
+            ->each(function (ServiceInterruption $interruption) use ($old, $new): void {
+                $interruption->update(['zones' => array_values(array_unique(array_map(fn (string $zone) => $zone === $old ? $new : $zone, $interruption->zones)))]);
+            });
     }
 
     /** Move every connection of $from into $into, then remove $from. */
@@ -51,6 +67,7 @@ class ZoneService
             // Query-builder update: the model hook would re-match the name, which is not needed here.
             $moved = Connection::query()->toBase()->where('zone', $from->name)->update(['zone' => $into->name, 'updated_at' => now()]);
             $from->delete();
+            $this->renameInInterruptions($from->name, $into->name);
             ActivityLog::record('merged', $into, ['zone' => [$from->name, $into->name]], "Zone {$from->name} merged into {$into->name} ({$moved} connections)");
 
             return $moved;

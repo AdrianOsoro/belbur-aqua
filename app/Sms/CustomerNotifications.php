@@ -13,6 +13,7 @@ use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\PaymentInstructions;
+use Carbon\CarbonImmutable;
 use Throwable;
 
 /**
@@ -90,7 +91,11 @@ final class CustomerNotifications
     {
         $this->safely('disconnection_warning', function () use ($customer, $overdue, $since) {
             $body = $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
-            $this->messenger->queue($customer, 'disconnection_warning', $body, 'customer:'.$customer->id.':'.BusinessDate::today()->format('Y-m'));
+            // Once a month per debt: a customer who pays up and falls behind again in the same month (a new
+            // "since" date) is warned about the new debt.
+            $sinceDate = CarbonImmutable::createFromFormat('!j M Y', $since);
+            $this->messenger->queue($customer, 'disconnection_warning', $body,
+                'customer:'.$customer->id.':'.BusinessDate::today()->format('Y-m').($sinceDate !== null ? ':'.$sinceDate->format('Y-m-d') : ''));
         });
     }
 

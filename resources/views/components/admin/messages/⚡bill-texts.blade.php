@@ -237,6 +237,7 @@ new #[Title('Bill texts to approve')] class extends Component
                                 @endif
                                 <details class="mt-1 text-xs">
                                     <summary class="cursor-pointer text-teal-700">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
+                                    @if ($text->error)<p class="mt-1 text-xs font-medium text-amber-800">{{ $text->error }}</p>@endif
                                     <p class="mt-1 max-w-md whitespace-pre-line rounded bg-zinc-50 p-2 text-zinc-700">{{ $text->body }}</p>
                                 </details>
                             </td>

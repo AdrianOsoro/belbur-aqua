@@ -177,7 +177,7 @@ new class extends Component
     {
         $period = $this->period();
         $summary = $run->summary($period);
-        $readingDate = min($period->endOfMonth(), BusinessDate::today());
+        $readingDate = CarbonImmutable::parse(min($period->endOfMonth()->toDateString(), BusinessDate::today()->toDateString()));
 
         return [
             'summary' => $summary,

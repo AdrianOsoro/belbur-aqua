@@ -151,7 +151,10 @@ class MeterReadingCorrectionService
             }
 
             $correction = $this->recordCorrection($reading, $oldValue, $newValue, $correctedBy, $reason);
-            $reading->update(['reading_value' => $newValue]);
+            // An administrator's correction of an estimate records the real value: it is no longer an estimate
+            // (it counts toward averages, and a later low reading must not silently lower it). The automatic
+            // true-up by the next actual reading keeps the mark.
+            $reading->update(['reading_value' => $newValue] + (! $trueUp && $reading->is_estimated ? ['is_estimated' => false, 'estimate_basis' => null] : []));
             $this->reviseBill($bill, $previousValue, $newValue, $correction, $correctedBy, $reason);
             if ($nextBill) {
                 $this->reviseBill($nextBill, $newValue, (string) $nextReading->reading_value, $correction, $correctedBy, $reason);
@@ -226,10 +229,15 @@ class MeterReadingCorrectionService
             'before' => $before,
             'after' => $this->snapshot($bill),
         ]);
-        // A bill text still waiting for approval shows the corrected bill straight away (unless it was edited by hand).
+        // A bill text still waiting for approval shows the corrected bill straight away. A hand-edited one is
+        // rebuilt too (its figures are wrong now) and says so, rather than going out with the old amounts.
         SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
-            ->where('subject', 'bill:'.$bill->id)->whereNull('edited_at')->get()
-            ->each(fn (SmsMessage $message) => $message->update(['body' => mb_substr(app(CustomerNotifications::class)->billBody($bill->fresh()), 0, Messenger::MAX_LENGTH)]));
+            ->where('subject', 'bill:'.$bill->id)->get()
+            ->each(fn (SmsMessage $message) => $message->update([
+                'body' => Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh())),
+                'edited_at' => null,
+                'error' => $message->edited_at !== null ? 'Your edited wording was replaced because the reading was corrected. Edit it again if needed.' : $message->error,
+            ]));
     }
 
     /** @return array{bill_number: string, tariff_schedule_id: int, billing_period: CarbonInterface, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, due_date: CarbonInterface, status: string} */

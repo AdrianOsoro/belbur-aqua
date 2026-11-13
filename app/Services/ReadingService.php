@@ -87,6 +87,13 @@ class ReadingService
             if ($readingDate->toDateString() < $installation->installed_at->toDateString()) {
                 throw ValidationException::withMessages(['readingDate' => 'The reading date cannot be before the meter installation date.']);
             }
+            if ($readingPurpose === 'BILLING' && $billingPeriod->format('Y-m') < $installation->installed_at->format('Y-m')) {
+                throw ValidationException::withMessages(['billingPeriod' => 'This meter was installed in '.$installation->installed_at->format('F Y').': there is nothing to bill for '.$billingPeriod->format('F Y').'.']);
+            }
+            // A month's reading is taken in that month or later (a late reading), never before it starts.
+            if ($readingPurpose === 'BILLING' && $readingDate->toDateString() < $billingPeriod->copy()->startOfMonth()->toDateString()) {
+                throw ValidationException::withMessages(['readingDate' => 'The date read cannot be before '.$billingPeriod->format('F Y').' starts.']);
+            }
 
             if ($readingPurpose === 'BILLING' && (
                 Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->exists()
@@ -122,7 +129,8 @@ class ReadingService
             }
 
             $sameDayReadingId = $installation->readings()->whereDate('reading_date', $readingDate->toDateString())->max('id');
-            if ($sameDayReadingId !== null && (int) $sameDayReadingId !== $confirmedSameDayReadingId) {
+            // An estimate is a deliberate administrator action: a check reading the same day must not block it.
+            if ($estimateBasis === null && $sameDayReadingId !== null && (int) $sameDayReadingId !== $confirmedSameDayReadingId) {
                 throw ValidationException::withMessages(['sameDayConfirmation' => 'A reading already exists for this meter on the selected date. Review it and confirm before saving another reading.']);
             }
 

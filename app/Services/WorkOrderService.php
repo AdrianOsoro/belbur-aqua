@@ -43,7 +43,10 @@ class WorkOrderService
     {
         // Any active staff member: a meter agent's field report raises a meter-fault job.
         $actor = Staff::readingRecorder($actor);
-        $existing = WorkOrder::query()->open()->where('source', $source)->first();
+        $existing = WorkOrder::query()->open()->where('source', $source)->first()
+            // A job added by hand for the same disconnection or reconnection is the same work: no second one.
+            ?? (in_array($data['type'], ['DISCONNECTION', 'RECONNECTION'], true) && ! empty($data['connection_id'])
+                ? WorkOrder::query()->open()->where('type', $data['type'])->where('connection_id', $data['connection_id'])->first() : null);
         if ($existing) {
             return $existing;
         }

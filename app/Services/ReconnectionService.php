@@ -7,6 +7,7 @@ use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
+use App\Support\ActivityLog;
 use App\Support\Decimal;
 use App\Support\Idempotency;
 use App\Support\Staff;
@@ -91,7 +92,7 @@ class ReconnectionService
             if (($allowWaterArrears || $allowUnpaidFee) && ! filled($reason)) {
                 throw ValidationException::withMessages(['reason' => 'A reason is required for each requested financial exception.']);
             }
-            $water = $this->accounts->waterArrears($customer);
+            $water = $this->accounts->overdueWaterArrears($customer); // only overdue water blocks a reconnection
             $fee = $this->feeOutstanding($request);
             $this->eligible($water, $fee, $allowWaterArrears, $allowUnpaidFee);
             $request->approvals()->create([
@@ -131,7 +132,7 @@ class ReconnectionService
                 throw ValidationException::withMessages(['request' => 'Approve the reconnection request before confirmation.']);
             }
             $approval = $request->approvals()->orderByDesc('id')->firstOrFail();
-            $this->eligible($this->accounts->waterArrears($customer), $this->feeOutstanding($request), $approval->allow_water_arrears, $approval->allow_unpaid_fee);
+            $this->eligible($this->accounts->overdueWaterArrears($customer), $this->feeOutstanding($request), $approval->allow_water_arrears, $approval->allow_unpaid_fee);
             $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
             $connection->update(['status' => 'ACTIVE']);
             $event = ConnectionStatusEvent::create([
@@ -147,6 +148,37 @@ class ReconnectionService
 
             return $event;
         });
+    }
+
+    /**
+     * After money leaves a customer's account (a payment reversed or moved), re-check their approved
+     * reconnections. One that no longer qualifies goes back to pending and its field job is closed, so a
+     * crew does not turn the water on for an approval that has lost its fee payment. Call with the
+     * customer locked.
+     *
+     * @return int approvals withdrawn
+     */
+    public function withdrawIneligibleApprovals(Customer $customer, User $actor, string $why): int
+    {
+        $withdrawn = 0;
+        $requests = ReconnectionRequest::query()->with('latestApproval')->where('customer_id', $customer->id)->where('status', 'APPROVED')->get();
+        foreach ($requests as $request) {
+            $approval = $request->latestApproval;
+            try {
+                $this->eligible($this->accounts->overdueWaterArrears($customer), $this->feeOutstanding($request),
+                    (bool) $approval?->allow_water_arrears, (bool) $approval?->allow_unpaid_fee);
+
+                continue;
+            } catch (ValidationException) {
+                // No longer eligible: withdraw below.
+            }
+            $request->update(['status' => 'PENDING']);
+            app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Approval withdrawn ('.$why.'): do not reconnect.', $actor);
+            ActivityLog::record('approval withdrawn', $request, ['status' => ['APPROVED', 'PENDING']], 'Reconnection approval withdrawn: '.$why.'. Approve it again once it qualifies.');
+            $withdrawn++;
+        }
+
+        return $withdrawn;
     }
 
     public function feeOutstanding(ReconnectionRequest $request): string
@@ -208,7 +240,7 @@ class ReconnectionService
     private function eligible(string $water, string $fee, bool $allowWater, bool $allowFee): void
     {
         if (Decimal::compare($water, '0') > 0 && ! $allowWater) {
-            throw ValidationException::withMessages(['water_arrears' => 'Settle water arrears or explicitly approve a water-arrears exception.']);
+            throw ValidationException::withMessages(['water_arrears' => 'Pay the overdue water bills, or explicitly approve a water-arrears exception.']);
         }
         if (Decimal::compare($fee, '0') > 0 && ! $allowFee) {
             throw ValidationException::withMessages(['fee' => 'Pay the reconnection fee or explicitly approve an unpaid-fee exception.']);

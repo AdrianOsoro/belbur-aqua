@@ -52,6 +52,7 @@ class PaymentReversalService
                 $released = $this->release($share, $customer, $actor, $shareReason);
                 $this->returnToMpesaReview($released, $shareReason);
                 $this->payments->applyCustomerCredit($customer);
+                app(ReconnectionService::class)->withdrawIneligibleApprovals($customer, $actor, 'payment '.$released->payment_number.' was reversed');
                 ActivityLog::record('reversed', $released, ['reversal_reason' => [null, $shareReason]], 'Payment reversed: '.$shareReason);
                 $share->id === $payment->id && $reversed = $released;
             }
@@ -100,6 +101,7 @@ class PaymentReversalService
             $isSplitShare = $this->splitShares($payment)->count() > 1;
             $original = $this->release($payment, $from, $actor, 'Moved to '.$to->customer_number.': '.$reason);
             $this->payments->applyCustomerCredit($from);
+            app(ReconnectionService::class)->withdrawIneligibleApprovals($from, $actor, 'payment '.$original->payment_number.' was moved to another customer');
 
             $moved = $this->payments->recordAndAllocate(
                 $to,

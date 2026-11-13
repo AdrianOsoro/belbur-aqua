@@ -44,7 +44,7 @@ final class BillTextInbox
             ->join('customers as cu', 'cu.id', '=', 'c.customer_id')
             ->leftJoin('zones as z', 'z.name', '=', 'c.zone')
             ->where('m.kind', 'bill_issued')->where('m.status', SmsMessage::HELD)
-            ->select('m.id', 'm.body', 'm.phone', 'm.edited_at', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
+            ->select('m.id', 'm.body', 'm.phone', 'm.edited_at', 'm.error', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
                 'b.consumption', 'b.total_charges', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
                 'c.connection_number', 'c.zone', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
             ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption)'), 'usual')

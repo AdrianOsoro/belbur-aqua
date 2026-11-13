@@ -56,18 +56,30 @@ class EstimationService
         $usage = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
             ->where('r.meter_installation_id', $installation->id)->where('r.is_estimated', false)
             ->where('bills.billing_period', '<', $month->toDateString())
-            ->orderByDesc('bills.billing_period')->limit($history)->pluck('bills.consumption');
+            ->orderByDesc('bills.billing_period')->limit($history)->get(['bills.consumption', 'bills.billing_period']);
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
         }
-        $total = $usage->reduce(fn (string $sum, $used) => Decimal::add($sum, (string) $used, 4), '0.0000');
-        $average = Decimal::normalize(bcdiv($total, (string) $usage->count(), 8), 4);
+        // An average per MONTH: a bill after months without a reading covers all of them (40 m³ over five
+        // months is 8 a month, not 40). Each bill spans the months since the meter's previous billing reading;
+        // a meter's first bill counts as one month (its starting reading may be the last spreadsheet reading,
+        // not one taken at installation).
+        $total = '0.0000';
+        $months = 0;
+        foreach ($usage as $bill) {
+            $total = Decimal::add($total, (string) $bill->consumption, 4);
+            $period = CarbonImmutable::parse($bill->billing_period)->startOfMonth();
+            $before = $installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $period->toDateString())->max('billing_period');
+            $months += $before === null ? 1 : max(1, (int) round(CarbonImmutable::parse($before)->startOfMonth()->diffInMonths($period)));
+        }
+        $average = Decimal::normalize(bcdiv($total, (string) $months, 8), 4);
         $previous = (string) ($billing->value('reading_value') ?? $installation->initial_reading);
+        $bills = $usage->count().' '.($usage->count() === 1 ? 'bill' : 'bills');
 
         return [
             'installation' => $installation,
             'value' => Decimal::add($previous, $average, 4),
-            'basis' => 'Average of the last '.$usage->count().' '.($usage->count() === 1 ? 'bill' : 'bills').': '.Decimal::normalize($average, 2).' m³',
+            'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' months)' : '').': '.Decimal::normalize($average, 2).' m³'.($months !== $usage->count() ? ' a month' : ''),
         ];
     }
 
@@ -79,7 +91,9 @@ class EstimationService
         if (isset($preview['error'])) {
             throw ValidationException::withMessages(['estimate' => $preview['error']]);
         }
-        $readingDate = min($month->endOfMonth(), BusinessDate::today());
+        // Calendar dates, not instants: between midnight and 3 am on the 1st, Nairobi's "today" is earlier
+        // than the month's last moment in UTC, and the estimate was dated in the next month.
+        $readingDate = CarbonImmutable::parse(min($month->endOfMonth()->toDateString(), BusinessDate::today()->toDateString()));
 
         $bill = $this->readings->record($preview['installation'], $month, $readingDate, $preview['value'], $actor,
             notes: 'Estimated reading. '.$preview['basis'].'.', expectedConnectionId: $connection->id,

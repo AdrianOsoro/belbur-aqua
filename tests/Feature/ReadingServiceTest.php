@@ -480,7 +480,8 @@ it('requires a fresh review when a form field changes after confirmation is stag
     'reading value' => ['currentReading', '109.0000'],
     'purpose' => ['readingPurpose', 'MONITORING'],
     'connection' => ['selectedConnectionId', 'another connection'],
-    'billing month' => ['billingPeriod', '2026-10-01'],
+    // A late reading for August (read on 3 September); a reading cannot be dated before its billing month.
+    'billing month' => ['billingPeriod', '2026-08-01'],
 ]);
 
 it('allows multiple monitoring rows and one billing row per installation month at database level', function () {
