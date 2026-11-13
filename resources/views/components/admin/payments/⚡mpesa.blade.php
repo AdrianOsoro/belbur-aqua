@@ -443,6 +443,8 @@ new #[Title('M-Pesa payments')] class extends Component
         {{-- Refusals from the one-click actions (Assign to…, Keep as recorded) used to be drawn only inside an open form. --}}
         @if (! $assigningId && ! $ignoringId && ! $splittingId && ! $correctingId)
             @error('assign')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+            @error('customer')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+
             @error('correctedAmount')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
         @endif
         <flux:text>Payments whose account number matched no customer, payments held back, and (once automatic) payments waiting to be confirmed. Choose the customer and, if they said what it is for, the charge.</flux:text>
@@ -530,6 +532,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                     @php($entered = collect($parts)->sum(fn ($p) => is_numeric(preg_replace('/[,\s]|KES/i', '', $p['amount'] ?? '')) ? (float) preg_replace('/[,\s]|KES/i', '', $p['amount']) : 0))
                                     <flux:text class="text-xs">Entered KES {{ number_format($entered, 2) }} of {{ \App\Support\Decimal::format(\App\Support\Decimal::subtract((string) $row->amount, \App\Mpesa\MpesaPayments::liveTotal($row->trans_id))) }} left to place.</flux:text>
                                     @error('split')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                                    @error('customer')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     @error('transactionReference')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     <div class="flex gap-2">
                                         <flux:button type="button" size="sm" variant="ghost" wire:click="addPart">Add a customer</flux:button>
@@ -555,6 +558,8 @@ new #[Title('M-Pesa payments')] class extends Component
                                     <flux:button type="button" variant="ghost" size="sm" wire:click="cancel">Cancel</flux:button>
                                     @error('reason')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
                                     @error('assign')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
+                                    {{-- (A refusal about the customer, e.g. an inactive one, was shown nowhere.) --}}
+                                    @error('customer')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
                                 </form>
                             </td></tr>
                         @endif

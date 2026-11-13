@@ -276,7 +276,7 @@ class CollectionAgreementService
         return $sent;
     }
 
-    public function hold(Customer $customer, CarbonInterface $until, string $reason, User $actor): CollectionHold
+    public function hold(Customer $customer, CarbonInterface $until, string $reason, User $actor, int|false|null $seenHoldId = false): CollectionHold
     {
         $reason = $this->reason($reason, 'holdReason');
         $until = CarbonImmutable::parse($until->toDateString());
@@ -288,15 +288,15 @@ class CollectionAgreementService
             throw ValidationException::withMessages(['holdUntil' => 'Hold collections for at most 90 days at a time.']);
         }
 
-        return DB::transaction(function () use ($customer, $until, $reason, $actor) {
+        return DB::transaction(function () use ($customer, $until, $reason, $actor, $seenHoldId) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
             $actor = Staff::admin($actor);
-            // A hold another admin put on a moment ago is not replaced unseen (a disputed bill's hold was
-            // replaced by a shorter one from a form opened earlier).
-            if (($recent = $this->activeHolds()->with('creator:id,name')->where('customer_id', $customer->id)->where('created_by', '!=', $actor->id)
-                ->where('created_at', '>=', now()->subMinutes(10))->first()) !== null) {
-                throw ValidationException::withMessages(['holdUntil' => ($recent->creator !== null ? $recent->creator->name : 'Another administrator').' put this customer on hold until '
-                    .CarbonImmutable::parse((string) $recent->until)->format('j M Y').' a moment ago ("'.$recent->reason.'"). Reload the page to see it, then change it if needed.']);
+            // Not over a hold the form did not show (another admin's, put on since the page opened): a disputed
+            // bill's hold was replaced by a shorter one from a stale form. A fresh page sees it and may change it.
+            $current = $this->activeHolds()->with('creator:id,name')->where('customer_id', $customer->id)->latest('id')->first();
+            if ($seenHoldId !== false && ($current?->id) !== $seenHoldId && $current !== null) {
+                throw ValidationException::withMessages(['holdUntil' => ($current->creator !== null ? $current->creator->name : 'Another administrator').' put this customer on hold until '
+                    .CarbonImmutable::parse((string) $current->until)->format('j M Y').' since you opened the page ("'.$current->reason.'"). Close this and look again, then change it if needed.']);
             }
             $this->activeHolds()->where('customer_id', $customer->id)->update(['released_at' => now(), 'released_by' => $actor->id, 'updated_at' => now()]);
             $hold = CollectionHold::query()->create(['customer_id' => $customer->id, 'until' => $until->toDateString(), 'reason' => $reason, 'created_by' => $actor->id]);

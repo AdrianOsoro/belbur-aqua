@@ -10,11 +10,13 @@ use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
+use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\PaymentInstructions;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -174,6 +176,7 @@ final class CustomerNotifications
         // Not again within a month of a warning that went out: paying the oldest bill moved the debt's date, and
         // the customer was warned again two days later for money the first warning covered (and the field
         // countdown restarted each time).
+        $resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r')->value('r');
         $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
             ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
             ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))
@@ -181,17 +184,21 @@ final class CustomerNotifications
             // earlier debt (paid since), and this one went to the field list unwarned.
             ->when(($sinceDay = CarbonImmutable::createFromFormat('!j M Y', $since)) instanceof CarbonImmutable, fn ($q) => $q->where('created_at', '>=',
                 $sinceDay->addDays(max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1))->startOfDay()))
+            // ... and since collections last resumed (a plan broke, a hold ended): then they are warned again.
+            ->when($resumed !== null, fn ($q) => $q->where('created_at', '>=', $resumed))
             ->exists();
         if ($recent) {
             return;
         }
-        $this->safely('disconnection_warning', function () use ($customer, $overdue, $since) {
+        $this->safely('disconnection_warning', function () use ($customer, $overdue, $since, $resumed) {
             $body = $this->warningBody($customer, $overdue, $since);
             // Once per debt: a customer who pays up and falls behind again (a new "since" date) is warned about the
             // new debt. Keyed by calendar month, a customer listed on 30 Nov was warned again on 1 Dec.
             $sinceDate = CarbonImmutable::createFromFormat('!j M Y', $since);
             $this->messenger->queue($customer, 'disconnection_warning', $body,
-                'customer:'.$customer->id.':'.($sinceDate !== null ? $sinceDate->format('Y-m-d') : BusinessDate::today()->format('Y-m')));
+                'customer:'.$customer->id.':'.($sinceDate !== null ? $sinceDate->format('Y-m-d') : BusinessDate::today()->format('Y-m'))
+                    // (a new key once collections resumed after a plan or hold: the same debt is warned again)
+                    .($resumed !== null && $sinceDate !== null && CarbonImmutable::parse((string) $resumed)->greaterThan($sinceDate) ? ':'.CarbonImmutable::parse((string) $resumed)->format('Ymd') : ''));
         });
     }
 

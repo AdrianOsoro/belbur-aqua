@@ -29,6 +29,12 @@ new class extends Component
         $actor = Staff::admin(Auth::user());
         $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule(), new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS)]], ['body.required' => 'Write the message first.']);
         $customer = Customer::query()->findOrFail($this->customerId);
+        // Never sent to an inactive customer: said now (it read as "queued" and was then skipped).
+        if ($customer->status !== 'ACTIVE') {
+            $this->addError('body', $customer->name.' is inactive, so texts are not sent to them. Reactivate the customer first.');
+
+            return;
+        }
         $filled = MessageTemplate::render(trim($this->body), $customer, $accounts->accountBalance($customer));
         // Checked once filled in for this customer too: the placeholders made it longer, and it was cut off.
         if (mb_strlen($filled) > Messenger::MAX_LENGTH || MessageTemplate::parts(Messenger::plain($filled, false)) > Messenger::MAX_PARTS) {

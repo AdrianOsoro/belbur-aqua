@@ -79,6 +79,14 @@ class AccountSettlementService
                 throw ValidationException::withMessages(['amount' => 'M-Pesa '.$doubtful.' on this account '.$why.'. Deal with it on the M-Pesa page first, then refund.']);
             }
             $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
+            // Credit that only exists because debt was written off (and a charge was later cancelled or corrected
+            // down) is not money received: never paid out (it was refundable in cash).
+            $writtenOff = Decimal::normalize((string) AccountAdjustment::query()->where('customer_id', $customer->id)->where('category', 'WRITE_OFF')->sum('amount'));
+            if (Decimal::compare($writtenOff, '0') > 0 && Decimal::compare($amount, Decimal::subtract($credit, $writtenOff)) > 0) {
+                throw ValidationException::withMessages(['amount' => 'KES '.Decimal::format($writtenOff).' of debt was written off on this account, so only KES '
+                    .Decimal::format(Decimal::compare(Decimal::subtract($credit, $writtenOff), '0') > 0 ? Decimal::subtract($credit, $writtenOff) : '0.00')
+                    .' of its credit is money the customer paid. The rest came from the write-off and cannot be refunded.']);
+            }
             if (Decimal::compare($amount, $credit) > 0) {
                 throw ValidationException::withMessages(['amount' => 'The customer only has KES '.Decimal::format(Decimal::compare($credit, '0') > 0 ? $credit : '0.00').' in credit.']);
             }

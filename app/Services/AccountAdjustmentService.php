@@ -84,6 +84,8 @@ class AccountAdjustmentService
                 // within two minutes (their forms have no box to confirm).
                 $twin = AccountAdjustment::query()->with('createdBy:id,name')->where('customer_id', $customer->id)->where('type', $type)
                     ->where('amount', $amount)->where(fn ($q) => $category === null ? $q->whereNull('category') : $q->where('category', $category))
+                    // (A refund by another method or with another reference is another refund.)
+                    ->when($category === 'REFUND', fn ($q) => $q->where('refund_method', $refundMethod)->where('reference', $reference))
                     ->where('created_at', '>=', now()->subMinutes($category === null ? 10 : 2))->latest('id')->first();
                 if ($twin !== null && ($askIfRepeated || $category !== null)) {
                     throw ValidationException::withMessages([$category === null ? 'confirmRepeat' : 'amount' => 'The same '.($category === 'REFUND' ? 'refund' : ($category === 'WRITE_OFF' ? 'write-off' : 'adjustment'))

@@ -1,6 +1,7 @@
 <?php
 
 use App\Health\Checks\Issues\IgnoredReceiptRecorded;
+use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -466,4 +467,18 @@ it('refuses a new service fee on an inactive customer', function () {
     $installation->connection->customer->update(['status' => 'INACTIVE']);
 
     expect(fn () => app(ServiceFeeService::class)->create($installation->connection->fresh(), '2500', '0', now(), $this->admin))->toThrow(ValidationException::class);
+});
+
+// Round 15.
+
+it('does not refund credit that only came from a write-off', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $customer = $installation->connection->customer;
+    $settle = app(AccountSettlementService::class);
+    $settle->writeOff($customer, '700', 'Customer moved away, untraceable', $this->admin);
+    AccountAdjustment::query()->create(['customer_id' => $customer->id, 'type' => 'CREDIT_ADJUSTMENT', 'amount' => '300.00', 'adjustment_date' => now()->toDateString(),
+        'reason' => 'Bill corrected', 'created_by' => $this->admin->id]);
+
+    expect(fn () => $settle->refundCredit($customer, '300', 'cash', '', 'Moving away', $this->admin))->toThrow(ValidationException::class);
 });

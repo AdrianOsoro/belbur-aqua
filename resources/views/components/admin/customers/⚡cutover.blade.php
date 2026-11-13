@@ -84,6 +84,11 @@ new class extends Component
         $this->dispatch('toast', message: 'Opening reading verified.', type: 'success');
     }
 
+    /** @var array<int, bool> ticked: the adjustments typed by hand are not this customer's opening balance */
+    public array $notOpeningBalance = [];
+
+    public ?int $askNotOpening = null;
+
     public function confirmBalance(int $customerId, CutoverService $cutover): void
     {
         $this->resetValidation();
@@ -92,7 +97,15 @@ new class extends Component
             'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
-        $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(), $this->balanceSource);
+        try {
+            $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(), $this->balanceSource,
+                postOverHandAdjustments: (bool) ($this->notOpeningBalance[$customerId] ?? false));
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            // The "none of these" box shows on this customer's row when the refusal is about hand adjustments.
+            $this->askNotOpening = str_contains((string) collect($exception->errors())->flatten()->first(), 'None of these is the opening balance') ? $customerId : null;
+            throw $exception;
+        }
+        $this->askNotOpening = null;
         unset($this->batchFailures[$customer->id]);
         $this->dispatch('toast', message: 'Opening balance confirmed for '.$customer->name.'.', type: 'success');
     }
@@ -369,6 +382,7 @@ new class extends Component
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
+                                    @if ($askNotOpening === $customer->id)<flux:checkbox wire:model="notOpeningBalance.{{ $customer->id }}" label="None of these is the opening balance" class="mt-1" />@endif
                                 </div>
                                 <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
                             @endif

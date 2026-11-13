@@ -88,11 +88,21 @@ new class extends Component
         $this->dispatch('account-adjustment-recorded');
     }
 
+    /** The hold the page showed when it was last drawn (none: null). */
+    #[\Livewire\Attributes\Locked]
+    public ?int $seenHoldId = null;
+
+    public function rendering(): void
+    {
+        $this->seenHoldId = app(CollectionAgreementService::class)->activeHolds()->where('customer_id', $this->customerId)->latest('id')->value('id');
+    }
+
     public function createHold(CollectionAgreementService $service): void
     {
         $this->validate(['holdUntil' => ['required', 'date'], 'holdReason' => ['required', 'string', 'max:500']]);
-        $service->hold(Customer::query()->findOrFail($this->customerId), Carbon::parse($this->holdUntil), $this->holdReason, Auth::user());
+        $service->hold(Customer::query()->findOrFail($this->customerId), Carbon::parse($this->holdUntil), $this->holdReason, Auth::user(), $this->seenHoldId);
         Flux::modal('collections-hold')->close();
+        $this->dispatch('toast', type: 'success', message: 'Collections paused until '.Carbon::parse($this->holdUntil)->format('j M Y').'.');
         $this->dispatch('account-adjustment-recorded');
     }
 
@@ -115,7 +125,7 @@ new class extends Component
             'plan' => $plan,
             'progress' => $plan ? $service->progress($plan) : null,
             'lastPlan' => $lastPlan,
-            'hold' => $service->activeHolds()->where('customer_id', $this->customerId)->latest('id')->first(),
+            'hold' => $hold = $service->activeHolds()->where('customer_id', $this->customerId)->latest('id')->first(),
             'preview' => $this->preview(),
         ];
     }

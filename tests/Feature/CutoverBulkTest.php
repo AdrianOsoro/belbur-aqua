@@ -121,13 +121,13 @@ it('lists steps that fail during the batch under Needs attention and confirms th
             parent::__construct($adjustments);
         }
 
-        public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason): CutoverEvent
+        public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason, bool $postOverHandAdjustments = false): CutoverEvent
         {
             if ($customer->id === $this->failing) {
                 throw ValidationException::withMessages(['openingBalance' => 'Simulated refusal.']);
             }
 
-            return parent::confirmOpeningBalance($customer, $amount, $asOf, $actor, $reason);
+            return parent::confirmOpeningBalance($customer, $amount, $asOf, $actor, $reason, $postOverHandAdjustments);
         }
     });
 

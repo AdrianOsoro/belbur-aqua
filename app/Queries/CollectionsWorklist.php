@@ -62,7 +62,10 @@ final class CollectionsWorklist
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                 // Sent once this debt was itself due for disconnection: a warning about an earlier debt, paid
                 // since, counted for the next one and the customer went on the field list unwarned about it.
-                ->whereRaw("created_at >= o.since + (? * INTERVAL '1 day')", [max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1)]), 'warned_at')
+                ->whereRaw("created_at >= o.since + (? * INTERVAL '1 day')", [max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1)])
+                // ... and after any plan or hold that paused collections ended (a warning from before a plan that then
+                // broke sent the crew out the morning it broke, with no new text).
+                ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')'), 'warned_at')
             // A warning that could never reach them (no mobile number, or one the network refuses for good): the
             // field countdown runs from that attempt, or such a customer never reached the field list.
             ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
@@ -77,6 +80,10 @@ final class CollectionsWorklist
             // Customers on an agreed payment plan or a collections hold are left alone on purpose.
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));
     }
+
+    /** When collections last resumed for customers.id: a broken or cancelled plan ended, or a hold ran out or was lifted. */
+    public const RESUMED_SQL = "(SELECT MAX(r) FROM (SELECT pa.ended_at AS r FROM payment_arrangements pa WHERE pa.customer_id = customers.id AND pa.status IN ('BROKEN', 'CANCELLED') "
+        ."UNION ALL SELECT COALESCE(ch.released_at, ch.until + INTERVAL '1 day') FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < CURRENT_DATE)) resumed)";
 
     /**
      * Customers kept out of collections by an active plan or hold, with why.
@@ -190,6 +197,8 @@ final class CollectionsWorklist
             ->join('connections as c', 'c.id', '=', 'b.connection_id')
             ->join('customers', 'customers.id', '=', 'c.customer_id')
             ->where('customers.status', 'ACTIVE')
+            // Only while the water is on: "pay to avoid disconnection" went to a customer already cut off.
+            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections as on_c')->whereColumn('on_c.customer_id', 'customers.id')->where('on_c.status', 'ACTIVE'))
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q))
             // Nobody is reminded who owes nothing overdue: credit adjustments do not settle bills, so a written-off
             // or credit-covered bill still looks unpaid. Capped at overdue water arrears (bills not yet due excluded).

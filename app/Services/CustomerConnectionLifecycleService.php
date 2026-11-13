@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -36,7 +37,8 @@ class CustomerConnectionLifecycleService
 
             // (Also a disconnected one: its last water may still be unbilled, and once inactive it dropped off the
             // missing list, or its final bill landed on an account that cannot take a payment.)
-            if ($attributes['status'] === 'INACTIVE' && $customer->exists) {
+            // (Only when deactivating: editing an inactive customer's phone is not refused.)
+            if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE') {
                 foreach ($customer->connections()->where('status', 'DISCONNECTED')->get() as $disconnected) {
                     $off = $disconnected->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('effective_date')->orderByDesc('id')->value('effective_date');
                     if ($off === null) {
@@ -47,7 +49,11 @@ class CustomerConnectionLifecycleService
                     $readBefore = MeterReading::query()->whereHas('meterInstallation', fn ($q) => $q->where('connection_id', $disconnected->id))
                         ->where('reading_purpose', 'BILLING')->whereDate('billing_period', '<', $month->toDateString())->exists();
                     $billed = Bill::query()->where('connection_id', $disconnected->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $month->toDateString())->exists();
-                    if ($readBefore && ! $billed) {
+                    // Billable as the close path judges it: a reading before, or within the connection's billing (its
+                    // first month in the app had no reading before it, and imported connections were all missed).
+                    $first = app(BillingService::class)->firstBillableMonth($disconnected);
+                    $billable = $readBefore || ($first !== null && $month->toDateString() >= $first->toDateString());
+                    if ($billable && ! $billed) {
                         throw ValidationException::withMessages(['status' => $disconnected->connection_number.' had water in '.$month->format('F Y').' before it was disconnected, not billed yet. Close the connection with its final reading (or bill that month) before deactivating the customer.']);
                     }
                 }
@@ -61,8 +67,11 @@ class CustomerConnectionLifecycleService
 
             // An inactive customer drops out of the Customers page totals and the dashboard, so a debt (or a credit
             // owed back) would quietly disappear. Settle it first: write it off, or refund the credit.
+            // (Credit that only exists because debt was written off is not owed back: it can stay.)
+            $writtenOff = Decimal::normalize((string) AccountAdjustment::query()->where('customer_id', $customer->id)->where('category', 'WRITE_OFF')->sum('amount'));
             if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE'
-                && ($balance = app(AccountService::class)->accountBalance($customer)) !== '0.00') {
+                && ($balance = app(AccountService::class)->accountBalance($customer)) !== '0.00'
+                && ! (Decimal::compare($balance, '0') < 0 && Decimal::compare(Decimal::subtract('0', $balance), $writtenOff) <= 0)) {
                 throw ValidationException::withMessages(['status' => Decimal::compare($balance, '0') > 0
                     ? 'This customer still owes KES '.Decimal::format($balance).'. Collect it, or write it off (More → Write off debt on the customer\'s account), before deactivating.'
                     : 'This customer has KES '.Decimal::format(ltrim($balance, '-')).' in credit. Refund it (More → Refund credit on the customer\'s account) before deactivating.']);

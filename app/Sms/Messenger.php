@@ -605,7 +605,11 @@ final class Messenger
                 ->where('id', '!=', $message->id)->where(fn ($q) => $q->whereIn('status', [SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                     // (an earlier one queued: of two waiting, the first goes)
                 ->orWhere(fn ($q) => $q->where('status', SmsMessage::QUEUED)->where('id', '<', $message->id)))
-                ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists()) {
+                ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))
+                // ... about this debt (one about an earlier debt, paid since, held this one back for weeks)
+                ->when(($dueNow = app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->first()) !== null,
+                    fn ($q) => $q->where('created_at', '>=', CarbonImmutable::parse((string) $dueNow->since)->addDays(max(0, (int) config('billing.collections.disconnect_after_days', 30) - 1))->startOfDay()))
+                ->exists()) {
                 return 'Not sent: the customer was already warned recently.';
             }
             if ($customer !== null && $message->kind === 'disconnection_warning') {
