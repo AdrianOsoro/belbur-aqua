@@ -62,7 +62,10 @@ final class CustomerSnapshot
 
         return [
             'balance' => $summary['account_balance'],
-            'overdue' => Decimal::normalize((string) ($overdue->amount ?? '0')),
+            // Capped at the water still owed overall: credit adjustments (an opening credit, a write-off) lower
+            // the balance without settling bills, so the bills alone can show more than the customer owes.
+            'overdue' => ($overdueAmount = Decimal::normalize((string) ($overdue->amount ?? '0'))) !== '0.00'
+                && Decimal::compare($overdueAmount, $waterArrears = $this->accounts->waterArrears($customer)) > 0 ? $waterArrears : $overdueAmount,
             'overdueSince' => ($overdue->since ?? null) ? CarbonImmutable::parse($overdue->since, BusinessDate::timezone()) : null,
             'serviceFeeOutstanding' => $summary['service_fee_outstanding'],
             'connections' => $connections,

@@ -29,22 +29,24 @@ final class CollectionsWorklist
         $cutoff = BusinessDate::today()->subDays((int) config('billing.collections.disconnect_after_days', 30))->toDateString();
         $overdue = DB::table('bills as b')
             ->join('connections as c', 'c.id', '=', 'b.connection_id')
-            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<', $cutoff)
+            // Overdue by the setting's days or more: due on the cutoff day is exactly that many days overdue.
+            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<=', $cutoff)
             ->groupBy('c.customer_id')->select('c.customer_id')
             ->selectRaw('SUM(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0)) AS overdue')
             ->selectRaw('MIN(b.due_date) AS since');
 
         $min = (string) config('billing.collections.disconnect_min_arrears', '1000.00');
-        // Overdue bills count only as far as the customer really owes: credit adjustments (an opening
-        // credit, a write-off) reduce the balance without settling bills.
-        $owed = 'LEAST(o.overdue, COALESCE(balances.balance, 0))';
+        // Overdue bills count only as far as the customer really owes for water: credit adjustments (an
+        // opening credit, a write-off) reduce the balance without settling bills, and new-service or
+        // reconnection fees are not water debt.
+        $owed = 'LEAST(o.overdue, COALESCE(arrears.arrears, 0))';
 
         // Balances only for customers with overdue bills, not every account (keeps the dashboard fast).
         $candidates = array_map('intval', (clone $overdue)->pluck('c.customer_id')->all());
 
         return DB::query()->fromSub($overdue, 'o')
             ->join('customers', 'customers.id', '=', 'o.customer_id')
-            ->leftJoinSub(app(AccountService::class)->balanceQuery($candidates), 'balances', 'balances.customer_id', '=', 'o.customer_id')
+            ->leftJoinSub(app(AccountService::class)->waterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'o.customer_id')
             ->where('customers.status', 'ACTIVE')
             ->whereRaw("{$owed} >= ?", [$min])
             ->select('customers.id', 'customers.name', 'customers.customer_number', 'customers.phone', 'o.since')
@@ -179,7 +181,8 @@ final class CollectionsWorklist
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')
                 ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)"))
             ->select('b.id')
-            ->selectRaw('b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0) AS outstanding')
+            // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
+            ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.balance) AS outstanding')
             ->orderBy('b.id')->get();
     }
 }

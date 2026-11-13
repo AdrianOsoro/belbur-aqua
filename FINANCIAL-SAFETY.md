@@ -102,6 +102,10 @@ An unpaid bill is already part of the customer's account balance and remains the
 
 Replacement dates must not precede installation, any recorded reading date, or the latest billed period. The replacement guard locks the billing history and fetches linked bills in one query; memory and rows locked still grow with installation history.
 
+## Due dates
+
+A bill is due its tariff's `due_days` after the day it is **issued** (decided 2026-11-13), never before it exists: counting from the 1st of the billing month made a bill issued on the 26th overdue the day it was made. Corrections keep a bill's due date. Bills issued before this rule keep theirs.
+
 ## Billing and tariff boundaries
 
 Direct bill creation validates its supplied baseline against persisted prior billing readings or the installation initial reading, and rejects insertion before a later billing reading. Monitoring readings are excluded. Corrections revalidate the full persisted ownership chain after acquiring locks.
@@ -177,13 +181,15 @@ Customers pay through KCB's Paybill into one bank account, so a payment's accoun
 
 ## Payment reversals and transfers
 
+Reversing one share of a split M-Pesa receipt reverses every share (the reversal dialog lists them first) and returns the receipt to review to be split again; a single share can instead be moved to another customer. A reversed payment no longer holds its reference, on Record payment and when statements or notifications arrive. Record payment refuses amounts with more than 2 decimal places, above KES 10,000,000 or dated in the future; the service itself refuses future dates and rounds to cents.
+
 A payment recorded by mistake is reversed, never deleted (`PaymentReversalService`). The payment row keeps its amount and gets `reversed_at`, `reversed_by` and `reversal_reason`; each of its allocations is released to zero with a `payment_allocation_adjustments` row; the bills it paid return to unpaid or partly paid; then the customer's other credit is applied oldest charge first, as for any payment. Reversed payments are excluded from balances, credit, collections figures and the duplicate-reference check (so the money can be recorded again correctly). The statement shows the payment on its date and a matching *Payment reversed* debit on the reversal date, so statements printed earlier still reconcile.
 
 A transfer is a reversal plus a new payment on the right customer with the same amount, method, reference and date, linked both ways (`transferred_to_payment_id` / `transferred_from_payment_id`); both customers are locked in id order. A reversed M-Pesa receipt goes back to *M-Pesa payments* for review; a transferred one follows the new payment.
 
 ## Credit adjustments, refunds and write-offs
 
-Credit adjustments (opening credits, write-offs) reduce the balance but do not settle bills: only payments are allocated. Collections therefore cap a customer's overdue amount at their overall balance: nobody is reminded or listed for disconnection while their balance is zero or less. Refunds are debit adjustments with `category = REFUND`, write-offs credit adjustments with `category = WRITE_OFF`; neither may exceed the credit or the debt.
+Credit adjustments (opening credits, write-offs) reduce the balance but do not settle bills: only payments are allocated. Every figure of money *owed or overdue* is therefore capped: collections (Disconnections, warnings, the customer page) at the customer's water arrears (`AccountService::waterArrearsQuery`: balance less outstanding reconnection and new-service fees), reminders at the overall balance, and Aged debt at the balance with the credit taken off the oldest band first. Nobody is reminded or listed for disconnection while they owe no water. A disconnection is due when water arrears are overdue by at least the setting's days (a bill due exactly 30 days ago counts) and at least the minimum amount. Payment plans count only money that went to water, not to reconnection or new-service fees. Refunds are debit adjustments with `category = REFUND`, write-offs credit adjustments with `category = WRITE_OFF`; neither may exceed the credit or the debt.
 
 ## timestamptz values
 

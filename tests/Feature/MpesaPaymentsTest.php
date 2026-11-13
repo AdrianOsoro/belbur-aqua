@@ -199,7 +199,14 @@ describe('Safaricom notifications (Daraja C2B)', function () {
 
     it('rejects malformed notifications', function () {
         ($this->notify)(['TransID' => 'bad'])->assertStatus(422);
+        // Never via a float or a rolled-over date, and never a database overflow (500 made Safaricom retry).
+        ($this->notify)(['TransAmount' => '1e3'])->assertStatus(422);
+        ($this->notify)(['TransAmount' => '99999999999999'])->assertStatus(422);
+        ($this->notify)(['TransTime' => '20261332083000'])->assertStatus(422);
         expect(MpesaTransaction::count())->toBe(0);
+
+        ($this->notify)(['TransAmount' => '450'])->assertOk();
+        expect((string) MpesaTransaction::query()->sole()->amount)->toBe('450.00');
     });
 
     it('registers the callback URLs with Daraja', function () {

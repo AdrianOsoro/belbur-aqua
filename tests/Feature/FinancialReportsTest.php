@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\AccountAdjustment;
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
@@ -39,6 +40,10 @@ it('ages each unpaid charge from its due date into the right band', function () 
     ($this->read)($meter, '2026-09-01', '15'); //   500.00 due 16 Sep:  65 days → 61–90
     ($this->read)($meter, '2026-10-01', '17'); //   200.00 due 16 Oct:  35 days → 31–60
     ($this->read)($meter, '2026-11-01', '20'); //   300.00 due 16 Nov:   4 days → 1–30
+    // Each bill as if issued on the 1st of its month (bills are due 15 days after they are issued).
+    foreach (['2026-07-01' => '2026-07-16', '2026-09-01' => '2026-09-16', '2026-10-01' => '2026-10-16', '2026-11-01' => '2026-11-16'] as $month => $due) {
+        Bill::query()->whereDate('billing_period', $month)->update(['due_date' => $due]);
+    }
     $customer = $meter->connection->customer;
     AccountAdjustment::create(['customer_id' => $customer->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => '50.00', 'adjustment_date' => '2026-11-25', 'reason' => 'Future-dated', 'created_by' => $this->admin->id]);
     // 400.00 received settles July oldest first, leaving 600.00 of it.

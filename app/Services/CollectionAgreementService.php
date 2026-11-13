@@ -128,8 +128,13 @@ class CollectionAgreementService
         $graceCutoff = $on->subDays(self::GRACE_DAYS)->toDateString();
         $start = $plan->created_at->copy()->utc();
 
-        $paid = (string) DB::table('payments')->where('customer_id', $plan->customer_id)->whereNull('reversed_at')
-            ->where('paid_at', '>=', BusinessDate::instant($start))->sum('amount');
+        $payments = DB::table('payments')->where('customer_id', $plan->customer_id)->whereNull('reversed_at')
+            ->where('paid_at', '>=', BusinessDate::instant($start));
+        // A water plan is kept with money for water: what went to a reconnection or new-service fee does not
+        // count (a 3,000 new-service fee once "completed" a 3,000 water plan).
+        $toFees = (string) DB::table('payment_allocations')->whereIn('payment_id', (clone $payments)->select('id'))
+            ->where(fn ($q) => $q->whereNotNull('reconnection_request_id')->orWhereNotNull('service_fee_id'))->sum('amount');
+        $paid = Decimal::subtract(Decimal::normalize((string) (clone $payments)->sum('amount')), Decimal::normalize($toFees));
         $newBills = DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->where('connections.customer_id', $plan->customer_id)->where('bills.status', '<>', 'VOID')->where('bills.created_at', '>', $start);
         $newBillsTotal = (string) (clone $newBills)->sum('bills.total_charges');

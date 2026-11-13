@@ -25,8 +25,10 @@ beforeEach(function () {
         'connection_id' => $this->connection->id, 'meter_id' => Meter::create(['meter_number' => 'M-HUB', 'status' => 'INSTALLED'])->id,
         'installed_at' => '2026-01-01', 'initial_reading' => '100.0000', 'created_by' => $this->admin->id,
     ]);
-    // September's bill (600.00) fell due on 16 September, so it is overdue today.
-    app(ReadingService::class)->record($installation, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '110', $this->admin);
+    // September's bill (600.00), issued 1 September, fell due on 16 September, so it is overdue today.
+    $this->travelTo(Carbon::parse('2026-09-01 09:00:00', 'Africa/Nairobi'));
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-01'), '110', $this->admin);
+    $this->travelTo(Carbon::parse('2026-11-11 09:00:00', 'Africa/Nairobi'));
 });
 
 it('shows the balance, what is overdue and the actions for this customer at the top of their page', function () {

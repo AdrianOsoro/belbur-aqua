@@ -39,7 +39,7 @@ it('bills each connection on its own category\'s tariff', function () {
     $shopBill = app(ReadingService::class)->record($shop, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-10'), '10', $this->admin);
 
     expect((string) $homeBill->total_charges)->toBe('1100.00')->and((string) $shopBill->total_charges)->toBe('2000.00')
-        ->and($shopBill->due_date->toDateString())->toBe('2026-11-11');
+        ->and($shopBill->due_date->toDateString())->toBe('2026-11-25'); // issued 15 Nov + the commercial tariff's 10 days
 });
 
 it('refuses to bill a category without a tariff rather than using the domestic one', function () {

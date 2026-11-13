@@ -13,9 +13,11 @@ use App\Models\ServiceFee;
 use App\Models\User;
 use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
 use App\Support\Staff;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -288,6 +290,9 @@ class PaymentService
     /** M-Pesa confirmation codes are 10 letters and digits, e.g. QK12AB34CD. */
     public const MPESA_REFERENCE = '/\A[A-Z0-9]{10}\z/';
 
+    /** The largest single payment staff can type (and an M-Pesa notification can carry): far above any real water payment, so a typo is caught. */
+    public const MAX_AMOUNT = '10000000.00';
+
     /**
      * References identify the money received: required for M-Pesa (a valid code) and bank payments,
      * optional for cash and other receipts. M-Pesa codes are stored upper case without spaces.
@@ -375,13 +380,19 @@ class PaymentService
         bool $allowRepeatedReference = false,
     ): Payment {
         Idempotency::assertValidKey($operationKey);
+        // Amounts are rounded to cents here (an established contract, see ServiceFeePaymentIdempotencyTest);
+        // where people type amounts, Record payment refuses more than 2 decimals and anything above MAX_AMOUNT.
         try {
             $amount = Decimal::nonNegative($amount, 2);
         } catch (InvalidArgumentException) {
-            throw ValidationException::withMessages(['amount' => 'Enter a valid payment amount below 10,000,000,000.']);
+            throw ValidationException::withMessages(['amount' => 'Enter the amount as a number, e.g. 1500 or 1500.50.']);
         }
         if (Decimal::compare($amount, '0') <= 0) {
             throw ValidationException::withMessages(['amount' => 'Payment amount must be greater than zero.']);
+        }
+        // A typo in the date must not put money on a future day (cash-up, statements, oldest-first order).
+        if (BusinessDate::isFuture(CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone()))) {
+            throw ValidationException::withMessages(['paidAt' => 'The payment date cannot be in the future.']);
         }
         if (! in_array($method, Payment::METHODS, true)) {
             throw ValidationException::withMessages(['method' => 'Invalid payment method.']);

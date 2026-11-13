@@ -167,6 +167,28 @@ class AccountService
     }
 
     /**
+     * waterArrears() as SQL, for collections queries: customer_id and arrears (the account balance less
+     * outstanding reconnection and new-service fees, never below zero). Credit adjustments lower the
+     * balance without settling bills, so overdue amounts are capped at this.
+     *
+     * @param  array<int, int>|null  $customerIds
+     */
+    public function waterArrearsQuery(?array $customerIds = null): Builder
+    {
+        $reconnectionFees = DB::table('reconnection_requests as rr')
+            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('rr.customer_id', $customerIds))
+            ->selectRaw('rr.customer_id, GREATEST(rr.fee_amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.reconnection_request_id = rr.id), 0), 0) AS outstanding');
+        $serviceFees = DB::query()->fromSub($this->serviceFeeBalances($customerIds), 'sf')
+            ->selectRaw('customer_id, GREATEST(charged - paid, 0) AS outstanding');
+        $fees = DB::query()->fromSub($reconnectionFees->unionAll($serviceFees), 'fee_rows')
+            ->groupBy('customer_id')->selectRaw('customer_id, SUM(outstanding) AS outstanding');
+
+        return DB::query()->fromSub($this->balanceQuery($customerIds), 'balances')
+            ->leftJoinSub($fees, 'fees', 'fees.customer_id', '=', 'balances.customer_id')
+            ->selectRaw('balances.customer_id, GREATEST(balances.balance - COALESCE(fees.outstanding, 0), 0) AS arrears');
+    }
+
+    /**
      * waterArrears() for many customers at once (the reconnection list): the account balance less
      * outstanding reconnection and new-service fees, never below zero. Same definition, one query each.
      *

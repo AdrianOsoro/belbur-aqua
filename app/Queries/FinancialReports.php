@@ -45,8 +45,32 @@ final class FinancialReports
             ->where('outstanding', '>', 0);
     }
 
-    /** Customers owing money, with what they owe by age band (see BANDS), total, and account balance. */
+    /**
+     * Customers owing money, with what they owe by age band (see BANDS), total, and account balance.
+     *
+     * Credit adjustments (write-offs, opening credits) lower the balance without settling charges, so the
+     * charges alone overstate the debt (a written-off customer stayed here for ever, a refunded credit
+     * showed as owed). Each customer's debt is capped at their balance, the credit taken off the oldest
+     * band first, as payments are; customers left owing nothing drop off.
+     */
     public function agedDebt(string $search = '', string $sort = 'total'): Builder
+    {
+        $excess = 'GREATEST(r.total - GREATEST(r.balance, 0), 0)';
+        $older = ['days_90_plus' => '0', 'days_61_90' => 'r.days_90_plus', 'days_31_60' => '(r.days_90_plus + r.days_61_90)',
+            'days_1_30' => '(r.days_90_plus + r.days_61_90 + r.days_31_60)', 'current' => '(r.days_90_plus + r.days_61_90 + r.days_31_60 + r.days_1_30)'];
+        $query = DB::query()->fromSub($this->rawAgedDebt($search), 'r')
+            ->select('r.id', 'r.name', 'r.customer_number', 'r.status', 'r.balance', 'r.oldest_due')
+            ->selectRaw('LEAST(r.total, GREATEST(r.balance, 0)) AS total');
+        foreach ($older as $band => $before) {
+            $query->selectRaw("r.{$band} - LEAST(r.{$band}, GREATEST({$excess} - {$before}, 0)) AS {$band}");
+        }
+        $query->whereRaw('LEAST(r.total, GREATEST(r.balance, 0)) > 0');
+
+        return $sort === 'oldest' ? $query->orderBy('r.oldest_due')->orderBy('r.id') : $query->orderByRaw('LEAST(r.total, GREATEST(r.balance, 0)) DESC')->orderBy('r.id');
+    }
+
+    /** Outstanding charges by customer and age band, before credit adjustments are taken into account. */
+    private function rawAgedDebt(string $search): Builder
     {
         $today = BusinessDate::today()->toDateString();
         $query = DB::query()->fromSub($this->outstandingCharges(), 'o')
@@ -67,7 +91,7 @@ final class FinancialReports
             $query->where(fn ($q) => $q->where('customers.name', 'ilike', $like)->orWhere('customers.customer_number', 'ilike', $like));
         }
 
-        return $sort === 'oldest' ? $query->orderBy('oldest_due')->orderBy('customers.id') : $query->orderByDesc('total')->orderBy('customers.id');
+        return $query;
     }
 
     /** @return array<string, string> band key => total across every customer, plus 'total' and 'customers' */
@@ -103,7 +127,9 @@ final class FinancialReports
             ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(fee_amount) AS amount")->groupByRaw('1');
         $serviceFees = DB::table('service_fees')->where('assessed_at', '>=', $from)
             ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(standard_fee + piping_fee) AS amount")->groupByRaw('1');
-        $adjustments = DB::table('account_adjustments')->where('type', 'DEBIT_ADJUSTMENT')->where('adjustment_date', '>=', $from)
+        // A refund pays credit back to the customer: it is not billing.
+        $adjustments = DB::table('account_adjustments')->where('type', 'DEBIT_ADJUSTMENT')
+            ->where(fn ($q) => $q->whereNull('category')->orWhere('category', '<>', 'REFUND'))->where('adjustment_date', '>=', $from)
             ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(amount) AS amount")->groupByRaw('1');
         // Payments are UTC instants; months are Nairobi calendar months.
         $paid = DB::table('payments')->whereNull('reversed_at')->where('paid_at', '>=', BusinessDate::instant($start))

@@ -120,7 +120,8 @@ new class extends CustomerEditingComponent
         ($outage = $interruptions->first(fn ($i) => $connections->contains(fn ($c) => $i->affects($c->zone)))) ? ['red', 'bolt-slash', ($outage->hasStarted() ? 'No water in ' : 'Interruption planned for ').$outage->zonesLabel().': '.$outage->cause.'.'] : null,
         $onPlan ? ['blue', 'calendar', 'On a payment plan: no reminders or disconnection while it is kept.'] : null,
         $onHold ? ['blue', 'pause-circle', 'Collections paused until '.$onHold->until->format('j M Y').': '.$onHold->reason] : null,
-        ! $onPlan && ! $onHold && \App\Support\Decimal::compare($overdue, '0') > 0 && $overdueDays >= (int) config('billing.collections.disconnect_after_days', 30) && \App\Support\Decimal::compare($overdue, (string) config('billing.collections.disconnect_min_arrears', '1000.00')) >= 0 && $active->isNotEmpty()
+        // Same rule, same figures as the Disconnections list (one definition, so the two cannot disagree).
+        $active->isNotEmpty() && app(\App\Queries\CollectionsWorklist::class)->isDue($customer->id)
             ? ['red', 'exclamation-triangle', 'Due for disconnection: KES '.\App\Support\Decimal::format($overdue).' overdue for '.$overdueDays.' days.'] : null,
         $estimated ? ['amber', 'calculator', 'The last bill used an estimated reading. Read the meter on the next round.'] : null,
         ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,

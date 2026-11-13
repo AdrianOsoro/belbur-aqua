@@ -236,7 +236,10 @@ new class extends Component
             );
             $photoPath = null;
             $this->photo = null;
-            if ($bill) {
+            if ($bill && ! Gate::allows('manage')) {
+                // Meter agents never see customers' money: only that the bill was made.
+                $this->successMessage = 'Reading saved and the '.$bill->billing_period->format('F Y').' bill issued.';
+            } elseif ($bill) {
                 $creditApplied = (string) $bill->paymentAllocations()->sum('amount');
                 $outstanding = app(\App\Services\PaymentService::class)->outstanding($bill);
                 $this->successMessage = 'Reading recorded and bill generated. '.$bill->billing_period->format('F Y')
@@ -299,6 +302,8 @@ new class extends Component
 
     public function reportMissed(\App\Services\MissedReadingService $service): void
     {
+        // An agent reports this month's round only (as when recording), whatever the browser sends.
+        $this->applyAgentDefaults();
         $this->resetValidation();
         $this->validate([
             'missedReason' => ['required', 'in:'.implode(',', array_keys(\App\Models\MissedReading::REASONS))],

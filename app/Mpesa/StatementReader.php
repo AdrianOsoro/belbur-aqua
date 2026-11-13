@@ -3,6 +3,7 @@
 namespace App\Mpesa;
 
 use App\Support\BusinessDate;
+use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -73,8 +74,9 @@ final class StatementReader
 
                     continue;
                 }
-                $amount = (string) preg_replace('/[^0-9.\-]/', '', $value('amount'));
-                if ($amount === '' || ! is_numeric($amount) || (float) $amount <= 0) {
+                // "Ksh. 1,000" once became 0.10 (the period after Ksh was kept as a decimal point).
+                $amount = Decimal::fromMoneyInput($value('amount'));
+                if ($amount === null || Decimal::compare($amount, '0') <= 0) {
                     $skipped['not money received']++;
 
                     continue;
@@ -101,7 +103,7 @@ final class StatementReader
                 }
                 $rows[] = [
                     'row' => $line, 'receipt' => $receipt, 'paid_at' => $paidAt,
-                    'amount' => number_format((float) $amount, 2, '.', ''),
+                    'amount' => $amount,
                     'account' => $account !== '' ? mb_substr($account, 0, 100) : null,
                     // Bank statements have no payer column: the description names the payer.
                     'payer' => ($value('payer') !== '' ? $value('payer') : $value('details')) !== '' ? mb_substr($value('payer') !== '' ? $value('payer') : $value('details'), 0, 150) : null,
@@ -148,7 +150,10 @@ final class StatementReader
             return null;
         }
         $zone = BusinessDate::timezone();
-        foreach (['d/m/Y H:i:s', 'd-m-Y H:i:s', 'Y-m-d H:i:s', 'd/m/Y H:i', 'd-m-Y H:i', 'Y-m-d H:i', 'YmdHis', 'd.m.Y H:i:s', 'd/m/Y', 'Y-m-d'] as $format) {
+        // Day first, as in Kenya. Excel re-saves dates without leading zeros ("5/11/2026 8:05"), so those
+        // forms are listed too: the free-form parser below read them month-first (5 November → 11 May).
+        foreach (['d/m/Y H:i:s', 'd-m-Y H:i:s', 'Y-m-d H:i:s', 'd/m/Y H:i', 'd-m-Y H:i', 'Y-m-d H:i', 'YmdHis', 'd.m.Y H:i:s', 'd/m/Y', 'Y-m-d',
+            'j/n/Y G:i:s', 'j/n/Y G:i', 'j-n-Y G:i:s', 'j-n-Y G:i', 'j/n/Y', 'j-n-Y'] as $format) {
             try {
                 $parsed = CarbonImmutable::createFromFormat('!'.$format, $value, $zone);
             } catch (Throwable) {
@@ -157,6 +162,10 @@ final class StatementReader
             if ($parsed !== null && $parsed->format($format) === $value) {
                 return $parsed;
             }
+        }
+        // Never guess a numeric date with slashes: it would be read month-first.
+        if (str_contains($value, '/')) {
+            return null;
         }
         try {
             return CarbonImmutable::parse($value, $zone);

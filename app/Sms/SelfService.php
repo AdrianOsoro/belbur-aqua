@@ -28,13 +28,16 @@ final class SelfService
         if ($phone === null) {
             return;
         }
-        $customers = $this->customers($phone);
+        // Every account on this number: an opt-out covers them all (a family can share one phone).
+        $everyone = $this->customers($phone, limit: null);
+        $customers = $everyone->take(3);
         if ($customers->isEmpty()) {
             Log::info('Text from a number on no account.', ['from' => $phone, 'text' => mb_substr($text, 0, 160)]);
 
             return;
         }
-        $keyword = strtoupper(strtok(trim($text), " \n") ?: '');
+        // The first word, ignoring punctuation and tabs: "Stop.", "STOP!" and "Stop\tplease" all mean STOP.
+        $keyword = preg_match('/\p{L}+/u', $text, $word) === 1 ? mb_strtoupper($word[0]) : '';
         // An opt-out is recorded every time, even when the reply below is rate-limited.
         $optOut = match (true) {
             in_array($keyword, self::STOP, true) => true,
@@ -42,17 +45,19 @@ final class SelfService
             default => null,
         };
         if ($optOut !== null) {
-            $this->setOptOut($customers, $optOut, $phone);
+            $this->setOptOut($everyone, $optOut, $phone);
         }
         if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10))) {
             return;
         }
         $phoneLine = filled(config('billing.business.phone')) ? ' Queries: '.config('billing.business.phone').'.' : '';
-        foreach ($customers as $customer) {
+        $isBalance = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true);
+        // A balance is per account; a STOP/START confirmation or the help text goes to the phone once.
+        foreach ($isBalance ? $customers : $customers->take(1) as $customer) {
             $body = match (true) {
                 $optOut === true => 'Belbur Aqua: you will no longer get announcements. Bills, receipts and account notices will still be sent. Text START to get announcements again.',
                 $optOut === false => 'Belbur Aqua: you will get our announcements again. Text STOP to stop them.',
-                in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true) => $this->balanceText($customer).$phoneLine,
+                $isBalance => $this->balanceText($customer).$phoneLine,
                 default => 'Belbur Aqua: text BAL to get your water balance, or STOP to stop announcements.'.$phoneLine,
             };
             $this->messenger->queue($customer, 'self_service', $body, toPhone: $phone);
@@ -91,14 +96,14 @@ final class SelfService
         return 'Belbur Aqua '.$customer->customer_number.': '.$state;
     }
 
-    /** @return Collection<int, Customer> active customers whose phone (or second phone) is this number, at most 3 */
-    private function customers(string $phone): Collection
+    /** @return Collection<int, Customer> active customers whose phone (or second phone) is this number (at most $limit) */
+    private function customers(string $phone, ?int $limit = 3): Collection
     {
         $last9 = substr(preg_replace('/\D/', '', $phone) ?? '', -9);
         $digits = "RIGHT(REGEXP_REPLACE(COALESCE(%s, ''), '[^0-9]', '', 'g'), 9)";
 
         return Customer::query()->where('status', 'ACTIVE')
             ->where(fn ($q) => $q->whereRaw(sprintf($digits, 'phone').' = ?', [$last9])->orWhereRaw(sprintf($digits, 'alt_phone').' = ?', [$last9]))
-            ->orderBy('id')->limit(3)->get();
+            ->orderBy('id')->when($limit !== null, fn ($q) => $q->limit($limit))->get();
     }
 }

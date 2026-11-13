@@ -28,7 +28,9 @@ final class SendingControls
     /** Texts handed to the provider today (business day), whatever happened to them afterwards. */
     public static function sentToday(): int
     {
-        return SmsMessage::query()->where('sent_at', '>=', BusinessDate::today()->startOfDay())
+        // sent_at holds UTC without a zone: compare with the business midnight in UTC (comparing with the
+        // Nairobi time itself left the limit off between midnight and 3 am).
+        return SmsMessage::query()->where('sent_at', '>=', BusinessDate::today()->startOfDay()->utc()->format('Y-m-d H:i:s'))
             ->where('status', '!=', SmsMessage::LOGGED)->count();
     }
 
