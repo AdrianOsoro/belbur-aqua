@@ -406,9 +406,12 @@ class PaymentService
         }
         // A receipt M-Pesa reversed brought in nothing (the "pay, reverse, show the SMS" trick); one marked "not a
         // customer payment" is recorded only once confirmed.
+        if ($method === 'MPESA' && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->whereNotNull('mpesa_reversed_at')->exists()) {
+            throw ValidationException::withMessages(['transactionReference' => 'M-Pesa reversed '.strtoupper(trim($reference)).': no money was received for it, so it cannot be recorded as a payment.']);
+        }
         if ($method === 'MPESA' && ($ignored = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])
             ->where('status', MpesaTransaction::IGNORED)->orderByDesc('id')->first()) !== null) {
-            if (str_starts_with((string) $ignored->note, 'M-Pesa reversed')) {
+            if ($ignored->mpesa_reversed_at !== null) {
                 throw ValidationException::withMessages(['transactionReference' => 'M-Pesa reversed '.strtoupper(trim($reference)).': no money was received for it, so it cannot be recorded as a payment.']);
             }
             if (! $allowRepeated) {
@@ -536,6 +539,14 @@ class PaymentService
                 ]);
                 if ($target !== null && $column !== null) {
                     $this->allocateToTarget($payment, $target, $column, $recordedBy, $allocationReason);
+                }
+                // A receipt set aside as "not a customer payment", now confirmed as this customer's: the M-Pesa page
+                // and data health no longer call it set aside.
+                if ($method === 'MPESA' && $transactionReference !== null) {
+                    MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($transactionReference))])
+                        ->where('status', MpesaTransaction::IGNORED)->whereNull('mpesa_reversed_at')
+                        ->update(['status' => MpesaTransaction::RECORDED, 'payment_id' => $payment->id, 'customer_id' => $customer->id,
+                            'note' => 'Set aside, then confirmed as '.$customer->customer_number.'\'s payment by '.$recordedBy->name.'.', 'updated_at' => now()]);
                 }
                 $this->applyCustomerCredit($customer);
                 // Paid enough to stop being due: take them off the field list straight away.

@@ -128,7 +128,10 @@ class PaymentReversalService
                 operationKey: 'transfer:'.$original->id,
                 // Already accepted once: a split share, a reference confirmed as shared, or a non-M-Pesa
                 // reference (deposit slips repeat). Moving it used to be refused, and the dialog hid why.
-                allowRepeatedReference: $isSplitShare || (bool) $original->reference_shared || $original->method !== 'MPESA',
+                allowRepeatedReference: $isSplitShare || (bool) $original->reference_shared || $original->method !== 'MPESA'
+                    // (or one confirmed under a receipt set aside as not a customer payment)
+                    || MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim((string) $original->transaction_reference))])
+                        ->where('payment_id', $original->id)->where('note', 'like', 'Set aside, then confirmed%')->exists(),
             );
             // Its original date is older than the receiving customer's later payments: apply theirs in order too.
             $this->payments->reallocateOldestFirst($to, $actor, 'payment moved in from '.$from->customer_number);
@@ -197,7 +200,7 @@ class PaymentReversalService
     {
         // A receipt M-Pesa itself took back: reversing its payment was the fix, there is no money to assign
         // (sent back for review, a colleague credited KES 1,500 that was never received).
-        MpesaTransaction::query()->where('payment_id', $payment->id)->where('note', 'like', 'M-Pesa reversed this receipt%')->update([
+        MpesaTransaction::query()->where('payment_id', $payment->id)->whereNotNull('mpesa_reversed_at')->update([
             'status' => MpesaTransaction::IGNORED, 'payment_id' => null,
             'note' => 'M-Pesa reversed this receipt and its payment was reversed ('.$reason.'): no money was received.',
             'updated_at' => now(),

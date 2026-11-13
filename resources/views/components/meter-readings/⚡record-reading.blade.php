@@ -776,7 +776,7 @@ new class extends Component
 
     @error('confirmHighUse')
         <div class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
-            <p>{{ $message }}</p>
+            {{-- (The checkbox shows the message under itself: it was printed twice.) --}}
             <flux:checkbox wire:model="confirmHighUse" label="I have checked the reading" />
         </div>
     @enderror

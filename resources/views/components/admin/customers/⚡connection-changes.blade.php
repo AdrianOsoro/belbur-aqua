@@ -37,6 +37,9 @@ new class extends Component
 
     public string $reading = '';
 
+    /** Ticked after checking a final reading far above the usual use. */
+    public bool $confirmHighUse = false;
+
     public string $date = '';
 
     public string $reason = '';
@@ -56,7 +59,7 @@ new class extends Component
     public function open(string $action, ?int $connection = null): void
     {
         $this->resetValidation();
-        $this->reset('zone', 'address', 'notes', 'meterNumber', 'reading', 'reason', 'unpaidFeeReason', 'ownerSearch', 'newOwnerId');
+        $this->reset('zone', 'address', 'notes', 'meterNumber', 'reading', 'reason', 'unpaidFeeReason', 'ownerSearch', 'newOwnerId', 'confirmHighUse');
         $this->action = $action;
         $this->connectionId = $connection !== null ? Connection::query()->where('customer_id', $this->customerId)->findOrFail($connection)->id : null;
         $this->date = BusinessDate::today()->toDateString();
@@ -68,6 +71,21 @@ new class extends Component
         $actor = Auth::user();
         $connection = $this->connectionId ? Connection::query()->where('customer_id', $this->customerId)->findOrFail($this->connectionId) : null;
         $this->validate(['date' => [$this->action === 'apply' ? 'nullable' : 'required', 'date']]);
+        // A final reading is billed straight away: the same check as the reading form (999 typed for 199 billed
+        // KES 180,000 with no question asked).
+        if (in_array($this->action, ['close', 'owner'], true) && $connection !== null && ! $this->confirmHighUse && is_numeric($this->reading)
+            && ($installation = $connection->meterInstallations()->whereNull('removed_at')->latest('installed_at')->first()) !== null) {
+            $last = $this->lastReading($installation);
+            $used = (float) $this->reading - (float) $last;
+            $typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation);
+            $months = max(1, app(\App\Services\BillingService::class)->monthsCovered($connection, Carbon::parse($this->date)->startOfMonth()));
+            if ($used >= 5 && $typical !== null && (float) $typical > 0 && $used > 3 * (float) $typical * $months) {
+                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ since the last reading ('.\App\Support\Decimal::format($last, 2)
+                    .'), more than three times the usual '.\App\Support\Decimal::format((string) round((float) $typical * $months, 2), 2).' m³. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+
+                return;
+            }
+        }
         $message = match ($this->action) {
             'apply' => 'Application recorded as '.$service->apply(Customer::query()->findOrFail($this->customerId), $this->zone, $this->address, $actor, $this->notes, $this->tariffCategory)->connection_number.'. An installation job is on the Jobs list.',
             'install' => 'Meter '.$service->install($connection, $this->meterNumber, $this->reading, Carbon::parse($this->date), $actor, $this->unpaidFeeReason ?: null)->meter->meter_number.' installed; the connection is active.',
@@ -92,12 +110,18 @@ new class extends Component
         $this->dispatch('account-adjustment-recorded');
     }
 
+    private function lastReading(\App\Models\MeterInstallation $installation): string
+    {
+        return (string) ($installation->readings()->where('reading_purpose', 'BILLING')->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+    }
+
     public function with(CustomerDirectory $directory): array
     {
         $connection = $this->connectionId ? Connection::query()->with(['serviceFee', 'meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter')])->find($this->connectionId) : null;
 
         return [
             'connection' => $connection,
+            'lastReading' => ($current = $connection?->meterInstallations->first()) !== null ? $this->lastReading($current) : null,
             'zoneOptions' => Zone::names(),
             'matches' => $this->action === 'owner' && $this->newOwnerId === null ? $directory->quickSearch($this->ownerSearch, 6)->reject(fn ($row) => (int) $row->id === $this->customerId) : collect(),
             'newOwner' => $this->newOwnerId ? Customer::query()->find($this->newOwnerId) : null,
@@ -151,7 +175,8 @@ new class extends Component
                     @endif
                     <div class="grid gap-3 sm:grid-cols-2">
                         @if ($connection?->status !== 'PENDING')
-                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading{{ $connection?->status === 'ACTIVE' ? '' : ' (optional)' }}" />
+                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading{{ $connection?->status === 'ACTIVE' ? '' : ' (optional)' }}" :description="$lastReading !== null ? 'Last reading: '.\App\Support\Decimal::format($lastReading, 2) : null" />
+                        @error('confirmHighUse')<div class="sm:col-span-2"><flux:checkbox wire:model="confirmHighUse" label="I have checked the reading" /></div>@enderror
                         @endif
                         <flux:input wire:model="date" type="date" label="Closing date" />
                     </div>
@@ -174,7 +199,8 @@ new class extends Component
                     @endif
                     <flux:error name="newOwner" />
                     <div class="grid gap-3 sm:grid-cols-2">
-                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading" />
+                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading" :description="$lastReading !== null ? 'Last reading: '.\App\Support\Decimal::format($lastReading, 2) : null" />
+                        @error('confirmHighUse')<div class="sm:col-span-2"><flux:checkbox wire:model="confirmHighUse" label="I have checked the reading" /></div>@enderror
                         <flux:input wire:model="date" type="date" label="Handover date" />
                     </div>
                     <flux:error name="closedAt" />

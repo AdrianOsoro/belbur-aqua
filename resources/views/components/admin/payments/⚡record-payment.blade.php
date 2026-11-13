@@ -318,8 +318,8 @@ new class extends Component
             }
             // An M-Pesa receipt set aside on the M-Pesa page as not a customer payment: recorded only once confirmed.
             if ($this->method === 'MPESA' && ($ignored = \App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
-                ->where('status', \App\Models\MpesaTransaction::IGNORED)->orderByDesc('id')->first()) !== null) {
-                return str_starts_with((string) $ignored->note, 'M-Pesa reversed')
+                ->where(fn ($q) => $q->where('status', \App\Models\MpesaTransaction::IGNORED)->orWhereNotNull('mpesa_reversed_at'))->orderByRaw('mpesa_reversed_at IS NULL')->orderByDesc('id')->first()) !== null) {
+                return $ignored->mpesa_reversed_at !== null
                     ? ['label' => 'M-Pesa reversed '.$key, 'same_customer' => false, 'message' => 'M-Pesa reversed '.$key.': no money was received for it, so it cannot be recorded as a payment.', 'confirm' => null]
                     : ['label' => 'M-Pesa '.$key, 'same_customer' => false, 'message' => 'M-Pesa '.$key.' was marked as not a customer payment ('.trim((string) $ignored->note).'). If it really is this customer\'s payment, tick the box below.',
                         'confirm' => 'This really is this customer\'s payment'];

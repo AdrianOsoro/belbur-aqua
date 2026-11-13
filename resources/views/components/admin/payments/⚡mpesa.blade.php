@@ -194,7 +194,10 @@ new #[Title('M-Pesa payments')] class extends Component
             }
             $resolved[] = ['customer' => $customer, 'amount' => trim((string) preg_replace('/[,\s]|KES/i', '', $part['amount'] ?? ''))];
         }
-        $transaction = $mpesa->split(MpesaTransaction::query()->findOrFail($this->splittingId), $resolved, Auth::user());
+        $transaction = $this->unlessDealtWith($this->splittingId, fn () => $mpesa->split(MpesaTransaction::query()->findOrFail($this->splittingId), $resolved, Auth::user()));
+        if ($transaction === null) {
+            return;
+        }
         $this->cancel();
         $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.count($resolved).' customers.');
     }
@@ -220,7 +223,9 @@ new #[Title('M-Pesa payments')] class extends Component
     public function ignore(MpesaPayments $mpesa): void
     {
         $done = $this->ignoringId;
-        $mpesa->ignore(MpesaTransaction::query()->findOrFail($this->ignoringId), Auth::user(), $this->reason);
+        if ($this->unlessDealtWith($this->ignoringId, fn () => $mpesa->ignore(MpesaTransaction::query()->findOrFail($this->ignoringId), Auth::user(), $this->reason) ?? true) === null) {
+            return;
+        }
         $this->reset('ignoringId', 'reason');
         $this->openNext($done);
         $this->dispatch('toast', type: 'success', message: 'Marked as not a customer payment.');
@@ -232,7 +237,9 @@ new #[Title('M-Pesa payments')] class extends Component
 
     public function keepAsRecorded(int $transactionId, MpesaPayments $mpesa): void
     {
-        $mpesa->keepAsRecorded(MpesaTransaction::query()->findOrFail($transactionId), Auth::user());
+        if ($this->unlessDealtWith($transactionId, fn () => $mpesa->keepAsRecorded(MpesaTransaction::query()->findOrFail($transactionId), Auth::user())) === null) {
+            return;
+        }
         $this->dispatch('toast', type: 'success', message: 'Kept as recorded.');
     }
 
@@ -245,9 +252,36 @@ new #[Title('M-Pesa payments')] class extends Component
 
     public function correctAmount(MpesaPayments $mpesa): void
     {
-        $mpesa->correctAmount(MpesaTransaction::query()->findOrFail($this->correctingId), $this->correctedAmount, Auth::user(), $this->reason);
+        if ($this->unlessDealtWith($this->correctingId, fn () => $mpesa->correctAmount(MpesaTransaction::query()->findOrFail($this->correctingId), $this->correctedAmount, Auth::user(), $this->reason)) === null) {
+            return;
+        }
         $this->reset('correctingId', 'correctedAmount', 'reason');
         $this->dispatch('toast', type: 'success', message: 'Receipt amount corrected.');
+    }
+
+    /**
+     * Run an action on a receipt; when another administrator dealt with it meanwhile, its form row has left the
+     * queue and the refusal drawn there was never seen: close the form and say so instead. Null when refused so.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $action
+     * @return T|null
+     */
+    private function unlessDealtWith(?int $transactionId, callable $action): mixed
+    {
+        try {
+            return $action();
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $row = $transactionId !== null ? MpesaTransaction::query()->find($transactionId) : null;
+            if ($row !== null && ! in_array($row->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
+                $this->cancel();
+                $this->dispatch('toast', type: 'error', message: 'M-Pesa '.$row->trans_id.' was dealt with by someone else meanwhile: nothing changed. See Recently dealt with.');
+
+                return null;
+            }
+            throw $exception;
+        }
     }
 
     public function cancel(): void

@@ -160,16 +160,21 @@ it('treats a meter typed with spaces, lower case or leading zeros as the one alr
 
 it('refuses a hand-typed M-Pesa payment under a receipt M-Pesa reversed, and asks to confirm one set aside', function () {
     $customer = ($this->installation)()->connection->customer;
-    $row = fn (string $code, string $note) => MpesaTransaction::query()->create(['trans_id' => $code, 'amount' => '1000.00', 'paid_at' => now(), 'source' => 'STATEMENT',
-        'status' => MpesaTransaction::IGNORED, 'note' => $note]);
-    $row('SKI7000001', 'M-Pesa reversed this receipt (statement row 3): no money was received.');
+    $row = fn (string $code, string $note, string $status = MpesaTransaction::IGNORED, bool $reversed = false) => MpesaTransaction::query()->create(['trans_id' => $code, 'amount' => '1000.00',
+        'paid_at' => now(), 'source' => 'STATEMENT', 'status' => $status, 'note' => $note, 'mpesa_reversed_at' => $reversed ? now() : null]);
+    $row('SKI7000001', 'M-Pesa reversed this receipt (statement row 3): no money was received.', reversed: true);
     $row('SKI7000002', 'Staff test payment, refunded');
+    // The reversal is data: a note rewritten since (a move, a repeat notification) does not undo it (round 8).
+    $row('SKI7000003', 'Moved from C1 to C2: wrong account', MpesaTransaction::NEEDS_REVIEW, reversed: true);
     $record = fn (string $code, bool $confirm = false) => app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'MPESA', now(), $this->admin, $code, allowRepeatedReference: $confirm);
 
     expect(fn () => $record('SKI7000001', true))->toThrow(ValidationException::class)
         ->and(fn () => $record('SKI7000002'))->toThrow(ValidationException::class)
+        ->and(fn () => $record('SKI7000003', true))->toThrow(ValidationException::class)
         ->and($record('SKI7000002', true)->amount)->toBe('1000.00')
-        ->and(app(IgnoredReceiptRecorded::class)->query()->count())->toBe(1);
+        // Confirmed as this customer's: no longer set aside.
+        ->and(MpesaTransaction::query()->where('trans_id', 'SKI7000002')->value('status'))->toBe(MpesaTransaction::RECORDED)
+        ->and(app(IgnoredReceiptRecorded::class)->query()->count())->toBe(0);
 });
 
 it('does not close a matched receipt quietly when it was typed in by hand for another customer', function () {
@@ -252,4 +257,31 @@ it('adds a meter typed with a space to stock as one meter', function () {
     $result = app(MeterStockService::class)->addToStock("2310 3325, AB 77\n4455", $this->admin);
 
     expect($result['added'])->toBe(['23103325', 'AB77', '4455']);
+});
+
+it('sends a matched receipt partly typed in by hand for another customer to review', function () {
+    $sender = ($this->installation)()->connection->customer;
+    $other = ($this->installation)()->connection->customer;
+    $row = MpesaTransaction::query()->create(['trans_id' => 'SKM8000001', 'amount' => '1000.00', 'paid_at' => now(), 'source' => 'C2B',
+        'status' => MpesaTransaction::MATCHED, 'customer_id' => $sender->id]);
+    app(PaymentService::class)->recordAndAllocate($other, null, '500.00', 'MPESA', now(), $this->admin, 'SKM8000001');
+
+    expect(fn () => app(MpesaPayments::class)->assign($row, $sender, $this->admin))->toThrow(ValidationException::class);
+    expect(MpesaPayments::liveTotal('SKM8000001'))->toBe('500.00');
+});
+
+it('refuses a close for the rest of a month billed on a meter replaced in it, with a clear message', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    ($this->billOn)($installation, '2026-11-01', '9', '2026-11-19');
+    $installation->update(['removed_at' => now()]);
+    $new = MeterInstallation::create(['connection_id' => $installation->connection_id, 'meter_id' => Meter::create(['meter_number' => 'R8-NEW', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-11-19', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
+
+    try {
+        app(ConnectionChangeService::class)->close($installation->connection->fresh(), '2', Carbon::parse('2026-11-20'), 'Moved out', $this->admin);
+        $this->fail('Expected a refusal');
+    } catch (ValidationException $e) {
+        expect(collect($e->errors())->flatten()->first())->toContain('already billed on the meter replaced this month');
+    }
 });

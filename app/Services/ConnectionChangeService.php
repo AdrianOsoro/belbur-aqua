@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
@@ -252,8 +253,24 @@ class ConnectionChangeService
                 || MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')->whereDate('billing_period', '<', $month->toDateString())->exists();
             $readingFor = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
                 ->whereDate('billing_period', '>=', $month->toDateString())->orderByDesc('billing_period')->orderByDesc('id')->first();
+            // Billed on a meter replaced that month (the old meter's last bill): the month is not unbilled, and this
+            // meter's water in it cannot go on a second bill for the same month.
+            $billedOnOtherMeter = $readingFor === null && $this->billedOnAnotherMeter($connection, $installation, $month);
+            if ($billedOnOtherMeter) {
+                if (Decimal::compare($value, $baseline, 4) > 0) {
+                    throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' was already billed on the meter replaced that month, so the new meter\'s water up to the disconnection cannot be billed as well. '
+                        .'Close with the new meter\'s last reading ('.Decimal::format($baseline, 4).') and add any charge on the customer\'s account.']);
+                }
+
+                return $value;
+            }
             // (Only when the disconnection date is known: without one there is no month to put it in.)
             $unbilled = $off !== null && $billable && $readingFor === null;
+            // The month to bill is closed: reopening it is the way (an adjustment or a billing-run bill cannot be).
+            if ($unbilled && app(BillingPeriodService::class)->isClosed($month)) {
+                throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' had water before the disconnection but no bill, and it is closed. '
+                    .'Reopen '.$month->format('F Y').' on Billing, close the connection, then close the month again.']);
+            }
             if (Decimal::compare($value, $baseline, 4) > 0 || $unbilled) {
                 if (! $billable) {
                     // Disconnected on the day its billing started (a handover's new owner): no month of this
@@ -293,6 +310,15 @@ class ConnectionChangeService
 
             return $value;
         }
+        // This month already billed on the meter replaced in it: a second bill for the month is refused, so the
+        // close waits for the next month (the message used to point to Monitoring and Corrections).
+        if (($last === null || $last->billing_period->toDateString() !== $month->toDateString()) && $this->billedOnAnotherMeter($connection, $installation, $month)) {
+            throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' is already billed on the meter replaced this month. Close the connection from 1 '
+                .$month->addMonth()->format('F Y').', or date it then: the new meter\'s water is billed with the final reading.']);
+        }
+        if (app(BillingPeriodService::class)->isClosed($month)) {
+            throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' is closed. Reopen it on Billing, close the connection, then close the month again (or date the close in an open month).']);
+        }
         if (Decimal::compare($value, $baseline, 4) < 0) {
             // Below an estimate, not below a real reading: the estimate is lowered to the real reading first, as an
             // ordinary reading does (the close used to be refused and the estimate charged instead).
@@ -326,6 +352,14 @@ class ConnectionChangeService
 
         return (string) (MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
             ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+    }
+
+    /** Whether the connection has a bill for this month on a meter other than this one (replaced that month). */
+    private function billedOnAnotherMeter(Connection $connection, MeterInstallation $installation, CarbonInterface $month): bool
+    {
+        return Bill::query()->where('connection_id', $connection->id)->where('status', '!=', 'VOID')
+            ->whereDate('billing_period', $month->toDateString())
+            ->whereHas('meterReading', fn ($q) => $q->where('meter_installation_id', '!=', $installation->id))->exists();
     }
 
     private function sameDayReading(MeterInstallation $installation, CarbonInterface $date): ?int

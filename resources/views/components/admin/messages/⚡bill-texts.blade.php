@@ -105,13 +105,20 @@ new #[Title('Bill texts to approve')] class extends Component
     public function skip(int $id): void
     {
         $actor = Staff::admin(Auth::user());
-        $this->held()->findOrFail($id)->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: skipped by '.$actor->name.' when approving bill texts.']);
+        // Dealt with by the other administrator meanwhile: said in words (it showed a bare "404 Not Found").
+        $done = $this->held()->whereKey($id)->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: skipped by '.$actor->name.' when approving bill texts.']);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
+        $done === 0 && $this->alreadyDealtWith();
     }
 
     public function edit(int $id): void
     {
-        $message = $this->held()->findOrFail($id);
+        $message = $this->held()->find($id);
+        if ($message === null) {
+            $this->alreadyDealtWith();
+
+            return;
+        }
         $this->editingId = $message->id;
         $this->editBody = $message->body;
         Flux::modal('edit-bill-text')->show();
@@ -122,9 +129,15 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule()]]);
         // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
-        $this->held()->findOrFail($this->editingId)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => now()]);
+        $saved = $this->held()->whereKey($this->editingId)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => now()]);
         $this->reset('editingId', 'editBody');
         Flux::modal('edit-bill-text')->close();
+        $saved === 0 && $this->alreadyDealtWith();
+    }
+
+    private function alreadyDealtWith(): void
+    {
+        $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped). The list is up to date now.');
     }
 
     public function selectPage(array $ids): void
@@ -153,9 +166,17 @@ new #[Title('Bill texts to approve')] class extends Component
         };
         $sent = $messenger->release($this->held()->whereIn('id', $ids)->orderBy('id')->get());
         $this->selected = [];
-        $this->sending = '';
         Flux::modal('confirm-send-bill-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.'.$messenger->leftOutNote());
+        $this->sending = '';
+        // What happens next, as for a single text: approved is not always sent (paused, test week).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $outcome = match (true) {
+            $hold !== null => 'approved; not sent yet: '.lcfirst(Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
+            (bool) config('sms.test_mode') => 'approved; test mode sends only to the test numbers, the others are logged.',
+            config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key')) => 'approved and logged: texts are not connected to Africa\'s Talking yet.',
+            default => 'approved and sent.',
+        };
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' '.$outcome.$messenger->leftOutNote());
     }
 
     /** Bill texts approved while texts were only logged (test week), sent now that texts are live. */
