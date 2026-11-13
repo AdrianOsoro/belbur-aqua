@@ -110,7 +110,10 @@ it('discovery cancels the installation job when a pending application is closed'
 it('discovery refuses installation after the pending applicant was deactivated', function () {
     $customer = Customer::create(['name' => 'Synthetic inactive applicant', 'status' => 'ACTIVE']);
     $connection = app(ConnectionChangeService::class)->apply($customer, null, null, $this->admin);
-    app(CustomerConnectionLifecycleService::class)->saveCustomer($customer->id, ['status' => 'INACTIVE'], $this->admin);
+    // Deactivating with an application open is now refused outright (round 16); forced here to keep checking
+    // that installation still refuses an inactive applicant.
+    expect(fn () => app(CustomerConnectionLifecycleService::class)->saveCustomer($customer->id, ['status' => 'INACTIVE'], $this->admin))->toThrow(ValidationException::class);
+    $customer->forceFill(['status' => 'INACTIVE'])->save();
     discoveryOperationsRefusal(
         fn () => app(ConnectionChangeService::class)->install($connection, 'DISC-INACTIVE', '0', Carbon::parse('2026-11-20'), $this->admin),
         fn () => ['customer_status' => $customer->fresh()->status, 'connection_status' => $connection->fresh()->status],

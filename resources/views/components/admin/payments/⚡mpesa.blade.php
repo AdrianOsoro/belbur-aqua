@@ -509,7 +509,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                             @endforeach
                                         </ul>
                                     @endif
-                                    @foreach (['customerId', 'reason', 'target', 'amount', 'assign', 'transactionReference', 'operationKey', 'paidAt', 'payment'] as $field)
+                                    @foreach (['customerId', 'customer', 'reason', 'target', 'amount', 'assign', 'transactionReference', 'operationKey', 'paidAt', 'payment'] as $field)
                                         @error($field)<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     @endforeach
                                     <div class="flex gap-2">
@@ -558,8 +558,6 @@ new #[Title('M-Pesa payments')] class extends Component
                                     <flux:button type="button" variant="ghost" size="sm" wire:click="cancel">Cancel</flux:button>
                                     @error('reason')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
                                     @error('assign')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
-                                    {{-- (A refusal about the customer, e.g. an inactive one, was shown nowhere.) --}}
-                                    @error('customer')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
                                 </form>
                             </td></tr>
                         @endif

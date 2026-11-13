@@ -45,7 +45,9 @@ class MeterStockService
             throw ValidationException::withMessages(['newMeters' => 'A meter number can be at most 50 characters.']);
         }
 
+        // One stock entry at a time: two admins adding the same meters at once hit the unique index (a 500 page).
         return DB::transaction(function () use ($list, $actor, $notes) {
+            DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-meter-stock'))");
             $actor = Staff::admin($actor);
             // Already registered, however it was typed then ("023103112" is meter 23103112).
             $known = Meter::query()->whereIn(DB::raw(Meter::KEY_SQL), $list->map(fn ($n) => Meter::key($n))->all())->pluck('meter_number')

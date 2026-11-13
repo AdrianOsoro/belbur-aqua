@@ -89,6 +89,8 @@ new class extends Component
 
     public ?int $askNotOpening = null;
 
+    public ?int $refusedRow = null;
+
     public function confirmBalance(int $customerId, CutoverService $cutover): void
     {
         $this->resetValidation();
@@ -106,6 +108,7 @@ new class extends Component
         } catch (\Illuminate\Validation\ValidationException $exception) {
             // The "none of these" box shows on this customer's row when the refusal is about hand adjustments.
             $this->askNotOpening = str_starts_with((string) collect($exception->errors())->flatten()->first(), CutoverService::HAND_QUESTION) ? $customerId : null;
+            $this->refusedRow = $customerId; // the refusal is shown on this row, not below the table
             throw $exception;
         }
         $this->askNotOpening = null;
@@ -385,6 +388,7 @@ new class extends Component
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
+                                    @if ($refusedRow === $customer->id)@error('openingBalance')<flux:text class="mt-1 max-w-sm text-sm text-red-600">{{ $message }}</flux:text>@enderror @endif
                                     {{-- Which hand adjustment is the sheet's balance (linked), or none (the amount is posted). Also
                                          for a row a bulk confirm left here for that reason. --}}
                                     @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($batchFailures[$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))

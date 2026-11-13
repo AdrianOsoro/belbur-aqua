@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
+use App\Models\ReconnectionRequest;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\BusinessDate;
@@ -22,9 +23,20 @@ use Illuminate\Validation\ValidationException;
 class CustomerConnectionLifecycleService
 {
     /** @param array{status: string, name?: string, phone?: string|null, legacy_customer_id?: string|null} $attributes */
-    public function saveCustomer(?int $customerId, array $attributes, User $actor, ?string $expectedVersion = null): Customer
+    public function saveCustomer(?int $customerId, array $attributes, User $actor, ?string $expectedVersion = null, bool $refuseTwin = false): Customer
     {
-        return DB::transaction(function () use ($customerId, $attributes, $actor, $expectedVersion) {
+        return DB::transaction(function () use ($customerId, $attributes, $actor, $expectedVersion, $refuseTwin) {
+            // Someone already on file with the same name and phone is most likely the same person (a second account
+            // made payment search show two). Checked under a lock: two admins adding them at once made two.
+            if ($customerId === null && $refuseTwin && filled($attributes['phone'] ?? null)) {
+                DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-new-customer'))");
+                $digits = substr((string) preg_replace('/\D/', '', (string) $attributes['phone']), -9);
+                $twin = Customer::query()->whereRaw("LOWER(REGEXP_REPLACE(TRIM(name), '\\s+', ' ', 'g')) = ?", [mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) ($attributes['name'] ?? ''))))])
+                    ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ?", [$digits])->first(['customer_number']);
+                if ($twin !== null) {
+                    throw ValidationException::withMessages(['confirmDuplicate' => $twin->customer_number.' already has this name and phone. Open that customer instead, or tick "Add a new customer anyway".']);
+                }
+            }
             $customer = $customerId === null
                 ? new Customer
                 : Customer::query()->lockForUpdate()->findOrFail($customerId);
@@ -36,6 +48,16 @@ class CustomerConnectionLifecycleService
 
             // (Also a disconnected one: its last water may still be unbilled, and once inactive it dropped off the
             // missing list, or its final bill landed on an account that cannot take a payment.)
+            // Nothing left in the field for them: a reconnection waiting, or an application not installed (their jobs
+            // stayed on the list, and a crew could turn on water nobody could record).
+            if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE') {
+                if (ReconnectionRequest::query()->where('customer_id', $customer->id)->whereIn('status', ['PENDING', 'APPROVED'])->exists()) {
+                    throw ValidationException::withMessages(['status' => 'This customer has a reconnection request open. Cancel it on Reconnections before deactivating the customer.']);
+                }
+                if ($customer->connections()->where('status', 'PENDING')->exists()) {
+                    throw ValidationException::withMessages(['status' => 'This customer has an application not yet installed. Close it (Close connection) before deactivating the customer.']);
+                }
+            }
             // (Only when deactivating: editing an inactive customer's phone is not refused.)
             if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE') {
                 foreach ($customer->connections()->where('status', 'DISCONNECTED')->get() as $disconnected) {

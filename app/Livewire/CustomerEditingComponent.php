@@ -105,23 +105,12 @@ abstract class CustomerEditingComponent extends Component
         }
         // Someone already on file with the same name and phone: most likely the same person. Added again, they
         // got a second account, and payment search showed two of them with the same phone.
-        if (! $editing && ! $this->confirmDuplicate && filled($validated['phone'])) {
-            $digits = substr((string) preg_replace('/\D/', '', (string) $validated['phone']), -9);
-            // Spaces inside the name ignored too: "Grace  Wanjiku" typed with two spaces got past the check.
-            $twin = Customer::query()->whereRaw("LOWER(REGEXP_REPLACE(TRIM(name), '\\s+', ' ', 'g')) = ?", [mb_strtolower((string) preg_replace('/\s+/u', ' ', trim($validated['name'])))])
-                ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ?", [$digits])->first(['customer_number']);
-            if ($twin !== null) {
-                $this->addError('confirmDuplicate', $twin->customer_number.' already has this name and phone. Open that customer instead, or tick "Add a new customer anyway".');
-
-                return;
-            }
-        }
         $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer($this->editingCustomerId, [
             'name' => trim($validated['name']),
             'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
             'status' => $validated['status'],
             'sms_opt_out' => $this->smsOptOut,
-        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user(), $editing ? $this->editingVersion : null);
+        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user(), $editing ? $this->editingVersion : null, refuseTwin: ! $editing && ! $this->confirmDuplicate);
 
         $this->resetForm();
         $this->announceCustomerChange($customer, $editing ? 'Customer details saved.' : "{$customer->name} added as {$customer->customer_number}.");

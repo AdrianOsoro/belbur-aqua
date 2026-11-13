@@ -81,7 +81,11 @@ class ReadingService
                 && CarbonImmutable::parse((string) $disconnectedOn)->startOfMonth()->greaterThanOrEqualTo(CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth())
                 && CarbonImmutable::parse((string) $disconnectedOn)->greaterThan(CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth());
             if ($connection->status !== 'ACTIVE' && ! $finalBill && ($readingPurpose !== 'MONITORING' || $operationalContext === null)) {
-                throw ValidationException::withMessages(['readingPurpose' => 'Non-active connections require an explicit administrator operational monitoring reading with a reason.']);
+                // In plain words, and on the reading itself (the agent's form has no purpose field, and saved nothing
+                // with no message).
+                $why = $connection->status === 'CLOSED' ? 'This connection was closed by the office: it no longer needs a reading.'
+                    : 'This connection is '.strtolower((string) $connection->status).': only an administrator can record a check reading for it, with a reason.';
+                throw ValidationException::withMessages(['readingPurpose' => $why, 'currentReading' => $why]);
             }
             if ($readingPurpose === 'BILLING' && $this->billingService->disconnectedAllMonth($connection, $billingPeriod)) {
                 throw ValidationException::withMessages(['billingPeriod' => 'This connection was disconnected for the whole of '.$billingPeriod->format('F Y').': there is no water or standing fee to bill for it.']);

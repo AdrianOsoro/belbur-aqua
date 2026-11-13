@@ -162,6 +162,13 @@ class ConnectionChangeService
 
             $oldOwner = $owners->get($oldOwnerId);
             $this->finish($stored, $finalReading, $date, 'Change of owner to '.$newOwner->customer_number, $actor, keepMeterInstalled: true);
+            // The outgoing connection's field jobs and reconnection end with it, as on a close (a crew could cut
+            // the new owner's water for the old owner's debt).
+            foreach (['DISCONNECTION', 'RECONNECTION', 'METER_FAULT', 'INSTALLATION'] as $jobType) {
+                $this->jobs->closeFor($stored->id, $jobType, 'Connection handed over to '.$newOwner->customer_number.'.', $actor, 'CANCELLED');
+            }
+            ReconnectionRequest::query()->where('connection_id', $stored->id)->whereIn('status', ['PENDING', 'APPROVED'])
+                ->get()->each(fn (ReconnectionRequest $request) => app(ReconnectionService::class)->cancelLocked($request, $oldOwner ?? $stored->customer, $actor, 'the connection was handed over'));
             $final = (string) MeterInstallation::query()->whereKey($installation->id)->value('final_reading');
 
             // The new owner's first bill is next month's, measured from the final reading: the month of the
