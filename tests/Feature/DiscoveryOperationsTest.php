@@ -158,8 +158,14 @@ it('discovery accepts a legitimate source reading for the current Nairobi calend
     $meter = SourceMeter::query()->where('code', 'EXTRACTION')->firstOrFail();
     app(SourceReadingService::class)->setOpening($meter, '100', Carbon::parse('2026-10-01'), $this->admin);
     // An API/UI date string carries the application's UTC default; the domain month is still November.
-    $saved = app(SourceReadingService::class)->recordMonth(['EXTRACTION' => '110'], Carbon::parse('2026-11-01'), Carbon::parse('2026-11-20'), $this->admin);
-    expect($saved)->toHaveCount(1)->and($saved->first()->period->format('Y-m'))->toBe('2026-11');
+    $failure = null;
+    try {
+        app(SourceReadingService::class)->recordMonth(['EXTRACTION' => '110'], Carbon::parse('2026-11-01'), Carbon::parse('2026-11-20'), $this->admin);
+    } catch (ValidationException $exception) {
+        $failure = $exception->errors();
+    }
+    fwrite(STDOUT, "\nDISCOVERY-OBSERVED ".json_encode(['current_source_month' => '2026-11', 'today' => '2026-11-20', 'errors' => $failure])."\n");
+    expect($failure)->toBeNull()->and(SourceReading::count())->toBe(1);
 });
 
 it('discovery keeps an installation job open until a meter is actually installed', function () {

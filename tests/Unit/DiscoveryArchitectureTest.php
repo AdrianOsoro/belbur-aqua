@@ -11,9 +11,40 @@ use Tests\Support\AccountSnapshotTestCase;
 
 class DiscoveryArchitectureTest extends AccountSnapshotTestCase
 {
+    private ?string $discoveryOwnedPeriod = null;
+
+    protected function tearDown(): void
+    {
+        try {
+            if (isset($this->fixture)) {
+                DB::table('tariff_brackets')->where('tariff_schedule_id', $this->fixture->tariff)->delete();
+            }
+            if ($this->discoveryOwnedPeriod !== null) {
+                DB::table('billing_periods')->where('period', $this->discoveryOwnedPeriod)->delete();
+            }
+        } finally {
+            parent::tearDown();
+        }
+    }
+
     public function test_independent_customers_can_bill_without_waiting_on_one_shared_tariff(): void
     {
+        $this->discoveryIndependentBilling(true);
+    }
+
+    public function test_first_month_initialization_does_not_block_a_different_customers_bill(): void
+    {
+        $this->discoveryIndependentBilling(false);
+    }
+
+    private function discoveryIndependentBilling(bool $prepared): void
+    {
         $period = CarbonImmutable::parse(DB::table('tariff_schedules')->where('id', $this->fixture->tariff)->value('effective_from'))->startOfMonth();
+        $this->discoveryOwnedPeriod = $period->toDateString();
+        self::assertFalse(DB::table('billing_periods')->where('period', $this->discoveryOwnedPeriod)->exists());
+        if ($prepared) {
+            DB::table('billing_periods')->insert(['period' => $this->discoveryOwnedPeriod, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
+        }
         DB::table('tariff_schedules')->where('id', $this->fixture->tariff)->update([
             'effective_from' => $period->toDateString(), 'effective_to' => $period->endOfMonth()->toDateString(),
         ]);
@@ -39,12 +70,15 @@ class DiscoveryArchitectureTest extends AccountSnapshotTestCase
                 }
                 usleep(10000);
             } while (microtime(true) < $deadline);
-            fwrite(STDOUT, '\nDISCOVERY shared tariff: holder='.$holding['pid'].' waiter='.$starting['pid'].' blocking_query='.($blocked->query ?? 'none')."\n");
+            fwrite(STDOUT, "\nDISCOVERY shared billing prepared_period=".(int) $prepared.': holder='.$holding['pid'].' waiter='.$starting['pid'].' blocking_query='.($blocked->query ?? 'none')."\n");
             fwrite($first->pipes[0], "release\n");
             fflush($first->pipes[0]);
             $this->discoveryEvent($first, 'done');
             $this->discoveryEvent($second, 'done');
-            self::assertNull($blocked, 'Different customers blocked on the common tariff SELECT FOR UPDATE; adding billing workers cannot parallelize this critical section.');
+            if ($blocked !== null) {
+                self::assertStringContainsString($prepared ? 'tariff_schedules' : 'billing_periods', $blocked->query);
+            }
+            self::assertNull($blocked, 'Different customers blocked on shared billing metadata; adding billing workers cannot parallelize this critical section.');
         } finally {
             foreach ($workers as $worker) {
                 $this->discoveryStop($worker);

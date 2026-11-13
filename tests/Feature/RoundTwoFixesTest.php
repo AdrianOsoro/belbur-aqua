@@ -221,7 +221,8 @@ it('asks before recording a deposit larger than the cash on hand, and can take o
 });
 
 it('texts the corrected figures when a bill whose text went out is corrected', function () {
-    config(['sms.bill_review' => false]);
+    // Pinned: CI's .env.example sets a Paybill, which adds "Pay via ..." to the text.
+    config(['sms.bill_review' => false, 'billing.business.mpesa_paybill' => '', 'billing.business.phone' => '']);
     $installation = ($this->installation)();
     $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19');
     expect(SmsMessage::query()->where('subject', 'bill:'.$bill->id)->value('status'))->not->toBe(SmsMessage::HELD);
