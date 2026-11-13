@@ -21,7 +21,8 @@ Route::redirect('/', '/dashboard')->name('home');
 Route::withoutMiddleware([PreventRequestForgery::class])->middleware('throttle:120,1')->group(function () {
     Route::post('/mpesa/c2b/{token}/validation', [MpesaCallbackController::class, 'validation'])->name('mpesa.c2b.validation');
     Route::post('/sms/inbound/{token}', InboundSmsController::class)->name('sms.inbound');
-    Route::post('/sms/delivery/{token}', SmsDeliveryReportController::class)->name('sms.delivery');
+    // A bulk send brings a burst of delivery reports: 120 a minute dropped some, leaving texts "Sent" for good.
+    Route::post('/sms/delivery/{token}', SmsDeliveryReportController::class)->name('sms.delivery')->withoutMiddleware('throttle:120,1')->middleware('throttle:1200,1');
     Route::post('/mpesa/c2b/{token}/confirmation', [MpesaCallbackController::class, 'confirmation'])->name('mpesa.c2b.confirmation');
     // The backup tool reporting each run (deploy/backup/); guarded by BACKUP_REPORT_TOKEN.
     Route::post('/backups/report/{token}', BackupReportController::class)->name('backups.report');

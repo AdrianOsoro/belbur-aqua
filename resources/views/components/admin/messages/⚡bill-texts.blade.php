@@ -105,7 +105,8 @@ new #[Title('Bill texts to approve')] class extends Component
     {
         Staff::admin(Auth::user());
         $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]]);
-        $this->held()->findOrFail($this->editingId)->update(['body' => trim($this->editBody), 'edited_at' => now()]);
+        // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
+        $this->held()->findOrFail($this->editingId)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => now()]);
         $this->reset('editingId', 'editBody');
         Flux::modal('edit-bill-text')->close();
     }

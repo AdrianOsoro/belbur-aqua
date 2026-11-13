@@ -135,13 +135,14 @@ class WorkOrderService
      * Close open jobs of a type on a connection because the work was recorded elsewhere (e.g. the
      * reconnection was confirmed). Returns how many were closed.
      */
-    public function closeFor(int $connectionId, string $type, string $outcome, User $actor): int
+    /** @param  string  $status  DONE when the work was done (a confirmed reconnection), CANCELLED when it is no longer needed */
+    public function closeFor(int $connectionId, string $type, string $outcome, User $actor, string $status = 'DONE'): int
     {
         $closed = 0;
         WorkOrder::query()->open()->where('connection_id', $connectionId)->where('type', $type)->get()
-            ->each(function (WorkOrder $order) use ($outcome, $actor, &$closed) {
-                $order->update(['status' => 'DONE', 'outcome' => $outcome, 'completed_at' => now(), 'completed_by' => $actor->id]);
-                ActivityLog::record('completed', $order, [], $order->number().' done: '.$outcome);
+            ->each(function (WorkOrder $order) use ($outcome, $actor, $status, &$closed) {
+                $order->update(['status' => $status, 'outcome' => $outcome, 'completed_at' => now(), 'completed_by' => $actor->id]);
+                ActivityLog::record($status === 'DONE' ? 'completed' : 'cancelled', $order, [], $order->number().($status === 'DONE' ? ' done: ' : ' cancelled: ').$outcome);
                 $closed++;
             });
 

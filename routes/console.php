@@ -221,7 +221,8 @@ Artisan::command('system:alert', function () {
 
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
+// After the 09:00 warnings: run before them, a "7 days after the warning" field job came on day 8.
+Schedule::command('collections:review-plans')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
 
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue

@@ -50,8 +50,13 @@ final class SelfService
         if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10))) {
             return;
         }
-        $phoneLine = filled(config('billing.business.phone')) ? ' Queries: '.config('billing.business.phone').'.' : '';
         $isBalance = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true);
+        // The help text at most once a day per number: a phone that auto-replies would otherwise get it every
+        // ten minutes, 144 texts a day. BAL, STOP and START are always answered (within the ten minutes).
+        if ($optOut === null && ! $isBalance && ! Cache::add('sms-self-service-help:'.$phone, true, now()->addDay())) {
+            return;
+        }
+        $phoneLine = filled(config('billing.business.phone')) ? ' Queries: '.config('billing.business.phone').'.' : '';
         // A balance is per account; a STOP/START confirmation or the help text goes to the phone once.
         foreach ($isBalance ? $customers : $customers->take(1) as $customer) {
             $body = match (true) {

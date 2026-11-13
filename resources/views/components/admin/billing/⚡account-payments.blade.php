@@ -214,6 +214,10 @@ new class extends Component
                 @endif
 
                 <flux:textarea wire:model="reason" label="Reason" rows="2" placeholder="{{ $mode === 'move' ? 'e.g. Customer typed a neighbour\'s account number' : 'e.g. Entered twice; cheque returned unpaid' }}" />
+                {{-- Any refusal the service gives (a reference rule, a closed month): it used to be hidden, so nothing seemed to happen. --}}
+                @foreach (['transactionReference', 'paidAt', 'amount', 'billingPeriod', 'customer'] as $field)
+                    @error($field)<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                @endforeach
                 <flux:error name="payment" />
 
                 <div class="flex justify-end gap-2">

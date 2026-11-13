@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Activity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 
 /** Writes the activity log: who did what to which record. */
 final class ActivityLog
@@ -24,7 +25,8 @@ final class ActivityLog
             'subject_type' => $subject !== null ? class_basename($subject) : 'System',
             'subject_id' => $subject?->getKey() !== null ? (string) $subject->getKey() : null,
             'subject_label' => $subject !== null && method_exists($subject, 'activityLabel') ? $subject->activityLabel() : null,
-            'description' => $description,
+            // The column holds 255 characters: a long interruption cause failed the whole action.
+            'description' => $description === null ? null : Str::limit($description, 250),
             'changes' => $changes === [] ? null : $changes,
         ]);
     }

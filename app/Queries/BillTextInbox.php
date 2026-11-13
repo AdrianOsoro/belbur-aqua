@@ -93,7 +93,12 @@ final class BillTextInbox
         $used = (float) $row->consumption;
         $usual = $row->usual === null ? null : (float) $row->usual;
 
+        // An edited text keeps its wording, so its amounts are as they were when it was edited.
+        $changedSinceEdit = $row->edited_at !== null && DB::table('payments')->where('customer_id', $row->customer_id)
+            ->where(fn ($q) => $q->where('created_at', '>', $row->edited_at)->orWhere('reversed_at', '>', $row->edited_at))->exists();
+
         return match (true) {
+            $changedSinceEdit => 'Edited before a payment on this account: the amounts in it may be out of date. Edit it again, or check before sending.',
             (bool) $row->is_estimated => 'Estimated: the meter was not read.',
             $usual !== null && $usual > 0 && $used >= $usual * self::SPIKE_FACTOR && $used - $usual >= self::SPIKE_MIN => 'Unusually high: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
             $used == 0.0 && $usual !== null && $usual > 0 => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.',

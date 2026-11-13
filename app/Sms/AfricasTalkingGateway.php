@@ -52,7 +52,9 @@ final class AfricasTalkingGateway implements SmsGateway
             return ['status' => 'FAILED', 'error' => 'Africa\'s Talking replied '.$status.': '.self::short((string) ($response->json('SMSMessageData.Message') ?? $response->body()))];
         }
         $recipientStatus = (string) ($recipient['status'] ?? 'Rejected');
-        if ($recipientStatus === 'Success') {
+        // Status codes 100 (Processed), 101 (Sent) and 102 (Queued) all mean accepted: marking "Processed" or
+        // "Queued" as failed invited a "Try again" that would text the customer twice.
+        if ($recipientStatus === 'Success' || in_array((int) ($recipient['statusCode'] ?? 0), [100, 101, 102], true)) {
             return ['status' => 'SENT', 'provider_message_id' => $recipient['messageId'] ?? null];
         }
         if (in_array($recipientStatus, self::TEMPORARY, true)) {

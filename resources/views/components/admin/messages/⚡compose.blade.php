@@ -65,7 +65,15 @@ new #[Title('New message')] class extends Component
     /** @return list<mixed> */
     private static function bodyRules(): array
     {
-        return ['required', 'string', 'max:'.Messenger::MAX_LENGTH, new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS)];
+        return ['required', 'string', 'max:'.Messenger::MAX_LENGTH, new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS),
+            // Checked once filled in for the longest name and the real payment details: a text that fits as typed
+            // was cut off after the placeholders were replaced.
+            function (string $attribute, mixed $value, \Closure $fail): void {
+                $filled = mb_strlen(MessageTemplate::longest(trim((string) $value)));
+                if (is_string($value) && $filled > Messenger::MAX_LENGTH) {
+                    $fail('Once the names and payment details are filled in, this message can be '.$filled.' characters, over the '.Messenger::MAX_LENGTH.' limit. Shorten it by '.($filled - Messenger::MAX_LENGTH).'.');
+                }
+            }];
     }
 
     public function send(MessageAudience $audiences): void
@@ -102,7 +110,7 @@ new #[Title('New message')] class extends Component
             'zones' => collect(\App\Models\Zone::names()),
             'count' => $count,
             'countError' => $error,
-            'parts' => MessageTemplate::parts($sample === '' ? '' : str_replace(MessageTemplate::PLACEHOLDERS, str_repeat('x', 12), $sample)),
+            'parts' => MessageTemplate::parts($sample === '' ? '' : MessageTemplate::longest($sample)),
             'label' => $audiences->label($this->audience, $this->options()),
             'campaigns' => SmsCampaign::query()->with('author:id,name')->latest('id')->limit(10)->get(),
         ];

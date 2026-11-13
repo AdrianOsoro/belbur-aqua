@@ -43,7 +43,7 @@ return [
         'missed_reading' => 'Dear {name}, we could not read your water meter ({reason}). Please give us access, or text a clear photo of the meter to {phone}, so your bill is not estimated - Belbur Aqua.',
         'interruption_notice' => 'Dear {name}, water supply to {zones} will be interrupted from {start}{until} for {cause}. We apologise for the inconvenience. Queries: {phone}.',
         'supply_restored' => 'Dear {name}, water supply to {zones} has been restored. Thank you for your patience - Belbur Aqua. Queries: {phone}.',
-        'disconnection_warning' => 'Dear {name}, your Belbur Aqua account has an outstanding balance of KES {arrears}, overdue since {since}. To avoid disconnection, please pay via M-Pesa {pay} promptly. Queries: {phone}.',
+        'disconnection_warning' => 'Dear {name}, KES {arrears} on your Belbur Aqua account has been overdue since {since}. To avoid disconnection, please pay via M-Pesa {pay} promptly. Queries: {phone}.',
     ],
 
     // Customers texting in (Africa's Talking incoming-message callback): BAL replies with the balance.

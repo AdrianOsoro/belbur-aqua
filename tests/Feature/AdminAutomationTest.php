@@ -27,7 +27,8 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-15 09:00:00', 'Africa/Nairobi'));
     config(['app.business_timezone' => 'Africa/Nairobi', 'sms.send.payment_received' => false, 'sms.send.missed_reading' => true,
-        'billing.collections.disconnect_after_days' => 30, 'billing.collections.disconnect_min_arrears' => '1000.00']);
+        'billing.collections.disconnect_after_days' => 30, 'billing.collections.disconnect_min_arrears' => '1000.00',
+        'billing.business.mpesa_paybill' => '522533', 'billing.business.mpesa_account' => '8104670', 'billing.business.phone' => '0720550358']);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($this->admin);

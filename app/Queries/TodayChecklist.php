@@ -67,6 +67,11 @@ final class TodayChecklist
                 ->orderByRaw("CASE priority WHEN 'URGENT' THEN 0 ELSE 1 END")->orderByRaw('due_on NULLS LAST')->limit(self::ROWS)->get()
                 ->map(fn (WorkOrder $job) => ['label' => $job->title, 'detail' => trim($job->number().' · '.($job->customer->name ?? $job->zone ?? '').($job->due_on ? ' · by '.$job->due_on->format('j M') : '')), 'url' => route('admin.jobs.index', ['show' => 'urgent', 'job' => $job->id])])->all());
 
+        // Texts tell customers how to pay and whom to call: with these unset they read "please pay via M-Pesa  to
+        // avoid disconnection" (Settings, Business details).
+        $missing = array_keys(array_filter(['the M-Pesa Paybill' => config('billing.business.mpesa_paybill'), 'the Paybill account number' => config('billing.business.mpesa_account'), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
+        $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(', ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
+
         // Backups: reported by the backup tool on the server (config/backup.php).
         $backup = BackupStatus::backupProblem();
         $add('backup', $backup !== null, 'red', 'circle-stack', (string) $backup, 'Backups', route('admin.backups.index'));

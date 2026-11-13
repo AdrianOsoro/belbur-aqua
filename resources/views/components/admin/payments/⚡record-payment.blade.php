@@ -387,6 +387,9 @@ new class extends Component
             'otherChargesTotal' => $otherCharges->reduce(fn (string $sum, $charge) => Decimal::add($sum, $charge->outstanding), '0.00'),
             'balanceAfter' => $amountParsed !== null ? Decimal::subtract($balance, $amountParsed) : null,
             'amountParsed' => $amountParsed,
+            // Far more than is owed (and over KES 10,000): most likely a typo or the wrong customer. A warning, not a refusal.
+            'muchMoreThanOwed' => $amountParsed !== null && Decimal::compare($amountParsed, '10000.00') > 0
+                && Decimal::compare($amountParsed, Decimal::multiply(Decimal::compare($balance, '0') > 0 ? $balance : '0.00', '3')) > 0,
             'targetLabel' => $this->targetLabel($bills, $otherCharges),
             'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
             'referenceInUse' => $this->paymentWithReference(),
@@ -662,6 +665,9 @@ new class extends Component
                     <dt class="text-zinc-500">Balance after</dt><dd><x-ui.money :amount="$balanceAfter" balance /></dd>
                 @endif
             </dl>
+            @if ($muchMoreThanOwed)
+                <x-ui.notice variant="warning">This is much more than {{ $selectedCustomer->name }} owes (<x-ui.money :amount="$summary['account_balance'] ?? '0.00'" balance />). Check the amount and the customer before recording it.</x-ui.notice>
+            @endif
         </x-ui.confirm>
     @endif
 </div>

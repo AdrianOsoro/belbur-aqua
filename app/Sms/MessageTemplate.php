@@ -31,6 +31,21 @@ final class MessageTemplate
         ]);
     }
 
+    /**
+     * The longest this message can become once filled in: the longest customer name and number on file, a
+     * large balance and the real payment details. Checked and costed on this, because the limit was checked
+     * on the typed text and every text was then cut off after the placeholders were filled in.
+     */
+    public static function longest(string $body): string
+    {
+        $longestName = (string) (Customer::query()->orderByRaw('LENGTH(name) DESC')->value('name') ?? 'Customer');
+        $longestNumber = (string) (Customer::query()->orderByRaw('LENGTH(customer_number) DESC')->value('customer_number') ?? 'CUS-00000000');
+        $sample = new Customer(['name' => $longestName]);
+        $sample->customer_number = $longestNumber;
+
+        return Messenger::plain(self::render($body, $sample, '999999.99'), cut: false);
+    }
+
     /** SMS parts a message uses: 160/153 characters for plain text, 70/67 with other characters. */
     public static function parts(string $text): int
     {
@@ -38,7 +53,13 @@ final class MessageTemplate
         if ($length === 0) {
             return 0;
         }
-        $plain = preg_match('/\A[\x0A\x0D\x20-\x7E£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà]*\z/u', $text) === 1;
+        // The SMS (GSM-7) alphabet: ASCII except the backtick, plus some accented letters. ^ { } [ ] ~ \ | and €
+        // are in it but take two places each (the bill text's four "|" were counted as one place each, so a
+        // text shown as 1 part was really 2). Anything else switches the whole text to UCS-2, 70 a part.
+        $plain = preg_match('/\A[\x0A\x0D\x20-\x5F\x61-\x7E£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà€]*\z/u', $text) === 1;
+        if ($plain) {
+            $length += preg_match_all('/[\^{}\\\[\]~|€]/u', $text);
+        }
         [$single, $multi] = $plain ? [160, 153] : [70, 67];
 
         return $length <= $single ? 1 : (int) ceil($length / $multi);

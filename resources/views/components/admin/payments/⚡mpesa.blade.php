@@ -403,7 +403,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                             @endforeach
                                         </ul>
                                     @endif
-                                    @foreach (['customerId', 'reason', 'target', 'amount', 'assign', 'transactionReference', 'operationKey'] as $field)
+                                    @foreach (['customerId', 'reason', 'target', 'amount', 'assign', 'transactionReference', 'operationKey', 'paidAt', 'payment'] as $field)
                                         @error($field)<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     @endforeach
                                     <div class="flex gap-2">

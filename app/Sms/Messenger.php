@@ -52,12 +52,14 @@ final class Messenger
      * apostrophe in a name made every part hold 70 characters instead of 160, doubling the cost), then
      * cut to the longest message.
      */
-    public static function plain(string $body): string
+    public static function plain(string $body, bool $cut = true): string
     {
         $body = strtr(trim($body), ['’' => "'", '‘' => "'", '‚' => "'", '“' => '"', '”' => '"', '„' => '"',
-            '–' => '-', '—' => '-', '…' => '...', "\u{00A0}" => ' ', '•' => '-', '×' => 'x']);
+            '–' => '-', '—' => '-', '…' => '...', "\u{00A0}" => ' ', '•' => '-', '×' => 'x',
+            // Not in the SMS alphabet either: one "m³" in an interruption notice made 106 texts cost 4 parts each.
+            '³' => '3', '²' => '2', '°' => ' deg', '`' => "'", '´' => "'"]);
 
-        return mb_substr($body, 0, self::MAX_LENGTH);
+        return $cut ? mb_substr($body, 0, self::MAX_LENGTH) : $body;
     }
 
     /** A message an administrator writes to one customer. Sent even if they opted out of announcements. */

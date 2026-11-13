@@ -804,7 +804,7 @@ new class extends Component
                             <tr wire:key="reading-{{ $reading->id }}">
                                 <td data-label="Reading date">
                                     <span class="font-medium text-zinc-900">{{ $reading->reading_date->format('d M Y') }}</span>
-                                    <small>#{{ $reading->id }} · recorded {{ $reading->created_at?->format('d M Y H:i') ?? 'unknown' }}</small>
+                                    <small>recorded {{ $reading->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('d M Y H:i') ?? 'unknown' }}</small>
                                 </td>
                                 <td data-label="Customer" class="!whitespace-normal">
                                     <span class="font-medium text-zinc-900">{{ $connection->customer->name }}</span>

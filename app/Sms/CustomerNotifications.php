@@ -77,7 +77,8 @@ final class CustomerNotifications
             $customer = $payment->customer()->firstOrFail();
             $body = $this->render('payment_received', $customer, [
                 '{amount}' => Decimal::format((string) $payment->amount),
-                '{ref}' => $payment->transaction_reference ?? $payment->payment_number,
+                // A cash payment has no reference: its 40-character payment number cost a second SMS part.
+                '{ref}' => $payment->transaction_reference ?? Payment::methodLabel($payment->method),
                 '{date}' => $payment->paid_at->timezone(BusinessDate::timezone())->format('j M Y'),
             ]);
             $this->messenger->queue($customer, 'payment_received', $body, 'payment:'.$payment->id);
@@ -97,16 +98,16 @@ final class CustomerNotifications
         });
     }
 
-    /** One warning per customer per month while they stay on the disconnection list. */
+    /** One warning per debt (its oldest due date) while the customer stays on the disconnection list. */
     public function disconnectionWarning(Customer $customer, string $overdue, string $since): void
     {
         $this->safely('disconnection_warning', function () use ($customer, $overdue, $since) {
             $body = $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
-            // Once a month per debt: a customer who pays up and falls behind again in the same month (a new
-            // "since" date) is warned about the new debt.
+            // Once per debt: a customer who pays up and falls behind again (a new "since" date) is warned about the
+            // new debt. Keyed by calendar month, a customer listed on 30 Nov was warned again on 1 Dec.
             $sinceDate = CarbonImmutable::createFromFormat('!j M Y', $since);
             $this->messenger->queue($customer, 'disconnection_warning', $body,
-                'customer:'.$customer->id.':'.BusinessDate::today()->format('Y-m').($sinceDate !== null ? ':'.$sinceDate->format('Y-m-d') : ''));
+                'customer:'.$customer->id.':'.($sinceDate !== null ? $sinceDate->format('Y-m-d') : BusinessDate::today()->format('Y-m')));
         });
     }
 
@@ -173,7 +174,8 @@ final class CustomerNotifications
         $text = strtr((string) config('sms.templates.'.$kind, ''), $values + [
             '{name}' => $customer->name,
             '{customer_number}' => (string) $customer->customer_number,
-            '{balance}' => Decimal::format($balance),
+            // A customer in credit read "New balance: KES -6,084.31": say it in words.
+            '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
             '{pay}' => PaymentInstructions::text($customer),
             '{phone}' => (string) config('billing.business.phone', ''),
         ]);

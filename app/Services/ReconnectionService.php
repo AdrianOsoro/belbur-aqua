@@ -175,7 +175,7 @@ class ReconnectionService
                 // No longer eligible: withdraw below.
             }
             $request->update(['status' => 'PENDING']);
-            app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Approval withdrawn ('.$why.'): do not reconnect.', $actor);
+            app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Approval withdrawn ('.$why.'): do not reconnect.', $actor, 'CANCELLED');
             ActivityLog::record('approval withdrawn', $request, ['status' => ['APPROVED', 'PENDING']], 'Reconnection approval withdrawn: '.$why.'. Approve it again once it qualifies.');
             $withdrawn++;
         }
@@ -238,7 +238,7 @@ class ReconnectionService
             $allocation->update(['amount' => '0.00']);
         }
         $request->forceFill(['status' => 'CANCELLED', 'cancelled_at' => now(), 'fee_amount' => '0.00'])->save();
-        app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Reconnection cancelled: '.$reason, $actor);
+        app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Reconnection cancelled: '.$reason, $actor, 'CANCELLED');
         ActivityLog::record('cancelled', $request, ['fee_amount' => [$fee, '0.00']],
             'Reconnection cancelled ('.$reason.'). The KES '.Decimal::format($fee).' fee is not charged.');
         app(PaymentService::class)->reallocateOldestFirst($customer, $actor, 'reconnection '.$request->request_number.' cancelled');
