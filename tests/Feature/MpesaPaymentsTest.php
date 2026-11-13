@@ -89,7 +89,7 @@ it('records matched payments oldest charge first, holds what the admin wants to 
     $import = $this->mpesa->stageStatement(($this->statement)(), $this->admin);
     $bobRow = MpesaTransaction::query()->where('trans_id', 'QK00000002')->sole();
 
-    expect($this->mpesa->recordImport($import, $this->admin, [$bobRow->id]))->toBe(['recorded' => 1, 'review' => 1]);
+    expect($this->mpesa->recordImport($import, $this->admin, [$bobRow->id]))->toBe(['recorded' => 1, 'already' => 0, 'review' => 1]);
 
     $payment = Payment::query()->where('transaction_reference', 'QK00000001')->sole();
     $september = Bill::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $this->alice->id))->orderBy('billing_period')->first();

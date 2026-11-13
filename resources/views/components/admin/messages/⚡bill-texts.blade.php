@@ -57,6 +57,9 @@ new #[Title('Bill texts to approve')] class extends Component
      */
     public function mount(): void
     {
+        // Texts that can no longer go (the bill's due date passed while they waited) leave the list, as the
+        // dashboard already leaves them out: they offered "Send" and were skipped one by one.
+        \App\Sms\Messenger::skipPastDueHeld();
         if ($this->month === '' && ! request()->query->has('month')) {
             $latest = SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
                 ->join('bills', DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
@@ -83,7 +86,7 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $sent = $messenger->release($this->held()->whereKey($id)->get(), oneByOne: true);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
-        $this->dispatch('toast', type: 'success', message: $sent === 1 ? ($this->held()->getModel()->newQuery()->whereKey($id)->value('status') === SmsMessage::PAUSED ? 'Bill text approved; sending is paused, so it goes when sending resumes.' : 'Bill text approved and sent.') : ($messenger->skipped > 0 ? 'Not sent: that text is out of date. See Texts for why.' : 'That text was already dealt with.'));
+        $this->dispatch('toast', type: $sent === 1 ? 'success' : 'warning', message: $sent === 1 ? ($this->held()->getModel()->newQuery()->whereKey($id)->value('status') === SmsMessage::PAUSED ? 'Bill text approved; sending is paused, so it waits as Paused. After turning the pause off, use Send paused texts on Messages.' : 'Bill text approved and sent.') : ($messenger->skipped > 0 ? 'Not sent: that text is out of date. See Messages for why.' : 'That text was already dealt with.'));
     }
 
     public function skip(int $id): void
@@ -316,7 +319,7 @@ new #[Title('Bill texts to approve')] class extends Component
                 @else
                     The texts you ticked.
                 @endif
-                Each shows the account as it stands when sent. Out-of-date texts are skipped, not sent: a bill with a later bill after it, or issued more than {{ \App\Sms\Messenger::BILL_TEXT_MAX_AGE_DAYS }} days ago.
+                Each shows the account as it stands when sent. Out-of-date texts are skipped, not sent: a bill with a later bill after it, past its due date, or issued more than {{ \App\Sms\Messenger::BILL_TEXT_MAX_AGE_DAYS }} days ago.
             </flux:text>
             <div class="flex justify-end gap-2">
                 <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>

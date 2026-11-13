@@ -267,6 +267,12 @@ new class extends Component
 
             return false;
         }
+        if ($existing !== null && isset($existing['message']) && ($existing['confirm'] === null || ! $this->differentPayment)) {
+            // (The notice under the field already explains it.)
+            $this->addError('transactionReference', $existing['confirm'] === null ? 'This receipt cannot be recorded.' : 'Tick the box below to confirm, or change the reference.');
+
+            return false;
+        }
         if ($existing !== null && ! $this->differentPayment) {
             $this->addError('transactionReference', $this->method === 'MPESA'
                 ? 'This M-Pesa code is already recorded ('.$existing['label'].'). If one payment is being split between customers, tick the box below.'
@@ -306,7 +312,17 @@ new class extends Component
             // A bank or cash reference that is a known M-Pesa receipt code: confirm it is a different payment
             // (the server asks; the screen offered no way to confirm).
             if ($this->method !== 'MPESA' && \App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])->exists()) {
-                return ['label' => 'the M-Pesa receipt '.$key.' (choose M-Pesa if this money came by M-Pesa)', 'same_customer' => false];
+                return ['label' => 'the M-Pesa receipt '.$key, 'same_customer' => false,
+                    'message' => $key.' is an M-Pesa receipt code. If this money came by M-Pesa, choose M-Pesa; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa receipt set aside on the M-Pesa page as not a customer payment: recorded only once confirmed.
+            if ($this->method === 'MPESA' && ($ignored = \App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->where('status', \App\Models\MpesaTransaction::IGNORED)->orderByDesc('id')->first()) !== null) {
+                return str_starts_with((string) $ignored->note, 'M-Pesa reversed')
+                    ? ['label' => 'M-Pesa reversed '.$key, 'same_customer' => false, 'message' => 'M-Pesa reversed '.$key.': no money was received for it, so it cannot be recorded as a payment.', 'confirm' => null]
+                    : ['label' => 'M-Pesa '.$key, 'same_customer' => false, 'message' => 'M-Pesa '.$key.' was marked as not a customer payment ('.trim((string) $ignored->note).'). If it really is this customer\'s payment, tick the box below.',
+                        'confirm' => 'This really is this customer\'s payment'];
             }
 
             return null;
@@ -637,8 +653,14 @@ new class extends Component
                 <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
                 @if ($referenceInUse)
                     <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                        @if (isset($referenceInUse['message']))
+                            {{ $referenceInUse['message'] }}
+                            @if ($referenceInUse['confirm'])<flux:checkbox wire:model="differentPayment" :label="$referenceInUse['confirm']" class="mt-2" />@endif
+                        @else
                         This reference is already recorded: {{ $referenceInUse['label'] }}.
-                        @if ($method === 'MPESA' && $referenceInUse['same_customer'])
+                        @endif
+                        @if (isset($referenceInUse['message']))
+                        @elseif ($method === 'MPESA' && $referenceInUse['same_customer'])
                             It is already on this customer's account: record one payment for the full amount instead.
                         @elseif ($method === 'MPESA')
                             <flux:checkbox wire:model="differentPayment" label="This M-Pesa payment is being split between customers (e.g. one payment for several meters)" class="mt-2" />

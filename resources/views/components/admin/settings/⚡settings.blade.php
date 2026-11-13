@@ -170,7 +170,7 @@ new #[Title('Settings')] class extends Component
                         @php($text = (string) ($values[$field] ?? ''))
                         <p class="text-xs text-zinc-500">
                             {{ mb_strlen($text) }} characters · about {{ MessageTemplate::parts($text) }} SMS {{ Str::plural('part', MessageTemplate::parts($text)) }} before placeholders are filled.
-                            Placeholders: {{ implode(' ', array_merge(Settings::COMMON_PLACEHOLDERS, $definition['placeholders'] ?? [])) }}
+                            Placeholders: {{ implode(' ', array_unique(array_merge(Settings::COMMON_PLACEHOLDERS, $definition['placeholders'] ?? []))) }}
                         </p>
                         @if ($text !== '' && MessageTemplate::parts($text) > 0 && preg_match('/[^\x0A\x0D\x20-\x7E]/u', $text))
                             <p class="text-xs text-amber-700">This text has a special character (for example ³, → or an emoji). Each SMS part then holds 70 characters instead of 160, which roughly doubles the cost.</p>

@@ -123,7 +123,7 @@ new #[Title('Messages')] class extends Component
     @if ($holdReason !== null || $paused > 0)
         <x-ui.notice :variant="$holdReason !== null ? 'warning' : 'info'">
             @if ($holdReason !== null)
-                <strong>Texts are not going out.</strong> {{ Str::after($holdReason, 'Held: ') }}
+                <strong>Texts are not going out.</strong> {{ Str::ucfirst(Str::after($holdReason, 'Held: ')) }}
             @endif
             @if ($paused > 0)
                 {{ number_format($paused) }} paused {{ Str::plural('text', $paused) }} waiting.

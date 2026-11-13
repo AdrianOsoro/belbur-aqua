@@ -143,9 +143,16 @@ new class extends Component
                     @endif
                     <flux:error name="meterNumber" />
                 @elseif ($action === 'close')
+                    @if ($connection?->status === 'PENDING')
+                        {{-- An application never installed: no meter, no reading. --}}
+                        <flux:text>For an application that will not go ahead. Its installation job is cancelled and the connection cannot be reopened. The customer's balance stays.</flux:text>
+                    @else
                     <flux:text>For a customer moving out or giving up the service. The final reading is billed for this month (when the water is on), the meter comes off and goes back into stock, and the connection cannot be reconnected. The customer's balance stays; refund credit or write off debt from the More menu.</flux:text>
+                    @endif
                     <div class="grid gap-3 sm:grid-cols-2">
+                        @if ($connection?->status !== 'PENDING')
                         <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading{{ $connection?->status === 'ACTIVE' ? '' : ' (optional)' }}" />
+                        @endif
                         <flux:input wire:model="date" type="date" label="Closing date" />
                     </div>
                     <flux:error name="closedAt" />

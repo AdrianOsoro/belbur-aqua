@@ -154,6 +154,19 @@ final class Messenger
     }
 
     /**
+     * Bill texts waiting for approval whose bill is past its due date: they would be skipped when sent ("please
+     * pay by" a date gone), so they are skipped now and leave the approval list. Corrected-bill texts stay.
+     */
+    public static function skipPastDueHeld(): int
+    {
+        $today = now()->timezone(BusinessDate::timezone())->format('Y-m-d');
+
+        return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->where('subject', 'not like', 'bill:%:corrected:%')
+            ->whereIn('subject', DB::table('bills')->whereDate('due_date', '<', $today)->selectRaw("CONCAT('bill:', id)"))
+            ->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: out of date, the bill\'s due date passed before the text was approved.', 'updated_at' => now()]);
+    }
+
+    /**
      * Send held messages. A bill text nobody edited is rebuilt first, so it shows the account as it
      * stands now (a payment may have come in since the bill was issued).
      *

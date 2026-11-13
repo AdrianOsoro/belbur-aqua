@@ -1,13 +1,16 @@
 <?php
 
+use App\Health\Checks\Issues\IgnoredReceiptRecorded;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MpesaTransaction;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Mpesa\MpesaPayments;
 use App\Services\BillingPeriodService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
@@ -151,4 +154,50 @@ it('treats a meter typed with spaces, lower case or leading zeros as the one alr
         ->and(fn () => Meter::takeForInstall('023103112'))->toThrow(ValidationException::class)
         ->and(Meter::takeForInstall('ab 77')->meter_number)->toBe('AB77')
         ->and(Meter::query()->count())->toBe(2);
+});
+
+it('refuses a hand-typed M-Pesa payment under a receipt M-Pesa reversed, and asks to confirm one set aside', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $row = fn (string $code, string $note) => MpesaTransaction::query()->create(['trans_id' => $code, 'amount' => '1000.00', 'paid_at' => now(), 'source' => 'STATEMENT',
+        'status' => MpesaTransaction::IGNORED, 'note' => $note]);
+    $row('SKI7000001', 'M-Pesa reversed this receipt (statement row 3): no money was received.');
+    $row('SKI7000002', 'Staff test payment, refunded');
+    $record = fn (string $code, bool $confirm = false) => app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'MPESA', now(), $this->admin, $code, allowRepeatedReference: $confirm);
+
+    expect(fn () => $record('SKI7000001', true))->toThrow(ValidationException::class)
+        ->and(fn () => $record('SKI7000002'))->toThrow(ValidationException::class)
+        ->and($record('SKI7000002', true)->amount)->toBe('1000.00')
+        ->and(app(IgnoredReceiptRecorded::class)->query()->count())->toBe(1);
+});
+
+it('does not close a matched receipt quietly when it was typed in by hand for another customer', function () {
+    $sender = ($this->installation)()->connection->customer;
+    $other = ($this->installation)()->connection->customer;
+    $row = MpesaTransaction::query()->create(['trans_id' => 'SKM7000003', 'amount' => '700.00', 'paid_at' => now(), 'source' => 'C2B',
+        'status' => MpesaTransaction::MATCHED, 'customer_id' => $sender->id]);
+    app(PaymentService::class)->recordAndAllocate($other, null, '700.00', 'MPESA', now(), $this->admin, 'SKM7000003');
+
+    expect(fn () => app(MpesaPayments::class)->assign($row, $sender, $this->admin))->toThrow(ValidationException::class);
+    expect(app(MpesaPayments::class)->keepAsRecorded($row->fresh(), $this->admin)->status)->toBe(MpesaTransaction::ALREADY_RECORDED);
+});
+
+it('skips bill texts waiting for approval once their bill is past its due date', function () {
+    config(['sms.bill_review' => true]);
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-09-01', '5', '2026-10-02'); // due 17 Oct
+    $text = SmsMessage::query()->where('subject', 'bill:'.$bill->id)->sole();
+    expect($text->status)->toBe(SmsMessage::HELD);
+
+    expect(Messenger::skipPastDueHeld())->toBe(1)
+        ->and($text->fresh()->status)->toBe(SmsMessage::SKIPPED);
+});
+
+it('refuses to save customer details someone else changed since the form opened', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $form = Livewire\Livewire::test('admin.customers.manage-customers')->call('editCustomer', $customer->id);
+    $this->travel(1)->seconds();
+    $customer->update(['phone' => '0711222333']);
+
+    $form->set('name', 'Renamed')->call('saveCustomer')->assertHasErrors('name');
+    expect($customer->fresh()->phone)->toBe('0711222333');
 });

@@ -68,9 +68,9 @@ final class CustomerTimeline
 
         DB::table('account_adjustments as a')->leftJoin('users as u', 'u.id', '=', 'a.created_by')->where('a.customer_id', $customer->id)
             ->latest('a.adjustment_date')->latest('a.id')->limit($limit)
-            ->get(['a.id', 'a.type', 'a.amount', 'a.reason', 'a.adjustment_date', 'a.created_at', 'u.name as by'])
+            ->get(['a.id', 'a.type', 'a.category', 'a.amount', 'a.reason', 'a.adjustment_date', 'a.created_at', 'u.name as by'])
             ->each(fn ($adjustment) => $events->push($this->event("adjustment-{$adjustment->id}", $this->dated($adjustment->adjustment_date, $adjustment->created_at),
-                'adjustment', 'adjustments-horizontal', 'violet', ucfirst(strtolower(str_replace('_', ' ', (string) $adjustment->type))),
+                'adjustment', 'adjustments-horizontal', 'violet', $adjustment->category === 'REFUND' ? 'Credit refunded' : ucfirst(strtolower(str_replace('_', ' ', (string) $adjustment->type))),
                 $adjustment->reason, (string) $adjustment->amount, $adjustment->by)));
 
         DB::table('sms_messages as s')->leftJoin('users as u', 'u.id', '=', 's.sent_by')->where('s.customer_id', $customer->id)

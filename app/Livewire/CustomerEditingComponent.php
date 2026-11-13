@@ -22,6 +22,9 @@ abstract class CustomerEditingComponent extends Component
 
     public ?int $editingCustomerId = null;
 
+    /** When the customer being edited was last changed, as the form loaded it. */
+    public ?string $editingVersion = null;
+
     public string $name = '';
 
     public string $phone = '';
@@ -59,6 +62,7 @@ abstract class CustomerEditingComponent extends Component
         $customer = Customer::findOrFail($customerId);
         $this->resetForm();
         $this->editingCustomerId = $customer->id;
+        $this->editingVersion = $customer->updated_at?->toIso8601ZuluString('microsecond');
         $this->name = $customer->name;
         $this->phone = $customer->phone ?? '';
         $this->status = $customer->status;
@@ -92,6 +96,13 @@ abstract class CustomerEditingComponent extends Component
         ]);
 
         $editing = $this->editingCustomerId !== null;
+        // Saved by someone else since this form opened: saving it would put back what they changed (a corrected
+        // phone was lost when a second admin saved only a new name).
+        if ($editing && Customer::query()->whereKey($this->editingCustomerId)->first()?->updated_at?->toIso8601ZuluString('microsecond') !== $this->editingVersion) {
+            $this->addError('name', 'Someone else changed this customer since you opened the form. Close it and open Edit details again to see their changes.');
+
+            return;
+        }
         // Someone already on file with the same name and phone: most likely the same person. Added again, they
         // got a second account, and payment search showed two of them with the same phone.
         if (! $editing && ! $this->confirmDuplicate && filled($validated['phone'])) {

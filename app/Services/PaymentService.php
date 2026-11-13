@@ -404,6 +404,18 @@ class PaymentService
                     .' and KES '.Decimal::format($recorded).' of it is already recorded: at most KES '.Decimal::format(Decimal::subtract(Decimal::normalize((string) $received), $recorded)).' is left.']);
             }
         }
+        // A receipt M-Pesa reversed brought in nothing (the "pay, reverse, show the SMS" trick); one marked "not a
+        // customer payment" is recorded only once confirmed.
+        if ($method === 'MPESA' && ($ignored = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])
+            ->where('status', MpesaTransaction::IGNORED)->orderByDesc('id')->first()) !== null) {
+            if (str_starts_with((string) $ignored->note, 'M-Pesa reversed')) {
+                throw ValidationException::withMessages(['transactionReference' => 'M-Pesa reversed '.strtoupper(trim($reference)).': no money was received for it, so it cannot be recorded as a payment.']);
+            }
+            if (! $allowRepeated) {
+                throw ValidationException::withMessages(['transactionReference' => 'M-Pesa '.strtoupper(trim($reference)).' was marked as not a customer payment ('.trim((string) $ignored->note)
+                    .'). If it really is this customer\'s payment, confirm it and save again.']);
+            }
+        }
         // A bank or cash reference that is a known M-Pesa receipt code is most likely that M-Pesa payment keyed
         // under the wrong method (its notification would then be recorded a second time): confirm it first.
         if ($method !== 'MPESA' && ! $allowRepeated && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->exists()) {

@@ -51,7 +51,7 @@ class PaymentReversalService
             foreach ($shares as $share) {
                 $customer = $customers->get($share->customer_id) ?? throw ValidationException::withMessages(['payment' => 'The payment no longer exists.']);
                 $shareReason = $shares->count() > 1 && $share->id !== $payment->id
-                    ? 'Split of M-Pesa '.$share->transaction_reference.' reversed with '.$payment->payment_number.': '.$reason : $reason;
+                    ? 'Part of M-Pesa '.$share->transaction_reference.' reversed with '.$payment->payment_number.': '.$reason : $reason;
                 $released = $this->release($share, $customer, $actor, $shareReason);
                 $this->returnToMpesaReview($released, $shareReason);
                 filled($released->transaction_reference) && MpesaPayments::recheckRecorded((string) $released->transaction_reference, $shareReason);
@@ -76,7 +76,9 @@ class PaymentReversalService
         // Only a receipt split on the M-Pesa page is one payment in several shares. Two entries typed by hand
         // with the same code (one of them a mistake) are separate: reversing the wrong one reversed both.
         $code = strtoupper(trim((string) $payment->transaction_reference));
-        $fromStatement = $code !== '' && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])->where('status', MpesaTransaction::RECORDED)->exists();
+        $fromStatement = $code !== '' && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])
+            // (Also once a repeat notification sent it back to review: it was still recorded on the M-Pesa page.)
+            ->where(fn ($q) => $q->where('status', MpesaTransaction::RECORDED)->orWhereNotNull('payment_id'))->exists();
         $shares = $payment->method === 'MPESA' && $fromStatement
             // M-Pesa shares only: a bank payment that happens to carry the same reference is someone else's money.
             ? Payment::query()->whereNull('reversed_at')->whereKeyNot($payment->id)->where('method', 'MPESA')

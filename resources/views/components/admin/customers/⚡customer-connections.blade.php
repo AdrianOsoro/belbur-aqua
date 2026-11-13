@@ -146,6 +146,13 @@ new class extends Component
         $this->resetConnectionForm();
     }
 
+    /** A connection closed or handed over (the dialog is its own component): drawn again as it now is. */
+    #[On('connection-created')]
+    public function refreshAfterChange(): void
+    {
+        // Nothing to do: running a listener draws the card again from the database.
+    }
+
     #[On('meter-replaced')]
     public function refreshConnections(?int $customerId, int $installationId, ?string $replacementToken): void
     {

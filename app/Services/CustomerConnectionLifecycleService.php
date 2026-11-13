@@ -92,7 +92,7 @@ class CustomerConnectionLifecycleService
         $latestDate = $connection->statusEvents()->max('effective_date');
         if ($latestDate !== null && $date->lt(CarbonImmutable::parse($latestDate)->startOfDay())) {
             throw ValidationException::withMessages([
-                'effective_date' => 'The effective date cannot precede the latest connection status event.',
+                'effective_date' => 'The connection last changed on '.CarbonImmutable::parse($latestDate)->format('j M Y').' (water turned on or off): this date cannot be earlier.',
             ]);
         }
     }

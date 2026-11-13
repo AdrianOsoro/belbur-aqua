@@ -478,7 +478,7 @@ new class extends Component
                         <flux:textarea wire:model="approvalReason" label="Reason for the exception" rows="2" />
                         <flux:button wire:click="reviewApproval" wire:loading.attr="disabled" variant="primary">Approve — service stays off</flux:button>
                         <x-ui.confirm name="confirm-approval" title="Approve reconnection?" action="approve" confirmLabel="Approve">
-                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is approved for reconnection. Water stays off until you confirm it is flowing.</p>
+                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} will be approved for reconnection. Water stays off until you confirm it is flowing.</p>
                             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                                 <dt class="text-zinc-500">Overdue water bills</dt>
                                 <dd><x-ui.money :amount="$waterArrears" />@if ($allowWaterArrears && \App\Support\Decimal::compare($waterArrears, '0') > 0) <strong class="text-amber-700">— reconnecting anyway</strong>@endif</dd>
