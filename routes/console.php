@@ -12,6 +12,7 @@ use App\Mpesa\DarajaClient;
 use App\Queries\CollectionsWorklist;
 use App\Services\CollectionAgreementService;
 use App\Services\PaymentService;
+use App\Services\ReconnectionService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
@@ -94,6 +95,12 @@ Artisan::command('collections:review-plans', function (CollectionAgreementServic
     // Jobs for customers who paid or agreed a plan since being sent to the field are closed every morning too.
     $stale = $worklist->cancelStaleDisconnectionJobs();
     $this->info("Field-list disconnections no longer due: {$stale}.");
+
+    // An approved reconnection can stop qualifying (a bill falls due, a charge is added): withdraw it
+    // before a crew turns the water on for something the app will then refuse to record.
+    if (($reviewer = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first()) !== null) {
+        $this->info('Reconnection approvals withdrawn: '.app(ReconnectionService::class)->withdrawAllIneligible($reviewer).'.');
+    }
 
     // Customers still due for disconnection some days after their warning go onto the field list.
     $days = (int) config('billing.collections.auto_field_after_days', 0);

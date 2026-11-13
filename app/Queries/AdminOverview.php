@@ -2,12 +2,12 @@
 
 namespace App\Queries;
 
-use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceInterruption;
 use App\Models\WorkOrder;
+use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -107,25 +107,21 @@ final class AdminOverview
     }
 
     /**
-     * Customers with water bills past their due date and not fully paid: amount and oldest due date.
-     * Bill status is kept current by every allocation write (and checked by Data Health), so only
-     * UNPAID and PARTIALLY_PAID bills are read; the outstanding amount is still computed from allocations.
+     * Customers owing something past its due date (AccountService::overdueChargesQuery: water bills, opening
+     * and debit balances), capped at what they really owe for water: the dashboard listed customers in
+     * credit as overdue, and left out opening arrears.
      */
     private function overdueByCustomer(CarbonImmutable $today): Builder
     {
-        $unpaid = DB::table('bills')
-            ->join('connections', 'connections.id', '=', 'bills.connection_id')
-            ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
-            ->whereIn('bills.status', Bill::OPEN_STATUSES)
-            ->where('bills.due_date', '<', $today->toDateString())
-            ->groupBy('bills.id', 'bills.total_charges', 'bills.due_date', 'connections.customer_id')
-            ->havingRaw('bills.total_charges > COALESCE(SUM(payment_allocations.amount), 0)')
-            ->selectRaw('connections.customer_id, bills.due_date, bills.total_charges - COALESCE(SUM(payment_allocations.amount), 0) AS outstanding');
+        $accounts = app(AccountService::class);
+        $overdue = $accounts->overdueChargesQuery($today->toDateString(), false);
+        $candidates = array_map('intval', (clone $overdue)->pluck('customer_id')->all());
 
-        return DB::query()->fromSub($unpaid, 'unpaid')
+        return DB::query()->fromSub($overdue, 'unpaid')
             ->join('customers', 'customers.id', '=', 'unpaid.customer_id')
+            ->leftJoinSub($accounts->waterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'unpaid.customer_id')
             ->where('customers.status', 'ACTIVE')
-            ->groupBy('customers.id', 'customers.name', 'customers.customer_number')
-            ->selectRaw('customers.id, customers.name, customers.customer_number, SUM(unpaid.outstanding) AS overdue, MIN(unpaid.due_date) AS since');
+            ->whereRaw('LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) > 0')
+            ->selectRaw('customers.id, customers.name, customers.customer_number, LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) AS overdue, unpaid.since');
     }
 }

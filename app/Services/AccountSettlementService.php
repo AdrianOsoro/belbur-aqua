@@ -36,7 +36,10 @@ class AccountSettlementService
             }
 
             return $this->adjustments->record($customer, 'DEBIT_ADJUSTMENT', $amount, BusinessDate::today(), $actor,
-                'Credit refunded by '.$method.': '.trim($reason), reference: trim($reference), operationKey: $operationKey, category: 'REFUND');
+                'Credit refunded by '.$method.': '.trim($reason), reference: trim($reference), operationKey: $operationKey, category: 'REFUND',
+                refundMethod: match (strtolower(trim($method))) {
+                    'cash' => 'CASH', 'bank transfer', 'bank' => 'BANK', default => 'MPESA'
+                });
         });
     }
 

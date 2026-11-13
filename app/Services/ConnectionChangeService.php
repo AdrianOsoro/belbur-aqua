@@ -119,14 +119,11 @@ class ConnectionChangeService
         return DB::transaction(function () use ($connection, $finalReading, $date, $reason, $actor) {
             $event = $this->finish($connection, $finalReading, $date, $reason, $actor);
             $this->jobs->closeFor($connection->id, 'DISCONNECTION', 'Connection closed.', $actor);
-            // A closed connection is never reconnected: end its open request and field job too. A fee already
-            // charged stays on the account, like the rest of the balance.
+            // A closed connection is never reconnected: end its open request and field job too. The fee of a
+            // reconnection that never happened is not charged (owner's decision, 13 Nov 2026).
             $this->jobs->closeFor($connection->id, 'RECONNECTION', 'Connection closed.', $actor);
             ReconnectionRequest::query()->where('connection_id', $connection->id)->whereIn('status', ['PENDING', 'APPROVED'])
-                ->get()->each(function (ReconnectionRequest $request) use ($reason) {
-                    $request->forceFill(['status' => 'CANCELLED', 'cancelled_at' => now()])->save();
-                    ActivityLog::record('cancelled', $request, ['status' => ['OPEN', 'CANCELLED']], 'Reconnection cancelled: the connection was closed ('.$reason.').');
-                });
+                ->get()->each(fn (ReconnectionRequest $request) => app(ReconnectionService::class)->cancelLocked($request, $connection->customer, $actor, 'the connection was closed ('.$reason.')'));
 
             return $event;
         });

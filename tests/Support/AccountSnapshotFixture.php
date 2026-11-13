@@ -3,6 +3,7 @@
 namespace Tests\Support;
 
 use App\Models\Customer;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -172,7 +173,7 @@ final class AccountSnapshotFixture
         foreach (DB::table('payments')->leftJoin('connections', 'connections.id', '=', 'payments.connection_id')
             ->where('payments.customer_id', $customer->id)->select('payments.*', 'connections.connection_number')->get() as $payment) {
             $entries[] = [
-                'date' => CarbonImmutable::parse($payment->paid_at, 'UTC')->utc()->toDateString(), 'type' => 'PAYMENT',
+                'date' => CarbonImmutable::parse($payment->paid_at, 'UTC')->setTimezone(BusinessDate::timezone())->toDateString(), 'type' => 'PAYMENT',
                 'reference' => $payment->transaction_reference ?? $payment->payment_number,
                 'connection' => $payment->connection_number, 'debit' => '0.00', 'credit' => (string) $payment->amount,
                 'time' => $payment->paid_at, 'order' => 2, 'id' => (int) $payment->id,

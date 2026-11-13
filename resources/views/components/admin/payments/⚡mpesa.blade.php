@@ -224,8 +224,11 @@ new #[Title('M-Pesa payments')] class extends Component
             'import' => $import,
             'matched' => $import?->transactions()->where('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->get() ?? collect(),
             'others' => $import?->transactions()->whereNot('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->limit(200)->get() ?? collect(),
+            // Matched statement rows that were never confirmed are listed too (they were shown only while their
+            // statement was open, so leaving the page lost them), except the statement on screen now.
             'queue' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])
-                ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhere('source', 'C2B'))
+                ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhere('source', 'C2B')
+                    ->orWhere(fn ($q) => $q->whereNotNull('import_id')->when($import !== null, fn ($q) => $q->where('import_id', '!=', $import->id))))
                 ->with('customer:id,name,customer_number')->orderBy('paid_at')->paginate(25, pageName: 'queuePage'),
             'recent' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::RECORDED, MpesaTransaction::IGNORED])
                 ->with(['customer:id,name,customer_number', 'payment:id,payment_number'])->latest('resolved_at')->limit(15)->get(),
@@ -281,6 +284,11 @@ new #[Title('M-Pesa payments')] class extends Component
                         {{ number_format($s['ALREADY_RECORDED'] ?? 0) }} already recorded ·
                         {{ number_format($s['seen_before'] ?? 0) }} in an earlier statement
                     </flux:text>
+                    @if (! empty($s['reversed_but_recorded']))
+                        <x-ui.notice variant="error">M-Pesa reversed {{ count($s['reversed_but_recorded']) > 1 ? 'these receipts' : 'this receipt' }} on the statement, but {{ count($s['reversed_but_recorded']) > 1 ? 'they are' : 'it is' }} recorded as a payment: {{ implode(', ', $s['reversed_but_recorded']) }}. Search the code under Record payment and reverse the payment.</x-ui.notice>
+                    @elseif (! empty($s['reversed']))
+                        <flux:text class="text-xs">{{ $s['reversed'] }} reversed {{ \Illuminate\Support\Str::plural('receipt', $s['reversed']) }} set aside: no money was received.</flux:text>
+                    @endif
                     @if (! empty($s['skipped']))
                         <flux:text class="text-xs">Left out: @foreach ($s['skipped'] as $why => $n){{ $n }} {{ $why }}@if (! $loop->last), @endif @endforeach.</flux:text>
                     @endif

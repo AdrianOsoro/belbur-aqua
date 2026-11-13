@@ -42,6 +42,9 @@
             <tr><td>Standing fee</td><td class="num">{{ $money((string) $bill->standing_fee) }}</td></tr>
             <tr class="total"><td>Bill total</td><td class="num">{{ $money((string) $bill->total_charges) }}</td></tr>
             <tr><td>Paid towards this bill</td><td class="num">{{ $money($paid) }}</td></tr>
+            @if (\App\Support\Decimal::compare($creditCovers ?? '0', '0') > 0)
+                <tr><td>Covered by credit on your account</td><td class="num">{{ $money($creditCovers) }}</td></tr>
+            @endif
             <tr class="total"><td>Amount due on this bill</td><td class="num">{{ $money($outstanding) }}</td></tr>
         </tbody>
     </table>

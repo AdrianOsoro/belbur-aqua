@@ -30,6 +30,7 @@ class AccountAdjustmentService
         ?string $reference = null,
         ?string $operationKey = null,
         ?string $category = null,
+        ?string $refundMethod = null,
     ): AccountAdjustment {
         Idempotency::assertValidKey($operationKey);
         if ($category !== null && ! in_array([$category, $type], [['REFUND', 'DEBIT_ADJUSTMENT'], ['WRITE_OFF', 'CREDIT_ADJUSTMENT']], true)) {
@@ -61,7 +62,7 @@ class AccountAdjustmentService
         ] + ($category !== null ? ['category' => $category] : []));
 
         try {
-            return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category) {
+            return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category, $refundMethod) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
                 $createdBy = Staff::admin($createdBy);
                 if ($existing = Idempotency::replay(AccountAdjustment::query(), $operationKey, $hash)) {
@@ -77,7 +78,7 @@ class AccountAdjustmentService
                 $adjustment = AccountAdjustment::create([
                     'customer_id' => $customer->id, 'connection_id' => $connection?->id,
                     'type' => $type, 'amount' => $amount, 'adjustment_date' => $date,
-                    'reference' => $reference, 'reason' => $reason, 'created_by' => $createdBy->id, 'category' => $category,
+                    'reference' => $reference, 'reason' => $reason, 'created_by' => $createdBy->id, 'category' => $category, 'refund_method' => $refundMethod,
                     'operation_key' => $operationKey,
                     'operation_payload_hash' => $operationKey === null ? null : $hash,
                 ]);

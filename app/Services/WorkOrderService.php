@@ -48,6 +48,12 @@ class WorkOrderService
             ?? (in_array($data['type'], ['DISCONNECTION', 'RECONNECTION'], true) && ! empty($data['connection_id'])
                 ? WorkOrder::query()->open()->where('type', $data['type'])->where('connection_id', $data['connection_id'])->first() : null);
         if ($existing) {
+            // A hand-made job taken over for arrears (or a reconnection) now belongs to that work: it closes
+            // with it when the customer pays. It used to stay open, and a crew could be sent to a paid-up customer.
+            if ($existing->source === null && str_starts_with($source, strtolower((string) $data['type']).':')) {
+                $existing->update(['source' => $source, 'customer_id' => $existing->customer_id ?? ($data['customer_id'] ?? Connection::query()->whereKey($data['connection_id'] ?? 0)->value('customer_id'))]);
+            }
+
             return $existing;
         }
         try {
@@ -83,6 +89,15 @@ class WorkOrderService
         $outcome = trim($outcome);
         if (mb_strlen($outcome) < 3) {
             throw ValidationException::withMessages(['outcome' => 'Say what was done.']);
+        }
+        // Completing the job does not change the connection: the water would be off while the app kept billing
+        // it as active. These jobs close themselves when the change is recorded on its own page.
+        $connection = $order->connection_id !== null ? Connection::query()->find($order->connection_id) : null;
+        if ($order->type === 'DISCONNECTION' && $connection !== null && $connection->status === 'ACTIVE') {
+            throw ValidationException::withMessages(['outcome' => 'Record the disconnection on the Disconnections page: that closes this job.']);
+        }
+        if ($order->type === 'RECONNECTION' && $connection !== null && $connection->status === 'DISCONNECTED') {
+            throw ValidationException::withMessages(['outcome' => 'Confirm the reconnection on the Reconnections page: that closes this job.']);
         }
 
         return $this->close($order, 'DONE', $outcome, $actor, $photoPath);

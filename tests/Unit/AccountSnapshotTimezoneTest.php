@@ -8,7 +8,7 @@ use Tests\Support\AccountSnapshotTestCase;
 
 final class AccountSnapshotTimezoneTest extends AccountSnapshotTestCase
 {
-    public function test_utc_ledger_dates_ordering_and_page_balances_do_not_depend_on_the_database_session_timezone(): void
+    public function test_business_day_ledger_dates_ordering_and_page_balances_do_not_depend_on_the_database_session_timezone(): void
     {
         $originalTimezone = $this->sessionTimezone();
         try {
@@ -30,11 +30,12 @@ final class AccountSnapshotTimezoneTest extends AccountSnapshotTestCase
             // allow a matching bug in the PHP oracle to bless a wrong ordering.
             self::assertSame($references, array_column($expected, 'reference'));
             self::assertSame([
-                ...array_fill(0, 11, '2026-01-01'), ...array_fill(0, 3, '2026-01-02'),
+                // Statement dates are Nairobi business days: 21:30 UTC on 1 Jan is 00:30 on 2 Jan.
+                ...array_fill(0, 9, '2026-01-01'), ...array_fill(0, 5, '2026-01-02'),
             ], array_column($expected, 'date'));
             self::assertSame([
                 '2.00', '12.00', '11.00', '11.30', '11.20', '11.00', '10.95',
-                '11.10', '10.70', '13.70', '13.20', '13.18', '17.18', '17.15',
+                '11.10', '14.10', '13.70', '13.20', '13.18', '17.18', '17.15',
             ], array_column($expected, 'balance'));
 
             foreach (['Africa/Nairobi', 'UTC'] as $timezone) {
@@ -42,7 +43,9 @@ final class AccountSnapshotTimezoneTest extends AccountSnapshotTestCase
                 self::assertSame($expected, $this->fixture->expectedLedger($customer));
                 self::assertSame($expected, $this->fullLedger($customer));
                 $lastUtcPayment = $this->service->ledger($customer)->firstWhere('reference', 'BEFORE-UTC-MIDNIGHT');
-                self::assertSame('2026-01-01 23:59:59+00:00', $lastUtcPayment['date']->format('Y-m-d H:i:sP'));
+                // The same instant, shown on its Nairobi business day.
+                self::assertSame('2026-01-01 23:59:59+00:00', $lastUtcPayment['date']->copy()->utc()->format('Y-m-d H:i:sP'));
+                self::assertSame('2026-01-02', $lastUtcPayment['date']->toDateString());
                 self::assertSame('17.15', $this->service->summary($customer)['account_balance']);
                 self::assertSame('17.15', $this->service->accountBalance($customer));
 
@@ -93,7 +96,7 @@ final class AccountSnapshotTimezoneTest extends AccountSnapshotTestCase
         return [[
             'OPENING', $bills[$bill], 'EARLY-PAYMENT', $bills[$tieBill],
             'TIE-NAIROBI-OFFSET', 'TIE-UTC-OFFSET', 'TIE-CREDIT', 'TIE-DEBIT',
-            'NAIROBI-AFTER-MIDNIGHT', $bills[$lateBill], 'BEFORE-UTC-MIDNIGHT',
+            $bills[$lateBill], 'NAIROBI-AFTER-MIDNIGHT', 'BEFORE-UTC-MIDNIGHT',
             'AT-UTC-MIDNIGHT', 'NEXT-DAY-DEBIT', 'AFTER-UTC-MIDNIGHT',
         ], $nearMidnight];
     }

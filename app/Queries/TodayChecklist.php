@@ -6,10 +6,12 @@ use App\Models\BillingPeriod;
 use App\Models\MissedReading;
 use App\Models\MpesaTransaction;
 use App\Models\PaymentArrangement;
+use App\Models\ReconnectionRequest;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
+use App\Services\ReconnectionService;
 use App\Sms\SmsGateway;
 use App\Support\BackupStatus;
 use App\Support\BusinessDate;
@@ -105,6 +107,14 @@ final class TodayChecklist
             fn () => $this->readyToReconnect()->orderBy('customers.name')->limit(self::ROWS)->get()
                 ->map(fn ($row) => ['label' => $row->name, 'detail' => $row->customer_number.' · '.$row->connection_number, 'url' => route('admin.reconnections.index', ['show' => 'ready', 'connection' => $row->id])])->all());
 
+        // Requests the customer has paid in full since asking: nothing tells anyone otherwise, and the water stays off.
+        $reconnections = app(ReconnectionService::class);
+        $paidUp = ReconnectionRequest::query()->with(['connection:id,connection_number', 'customer:id,name,customer_number'])->where('status', 'PENDING')->get()
+            ->filter(fn ($request) => $request->customer !== null && $reconnections->feeOutstanding($request) === '0.00'
+                && $this->accounts->overdueWaterArrears($request->customer) === '0.00');
+        $add('reconnect-paid', $paidUp->isNotEmpty(), 'green', 'arrow-path', $paidUp->count().' reconnection '.($paidUp->count() > 1 ? 'requests are' : 'request is').' paid in full: approve '.($paidUp->count() > 1 ? 'them' : 'it').' so the water can go back on.', 'Approve', route('admin.reconnections.index', ['show' => 'started', 'start' => 1]),
+            fn () => $paidUp->take(self::ROWS)->map(fn ($request) => ['label' => $request->customer->name, 'detail' => $request->customer->customer_number.' · '.$request->connection?->connection_number, 'url' => route('admin.reconnections.index', ['connection' => $request->connection_id])])->all());
+
         $approved = DB::table('reconnection_requests')->where('status', 'APPROVED')->count();
         $add('approved', $approved > 0, 'blue', 'arrow-path', $approved.' approved '.($approved > 1 ? 'reconnections' : 'reconnection').' to confirm once the water is on.', 'Work through the list', route('admin.reconnections.index', ['show' => 'started', 'start' => 1]),
             fn () => DB::table('reconnection_requests as r')->join('connections as c', 'c.id', '=', 'r.connection_id')->join('customers as cu', 'cu.id', '=', 'c.customer_id')
@@ -134,10 +144,10 @@ final class TodayChecklist
             && DB::table('bills')->whereDate('billing_period', $last->toDateString())->exists();
         $add('close', $lastOpen && $today->day >= 3, 'blue', 'lock-closed', $last->format('F').' is billed but not closed. Close it so its bills cannot change.', 'Billing run', route('admin.billing.run', ['month' => $last->format('Y-m')]));
 
-        $cash = Decimal::subtract(
+        $cash = Decimal::subtract(Decimal::subtract(
             (string) DB::table('payments')->whereNull('reversed_at')->where('method', 'CASH')->sum('amount'),
             (string) DB::table('cash_deposits')->sum('amount'),
-        );
+        ), (string) DB::table('account_adjustments')->where('category', 'REFUND')->where('refund_method', 'CASH')->sum('amount'));
         $add('cash', Decimal::compare($cash, '5000') >= 0, 'blue', 'banknotes', 'KES '.Decimal::format($cash).' cash received is not recorded as banked.', 'Cash-up', route('admin.reports.finance', ['tab' => 'cashup']));
 
         $order = ['red' => 0, 'amber' => 1, 'green' => 2, 'blue' => 3];

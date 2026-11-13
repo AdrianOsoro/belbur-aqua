@@ -9,6 +9,7 @@ use App\Models\MeterInstallation;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\BusinessDate;
+use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -31,6 +32,15 @@ class CustomerConnectionLifecycleService
                 throw ValidationException::withMessages([
                     'status' => 'This customer still has an active water connection. Disconnect the active service before deactivating the customer account.',
                 ]);
+            }
+
+            // An inactive customer drops out of the Customers page totals and the dashboard, so a debt (or a credit
+            // owed back) would quietly disappear. Settle it first: write it off, or refund the credit.
+            if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE'
+                && ($balance = app(AccountService::class)->accountBalance($customer)) !== '0.00') {
+                throw ValidationException::withMessages(['status' => Decimal::compare($balance, '0') > 0
+                    ? 'This customer still owes KES '.Decimal::format($balance).'. Collect it or write it off (Account, Settle) before deactivating.'
+                    : 'This customer has KES '.Decimal::format(ltrim($balance, '-')).' in credit. Refund it (Account, Settle) before deactivating.']);
             }
 
             $customer->fill($attributes)->save();

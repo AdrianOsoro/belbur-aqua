@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Services\AccountService;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -252,15 +253,17 @@ final class ReferenceAccountService extends AccountService
                 function (Payment $payment) {
                     // PostgreSQL renders timestamptz in its session timezone.
                     $paidAt = $payment->paid_at->copy()->utc();
+                    // Statement dates are business (Nairobi) days; ordering stays on the UTC instant.
+                    $businessDay = $paidAt->copy()->setTimezone(BusinessDate::timezone());
 
                     return [
-                        'date' => $paidAt,
+                        'date' => $businessDay,
 
                         /*
                          * Payments already have an
                          * exact transaction timestamp.
                          */
-                        'entry_date' => $paidAt->toDateString(),
+                        'entry_date' => $businessDay->toDateString(),
                         'sort_time_null' => 0,
                         'sort_time' => $paidAt,
                         'entry_order' => 2,
@@ -288,9 +291,10 @@ final class ReferenceAccountService extends AccountService
 
         $reversalEntries = $payments->filter(fn (Payment $payment) => $payment->reversed_at !== null)->map(function (Payment $payment) {
             $at = $payment->reversed_at->copy()->utc();
+            $businessDay = $at->copy()->setTimezone(BusinessDate::timezone());
 
             return [
-                'date' => $at, 'entry_date' => $at->toDateString(), 'sort_time_null' => 0, 'sort_time' => $at,
+                'date' => $businessDay, 'entry_date' => $businessDay->toDateString(), 'sort_time_null' => 0, 'sort_time' => $at,
                 'entry_order' => 6, 'entry_id' => $payment->id,
                 'type' => $payment->transferred_to_payment_id === null ? 'PAYMENT_REVERSAL' : 'PAYMENT_TRANSFER',
                 'reference' => $payment->transaction_reference ?? $payment->payment_number,

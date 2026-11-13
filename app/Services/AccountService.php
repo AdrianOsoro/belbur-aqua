@@ -173,6 +173,16 @@ class AccountService
      * reconnection (decided 2026-11-13): a current bill that is not yet due does not block it, while
      * opening arrears from the cutover always do. Credit counts against the oldest debt first.
      */
+    /** Unpaid water bills that are not yet due (due today or later). */
+    public function notYetDue(Customer $customer): string
+    {
+        return Decimal::normalize((string) (DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
+            ->where('c.customer_id', $customer->id)->whereIn('b.status', Bill::OPEN_STATUSES)
+            ->where('b.due_date', '>=', BusinessDate::today()->toDateString())
+            ->selectRaw('SUM(GREATEST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), 0)) AS amount')
+            ->value('amount') ?? '0'));
+    }
+
     public function overdueWaterArrears(Customer $customer): string
     {
         return $this->overdueWaterArrearsFor([$customer->id])->get($customer->id, '0.00');
@@ -201,6 +211,39 @@ class AccountService
         return $ids->mapWithKeys(fn (int $id): array => [$id => $this->nonNegative(
             Decimal::subtract((string) $arrears->get($id, '0.00'), Decimal::normalize((string) ($notYetDue->get($id) ?? '0'))),
         )]);
+    }
+
+    /** Days after it is dated that a debit adjustment falls due, like a bill (an opening balance is due already). */
+    public const ADJUSTMENT_DUE_DAYS = 15;
+
+    /**
+     * What each customer owes that is past its due date: unpaid water bills by due date, plus unpaid opening
+     * balances (due on their date: arrears from before go-live) and debit adjustments (due 15 days after
+     * their date). customer_id, overdue (not yet capped: cap with waterArrearsQuery) and since (the oldest
+     * due date). One definition for the disconnection list, the customer page and the dashboard: opening
+     * arrears used to count only on aged debt and for reconnection, so a customer owing KES 1,437 since
+     * go-live was never warned or listed.
+     *
+     * @param  string  $cutoff  a date (Y-m-d)
+     * @param  bool  $onCutoff  whether something due on the cutoff day counts
+     * @param  array<int, int>|null  $customerIds
+     */
+    public function overdueChargesQuery(string $cutoff, bool $onCutoff = true, ?array $customerIds = null): Builder
+    {
+        $operator = $onCutoff ? '<=' : '<';
+        $bills = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
+            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('c.customer_id', $customerIds))
+            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', $operator, $cutoff)
+            ->selectRaw('c.customer_id, b.due_date AS due, b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0) AS outstanding');
+        $adjustmentDue = "CASE WHEN aa.type = 'OPENING_BALANCE' THEN CAST(aa.adjustment_date AS DATE) ELSE CAST(aa.adjustment_date AS DATE) + ".self::ADJUSTMENT_DUE_DAYS.' END';
+        $adjustments = DB::table('account_adjustments as aa')
+            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('aa.customer_id', $customerIds))
+            ->whereIn('aa.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+            ->whereRaw("{$adjustmentDue} {$operator} ?", [$cutoff])
+            ->selectRaw("aa.customer_id, {$adjustmentDue} AS due, aa.amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.account_adjustment_id = aa.id), 0) AS outstanding");
+
+        return DB::query()->fromSub($bills->unionAll($adjustments), 'charges')->where('outstanding', '>', 0)
+            ->groupBy('customer_id')->selectRaw('customer_id, SUM(outstanding) AS overdue, MIN(due) AS since');
     }
 
     /**
@@ -415,7 +458,10 @@ class AccountService
             )
             ->where('payments.customer_id', $customer->id)
             ->selectRaw(
-                "payments.id AS entry_id, CAST(payments.paid_at AT TIME ZONE 'UTC' AS DATE) AS entry_date, payments.paid_at AT TIME ZONE 'UTC' AS sort_time, 2 AS entry_order, 'PAYMENT' AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, CAST(0 AS DECIMAL(12, 2)) AS debit, payments.amount AS credit"
+                // The statement date is the business (Nairobi) day, like cash-up and receipts: a payment at 01:30
+                // on 1 Nov showed as 31 Oct. Ordering still uses the UTC instant.
+                "payments.id AS entry_id, CAST(payments.paid_at AT TIME ZONE ? AS DATE) AS entry_date, payments.paid_at AT TIME ZONE 'UTC' AS sort_time, 2 AS entry_order, 'PAYMENT' AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, CAST(0 AS DECIMAL(12, 2)) AS debit, payments.amount AS credit",
+                [BusinessDate::timezone()],
             );
 
         $adjustments = DB::table('account_adjustments')
@@ -454,7 +500,10 @@ class AccountService
             ->where('payments.customer_id', $customer->id)
             ->whereNotNull('payments.reversed_at')
             ->selectRaw(
-                "payments.id AS entry_id, CAST(payments.reversed_at AT TIME ZONE 'UTC' AS DATE) AS entry_date, payments.reversed_at AT TIME ZONE 'UTC' AS sort_time, 6 AS entry_order, CASE WHEN payments.transferred_to_payment_id IS NULL THEN 'PAYMENT_REVERSAL' ELSE 'PAYMENT_TRANSFER' END AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, payments.amount AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit"
+                // The statement date is the business (Nairobi) day, like cash-up and receipts: a payment at 01:30
+                // on 1 Nov showed as 31 Oct. Ordering still uses the UTC instant.
+                "payments.id AS entry_id, CAST(payments.reversed_at AT TIME ZONE ? AS DATE) AS entry_date, payments.reversed_at AT TIME ZONE 'UTC' AS sort_time, 6 AS entry_order, CASE WHEN payments.transferred_to_payment_id IS NULL THEN 'PAYMENT_REVERSAL' ELSE 'PAYMENT_TRANSFER' END AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, payments.amount AS debit, CAST(0 AS DECIMAL(12, 2)) AS credit",
+                [BusinessDate::timezone()],
             );
 
         return $bills

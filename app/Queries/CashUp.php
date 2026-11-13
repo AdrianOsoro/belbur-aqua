@@ -47,10 +47,11 @@ final class CashUp
             ->get(['cash_deposits.id', 'cash_deposits.amount', 'cash_deposits.bank_reference', 'cash_deposits.notes', 'users.name AS by']);
 
         // Cash on hand as at the end of the day.
-        $cashReceived = Decimal::subtract(
+        $cashReceived = Decimal::subtract(Decimal::subtract(
             (string) DB::table('payments')->whereNull('transferred_from_payment_id')->where('method', 'CASH')->where('paid_at', '<', $to)->sum('amount'),
             (string) DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('method', 'CASH')->where('reversed_at', '<', $to)->sum('amount'),
-        );
+        ), // Refunds paid out of the drawer leave it too.
+            (string) DB::table('account_adjustments')->where('category', 'REFUND')->where('refund_method', 'CASH')->whereDate('adjustment_date', '<=', $day->toDateString())->sum('amount'));
         $cashBanked = (string) DB::table('cash_deposits')->where('deposited_on', '<=', $day->toDateString())->sum('amount');
 
         return [

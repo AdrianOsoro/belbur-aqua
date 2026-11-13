@@ -28,10 +28,11 @@ final class StatementReader
         'payer' => ['otherpartyinfo', 'otherparty', 'payer', 'customername', 'name', 'sender', 'msisdn', 'phonenumber'],
         'status' => ['transactionstatus', 'status'],
         'details' => ['details', 'transactiondetails', 'description', 'narrative', 'narration', 'particulars', 'remarks', 'reasontype', 'transactiontype'],
+        'linked' => ['linkedtransactionid', 'linkedtransaction', 'originaltransactionid', 'originalreceipt'],
     ];
 
     /**
-     * @return array{columns: array<string, string>, rows: list<array{row: int, receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null, raw: array<string, string>}>, skipped: array<string, int>}
+     * @return array{columns: array<string, string>, rows: list<array{row: int, receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null, raw: array<string, string>}>, skipped: array<string, int>, reversals: list<array{row: int, receipt: string}>}
      */
     public function read(string $path, int $maxRows): array
     {
@@ -46,6 +47,7 @@ final class StatementReader
             $header = null;
             $columns = [];
             $rows = [];
+            $reversals = [];
             $skipped = ['not money received' => 0, 'not completed' => 0, 'no valid receipt number' => 0, 'no readable date' => 0];
             $line = 0;
             while (($cells = fgetcsv($handle, 0, $delimiter, '"', '')) !== false) {
@@ -77,6 +79,18 @@ final class StatementReader
                 // "Ksh. 1,000" once became 0.10 (the period after Ksh was kept as a decimal point).
                 $amount = Decimal::fromMoneyInput($value('amount'));
                 if ($amount === null || Decimal::compare($amount, '0') <= 0) {
+                    // Money out that reverses an earlier receipt ("Reversal for QK…", "MPESA REVERSAL QK…"): the
+                    // receipt it names must not be recorded (it used to be, as if the money had stayed).
+                    $linked = strtoupper((string) preg_replace('/\s+/', '', $value('linked')));
+                    $details = $value('details');
+                    if (preg_match('/\A[A-Z0-9]{10}\z/', $linked) === 1 || stripos($details, 'reversal') !== false) {
+                        $reversed = preg_match('/\A[A-Z0-9]{10}\z/', $linked) === 1 ? $linked : $this->codeFromDetails((string) preg_replace('/'.preg_quote(strtoupper($value('receipt')), '/').'/', '', strtoupper($details)));
+                        if ($reversed !== '') {
+                            $reversals[] = ['row' => $line, 'receipt' => $reversed];
+
+                            continue;
+                        }
+                    }
                     $skipped['not money received']++;
 
                     continue;
@@ -121,7 +135,7 @@ final class StatementReader
             $used[$field] = $columns[$index];
         }
 
-        return ['columns' => $used, 'rows' => $rows, 'skipped' => array_filter($skipped)];
+        return ['columns' => $used, 'rows' => $rows, 'skipped' => array_filter($skipped), 'reversals' => $reversals];
     }
 
     /**

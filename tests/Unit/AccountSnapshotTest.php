@@ -155,7 +155,8 @@ final class AccountSnapshotTest extends AccountSnapshotTestCase
             'TIE-1', 'TIE-2', 'DEBIT', 'CREDIT', $billReferences[$lateBill], 'LATE',
         ], array_slice(array_column($expected, 'reference'), 0, 10));
         self::assertSame($expected, $this->fullLedger($customer));
-        self::assertSame('08:00:00', $this->service->ledger($customer)->firstWhere('reference', 'EARLY')['date']->format('H:i:s'));
+        // The UTC instant is kept (shown on its Nairobi business day).
+        self::assertSame('08:00:00', $this->service->ledger($customer)->firstWhere('reference', 'EARLY')['date']->copy()->utc()->format('H:i:s'));
         $this->assertAllPages($expected, 3);
         self::assertSame('BACKDATED', DB::table('account_adjustments')->where('id', $backdated)->value('reference'));
         LengthAwarePaginator::currentPageResolver(fn ($name) => $name === 'independentStatementPage' ? 2 : 9);

@@ -27,6 +27,7 @@ class AccountAdjustment extends Model
         'operation_key',
         'operation_payload_hash',
         'category',
+        'refund_method',
     ];
 
     protected function casts(): array

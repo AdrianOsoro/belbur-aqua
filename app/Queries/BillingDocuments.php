@@ -34,19 +34,30 @@ final class BillingDocuments
 
     public function __construct(private AccountService $accounts) {}
 
-    /** @return array{bill: Bill, paid: string, outstanding: string, accountBalance: string} */
+    /**
+     * What a bill still asks for, never more than the customer owes: credit on the account (an opening credit,
+     * a write-off) does not settle bills, so a bill once printed "Amount due KES 762.09" above "Account balance:
+     * KES 298.79 in credit".
+     *
+     * @return array{outstanding: string, creditCovers: string, accountBalance: string}
+     */
+    private static function due(string $outstanding, string $balance): array
+    {
+        $outstanding = Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00';
+        $owed = Decimal::compare($balance, '0') > 0 ? $balance : '0.00';
+        $due = Decimal::compare($outstanding, $owed) > 0 ? $owed : $outstanding;
+
+        return ['outstanding' => $due, 'creditCovers' => Decimal::subtract($outstanding, $due), 'accountBalance' => $balance];
+    }
+
+    /** @return array{bill: Bill, paid: string, outstanding: string, creditCovers: string, accountBalance: string} */
     public function bill(Bill $bill): array
     {
         $bill->load(['connection.customer', 'meterReading.meterInstallation.meter']);
         $paid = Decimal::normalize((string) $bill->paymentAllocations()->sum('amount'));
         $outstanding = Decimal::subtract((string) $bill->total_charges, $paid);
 
-        return [
-            'bill' => $bill,
-            'paid' => $paid,
-            'outstanding' => Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00',
-            'accountBalance' => $this->accounts->accountBalance($bill->connection->customer),
-        ];
+        return ['bill' => $bill, 'paid' => $paid] + self::due($outstanding, $this->accounts->accountBalance($bill->connection->customer));
     }
 
     /**
@@ -73,11 +84,7 @@ final class BillingDocuments
             $paid = Decimal::normalize((string) ($bill->payment_allocations_sum_amount ?? '0'));
             $outstanding = Decimal::subtract((string) $bill->total_charges, $paid);
 
-            return [
-                'bill' => $bill, 'paid' => $paid,
-                'outstanding' => Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00',
-                'accountBalance' => $balances->get($bill->connection->customer_id, '0.00'),
-            ];
+            return ['bill' => $bill, 'paid' => $paid] + self::due($outstanding, (string) $balances->get($bill->connection->customer_id, '0.00'));
         })->values()->all();
     }
 

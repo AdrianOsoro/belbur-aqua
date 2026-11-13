@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -83,7 +82,6 @@ it('puts customers on the field list a set number of days after their warning, w
 it('lists exactly who an alert is about, most urgent first, and links to a page filtered to them', function () {
     $other = Customer::create(['customer_number' => 'AU-2', 'name' => 'Smaller Debt', 'status' => 'ACTIVE']);
     $connection = Connection::create(['connection_number' => 'AU-CON-2', 'customer_id' => $other->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
-    AccountAdjustment::query()->create(['customer_id' => $other->id, 'connection_id' => $connection->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => '1200', 'adjustment_date' => '2026-08-01', 'reason' => 'x', 'created_by' => $this->admin->id]);
     $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'AU-M2', 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
     $reading = MeterReading::create(['meter_installation_id' => $installation->id, 'billing_period' => '2026-09-01', 'reading_date' => '2026-09-05', 'reading_value' => '6', 'recorded_by' => $this->admin->id]);
     Bill::create(['bill_number' => 'AU-B2', 'connection_id' => $connection->id, 'meter_reading_id' => $reading->id, 'tariff_schedule_id' => TariffSchedule::query()->value('id'),
@@ -124,7 +122,6 @@ it('works through the disconnection list without going back to it, or disconnect
     $make = function (string $n, string $amount) {
         $customer = Customer::create(['customer_number' => 'Q-'.$n, 'name' => 'Queue '.$n, 'status' => 'ACTIVE']);
         $connection = Connection::create(['connection_number' => 'Q-CON-'.$n, 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
-        AccountAdjustment::query()->create(['customer_id' => $customer->id, 'connection_id' => $connection->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => $amount, 'adjustment_date' => '2026-08-01', 'reason' => 'x', 'created_by' => $this->admin->id]);
         $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'Q-M-'.$n, 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
         $reading = MeterReading::create(['meter_installation_id' => $installation->id, 'billing_period' => '2026-09-01', 'reading_date' => '2026-09-05', 'reading_value' => '5', 'recorded_by' => $this->admin->id]);
         Bill::create(['bill_number' => 'Q-B-'.$n, 'connection_id' => $connection->id, 'meter_reading_id' => $reading->id, 'tariff_schedule_id' => TariffSchedule::query()->value('id'),

@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Models\Bill;
+use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
@@ -27,13 +28,9 @@ final class CollectionsWorklist
     public function dueForDisconnection(): Builder
     {
         $cutoff = BusinessDate::today()->subDays((int) config('billing.collections.disconnect_after_days', 30))->toDateString();
-        $overdue = DB::table('bills as b')
-            ->join('connections as c', 'c.id', '=', 'b.connection_id')
-            // Overdue by the setting's days or more: due on the cutoff day is exactly that many days overdue.
-            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<=', $cutoff)
-            ->groupBy('c.customer_id')->select('c.customer_id')
-            ->selectRaw('SUM(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0)) AS overdue')
-            ->selectRaw('MIN(b.due_date) AS since');
+        // Overdue by the setting's days or more (due on the cutoff day is exactly that many days overdue):
+        // water bills and unpaid opening or debit balances alike (AccountService::overdueChargesQuery).
+        $overdue = app(AccountService::class)->overdueChargesQuery($cutoff);
 
         $min = (string) config('billing.collections.disconnect_min_arrears', '1000.00');
         // Overdue bills count only as far as the customer really owes for water: credit adjustments (an
@@ -42,7 +39,7 @@ final class CollectionsWorklist
         $owed = 'LEAST(o.overdue, COALESCE(arrears.arrears, 0))';
 
         // Balances only for customers with overdue bills, not every account (keeps the dashboard fast).
-        $candidates = array_map('intval', (clone $overdue)->pluck('c.customer_id')->all());
+        $candidates = array_map('intval', (clone $overdue)->pluck('customer_id')->all());
 
         return DB::query()->fromSub($overdue, 'o')
             ->join('customers', 'customers.id', '=', 'o.customer_id')
@@ -52,8 +49,11 @@ final class CollectionsWorklist
             ->select('customers.id', 'customers.name', 'customers.customer_number', 'customers.phone', 'o.since')
             ->selectRaw("{$owed} AS overdue")
             ->selectSub(DB::table('connections')->select('id')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE')->orderBy('id')->limit(1), 'connection_id')
-            // Only a warning about this debt counts: one sent before its oldest bill fell due was about an earlier debt.
+            // Only a warning about this debt counts: one sent before its oldest bill fell due was about an earlier
+            // debt. And only one that can have reached the customer: a skipped (no mobile number) or failed
+            // warning used to count, and the field job then said "warned" when nobody was.
             ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
+                ->whereNotIn('status', [SmsMessage::SKIPPED, SmsMessage::FAILED])
                 ->whereColumn('created_at', '>=', 'o.since'), 'warned_at')
             ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
             // Customers on an agreed payment plan or a collections hold are left alone on purpose.

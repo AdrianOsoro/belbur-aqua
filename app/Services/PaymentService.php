@@ -8,6 +8,7 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
+use App\Models\PaymentAllocationAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Models\User;
@@ -70,9 +71,13 @@ class PaymentService
             // the overdue water and the fee; that money used to go to the newer bill first (it is dated by
             // its billing month), leaving the fee short and the reconnection refused.
             $query = DB::table($table)->selectRaw("$table.id, '$column' AS target_type, $date AS charge_date, $amount AS charge_amount");
-            $table === 'bills'
-                ? $query->selectRaw('CASE WHEN bills.due_date > ? THEN 1 ELSE 0 END AS not_yet_due', [BusinessDate::today()->toDateString()])
-                : $query->selectRaw('0 AS not_yet_due');
+            // A reconnection fee an administrator excused (approved unpaid) comes after everything: paid first,
+            // it turned the water payments that followed into "overdue water" and reminders about it.
+            match ($table) {
+                'bills' => $query->selectRaw('CASE WHEN bills.due_date > ? THEN 1 ELSE 0 END AS not_yet_due', [BusinessDate::today()->toDateString()]),
+                'reconnection_requests' => $query->selectRaw('CASE WHEN EXISTS (SELECT 1 FROM reconnection_approvals ra WHERE ra.reconnection_request_id = reconnection_requests.id AND ra.allow_unpaid_fee) THEN 2 ELSE 0 END AS not_yet_due'),
+                default => $query->selectRaw('0 AS not_yet_due'),
+            };
             $query->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
             if ($table === 'bills') {
                 $query->whereIn('connection_id', Connection::query()->where('customer_id', $customer->id)->select('id'));
@@ -97,6 +102,47 @@ class PaymentService
         }
 
         return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
+    }
+
+    /**
+     * Spread the customer's payments over their charges again, oldest first, as if each had been applied in
+     * order. Used after money leaves the account (a payment reversed or moved): only the freed money used to
+     * be re-applied, so later payments stayed on newer bills, an older bill looked unpaid, and the customer
+     * could land on the disconnection list for a debt oldest-first would have cleared. Allocations an
+     * administrator aimed at a particular charge stay where they are. Every change keeps an audit row.
+     */
+    public function reallocateOldestFirst(Customer $customer, User $actor, string $reason): void
+    {
+        DB::transaction(function () use ($customer, $actor, $reason) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $automatic = PaymentAllocation::query()
+                ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+                ->where('payments.customer_id', $customer->id)->whereNull('payments.reversed_at')
+                ->where('payment_allocations.amount', '>', 0)
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('payment_allocation_operations as o')
+                    ->whereColumn('o.payment_allocation_id', 'payment_allocations.id')->where('o.allocation_mode', 'ADMIN_TARGET'))
+                ->orderBy('payment_allocations.id')->lockForUpdate()->get(['payment_allocations.*']);
+            $billIds = [];
+            foreach ($automatic as $allocation) {
+                PaymentAllocationAdjustment::create([
+                    'payment_allocation_id' => $allocation->id, 'previous_amount' => (string) $allocation->amount, 'new_amount' => '0.00',
+                    'reason' => 'Re-applied oldest first: '.$reason, 'adjusted_by' => $actor->id,
+                ]);
+                $allocation->update(['amount' => '0.00']);
+                if ($allocation->bill_id !== null) {
+                    $billIds[] = $allocation->bill_id;
+                }
+            }
+            foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', 'VOID')->orderBy('id')->lockForUpdate()->get() as $bill) {
+                $allocated = (string) $bill->paymentAllocations()->sum('amount');
+                $bill->update(['status' => match (true) {
+                    Decimal::compare($allocated, (string) $bill->total_charges) >= 0 => 'PAID',
+                    Decimal::compare($allocated, '0') > 0 => 'PARTIALLY_PAID',
+                    default => 'UNPAID',
+                }]);
+            }
+            $this->applyCustomerCredit($customer);
+        });
     }
 
     /** Customer lock precedes charge/payment locks; all targets consume the same receipt pool. */

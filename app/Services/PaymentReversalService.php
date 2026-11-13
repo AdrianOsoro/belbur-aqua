@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\PaymentAllocationAdjustment;
 use App\Models\User;
+use App\Mpesa\MpesaPayments;
 use App\Support\ActivityLog;
 use App\Support\Decimal;
 use App\Support\Staff;
@@ -51,7 +52,8 @@ class PaymentReversalService
                     ? 'Split of M-Pesa '.$share->transaction_reference.' reversed with '.$payment->payment_number.': '.$reason : $reason;
                 $released = $this->release($share, $customer, $actor, $shareReason);
                 $this->returnToMpesaReview($released, $shareReason);
-                $this->payments->applyCustomerCredit($customer);
+                filled($released->transaction_reference) && MpesaPayments::recheckRecorded((string) $released->transaction_reference, $shareReason);
+                $this->payments->reallocateOldestFirst($customer, $actor, 'payment '.$released->payment_number.' was reversed');
                 app(ReconnectionService::class)->withdrawIneligibleApprovals($customer, $actor, 'payment '.$released->payment_number.' was reversed');
                 ActivityLog::record('reversed', $released, ['reversal_reason' => [null, $shareReason]], 'Payment reversed: '.$shareReason);
                 $share->id === $payment->id && $reversed = $released;
@@ -69,7 +71,11 @@ class PaymentReversalService
      */
     public function splitShares(Payment $payment): Collection
     {
-        $shares = $payment->method === 'MPESA' && filled($payment->transaction_reference)
+        // Only a receipt split on the M-Pesa page is one payment in several shares. Two entries typed by hand
+        // with the same code (one of them a mistake) are separate: reversing the wrong one reversed both.
+        $code = strtoupper(trim((string) $payment->transaction_reference));
+        $fromStatement = $code !== '' && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])->where('status', MpesaTransaction::RECORDED)->exists();
+        $shares = $payment->method === 'MPESA' && $fromStatement
             ? Payment::query()->whereNull('reversed_at')->whereKeyNot($payment->id)
                 ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim((string) $payment->transaction_reference))])
                 ->orderBy('id')->get()
@@ -100,7 +106,7 @@ class PaymentReversalService
             // A share of a split M-Pesa receipt shares its code with the other shares: moving it is allowed.
             $isSplitShare = $this->splitShares($payment)->count() > 1;
             $original = $this->release($payment, $from, $actor, 'Moved to '.$to->customer_number.': '.$reason);
-            $this->payments->applyCustomerCredit($from);
+            $this->payments->reallocateOldestFirst($from, $actor, 'payment '.$original->payment_number.' was moved to another customer');
             app(ReconnectionService::class)->withdrawIneligibleApprovals($from, $actor, 'payment '.$original->payment_number.' was moved to another customer');
 
             $moved = $this->payments->recordAndAllocate(
@@ -113,8 +119,12 @@ class PaymentReversalService
                 $original->transaction_reference,
                 notes: trim('Moved from '.$from->customer_number.' ('.$original->payment_number.'): '.$reason),
                 operationKey: 'transfer:'.$original->id,
-                allowRepeatedReference: $isSplitShare,
+                // Already accepted once: a split share, a reference confirmed as shared, or a non-M-Pesa
+                // reference (deposit slips repeat). Moving it used to be refused, and the dialog hid why.
+                allowRepeatedReference: $isSplitShare || (bool) $original->reference_shared || $original->method !== 'MPESA',
             );
+            // Its original date is older than the receiving customer's later payments: apply theirs in order too.
+            $this->payments->reallocateOldestFirst($to, $actor, 'payment moved in from '.$from->customer_number);
             $moved->forceFill(['transferred_from_payment_id' => $original->id])->save();
             $original->forceFill(['transferred_to_payment_id' => $moved->id])->save();
 

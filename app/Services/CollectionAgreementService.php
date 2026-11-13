@@ -147,8 +147,10 @@ class CollectionAgreementService
         $required = Decimal::add((string) $plan->total_amount, $newBillsTotal);
         $shortfall = Decimal::subtract($expected, $paid);
 
-        // The next instalment the customer still has to cover.
-        $covered = Decimal::subtract($paid, $newBillsTotal);
+        // The next instalment the customer still has to cover. Only new bills already due come off what was
+        // paid: subtracting bills not yet due made a paid instalment look unpaid, so the next one was never
+        // reminded and the plan broke.
+        $covered = Decimal::subtract($paid, $newBillsDue);
         $running = '0.00';
         $next = null;
         foreach ($instalments as $instalment) {

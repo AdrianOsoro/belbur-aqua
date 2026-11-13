@@ -66,7 +66,21 @@ final class MpesaPayments
                 $transaction = $this->file('STATEMENT', $row['receipt'], $row['amount'], $row['paid_at'], $row['account'], $row['payer'], $row['raw'], $import->id, $row['row']);
                 $summary[$transaction->status]++;
             }
-            $import->update(['summary' => $summary + ['skipped' => $statement['skipped'], 'columns' => $statement['columns']]]);
+            // Receipts the statement shows M-Pesa reversed: set aside if not recorded yet, flagged if already recorded.
+            $summary['reversed'] = 0;
+            $reversedButRecorded = [];
+            foreach ($statement['reversals'] as $reversal) {
+                foreach (MpesaTransaction::query()->where('trans_id', $reversal['receipt'])->get() as $transaction) {
+                    $summary['reversed']++;
+                    $transaction->update(in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)
+                        ? ['status' => MpesaTransaction::IGNORED, 'note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'): no money was received.']
+                        : ['note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'), but it is recorded as a payment: reverse that payment in the customer\'s Payments tab.']);
+                }
+                if (Payment::query()->whereNull('reversed_at')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$reversal['receipt']])->exists()) {
+                    $reversedButRecorded[] = $reversal['receipt'];
+                }
+            }
+            $import->update(['summary' => $summary + ['reversed_but_recorded' => $reversedButRecorded, 'skipped' => $statement['skipped'], 'columns' => $statement['columns']]]);
 
             return $import;
         });
@@ -289,6 +303,10 @@ final class MpesaPayments
         // A payment that was reversed no longer holds the receipt (as in PaymentService): its money must be
         // matched again, not hidden as "already recorded". Repeats of the same receipt are caught earlier, by trans_id.
         $recorded = Payment::query()->whereNull('reversed_at')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->value('id');
+        // "Already recorded" only when what was recorded is what the statement shows: a code typed with the
+        // wrong amount (1,500 for 150), or entered for two customers as a "split", used to pass unnoticed.
+        $recordedTotal = $recorded === null ? '0.00' : self::liveTotal($receipt);
+        $mismatch = $recorded !== null && Decimal::compare($recordedTotal, $amount) !== 0;
         $customerId = $recorded === null ? $this->matcher->customerId($account) : null;
         $byPhone = false;
         if ($recorded === null && $customerId === null && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
@@ -299,6 +317,7 @@ final class MpesaPayments
             'source' => $source, 'import_id' => $importId, 'source_row' => $row, 'trans_id' => $receipt,
             'amount' => $amount, 'paid_at' => $paidAt->utc(), 'account_reference' => $account, 'payer' => $payer, 'raw' => $raw,
             'status' => match (true) {
+                $mismatch => MpesaTransaction::NEEDS_REVIEW,
                 $recorded !== null => MpesaTransaction::ALREADY_RECORDED,
                 $customerId !== null => MpesaTransaction::MATCHED,
                 default => MpesaTransaction::NEEDS_REVIEW,
@@ -306,6 +325,7 @@ final class MpesaPayments
             'customer_id' => $customerId,
             'payment_id' => null,
             'note' => match (true) {
+                $mismatch => 'This receipt is recorded in the app as KES '.Decimal::format($recordedTotal).', but the statement says KES '.Decimal::format($amount).'. Check which is right and correct the payment.',
                 $recorded !== null => 'This receipt was already recorded as a payment.',
                 $byPhone => 'Matched by the payer\'s phone number.',
                 $customerId === null => filled($account) && AccountMatcher::key($account) !== AccountMatcher::key((string) config('billing.business.mpesa_account', ''))
@@ -314,6 +334,30 @@ final class MpesaPayments
                 default => null,
             },
         ]);
+    }
+
+    /** What is recorded in the app (live payments) under an M-Pesa code. */
+    public static function liveTotal(string $receipt): string
+    {
+        return Decimal::normalize((string) Payment::query()->whereNull('reversed_at')
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($receipt))])->sum('amount'));
+    }
+
+    /**
+     * After a payment with this code is reversed: a statement row that was set aside as "already recorded"
+     * goes back for review when the app no longer holds its full amount. It used to stay "already recorded",
+     * and the money disappeared from every list.
+     */
+    public static function recheckRecorded(string $receipt, string $why): void
+    {
+        $live = self::liveTotal($receipt);
+        MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($receipt))])->where('status', MpesaTransaction::ALREADY_RECORDED)->get()
+            ->each(function (MpesaTransaction $row) use ($live, $why) {
+                if (Decimal::compare($live, (string) $row->amount) !== 0) {
+                    $row->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'customer_id' => null, 'resolved_by' => null, 'resolved_at' => null,
+                        'note' => 'The payment recorded for this receipt was reversed ('.$why.'). Now KES '.Decimal::format($live).' of KES '.Decimal::format((string) $row->amount).' is recorded: assign the rest, or ignore it if it was a duplicate.']);
+                }
+            });
     }
 
     /**
