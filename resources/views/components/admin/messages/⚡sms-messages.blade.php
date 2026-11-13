@@ -38,8 +38,15 @@ new #[Title('Messages')] class extends Component
     public function retry(int $messageId, Messenger $messenger): void
     {
         Staff::admin(Auth::user());
-        $queued = $messenger->retry(SmsMessage::query()->findOrFail($messageId));
-        $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
+        $message = SmsMessage::query()->findOrFail($messageId);
+        $queued = $messenger->retry($message);
+        // Skipped as out of date on the way: say why, not just "cannot be sent".
+        $skipped = $message->fresh()?->status === SmsMessage::SKIPPED ? $message->fresh()?->error : null;
+        $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: match (true) {
+            $queued => 'Message queued to send again.',
+            $skipped !== null => (string) $skipped,
+            default => 'This message cannot be sent again from here.',
+        });
     }
 
     /** Re-send a text that may already have reached the customer, after the administrator has checked. */

@@ -188,6 +188,13 @@ class PaymentReversalService
     /** M-Pesa money that really arrived must not vanish: a reversed M-Pesa payment goes back for review. */
     private function returnToMpesaReview(Payment $payment, string $reason): void
     {
+        // A receipt M-Pesa itself took back: reversing its payment was the fix, there is no money to assign
+        // (sent back for review, a colleague credited KES 1,500 that was never received).
+        MpesaTransaction::query()->where('payment_id', $payment->id)->where('note', 'like', 'M-Pesa reversed this receipt%')->update([
+            'status' => MpesaTransaction::IGNORED, 'payment_id' => null,
+            'note' => 'M-Pesa reversed this receipt and its payment was reversed ('.$reason.'): no money was received.',
+            'updated_at' => now(),
+        ]);
         MpesaTransaction::query()->where('payment_id', $payment->id)->update([
             'status' => MpesaTransaction::NEEDS_REVIEW, 'payment_id' => null,
             'note' => 'The payment recorded from this receipt was reversed ('.$reason.'). Assign it to the right customer, or ignore it if it was a duplicate.',

@@ -25,6 +25,8 @@ return [
         'reminder_after_days' => (int) env('BILLING_REMINDER_AFTER_DAYS', 7),
         // No reminder for less than this overdue (a reminder threatened disconnection over KES 0.51).
         'reminder_min_amount' => (string) env('BILLING_REMINDER_MIN_AMOUNT', '100.00'),
+        // A disconnection warning is not sent again within this many days of one that went out.
+        'rewarn_after_days' => (int) env('BILLING_REWARN_AFTER_DAYS', 30),
         // Only bills that passed that point within this many days are reminded, so going live does
         // not message every old debt at once (older debt gets the disconnection warning instead).
         // Days after the disconnection warning text before a customer still due is put on the field job

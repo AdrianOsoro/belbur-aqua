@@ -180,8 +180,9 @@ it('warns when a source meter month was skipped', function () {
     app(SourceReadingService::class)->recordMonth(['EXTRACTION' => '2000'], Carbon::parse('2026-07-01'), Carbon::parse('2026-07-31'), $agent);
     app(SourceReadingService::class)->recordMonth(['EXTRACTION' => '4000'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $agent);
 
-    expect(app(WaterBalance::class)->month(Carbon::parse('2026-09-01'))['warnings'])
-        ->toContain("The borehole meter has no reading for August 2026, so this month's figure covers 2 months of water.");
+    $september = app(WaterBalance::class)->month(Carbon::parse('2026-09-01'));
+    expect($september['warnings'])->toContain("The borehole meter's reading covers 2 months of water (no reading for August 2026 or since it was fitted), so no loss is worked out for this month.")
+        ->and($september['nrw'])->toBeNull()->and($september['totalLoss'])->toBeNull();
 });
 
 it('does not add a second disconnection job when one was added by hand', function () {

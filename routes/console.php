@@ -70,15 +70,23 @@ Artisan::command('payments:apply-credit {--apply : Apply the credit; without it,
 // meet the disconnection rule (config/billing.php → collections). Messages are only logged until an
 // SMS provider is configured (config/sms.php).
 Artisan::command('sms:collections', function (CollectionsWorklist $worklist, CustomerNotifications $notify) {
-    $reminders = 0;
-    foreach ($worklist->dueForReminder() as $row) {
-        $notify->overdueReminder(Bill::query()->whereKey(data_get($row, 'id'))->firstOrFail(), (string) data_get($row, 'outstanding'));
-        $reminders++;
-    }
     $warnings = 0;
+    $warned = [];
     foreach ($worklist->dueForDisconnection()->get() as $row) {
         $notify->disconnectionWarning(Customer::query()->whereKey($row->id)->firstOrFail(), (string) $row->overdue, CarbonImmutable::parse($row->since)->format('j M Y'));
+        $warned[(int) $row->id] = true;
         $warnings++;
+    }
+    // A customer due for disconnection gets the warning only: a reminder the same morning for a different
+    // amount ("KES 1,480.97 unpaid" beside "KES 1,248.00 overdue") contradicted it.
+    $reminders = 0;
+    foreach ($worklist->dueForReminder() as $row) {
+        $bill = Bill::query()->with('connection:id,customer_id')->whereKey(data_get($row, 'id'))->firstOrFail();
+        if (isset($warned[(int) $bill->connection->customer_id])) {
+            continue;
+        }
+        $notify->overdueReminder($bill, (string) data_get($row, 'outstanding'));
+        $reminders++;
     }
     $this->info("Queued {$reminders} overdue reminders and checked {$warnings} customers due for disconnection.");
 

@@ -206,7 +206,11 @@ final class WaterBalance
                 }
                 $volumes[$meter->code][$reading->period->toDateString()] = Decimal::subtract((string) $reading->reading_value, $previous, 4);
                 // A month without a reading puts its pumping into the next reading's volume: say so.
-                $span = $previousPeriod === null ? 1 : (int) round(CarbonImmutable::parse($previousPeriod)->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth()));
+                // The first reading covers the months since the meter was fitted (its opening reading).
+                $span = $previousPeriod === null
+                    ? ($meter->installed_on !== null && $meter->installed_on->format('Y-m') < $reading->period->format('Y-m')
+                        ? (int) round(CarbonImmutable::parse($meter->installed_on->toDateString())->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth())) + 1 : 1)
+                    : (int) round(CarbonImmutable::parse($previousPeriod)->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth()));
                 if ($span > 1) {
                     $this->gaps[$meter->code][$reading->period->toDateString()] = $span;
                 }
@@ -227,7 +231,7 @@ final class WaterBalance
                 $warnings[] = 'The '.$label.' meter has no opening reading, so this first month counts everything it ever measured. Set its opening reading on Source readings.';
             }
             if (($span = $this->gaps[$code][$period->toDateString()] ?? 1) > 1) {
-                $warnings[] = 'The '.$label.' meter has no reading for '.$period->subMonth()->format('F Y').", so this month's figure covers {$span} months of water.";
+                $warnings[] = 'The '.$label.' meter\'s reading covers '.$span.' months of water (no reading for '.$period->subMonth()->format('F Y').' or since it was fitted), so no loss is worked out for this month.';
             }
         }
         $used = $domestic ?? '0.0000';
@@ -237,7 +241,8 @@ final class WaterBalance
 
         // A meter's first month without an opening reading is its lifetime total: no loss can be worked out from
         // it (it showed thousands of m³ "lost"), and none from a month with no bills issued yet (all of it "lost").
-        $unknown = fn (string $code) => isset($this->startingPoints[$code][$period->toDateString()]);
+        // Nor from a reading covering several months: that pumping set against one month's bills looked like a loss.
+        $unknown = fn (string $code) => isset($this->startingPoints[$code][$period->toDateString()]) || ($this->gaps[$code][$period->toDateString()] ?? 1) > 1;
         $extractedKnown = $extracted !== null && ! $unknown(SourceMeter::EXTRACTION) && ! $unknown(SourceMeter::DOMESTIC);
         $bulkKnown = $bulk !== null && ! $unknown(SourceMeter::BULK_SUPPLY);
         $transmission = $extractedKnown && $bulkKnown ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), (string) $bulk, 4) : null;

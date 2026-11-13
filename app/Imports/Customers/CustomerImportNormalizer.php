@@ -278,6 +278,8 @@ final class CustomerImportNormalizer
     private function normalizeDecimal(string $field, string $value, string $type, array &$issues): ?string
     {
         $reading = $field === 'OpeningReading';
+        // Spaces around a typed number ("318.13 ") are not part of it.
+        $value = $type === 'text' ? trim($value, " \t\u{00A0}") : $value;
         // Arrears as Excel shows money: "1,234.50", "KES 500", "(250.00)" for a negative. Only for text cells,
         // and only when what is left is still an exact decimal (parsed below as usual).
         if (! $reading && $type === 'text') {
@@ -286,7 +288,7 @@ final class CustomerImportNormalizer
         $decimal = in_array($type, ['text', 'number'], true) ? $this->parseDecimal($value, $type === 'number') : null;
 
         if ($decimal === null) {
-            $issues[] = $this->issue('INVALID_DECIMAL', $field, 'A plain decimal is required; only raw numeric cells may use bounded scientific notation.');
+            $issues[] = $this->issue('INVALID_DECIMAL', $field, 'Not a number the import can read (write it like 1250.50, without letters or symbols).');
 
             return null;
         }

@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\User;
 use App\Support\Idempotency;
 use App\Support\Staff;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Validation\ValidationException;
 
@@ -57,6 +59,16 @@ class ConnectionStatusService
             }
 
             $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
+            // Backdated over a month already billed: that month would have been without water from its 1st, yet
+            // keep its water charge and standing fee.
+            $billed = Bill::query()->where('connection_id', $connection->id)->where('status', '<>', 'VOID')
+                ->whereDate('billing_period', '>=', $effectiveDate->toDateString())->orderBy('billing_period')->value('billing_period');
+            if ($billed !== null) {
+                throw ValidationException::withMessages([
+                    'effective_date' => CarbonImmutable::parse((string) $billed)->format('F Y').' is already billed for this connection. Choose a date after '
+                        .CarbonImmutable::parse((string) $billed)->format('j F Y').', or correct that bill first.',
+                ]);
+            }
             $connection->update(['status' => 'DISCONNECTED']);
 
             app(WorkOrderService::class)->closeFor($connection->id, 'DISCONNECTION', 'Disconnection recorded for '.$effectiveDate->format('j M Y').'.', $createdBy);

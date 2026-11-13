@@ -81,8 +81,12 @@ final class CashUp
         $to = $from->endOfMonth();
         $tz = BusinessDate::timezone();
         $rows = collect()
-            ->concat(DB::table('bills')->where('status', '<>', 'VOID')->whereBetween('billing_period', [$from->toDateString(), $to->toDateString()])
-                ->groupBy('billing_period')->selectRaw("billing_period::date AS date, 'Water billed' AS kind, SUM(total_charges) AS amount")->get())
+            // By the Nairobi day each bill was issued, as the finance report and statements: by billing month, a
+            // month's journal changed when last month's bills were issued after it was sent to the accountant.
+            ->concat(DB::table('bills')->where('status', '<>', 'VOID')
+                ->where('created_at', '>=', CarbonImmutable::parse($from->toDateString().' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
+                ->where('created_at', '<', CarbonImmutable::parse($to->addDay()->toDateString().' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
+                ->groupByRaw('1')->selectRaw("CAST((created_at AT TIME ZONE 'UTC') AT TIME ZONE ? AS DATE) AS date, 'Water billed' AS kind, SUM(total_charges) AS amount", [$tz])->get())
             ->concat(DB::table('reconnection_requests')->whereBetween('assessed_at', [$from->toDateString(), $to->toDateString()])
                 ->groupBy('assessed_at')->selectRaw("assessed_at::date AS date, 'Reconnection fees' AS kind, SUM(fee_amount) AS amount")->get())
             ->concat(DB::table('service_fees')->whereBetween('assessed_at', [$from->toDateString(), $to->toDateString()])

@@ -64,8 +64,24 @@ class MeterReadingCorrectionService
             if (! $estimated->is_estimated) {
                 throw ValidationException::withMessages(['currentReading' => 'This month already has an actual reading. Use Reading Corrections to change it.']);
             }
-            if (Decimal::compare(Decimal::nonNegative($actualValue, 4), (string) $estimated->reading_value, 4) !== 0) {
-                $this->apply($estimated, $actualValue, $recordedBy, 'Actual reading taken for a month billed on an estimate ('.$estimated->reading_value.').', trueUp: false, replacesEstimate: true);
+            // The same guards whether or not the value changes: a closed month or one followed by a billed month is
+            // left alone (an equal reading used to flip the mark and the date with no record).
+            if ($this->adjacentBillingReading($estimated, false) !== null) {
+                throw ValidationException::withMessages(['currentReading' => 'A later month is already billed after this estimate: record this reading for the next month instead, and the estimate is trued up then.']);
+            }
+            if ($this->periods->isClosed($estimated->billing_period)) {
+                throw ValidationException::withMessages(['currentReading' => $estimated->billing_period->format('F Y').' is closed, so its estimated bill cannot be replaced. Record this reading for the next month: the estimate is trued up then.']);
+            }
+            try {
+                if (Decimal::compare(Decimal::nonNegative($actualValue, 4), (string) $estimated->reading_value, 4) !== 0) {
+                    $this->apply($estimated, $actualValue, $recordedBy, 'Actual reading taken for a month billed on an estimate ('.$estimated->reading_value.').', trueUp: false, replacesEstimate: true);
+                } else {
+                    ActivityLog::record('estimate confirmed', $estimated, [], 'Actual reading for '.$estimated->billing_period->format('F Y').' equals the estimate ('.$estimated->reading_value.').');
+                }
+            } catch (ValidationException $exception) {
+                // Shown on the reading form, worded for a reading (the correction's own field is not on that form).
+                $why = (string) collect($exception->errors())->flatten()->first();
+                throw ValidationException::withMessages(['currentReading' => str_replace(['Corrected reading', 'corrected reading'], ['This reading', 'this reading'], $why)]);
             }
             $estimated->refresh()->update(['is_estimated' => false, 'estimate_basis' => null, 'reading_date' => $readingDate->toDateString(), 'recorded_by' => $recordedBy->id]
                 + ($photoPath !== null ? ['photo_path' => $photoPath] : []));
@@ -196,6 +212,7 @@ class MeterReadingCorrectionService
             // customer already has: settle the account the same way a new payment or bill does.
             // The customer lock taken above keeps this inside the customer-first locking protocol.
             $this->payments->applyCustomerCredit($customer);
+            $this->textCorrection($nextBill !== null ? [$bill, $nextBill] : [$bill], $correction);
 
             return $correction;
         });
@@ -222,7 +239,11 @@ class MeterReadingCorrectionService
         // money never billed before. A bill must never be overdue on the day it is made.
         // Only for a bill that had been paid in full: one already overdue keeps its date (a KES 1.75 correction
         // used to restart 58 days of arrears and take the customer off the disconnection list).
-        if (Decimal::compare((string) $result['total_charges'], (string) $before['total_charges']) > 0 && $before['status'] === 'PAID') {
+        // Or for an increase big enough to be disconnected for (KES 518 raised to 9,954 on a part-paid overdue bill
+        // was "more than 30 days overdue" the day it was first billed).
+        $increase = Decimal::subtract((string) $result['total_charges'], (string) $before['total_charges']);
+        if (Decimal::compare($increase, '0') > 0 && ($before['status'] === 'PAID'
+            || Decimal::compare($increase, (string) config('billing.collections.disconnect_min_arrears', '1000.00')) >= 0)) {
             $fresh = BusinessDate::today()->addDays((int) $tariff->due_days)->toDateString();
             if ($fresh > $bill->due_date->toDateString()) {
                 $result['due_date'] = $fresh;
@@ -275,18 +296,38 @@ class MeterReadingCorrectionService
         ]);
         // A bill text still waiting for approval shows the corrected bill straight away. A hand-edited one is
         // rebuilt too (its figures are wrong now) and says so, rather than going out with the old amounts.
-        SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
+        // Paused or failed ones too: they are sent later, and an edited one would go out with the old amounts.
+        SmsMessage::query()->where('kind', 'bill_issued')->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])
             ->where('subject', 'bill:'.$bill->id)->get()
             ->each(fn (SmsMessage $message) => $message->update([
                 'body' => Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh())),
                 'edited_at' => null,
                 'error' => $message->edited_at !== null ? 'Your edited wording was replaced because the reading was corrected. Edit it again if needed.' : $message->error,
             ]));
-        // One that already went (or is going) out: text the corrected figures. (Logged counts too: before texts go
-        // live the correction is logged the same way, so the log shows what customers would have been sent.)
-        if (SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$bill->id)
-            ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED, SmsMessage::LOGGED])->exists()) {
-            app(CustomerNotifications::class)->billCorrected($bill->fresh() ?? $bill, $correction->id);
+    }
+
+    /**
+     * After the whole correction (both bills revised, credit re-applied): one text with the corrected figures,
+     * for the latest bill it changed, when a text for these bills already went out. Not when that latest bill's
+     * own text is still waiting (it was rebuilt above and shows the right total), and not for a text only logged
+     * before texts went live (the customer never got it).
+     *
+     * @param  list<Bill>  $bills
+     */
+    private function textCorrection(array $bills, MeterReadingCorrection $correction): void
+    {
+        $latest = collect($bills)->sortBy(fn (Bill $bill) => $bill->billing_period->toDateString())->last();
+        $subjects = array_map(fn (Bill $bill) => 'bill:'.$bill->id, $bills);
+        $texts = SmsMessage::query()->where('kind', 'bill_issued')->whereIn('subject', $subjects);
+        if ($latest === null || (clone $texts)->where('subject', 'bill:'.$latest->id)->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])->exists()) {
+            return;
+        }
+        $reached = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED];
+        if (! Messenger::isLive()) {
+            $reached[] = SmsMessage::LOGGED; // before go-live the log shows what customers would have been sent
+        }
+        if ((clone $texts)->whereIn('status', $reached)->exists()) {
+            app(CustomerNotifications::class)->billCorrected($latest->fresh() ?? $latest, $correction->id);
         }
     }
 

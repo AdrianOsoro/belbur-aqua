@@ -56,7 +56,7 @@ class EstimationService
         $usage = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
             ->where('r.meter_installation_id', $installation->id)->where('r.is_estimated', false)
             ->where('bills.billing_period', '<', $month->toDateString())
-            ->orderByDesc('bills.billing_period')->limit($history)->get(['bills.consumption', 'bills.billing_period']);
+            ->orderByDesc('bills.billing_period')->limit($history)->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered']);
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
         }
@@ -68,9 +68,8 @@ class EstimationService
         $months = 0;
         foreach ($usage as $bill) {
             $total = Decimal::add($total, (string) $bill->consumption, 4);
-            $period = CarbonImmutable::parse($bill->billing_period)->startOfMonth();
-            $before = $installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $period->toDateString())->max('billing_period');
-            $months += $before === null ? 1 : max(1, (int) round(CarbonImmutable::parse($before)->startOfMonth()->diffInMonths($period)));
+            // The months the bill charged for (disconnected months left out), not the calendar gap.
+            $months += max(1, (int) ($bill->months_covered ?? 1));
         }
         $average = Decimal::normalize(bcdiv($total, (string) $months, 8), 4);
         $previous = (string) ($billing->value('reading_value') ?? $installation->initial_reading);

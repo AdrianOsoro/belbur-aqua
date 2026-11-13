@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
 use App\Models\ServiceInterruption;
+use App\Models\SmsMessage;
 use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -41,13 +42,35 @@ final class CustomerNotifications
     {
         $this->safely('bill_issued', function () use ($bill, $correctionId) {
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
-            $this->messenger->queue($customer, 'bill_issued', $this->correctedBillBody($bill), 'bill:'.$bill->id.':corrected:'.$correctionId);
+            // One waiting corrected text per bill: a second correction updates it instead of adding another.
+            $waiting = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
+                ->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED])->first();
+            if ($waiting !== null) {
+                $waiting->update(['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null]);
+
+                return;
+            }
+            // Held for review like a new bill text: a reading an agent misread is corrected again before it goes.
+            $this->messenger->queue($customer, 'bill_issued', $this->correctedBillBody($bill), 'bill:'.$bill->id.':corrected:'.$correctionId,
+                hold: (bool) config('sms.bill_review', true));
         });
     }
 
+    /** Short and current: the new figures and today's total, no "is ready" or a due date already gone. */
     public function correctedBillBody(Bill $bill): string
     {
-        return 'CORRECTED BILL (replaces the earlier text). '.$this->billBody($bill);
+        $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
+        $balance = $this->accounts->accountBalance($customer);
+        $total = Decimal::compare($balance, '0') < 0
+            ? 'You have KES '.Decimal::format(Decimal::subtract('0', $balance)).' credit.'
+            : 'TOTAL DUE now: KES '.Decimal::format($balance).'.';
+        $pay = PaymentInstructions::text($customer);
+        $phone = (string) config('billing.business.phone', '');
+
+        return 'Belbur Aqua: your '.$bill->billing_period->format('F Y').' water bill was CORRECTED to '.Decimal::format((string) $bill->consumption, 2)
+            .' m3, KES '.Decimal::format((string) $bill->total_charges).'. '.$total
+            .($pay !== '' && Decimal::compare($balance, '0') > 0 ? ' Pay via '.$pay.'.' : '')
+            .($phone !== '' ? ' Queries: '.$phone.'.' : '');
     }
 
     /** The bill text with today's figures (used again when a held text is sent, unless it was edited). */
@@ -128,6 +151,15 @@ final class CustomerNotifications
     /** One warning per debt (its oldest due date) while the customer stays on the disconnection list. */
     public function disconnectionWarning(Customer $customer, string $overdue, string $since): void
     {
+        // Not again within a month of a warning that went out: paying the oldest bill moved the debt's date, and
+        // the customer was warned again two days later for money the first warning covered (and the field
+        // countdown restarted each time).
+        $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
+            ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
+            ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists();
+        if ($recent) {
+            return;
+        }
         $this->safely('disconnection_warning', function () use ($customer, $overdue, $since) {
             $body = $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
             // Once per debt: a customer who pays up and falls behind again (a new "since" date) is warned about the

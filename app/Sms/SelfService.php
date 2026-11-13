@@ -38,6 +38,11 @@ final class SelfService
         }
         // The first word, ignoring punctuation and tabs: "Stop.", "STOP!" and "Stop\tplease" all mean STOP.
         $keyword = preg_match('/\p{L}+/u', $text, $word) === 1 ? mb_strtoupper($word[0]) : '';
+        // Spelled out with dots or spaces ("S.T.O.P", "s t o p"): the letters of a short text taken together.
+        $letters = mb_strtoupper((string) preg_replace('/[^\p{L}]/u', '', $text));
+        if (mb_strlen($letters) <= 11 && in_array($letters, [...self::STOP, ...self::START, 'BAL', 'BALANCE', 'SALIO'], true)) {
+            $keyword = $letters;
+        }
         // An opt-out is recorded every time, even when the reply below is rate-limited.
         $optOut = match (true) {
             in_array($keyword, self::STOP, true) => true,
@@ -52,11 +57,14 @@ final class SelfService
         }
         // And at most DAILY_REPLIES replies a day per number, whatever it texts: two phones auto-replying to
         // each other with "BAL" could otherwise cost a text every ten minutes all day.
+        $isBalance = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true);
+        // Counted in texts sent: a balance goes once per account on a shared phone.
+        $texts = $isBalance ? $customers->count() : 1;
         Cache::add('sms-self-service-day:'.$phone, 0, now()->addDay());
-        if ((int) Cache::increment('sms-self-service-day:'.$phone) > self::DAILY_REPLIES) {
+        if ((int) Cache::get('sms-self-service-day:'.$phone, 0) + $texts > self::DAILY_REPLIES) {
             return;
         }
-        $isBalance = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true);
+        Cache::increment('sms-self-service-day:'.$phone, $texts);
         // The help text at most once a day per number: a phone that auto-replies would otherwise get it every
         // ten minutes, 144 texts a day. BAL, STOP and START are always answered (within the ten minutes).
         if ($optOut === null && ! $isBalance && ! Cache::add('sms-self-service-help:'.$phone, true, now()->addDay())) {

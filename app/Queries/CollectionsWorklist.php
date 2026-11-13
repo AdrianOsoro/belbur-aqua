@@ -181,8 +181,13 @@ final class CollectionsWorklist
             // And not for a few shillings left over (a text once threatened disconnection over KES 0.51).
             ->where('bal.arrears', '>=', (string) config('billing.collections.reminder_min_amount', '100.00'))
             ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<=', $cutoff)->where('b.due_date', '>', $oldest)
+            ->whereRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) >= ?',
+                [(string) config('billing.collections.reminder_min_amount', '100.00')])
+            // One reminder per bill, but one that never reached the customer (only logged before texts went live,
+            // or failed) is tried again (Messenger::queue).
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')
-                ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)"))
+                ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)")
+                ->whereNotIn('m.status', [SmsMessage::LOGGED, SmsMessage::FAILED]))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
             ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')

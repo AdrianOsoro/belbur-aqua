@@ -81,7 +81,7 @@ new #[Title('Bill texts to approve')] class extends Component
     public function sendOne(int $id, Messenger $messenger): void
     {
         Staff::admin(Auth::user());
-        $sent = $messenger->release($this->held()->whereKey($id)->get());
+        $sent = $messenger->release($this->held()->whereKey($id)->get(), oneByOne: true);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
         $this->dispatch('toast', type: 'success', message: $sent === 1 ? 'Bill text approved and sent.' : ($messenger->skipped > 0 ? 'Not sent: that text is out of date. See Texts for why.' : 'That text was already dealt with.'));
     }

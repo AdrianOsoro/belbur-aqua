@@ -8,6 +8,7 @@ use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -38,9 +39,14 @@ class CashDepositService
 
         return DB::transaction(function () use ($date, $amount, $reference, $actor, $notes, $moreThanOnHand) {
             $actor = Staff::admin($actor);
-            $onHand = app(CashUp::class)->day($date)['cashOnHand'];
-            if (! $moreThanOnHand && Decimal::compare($amount, $onHand) > 0) {
-                throw ValidationException::withMessages(['depositAmount' => 'That is more than the KES '.Decimal::format($onHand).' cash not yet banked on '.$date->format('j M Y')
+            // The least cash on hand from that day to today: a back-dated deposit also lowers every later day, so
+            // cash already banked on a later day could be banked a second time.
+            $days = DB::table('cash_deposits')->where('deposited_on', '>', $date->toDateString())->distinct()->pluck('deposited_on')
+                ->map(fn ($day) => CarbonImmutable::parse((string) $day))->push(CarbonImmutable::parse($date->toDateString()), BusinessDate::today());
+            $onHand = $days->map(fn (CarbonImmutable $day) => app(CashUp::class)->day($day)['cashOnHand'])
+                ->reduce(fn (?string $least, string $value) => $least === null || Decimal::compare($value, $least) < 0 ? $value : $least);
+            if (! $moreThanOnHand && Decimal::compare($amount, (string) $onHand) > 0) {
+                throw ValidationException::withMessages(['depositAmount' => 'That is more than the KES '.Decimal::format((string) $onHand).' cash not yet banked on '.$date->format('j M Y').' and since'
                     .'. Check the amount; if it is right (cash recorded on a later day, or from elsewhere), tick the box and record it again.']);
             }
             $id = DB::table('cash_deposits')->insertGetId([

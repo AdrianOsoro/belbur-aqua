@@ -234,7 +234,9 @@ new class extends Component
         // bill). It is saved only once someone has checked the dial and ticked the box.
         if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
             && ($typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation)) !== null && (float) $typical > 0) {
-            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+            // The reading before this month (an estimate for this month itself would be replaced, not added to).
+            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
+                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
             $used = (float) $this->currentReading - (float) $previous;
             // A reading after missed months covers all of them: compare with the usual use for that many months.
             $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));

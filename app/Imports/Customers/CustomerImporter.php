@@ -75,18 +75,30 @@ final class CustomerImporter
 
         $idCounts = $meterCounts = $phones = [];
         $this->firstRowByPerson = $this->fileZones = [];
+        $spellings = [];
         foreach ($rows as [$sourceRow, $result]) {
             $values = $result['normalized'];
-            if ($values['Name'] !== null && $values['Phone'] !== null) {
+            // Only a row that can be imported counts as the person's first: a duplicate of a row refused for
+            // an error used to be skipped too, and neither was imported.
+            $blocked = collect($result['issues'])->contains(fn (array $issue) => $issue['severity'] === 'error' && ! in_array($issue['field'], self::OPTIONAL_FIELDS, true));
+            if (! $blocked && $values['Name'] !== null && $values['Phone'] !== null) {
                 $this->firstRowByPerson[$this->namePhoneKey((string) $values['Name'], $values['Phone'])] ??= $sourceRow;
             }
             if (filled($values['Zone'] ?? null)) {
-                $key = mb_strtolower(trim((string) $values['Zone']));
-                $this->fileZones[$key] = [$this->fileZones[$key][0] ?? trim((string) $values['Zone']), ($this->fileZones[$key][1] ?? 0) + 1];
+                $spelling = trim((string) $values['Zone']);
+                $spellings[mb_strtolower($spelling)][$spelling] = ($spellings[mb_strtolower($spelling)][$spelling] ?? 0) + 1;
             }
             if ($values['CustomerID'] !== null) {
                 $idCounts[$values['CustomerID']] = ($idCounts[$values['CustomerID']] ?? 0) + 1;
             }
+        }
+        // Each zone under its most common spelling in the file ("Kikapu" on 30 rows, not "kikapu" on the first).
+        foreach ($spellings as $key => $variants) {
+            arsort($variants);
+            $this->fileZones[$key] = [(string) array_key_first($variants), array_sum($variants)];
+        }
+        foreach ($rows as [, $result]) {
+            $values = $result['normalized'];
             if ($values['MeterNo'] !== null) {
                 $meterCounts[self::meterKey($values['MeterNo'])] = ($meterCounts[self::meterKey($values['MeterNo'])] ?? 0) + 1;
             }
@@ -115,10 +127,27 @@ final class CustomerImporter
                     ->whereColumn('r.batch_id', 'customer_import_rows.batch_id')->whereColumn('r.source_row', 'customer_import_rows.source_row')
                     ->whereIn('r.outcome', [CustomerImportResult::CREATED, CustomerImportResult::SERVICE_ADDED]))
                 ->orderBy('customer_import_rows.created_at')->orderBy('customer_import_rows.id')
-                ->get(['customer_import_rows.id', 'customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values'])
+                ->select(['customer_import_rows.id', 'customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values'])
+                ->selectSub(DB::table('customer_import_results as o')->whereColumn('o.batch_id', 'customer_import_rows.batch_id')
+                    ->whereColumn('o.source_row', 'customer_import_rows.source_row')->orderByDesc('o.id')->limit(1)->select('o.outcome'), 'outcome')
+                ->get()
                 ->each(function (CustomerImportRow $row): void {
-                    $this->originals[(string) $row->legacy_customer_id] = array_filter($row->normalized_values, fn ($value) => $value !== null)
-                        + ($this->originals[(string) $row->legacy_customer_id] ?? []);
+                    $values = array_filter($row->normalized_values, fn ($value) => $value !== null);
+                    // A row that only added a connection applied only its service fields: its phone, name and
+                    // arrears were not taken, so they are not "what was imported".
+                    if ($row->getAttribute('outcome') === CustomerImportResult::SERVICE_ADDED) {
+                        $values = array_intersect_key($values, array_flip(self::SERVICE_FIELDS));
+                    }
+                    $this->originals[(string) $row->legacy_customer_id] = $values + ($this->originals[(string) $row->legacy_customer_id] ?? []);
+                });
+        }
+        // Opening balances confirmed on the go-live checklist: what the account really started with.
+        $this->confirmedArrears = [];
+        foreach (array_chunk(array_values(array_map(fn (Customer $c) => $c->id, $existing)), 1000) as $chunk) {
+            DB::table('cutover_events')->whereIn('customer_id', $chunk)->where('type', 'OPENING_BALANCE')->orderBy('id')
+                ->get(['customer_id', 'confirmed_value'])
+                ->each(function ($event): void {
+                    $this->confirmedArrears[(int) $event->customer_id] = Decimal::normalize((string) $event->confirmed_value);
                 });
         }
 
@@ -281,8 +310,10 @@ final class CustomerImporter
                 } else {
                     $action = self::ADD_SERVICE;
                     array_unshift($notes, 'Customer '.$customerNumber.' already exists; its connection and meter will be added.');
-                    if (mb_strtolower($customer->name) !== mb_strtolower((string) $values['Name'])) {
-                        $notes[] = 'Name in the file differs from the existing customer; the existing name is kept.';
+                    // Only the connection and meter are added: a changed name, phone or arrears is not applied.
+                    $changes = array_values(array_filter($this->differences($customer, $values), fn (string $line) => preg_match('/\A(name|phone|opening arrears) /', $line) === 1));
+                    if ($changes !== []) {
+                        $notes[] = 'Changed in the file but NOT applied (change it on the customer\'s page): '.implode('; ', $changes).'.';
                     }
                 }
             } elseif ($match !== null) {
@@ -389,7 +420,7 @@ final class CustomerImporter
 
         return [
             'connectedAt' => $values['ConnectionDate'],
-            'zone' => $values['Zone'],
+            'zone' => $values['Zone'] !== null ? ($this->fileZones[mb_strtolower(trim((string) $values['Zone']))][0] ?? $values['Zone']) : null,
             'address' => $values['Address'] === '0' ? null : $values['Address'],
             'meterNumber' => $meter,
             'initialReading' => $values['OpeningReading'],
@@ -505,9 +536,10 @@ final class CustomerImporter
             'MeterNo' => $installation?->meter?->meter_number,
             'Zone' => $connection?->zone,
             'OpeningReading' => $installation !== null ? (string) $installation->initial_reading : null,
+            'OpeningArrears' => $this->confirmedArrears[$customer->id] ?? null,
         ];
         $same = fn (string $field, ?string $a, ?string $b): bool => match ($field) {
-            'Name', 'Zone' => mb_strtolower(trim((string) $a)) === mb_strtolower(trim((string) $b)),
+            'Name', 'Zone' => mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $a))) === mb_strtolower((string) preg_replace('/\s+/u', ' ', trim((string) $b))),
             'Phone' => self::lastNine((string) $a) === self::lastNine((string) $b),
             'MeterNo' => self::meterKey((string) $a) === self::meterKey((string) $b),
             'Status' => ($a ?? 'ACTIVE') === ($b ?? 'ACTIVE'),
@@ -521,8 +553,16 @@ final class CustomerImporter
             if ($file === null || ($field === 'Status' && ! in_array($file, ['ACTIVE', 'DISCONNECTED'], true))) {
                 continue;
             }
+            // Already what the app holds (corrected in the app, or confirmed at go-live): nothing to apply.
+            if (($live[$field] ?? null) !== null && $same($field, $live[$field], $file)) {
+                continue;
+            }
             // Against the imported row when there is one; otherwise (imported before rows were kept) the app.
             $before = $original !== null ? ($original[$field] ?? ($field === 'Status' ? 'ACTIVE' : null)) : ($live[$field] ?? null);
+            // The opening balance confirmed at go-live is what the account started with, whatever the sheet said.
+            if ($field === 'OpeningArrears' && isset($this->confirmedArrears[$customer->id])) {
+                $before = $this->confirmedArrears[$customer->id];
+            }
             // An opening amount added to the file after the import is a change too (shown as "none").
             if ($before === null && $original !== null && in_array($field, ['OpeningArrears', 'OpeningReading'], true)) {
                 $before = 'none';
@@ -532,13 +572,15 @@ final class CustomerImporter
             }
             $show = fn (?string $value) => $field === 'Status' ? strtolower((string) ($value ?? 'ACTIVE')) : ($field === 'Name' ? '"'.$value.'"' : (string) $value);
             $line = $label.' '.$show($before).' → '.$show($file);
-            if ($original !== null && ($live[$field] ?? null) !== null && ! $same($field, $before, $live[$field])) {
+            if ($field !== 'OpeningArrears' && $original !== null && ($live[$field] ?? null) !== null && ! $same($field, $before, $live[$field])) {
                 $line .= ' (already changed in the app to '.$show($live[$field]).')';
             }
             if ($field === 'OpeningArrears') {
-                $line .= $before === 'none'
-                    ? ' (the go-live balance does not include it: enter it on the go-live checklist if it is right)'
-                    : ' (the go-live balance still uses '.$before.': post an adjustment if '.$file.' is right)';
+                $line .= match (true) {
+                    isset($this->confirmedArrears[$customer->id]) => ' (confirmed at go-live as '.$before.': post an adjustment for the difference if '.$file.' is right)',
+                    $before === 'none' => ' (go-live is not confirmed yet: enter '.$file.' on the go-live checklist if it is right)',
+                    default => ' (go-live is not confirmed yet and its checklist shows '.$before.': enter '.$file.' there if it is right)',
+                };
             }
             $changes[] = $line;
         }
@@ -563,6 +605,12 @@ final class CustomerImporter
 
     /** @var array<string, array{0: string, 1: int}> each zone in the file (lower case): its first spelling and how many rows use it */
     private array $fileZones = [];
+
+    /** Fields a row that only added a connection to an existing customer applied. */
+    private const SERVICE_FIELDS = ['MeterNo', 'Zone', 'Status', 'OpeningReading', 'ConnectionDate', 'Address'];
+
+    /** @var array<int, string> opening balance confirmed at go-live, by customer id */
+    private array $confirmedArrears = [];
 
     /** @var array<string, array<string, string>> the imported row's values for each existing legacy ID */
     private array $originals = [];

@@ -200,17 +200,35 @@ class AccountService
         if ($ids->isEmpty()) {
             return collect();
         }
-        $notYetDue = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
-            ->whereIntegerInRaw('c.customer_id', $ids->all())->whereIn('b.status', Bill::OPEN_STATUSES)
-            ->where('b.due_date', '>=', BusinessDate::today()->toDateString())
-            ->groupBy('c.customer_id')
-            ->selectRaw('c.customer_id, SUM(GREATEST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), 0)) AS amount')
-            ->pluck('amount', 'customer_id');
+        $notYetDue = DB::query()->fromSub($this->notYetDueCharges($ids->all()), 'n')->groupBy('customer_id')
+            ->selectRaw('customer_id, SUM(amount) AS amount')->pluck('amount', 'customer_id');
         $arrears = $this->waterArrearsFor($ids);
 
         return $ids->mapWithKeys(fn (int $id): array => [$id => $this->nonNegative(
             Decimal::subtract((string) $arrears->get($id, '0.00'), Decimal::normalize((string) ($notYetDue->get($id) ?? '0'))),
         )]);
+    }
+
+    /**
+     * What is owed but not due yet, per charge (customer_id, amount): bills before their due date and debit
+     * adjustments in their first 15 days (one dated today blocked a reconnection as if overdue).
+     *
+     * @param  array<int, int>|null  $customerIds
+     */
+    private function notYetDueCharges(?array $customerIds): Builder
+    {
+        $today = BusinessDate::today()->toDateString();
+        $bills = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
+            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('c.customer_id', $customerIds))
+            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '>=', $today)
+            ->selectRaw('c.customer_id, GREATEST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), 0) AS amount');
+        $adjustments = DB::table('account_adjustments as aa')
+            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('aa.customer_id', $customerIds))
+            ->where('aa.type', 'DEBIT_ADJUSTMENT')
+            ->whereRaw('CAST(aa.adjustment_date AS DATE) + '.self::ADJUSTMENT_DUE_DAYS.' >= ?', [$today])
+            ->selectRaw('aa.customer_id, GREATEST(aa.amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.account_adjustment_id = aa.id), 0), 0) AS amount');
+
+        return $bills->unionAll($adjustments);
     }
 
     /** Days after it is dated that a debit adjustment falls due, like a bill (an opening balance is due already). */
@@ -242,8 +260,18 @@ class AccountService
             ->whereRaw("{$adjustmentDue} {$operator} ?", [$cutoff])
             ->selectRaw("aa.customer_id, {$adjustmentDue} AS due, aa.amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.account_adjustment_id = aa.id), 0) AS outstanding");
 
-        return DB::query()->fromSub($bills->unionAll($adjustments), 'charges')->where('outstanding', '>', 0)
-            ->groupBy('customer_id')->selectRaw('customer_id, SUM(outstanding) AS overdue, MIN(due) AS since');
+        // Capped at what the customer really owes in overdue water, and dated by the charges that make up that
+        // amount, newest first: credit (a write-off, an opening credit) pays the oldest. A written-off customer
+        // used to be listed as "KES 7,496.90 overdue since 16 Sep" a day after their next bill fell due.
+        $ranked = DB::query()->fromSub($bills->unionAll($adjustments), 'charges')->where('outstanding', '>', 0)
+            ->select('customer_id', 'due', 'outstanding')
+            ->selectRaw('COALESCE(SUM(outstanding) OVER (PARTITION BY customer_id ORDER BY due DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS newer');
+
+        return DB::query()->fromSub($ranked, 'r')
+            ->joinSub($this->overdueWaterArrearsQuery($customerIds), 'cap', 'cap.customer_id', '=', 'r.customer_id')
+            ->whereColumn('r.newer', '<', 'cap.arrears')
+            ->groupBy('r.customer_id', 'cap.arrears')
+            ->selectRaw('r.customer_id, LEAST(SUM(r.outstanding), cap.arrears) AS overdue, MIN(r.due) AS since');
     }
 
     /**
@@ -256,11 +284,7 @@ class AccountService
      */
     public function overdueWaterArrearsQuery(?array $customerIds = null): Builder
     {
-        $notYetDue = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
-            ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('c.customer_id', $customerIds))
-            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '>=', BusinessDate::today()->toDateString())
-            ->groupBy('c.customer_id')
-            ->selectRaw('c.customer_id, SUM(GREATEST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), 0)) AS amount');
+        $notYetDue = DB::query()->fromSub($this->notYetDueCharges($customerIds), 'n')->groupBy('customer_id')->selectRaw('customer_id, SUM(amount) AS amount');
 
         return DB::query()->fromSub($this->waterArrearsQuery($customerIds), 'water')
             ->leftJoinSub($notYetDue, 'nyd', 'nyd.customer_id', '=', 'water.customer_id')

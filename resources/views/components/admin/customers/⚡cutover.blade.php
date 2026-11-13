@@ -70,9 +70,13 @@ new class extends Component
         $this->resetPage('cutoverPage');
     }
 
+    /** The meter whose opening-reading error is shown on its own row (not on every verified row). */
+    public ?int $errorInstallationId = null;
+
     public function verifyReading(int $installationId, CutoverService $cutover): void
     {
         $this->resetValidation();
+        $this->errorInstallationId = $installationId;
         $installation = MeterInstallation::query()->whereNull('removed_at')
             ->whereHas('connection.customer', fn ($query) => $query->whereNotNull('legacy_customer_id'))->findOrFail($installationId);
         $cutover->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null);
@@ -339,7 +343,9 @@ new class extends Component
                                                 <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the correction" class="w-64" />
                                                 <flux:button size="sm" wire:click="verifyReading({{ $installation->id }})">Save correction</flux:button>
                                             </div>
-                                            @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                            @if ($errorInstallationId === $installation->id)
+                                                @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                            @endif
                                         </div>
                                     @else
                                         <div class="flex flex-wrap items-start gap-2">
@@ -352,7 +358,8 @@ new class extends Component
                                     @endif
                                 </div>
                             @empty
-                                <flux:text>No meter installed.</flux:text>
+                                {{-- Replacement meters were fitted by staff with their own starting reading. --}}
+                                <flux:text>{{ $customer->has_replacement_meter ? 'Replacement meter: nothing to verify.' : 'No meter installed.' }}</flux:text>
                             @endforelse
                         </td>
                         <td class="p-3 space-y-1">

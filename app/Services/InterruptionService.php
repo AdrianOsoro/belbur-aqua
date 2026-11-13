@@ -6,6 +6,8 @@ use App\Jobs\SendInterruptionNotice;
 use App\Models\ServiceInterruption;
 use App\Models\User;
 use App\Models\Zone;
+use App\Sms\MessageTemplate;
+use App\Sms\Messenger;
 use App\Support\ActivityLog;
 use App\Support\Staff;
 use Carbon\CarbonInterface;
@@ -22,9 +24,13 @@ class InterruptionService
         if (! in_array($kind, ['PLANNED', 'UNPLANNED'], true)) {
             throw ValidationException::withMessages(['kind' => 'Choose planned or unplanned.']);
         }
-        $cause = trim($cause);
+        $cause = Messenger::plain($cause, false);
         if (mb_strlen($cause) < 3 || mb_strlen($cause) > 200) {
             throw ValidationException::withMessages(['cause' => 'Say briefly why (3 to 200 characters), e.g. "pipe repair on the main line".']);
+        }
+        // One emoji or accented letter makes every text in a network-wide notice cost twice as much.
+        if (MessageTemplate::parts($cause.str_repeat('a', 160)) > MessageTemplate::parts(str_repeat('a', mb_strlen($cause) + 160))) {
+            throw ValidationException::withMessages(['cause' => 'Use plain letters only (no emoji or special characters): they make each text cost about twice as much.']);
         }
         // The whole network only when asked for: an unknown zone (renamed or mistyped) is an error, never "everyone".
         $known = Zone::names();

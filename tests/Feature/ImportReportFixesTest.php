@@ -3,6 +3,7 @@
 use App\Imports\Customers\CustomerImporter;
 use App\Imports\Customers\CustomerImportPreview;
 use App\Models\Customer;
+use App\Models\CutoverEvent;
 use App\Models\SourceMeter;
 use App\Models\User;
 use App\Models\Zone;
@@ -133,4 +134,25 @@ it('warns about a date before 2000', function () {
     $plan = ($this->plan)([($this->row)('1781431430100', ['Name' => 'Old Date', 'Phone' => '0799000300', 'MeterNo' => '24000030', 'ConnectionDate' => '1924-08-09'])]);
 
     expect(implode(' ', $plan[2]['notes']))->toContain('before 2000');
+});
+
+it('compares re-uploaded arrears with the balance confirmed at go-live', function () {
+    $customer = Customer::query()->sole();
+    CutoverEvent::query()->create(['customer_id' => $customer->id, 'type' => 'OPENING_BALANCE', 'previous_value' => '0', 'confirmed_value' => '2477.42',
+        'reason' => 'Reconciled ledger', 'recorded_by' => $this->admin->id]);
+
+    $same = ($this->plan)([($this->row)('1781431429743', ['OpeningArrears' => '2477.42'])]);
+    expect($same[2]['notes'][0])->toContain('nothing to change');
+
+    $changed = ($this->plan)([($this->row)('1781431429743', ['OpeningArrears' => '2500.00'])]);
+    expect($changed[2]['notes'][0])->toContain('opening arrears 2477.42 → 2500.00 (confirmed at go-live as 2477.42');
+});
+
+it('imports the second of two rows for one person when the first cannot be imported', function () {
+    $plan = ($this->plan)([
+        ($this->row)('1781431430200', ['Name' => 'Ann Chebet', 'Phone' => '0799000400', 'MeterNo' => '24000040', 'ConnectionDate' => '2099-01-01']),
+        ($this->row)('1781431430201', ['Name' => 'Ann Chebet', 'Phone' => '0799000400', 'MeterNo' => '24000041']),
+    ]);
+
+    expect($plan[2]['action'])->toBe(CustomerImporter::SKIP)->and($plan[3]['action'])->toBe(CustomerImporter::CREATE);
 });

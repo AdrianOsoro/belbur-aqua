@@ -58,7 +58,8 @@ final class CutoverChecklist
         $imported = fn ($query) => $query->whereNull('removed_at')->whereNotExists(fn ($q) => $q->selectRaw('1')->from('meter_installations as replaced')
             ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
         $customers = Customer::query()->whereNotNull('legacy_customer_id')
-            ->with(['connections.meterInstallations' => fn ($query) => $imported($query)->with('meter')->withExists('readings')]);
+            ->with(['connections.meterInstallations' => fn ($query) => $imported($query)->with('meter')->withExists('readings')])
+            ->withExists(['connections as has_replacement_meter' => fn ($query) => $query->whereHas('meterInstallations', fn ($q) => $q->whereNotNull('removed_at'))]);
         if ($show === 'attention') {
             // Keep review()'s order: missing balances first, then the largest amounts.
             $ids = array_map('intval', $attentionIds);
@@ -128,7 +129,9 @@ final class CutoverChecklist
             $pending[$customer->id] = true;
             $edit = $balanceEdits[$customer->id] ?? null;
             if ($amount === null) {
-                $attention[$customer->id][] = 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
+                $attention[$customer->id][] = ($this->rawArrears[(string) $customer->legacy_customer_id] ?? null) !== null
+                    ? 'The spreadsheet\'s arrears could not be read as an amount: enter the balance, or 0 if nothing is owed.'
+                    : 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
             } elseif ($edit !== null && $this->decimal($edit, 2) !== $amount) {
                 $attention[$customer->id][] = 'Opening balance changed from the spreadsheet.';
             } else {

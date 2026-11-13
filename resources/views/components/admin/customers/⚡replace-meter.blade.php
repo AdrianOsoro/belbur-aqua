@@ -228,8 +228,15 @@ new class extends Component
         // is for a month before the replacement's own month, the final reading starts the next month instead.
         $period = \App\Support\ReadingRound::monthFor($date);
         $existingBill = Bill::query()->where('connection_id', $this->connectionId)->where('billing_period', '>=', $period->toDateString())
-            ->orderByDesc('billing_period')->first(['meter_reading_id', 'billing_period']);
-        if ($existingBill !== null && $existingBill->billing_period->format('Y-m') < $date->format('Y-m')) {
+            ->orderByDesc('billing_period')->select(['meter_reading_id', 'billing_period'])
+            ->addSelect(['is_estimated' => \App\Models\MeterReading::query()->select('is_estimated')->whereColumn('meter_readings.id', 'bills.meter_reading_id')])
+            ->first();
+        // An estimated bill for that month is replaced by the final reading (ReadingService), not followed by another.
+        $estimated = $existingBill !== null && (bool) $existingBill->getAttribute('is_estimated');
+        if ($estimated) {
+            $period = \Carbon\CarbonImmutable::parse($existingBill->billing_period->toDateString());
+            $existingBill = null;
+        } elseif ($existingBill !== null && $existingBill->billing_period->format('Y-m') < $date->format('Y-m')) {
             $period = \Carbon\CarbonImmutable::parse($existingBill->billing_period->toDateString())->addMonthNoOverflow();
             $existingBill = null;
         } elseif ($existingBill !== null) {

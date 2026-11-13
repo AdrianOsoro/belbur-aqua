@@ -91,7 +91,7 @@ new class extends Component
     {
         \App\Support\Staff::admin(Auth::user());
         $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH, \App\Sms\Messenger::partsRule()]]);
-        $this->heldTexts()->findOrFail($this->editingTextId)->update(['body' => trim($this->textBody), 'edited_at' => now()]);
+        $this->heldTexts()->findOrFail($this->editingTextId)->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => now()]);
         $this->reset('editingTextId', 'textBody');
     }
 

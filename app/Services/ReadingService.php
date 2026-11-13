@@ -110,6 +110,8 @@ class ReadingService
             if ($readingPurpose === 'BILLING' && $estimateBasis === null
                 && ($estimate = $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())
                     ->where('is_estimated', true)->first()) !== null) {
+                // Earlier months estimated too (two estimates in a row): lowered first, as on the normal path.
+                $this->trueUpEstimates($installation, $billingPeriod, $readingValue, $recordedBy);
                 $this->corrections->replaceEstimate($estimate, $readingValue, $recordedBy, $readingDate, $photoPath);
 
                 return Bill::query()->where('meter_reading_id', $estimate->id)->first();

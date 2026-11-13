@@ -123,7 +123,12 @@ final class BillingRun
                 ->whereDate('meter_readings.billing_period', $start))
             ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('bills')
                 ->whereColumn('bills.connection_id', 'connections.id')
-                ->whereDate('bills.billing_period', $start));
+                ->whereDate('bills.billing_period', $start))
+            // Nor a month a later bill already covers (October not read, November's reading billed both).
+            ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('bills')
+                ->whereColumn('bills.connection_id', 'connections.id')->where('bills.status', '<>', 'VOID')
+                ->whereDate('bills.billing_period', '>', $start)
+                ->whereRaw('bills.billing_period - make_interval(months => GREATEST(bills.months_covered, 1) - 1) <= CAST(? AS DATE)', [$start]));
     }
 
     private function period(CarbonInterface $month): CarbonImmutable

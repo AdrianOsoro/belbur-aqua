@@ -229,7 +229,7 @@ it('texts the corrected figures when a bill whose text went out is corrected', f
     app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '4', $this->admin, 'Misread dial');
 
     $corrected = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->sole();
-    expect($corrected->body)->toStartWith('CORRECTED BILL')->toContain('400.00');
+    expect($corrected->body)->toBe('Belbur Aqua: your October 2026 water bill was CORRECTED to 4.00 m3, KES 400.00. TOTAL DUE now: KES 400.00.');
 });
 
 it('counts collections by when money came in and went back, so an old month does not change', function () {

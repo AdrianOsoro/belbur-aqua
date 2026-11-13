@@ -25,7 +25,8 @@ final class BillTextInbox
         .' OR (inbox.usual > 0 AND inbox.consumption >= inbox.usual * 2 AND inbox.consumption - inbox.usual >= 5)'
         .' OR (inbox.consumption = 0 AND inbox.usual > 0)'
         .' OR (inbox.edited_at IS NOT NULL AND (EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = inbox.customer_id AND (p.created_at > inbox.edited_at OR p.reversed_at > inbox.edited_at))'
-        .' OR EXISTS (SELECT 1 FROM account_adjustments a WHERE a.customer_id = inbox.customer_id AND a.created_at > inbox.edited_at))))';
+        .' OR EXISTS (SELECT 1 FROM account_adjustments a WHERE a.customer_id = inbox.customer_id AND a.created_at > inbox.edited_at)'
+        .' OR EXISTS (SELECT 1 FROM bill_revisions br JOIN bills rb ON rb.id = br.bill_id JOIN connections rc ON rc.id = rb.connection_id WHERE rc.customer_id = inbox.customer_id AND br.created_at > inbox.edited_at))))';
 
     /** Every held bill text with its bill, reading and the meter's average over its previous three bills. */
     public function query(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false): Builder
@@ -38,7 +39,9 @@ final class BillTextInbox
             ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption');
 
         $query = DB::table('sms_messages as m')
-            ->join('bills as b', DB::raw("CONCAT('bill:', b.id)"), '=', 'm.subject')
+            // A held corrected-bill text (bill:12:corrected:5) is reviewed here too.
+            ->join('bills as b', fn ($join) => $join->on(DB::raw("CONCAT('bill:', b.id)"), '=', 'm.subject')
+                ->orOn('m.subject', 'like', DB::raw("CONCAT('bill:', b.id, ':corrected:%')")))
             ->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
             ->join('meter_installations as i', 'i.id', '=', 'r.meter_installation_id')
             ->join('meters as mt', 'mt.id', '=', 'i.meter_id')
@@ -94,7 +97,10 @@ final class BillTextInbox
     {
         return DB::table('payments')->where('customer_id', $customerId)
             ->where(fn ($q) => $q->where('created_at', '>', $since)->orWhere('reversed_at', '>', $since))->exists()
-            || DB::table('account_adjustments')->where('customer_id', $customerId)->where('created_at', '>', $since)->exists();
+            || DB::table('account_adjustments')->where('customer_id', $customerId)->where('created_at', '>', $since)->exists()
+            // A reading correction changes the bill itself.
+            || DB::table('bill_revisions')->join('bills', 'bills.id', '=', 'bill_revisions.bill_id')->join('connections', 'connections.id', '=', 'bills.connection_id')
+                ->where('connections.customer_id', $customerId)->where('bill_revisions.created_at', '>', $since)->exists();
     }
 
     /** Why a reading should be checked before its bill is texted, or null when it looks normal. */

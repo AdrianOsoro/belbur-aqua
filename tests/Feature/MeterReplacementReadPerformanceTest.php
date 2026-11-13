@@ -116,7 +116,7 @@ it('loads full open details and current recovery links without extra render quer
 
     // Opening includes the authoritative connection and active-installation checks before the five detail reads.
     expectMeterReplacementReadCounts($queries, [
-        'meter_installations' => 2, 'connections' => 2, 'meters' => 1, 'bills' => 1, 'meter_readings' => 1,
+        'meter_installations' => 2, 'connections' => 2, 'meters' => 1, 'bills' => 1, 'meter_readings' => 2, // the bills read names meter_readings (is the bill an estimate?)
     ]);
     $component->assertSet('showForm', true)->assertSet('replacementDate', '2026-10-11')
         ->assertSee($this->meter->meter_number)
@@ -131,7 +131,7 @@ it('loads full open details and current recovery links without extra render quer
     [$component, $queries] = captureMeterReplacementReadQueries(fn () => $component->set('oldMeterFinalReading', '125'));
 
     expectMeterReplacementReadCounts($queries, [
-        'meter_installations' => 1, 'connections' => 1, 'meters' => 1, 'bills' => 1, 'meter_readings' => 1,
+        'meter_installations' => 1, 'connections' => 1, 'meters' => 1, 'bills' => 1, 'meter_readings' => 2, // the bills read names meter_readings (is the bill an estimate?)
     ]);
     $billingUrl = route('readings.record', [
         'connection' => $this->connection->id, 'readingDate' => '2026-10-11',
@@ -164,7 +164,7 @@ it('uses the installation starting value when no billing readings exist', functi
     [$component, $queries] = captureMeterReplacementReadQueries(fn () => $component->call('openForm'));
 
     expectMeterReplacementReadCounts($queries, [
-        'meter_installations' => 2, 'connections' => 2, 'meters' => 1, 'bills' => 1, 'meter_readings' => 1,
+        'meter_installations' => 2, 'connections' => 2, 'meters' => 1, 'bills' => 1, 'meter_readings' => 2, // the bills read names meter_readings (is the bill an estimate?)
     ]);
     $component->assertViewHas('lastBilledReading', '100.0000')->assertViewHas('hasMonthlyBill', false)
         ->assertSee('100.0000')->assertSee('Record Final Reading');
