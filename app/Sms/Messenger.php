@@ -15,6 +15,7 @@ use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
@@ -105,7 +106,9 @@ final class Messenger
                             }
                         })))
                     // Skipped for no phone, or as out of date while sending was paused (it was lost for good).
-                    ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where(fn ($q) => $q->where('error', 'like', 'No valid mobile number%')->orWhere('error', 'like', 'Not sent: out of date%'))))
+                                        // ... or as no longer due while it waited (paid, a plan later cancelled): due again now, so warned now.
+                    ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where(fn ($q) => $q->where('error', 'like', 'No valid mobile number%')->orWhere('error', 'like', 'Not sent: out of date%')
+                        ->orWhere('error', 'like', 'Not sent: the customer no longer owes%')->orWhere('error', 'like', 'Not sent: the customer is no longer due%'))))
                 // Dated now: the field countdown runs from when the warning really goes out, not from a logged
                 // or failed attempt weeks earlier.
                 ->update(['phone' => $phone, 'body' => self::plain($body), 'status' => SmsMessage::QUEUED, 'error' => null, 'customer_id' => $customer->id, 'created_at' => now(), 'updated_at' => now()]);
@@ -177,7 +180,13 @@ final class Messenger
     {
         $today = now()->timezone(BusinessDate::timezone())->format('Y-m-d');
 
-        return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->where('subject', 'not like', 'bill:%:corrected:%')
+        // A correction that waited on its bill text, once that text went out (with the corrected figures).
+        $settled = SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->where('error', self::WAITING_ON_ORIGINAL)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('sms_messages as o')->where('o.kind', 'bill_issued')
+                ->whereRaw("sms_messages.subject LIKE CONCAT(o.subject, ':corrected:%')")->whereIn('o.status', [SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED]))
+            ->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: the bill text that went out already shows the corrected figures.', 'updated_at' => now()]);
+
+        return $settled + SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->where('subject', 'not like', 'bill:%:corrected:%')
             ->whereIn('subject', DB::table('bills')->whereDate('due_date', '<', $today)->selectRaw("CONCAT('bill:', id)"))
             ->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: out of date, the bill\'s due date passed before the text was approved.', 'updated_at' => now()]);
     }
@@ -270,23 +279,33 @@ final class Messenger
     public function retryFailed(int $days = 3): int
     {
         $queued = $skipped = $back = 0;
-        SmsMessage::query()->where('status', SmsMessage::FAILED)->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
-            ->where(fn ($q) => $q->whereNull('error')->orWhere(function ($q) {
-                foreach (self::PERMANENT_FAILURES as $code) {
-                    $q->where('error', 'not ilike', '%'.$code.'%');
-                }
-            }))
-            ->orderBy('id')->chunkById(200, function ($messages) use (&$queued, &$skipped, &$back) {
-                foreach ($messages as $message) {
-                    $this->retry($message) && $queued++;
-                    $skipped += $this->skipped;
-                    $back += $this->backForReview;
-                }
-            });
+        self::retryableFailed($days)->orderBy('id')->chunkById(200, function ($messages) use (&$queued, &$skipped, &$back) {
+            foreach ($messages as $message) {
+                $this->retry($message) && $queued++;
+                $skipped += $this->skipped;
+                $back += $this->backForReview;
+            }
+        });
         $this->skipped = $skipped;
         $this->backForReview = $back;
 
         return $queued;
+    }
+
+    /**
+     * Failed texts worth trying again together: recent, not staff alerts (one about a stopped worker two days
+     * ago is no news now), not numbers the network refuses for good.
+     *
+     * @return Builder<SmsMessage>
+     */
+    public static function retryableFailed(int $days = 3): Builder
+    {
+        return SmsMessage::query()->where('status', SmsMessage::FAILED)->where('kind', '!=', 'system_alert')->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
+            ->where(fn ($q) => $q->whereNull('error')->orWhere(function ($q) {
+                foreach (self::PERMANENT_FAILURES as $code) {
+                    $q->where('error', 'not ilike', '%'.$code.'%');
+                }
+            }));
     }
 
     /** Send every paused text (after the pause switch is turned off, or the next day under the daily limit). */
@@ -367,7 +386,7 @@ final class Messenger
         return true;
     }
 
-    private const WAITING_ON_ORIGINAL = 'Waiting: the bill text itself is being sent now, with the corrected figures. If it goes out, skip this one; if it fails, send this one.';
+    private const WAITING_ON_ORIGINAL = 'Waiting: the bill text itself is being sent now, with the corrected figures. If it goes out, this one is not needed; if it fails, use Try again on the bill text on Messages.';
 
     /**
      * A corrected-bill text while the bill text itself is queued or being sent, unedited (so built with the
@@ -485,6 +504,11 @@ final class Messenger
                 if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {
                     return 'Not sent: a later correction of this bill was already sent.';
                 }
+                // An earlier correction tried again after this one was made went out with today's figures too.
+                if ($message->created_at !== null && (clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '!=', $message->id)->whereIn('status', $reached)
+                    ->whereNotNull('sent_at')->where('sent_at', '>=', $message->created_at)->exists()) {
+                    return 'Not sent: another correction of this bill already went out with these figures.';
+                }
                 // The bill text itself went out after this correction was made: it already shows the corrected figures.
                 if ($message->created_at !== null && (clone $texts)->where('subject', 'bill:'.$bill->id)->whereNotNull('sent_at')
                     ->where('sent_at', '>=', $message->created_at)->exists()) {
@@ -532,6 +556,15 @@ final class Messenger
             }
             // Still true now, with today's figures: a customer who paid the overdue part, or agreed a plan, while
             // the text waited was still warned "to avoid disconnection" with the old amount.
+            // Another warning already on its way or out within the re-warn period (two waited paused while the debt's
+            // date moved, and both went out).
+            if ($customer !== null && $message->kind === 'disconnection_warning' && SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
+                ->where('id', '!=', $message->id)->where(fn ($q) => $q->whereIn('status', [SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
+                    // (an earlier one queued: of two waiting, the first goes)
+                ->orWhere(fn ($q) => $q->where('status', SmsMessage::QUEUED)->where('id', '<', $message->id)))
+                ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists()) {
+                return 'Not sent: the customer was already warned recently.';
+            }
             if ($customer !== null && $message->kind === 'disconnection_warning') {
                 $due = app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->first();
                 if ($due === null) {

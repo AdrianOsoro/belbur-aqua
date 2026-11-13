@@ -55,8 +55,13 @@ final class CutoverChecklist
     public function page(string $show = 'pending', string $search = '', int $perPage = 25, array $attentionIds = []): LengthAwarePaginator
     {
         // Imported meters only, as in activeInstallations(): a replacement has no imported reading to verify.
-        $imported = fn ($query) => $query->whereNull('removed_at')->whereNotExists(fn ($q) => $q->selectRaw('1')->from('meter_installations as replaced')
-            ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
+        $imported = function ($query) {
+            $query->whereNull('removed_at')->whereNotExists(fn ($q) => $q->selectRaw('1')->from('meter_installations as replaced')
+                ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
+            self::onlyImportedConnections($query);
+
+            return $query;
+        };
         $customers = Customer::query()->whereNotNull('legacy_customer_id')
             ->with(['connections.meterInstallations' => fn ($query) => $imported($query)->with('meter')->withExists('readings')])
             ->withExists(['connections as has_replacement_meter' => fn ($query) => $query->whereHas('meterInstallations', fn ($q) => $q->whereNotNull('removed_at'))]);
@@ -226,10 +231,21 @@ final class CutoverChecklist
             // reading to verify (replacements reopened the checklist and could be "verified as imported").
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('meter_installations as replaced')
                 ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'))
-            // A connection staff added later to an imported customer was not imported either: when the import
-            // recorded which connections it created for the customer, only those count.
-            ->where(fn ($query) => $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.connection_id', 'connections.id'))
-                ->orWhereNotExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.customer_id', 'customers.id')->whereNotNull('r.connection_id')));
+            ->where(fn ($query) => self::onlyImportedConnections($query));
+    }
+
+    /**
+     * Installations on connections the import created. A connection staff added later to an imported customer
+     * was not imported: when the import recorded which connections it created for the customer, only those
+     * count (on the totals, the page, and for Verify).
+     *
+     * Narrows a query over meter_installations.
+     */
+    public static function onlyImportedConnections(\Illuminate\Contracts\Database\Query\Builder $query): void
+    {
+        $query->where(fn ($query) => $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.connection_id', 'meter_installations.connection_id'))
+            ->orWhereNotExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->join('connections as own', 'own.id', '=', 'meter_installations.connection_id')
+                ->whereColumn('r.customer_id', 'own.customer_id')->whereNotNull('r.connection_id')));
     }
 
     /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */

@@ -358,8 +358,9 @@ new class extends Component
     {
         $start = \App\Support\BusinessDate::today()->startOfDay()->utc();
         $payments = fn () => \App\Models\Payment::query()->where('paid_at', '>=', $start);
-        $received = fn ($query) => $query->whereNull('transferred_from_payment_id')
-            ->where(fn ($q) => $q->whereNull('reversed_at')->orWhereNotNull('transferred_to_payment_id'));
+        // Live payments only: a moved payment's copy keeps its date (so it counts once), and one moved and then
+        // reversed no longer counts at all (it did, through the original).
+        $received = fn ($query) => $query->whereNull('reversed_at');
 
         return [
             'today' => $payments()->with('customer:id,name,customer_number')->latest('paid_at')->latest('id')->limit(15)->get(),

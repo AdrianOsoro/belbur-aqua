@@ -12,10 +12,27 @@ use Illuminate\Validation\ValidationException;
 /** The meters Belbur owns: adding new ones to stock and changing the status of those not installed. */
 class MeterStockService
 {
+    /**
+     * The meter numbers on one line. Spaces inside one number ("2310 3325", "AB 77") are kept together, as the
+     * install form reads it; several full numbers with spaces between them ("91000004 91000005", "S-1 S-2", a
+     * row pasted from a sheet) are several meters (joined, they made one bogus meter).
+     *
+     * @return list<string>
+     */
+    private static function numbersOnLine(string $line): array
+    {
+        $parts = preg_split('/\s+/u', trim($line)) ?: [];
+        $grouped = collect($parts)->every(fn ($p) => ctype_digit($p) && strlen($p) <= 4);
+        $separate = count($parts) > 1 && ! $grouped && collect($parts)->every(fn ($p) => mb_strlen($p) >= 3 && preg_match('/\d/', $p) === 1);
+
+        return $separate ? $parts : [trim($line)];
+    }
+
     /** @return array{added: list<string>, skipped: list<string>} */
     public function addToStock(string $numbers, User $actor, ?string $notes = null): array
     {
-        $list = collect(preg_split('/[\r\n,;]+/', $numbers) ?: [])->map(fn ($n) => Meter::clean((string) $n))->filter()->unique(fn ($n) => Meter::key($n))->values();
+        $list = collect(preg_split('/[\r\n\t,;]+/', $numbers) ?: [])->flatMap(fn ($line) => self::numbersOnLine((string) $line))
+            ->map(fn ($n) => Meter::clean((string) $n))->filter()->unique(fn ($n) => Meter::key($n))->values();
         if ($list->isEmpty()) {
             throw ValidationException::withMessages(['newMeters' => 'Enter one or more meter numbers.']);
         }

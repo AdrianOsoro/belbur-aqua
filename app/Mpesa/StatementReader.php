@@ -29,10 +29,11 @@ final class StatementReader
         'status' => ['transactionstatus', 'status'],
         'details' => ['details', 'transactiondetails', 'description', 'narrative', 'narration', 'particulars', 'remarks', 'reasontype', 'transactiontype'],
         'linked' => ['linkedtransactionid', 'linkedtransaction', 'originaltransactionid', 'originalreceipt'],
+        'withdrawn' => ['withdrawn', 'withdrawals', 'paidout', 'moneyout', 'debit', 'debits', 'debitamount'],
     ];
 
     /**
-     * @return array{columns: array<string, string>, rows: list<array{row: int, receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null, raw: array<string, string>}>, skipped: array<string, int>, reversals: list<array{row: int, receipt: string}>}
+     * @return array{columns: array<string, string>, rows: list<array{row: int, receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null, raw: array<string, string>}>, skipped: array<string, int>, reversals: list<array{row: int, receipt: string, amount: string|null}>}
      */
     public function read(string $path, int $maxRows): array
     {
@@ -83,10 +84,13 @@ final class StatementReader
                     // receipt it names must not be recorded (it used to be, as if the money had stayed).
                     $linked = strtoupper((string) preg_replace('/\s+/', '', $value('linked')));
                     $details = $value('details');
-                    if (preg_match('/\A[A-Z0-9]{10}\z/', $linked) === 1 || stripos($details, 'reversal') !== false) {
+                    // Only a line that says it is a reversal: a charge or settlement row also carries a linked ID, and
+                    // one set a real receipt aside for good.
+                    if (stripos($details, 'revers') !== false) {
                         $reversed = preg_match('/\A[A-Z0-9]{10}\z/', $linked) === 1 ? $linked : $this->codeFromDetails((string) preg_replace('/'.preg_quote(strtoupper($value('receipt')), '/').'/', '', strtoupper($details)));
                         if ($reversed !== '') {
-                            $reversals[] = ['row' => $line, 'receipt' => $reversed];
+                            $out = Decimal::fromMoneyInput(ltrim(trim($value('withdrawn') !== '' ? $value('withdrawn') : $value('amount')), '-'));
+                            $reversals[] = ['row' => $line, 'receipt' => $reversed, 'amount' => $out !== null && Decimal::compare($out, '0') > 0 ? $out : null];
 
                             continue;
                         }

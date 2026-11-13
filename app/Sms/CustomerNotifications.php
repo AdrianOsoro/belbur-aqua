@@ -43,10 +43,14 @@ final class CustomerNotifications
         $this->safely('bill_issued', function () use ($bill, $correctionId) {
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
             // One waiting corrected text per bill: a second correction updates it instead of adding another.
+            // (Also one that failed: tried again later, it and a new one both went out with the same figures.)
             $waiting = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
-                ->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED])->first();
+                ->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])->orderByDesc('id')->first();
             if ($waiting !== null) {
-                $waiting->update(['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null]);
+                $failed = $waiting->status === SmsMessage::FAILED;
+                $waiting->update(['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null]
+                    // A failed one comes back for approval, with the new figures.
+                    + ($failed ? ['status' => SmsMessage::HELD, 'error' => 'Corrected again after it failed: check and send.'] : []));
 
                 return;
             }
@@ -196,6 +200,9 @@ final class CustomerNotifications
     public function interruptionNotice(Customer $customer, ServiceInterruption $interruption): void
     {
         $this->safely('interruption_notice', function () use ($customer, $interruption) {
+            if ($this->phoneAlreadyTold($customer, 'interruption_notice', 'interruption:'.$interruption->id.':')) {
+                return;
+            }
             $tz = BusinessDate::timezone();
             $body = $this->render('interruption_notice', $customer, [
                 '{zones}' => $interruption->zonesLabel(), '{cause}' => $interruption->cause,
@@ -209,6 +216,9 @@ final class CustomerNotifications
     public function supplyRestored(Customer $customer, ServiceInterruption $interruption): void
     {
         $this->safely('supply_restored', function () use ($customer, $interruption) {
+            if ($this->phoneAlreadyTold($customer, 'supply_restored', 'restored:'.$interruption->id.':')) {
+                return;
+            }
             $body = $this->render('supply_restored', $customer, ['{zones}' => $interruption->zonesLabel()]);
             $this->messenger->queue($customer, 'supply_restored', $body, 'restored:'.$interruption->id.':'.$customer->id);
         });
@@ -278,6 +288,15 @@ final class CustomerNotifications
         }
 
         return $text;
+    }
+
+    /** A phone shared by two accounts already told about this (one notice per phone, not per account). */
+    private function phoneAlreadyTold(Customer $customer, string $kind, string $subjectPrefix): bool
+    {
+        $phone = PhoneNumber::kenyan($customer->phone);
+
+        return $phone !== null && SmsMessage::query()->where('kind', $kind)->where('subject', 'like', $subjectPrefix.'%')->where('phone', $phone)
+            ->where('customer_id', '!=', $customer->id)->exists();
     }
 
     private function safely(string $kind, callable $send): void

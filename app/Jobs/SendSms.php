@@ -48,6 +48,15 @@ class SendSms implements ShouldQueue
         if ($message->status === SmsMessage::QUEUED && ! app(Messenger::class)->checkBeforeSend($message)) {
             return;
         }
+        // Test mode again on the phone as it is now: a customer's number corrected while the text waited took it
+        // past test mode to the customer.
+        $phone = (string) SmsMessage::query()->whereKey($message->id)->value('phone');
+        if ($phone !== $message->phone && SendingControls::blockedByTestMode($phone, $message->kind)) {
+            SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED)
+                ->update(['status' => SmsMessage::LOGGED, 'error' => 'Test mode: not sent to the customer.', 'sent_at' => null, 'updated_at' => now()]);
+
+            return;
+        }
 
         // The limit check and the claim together, one sender at a time: checked apart, two texts both saw room
         // for one more under the daily limit. Staff alerts are not held by the pause or the limit: they may be

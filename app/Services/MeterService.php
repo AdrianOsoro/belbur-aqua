@@ -173,7 +173,7 @@ class MeterService
             /*
              * Create the new physical meter.
              */
-            $newMeter = Meter::takeForInstall($newMeterNumber, 'newMeterNumber');
+            $newMeter = Meter::takeForInstall($newMeterNumber, 'newMeterNumber', $replacementDate);
 
             /*
              * Install the replacement meter onto

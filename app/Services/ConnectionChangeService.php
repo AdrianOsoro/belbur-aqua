@@ -95,7 +95,7 @@ class ConnectionChangeService
             if ($fee !== null && Decimal::compare($this->fees->balance($fee), '0') > 0 && trim((string) $unpaidFeeReason) === '') {
                 throw ValidationException::withMessages(['unpaidFeeReason' => 'The new service fee still has KES '.Decimal::format($this->fees->balance($fee)).' unpaid. Collect it first, or give a reason to install anyway.']);
             }
-            $meter = Meter::takeForInstall($meterNumber);
+            $meter = Meter::takeForInstall($meterNumber, installedOn: $date);
             $installation = MeterInstallation::query()->create([
                 'connection_id' => $connection->id, 'meter_id' => $meter->id, 'installed_at' => $date->toDateString(),
                 'initial_reading' => $initialReading, 'created_by' => $actor->id,

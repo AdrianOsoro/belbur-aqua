@@ -6,6 +6,7 @@ use App\Imports\Customers\CustomerImporter;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportTask;
 use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -48,6 +49,10 @@ class RunCustomerImport implements ShouldQueue
         } catch (ValidationException $exception) {
             // An expected refusal (upload unreadable, another run holds the file, actor no longer an admin).
             $this->finishAsFailed($task, collect($exception->errors())->flatten()->first() ?? 'The import could not start.');
+
+            return;
+        } catch (AuthorizationException) {
+            $this->finishAsFailed($task, 'The administrator who started this import can no longer import. Start it again.');
 
             return;
         }

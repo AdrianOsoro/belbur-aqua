@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Validation\Rule;
@@ -31,7 +33,7 @@ class Meter extends Model
      * The meter to install with this number: one in stock (AVAILABLE) is taken, an unknown number is
      * registered. A meter already installed, faulty, lost or retired is refused. Call inside a transaction.
      */
-    public static function takeForInstall(string $number, string $field = 'meterNumber'): self
+    public static function takeForInstall(string $number, string $field = 'meterNumber', ?CarbonInterface $installedOn = null): self
     {
         $number = self::clean($number);
         if ($number === '' || mb_strlen($number) > 50) {
@@ -43,6 +45,13 @@ class Meter extends Model
             ?? self::query()->whereRaw(self::KEY_SQL.' = ?', [self::key($number)])->orderBy('id')->lockForUpdate()->first();
         if ($meter === null) {
             return self::query()->create(['meter_number' => $number, 'status' => 'INSTALLED']);
+        }
+        // Back in stock from another connection: not fitted here before it came off there (one meter on two
+        // connections at once, each billed for the same water).
+        $removed = $installedOn !== null && $meter->status === 'AVAILABLE' ? MeterInstallation::query()->where('meter_id', $meter->id)->max('removed_at') : null;
+        if ($removed !== null && $installedOn->toDateString() < substr((string) $removed, 0, 10)) {
+            throw ValidationException::withMessages([$field => 'Meter '.$meter->meter_number.' was on another connection until '.CarbonImmutable::parse((string) $removed)->format('j M Y')
+                .': it cannot be fitted here before then. Check the date, or use another meter.']);
         }
         if ($meter->status !== 'AVAILABLE') {
             throw ValidationException::withMessages([$field => 'Meter '.$meter->meter_number.' is '.strtolower(self::STATUSES[$meter->status] ?? $meter->status).', so it cannot be installed.']);

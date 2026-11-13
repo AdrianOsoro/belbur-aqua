@@ -101,7 +101,7 @@ new #[Title('Messages')] class extends Component
             'sending' => config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key')),
             'counts' => SmsMessage::query()->where('created_at', '>=', now()->subDays(30))->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status'),
             'paused' => SmsMessage::query()->where('status', SmsMessage::PAUSED)->count(),
-            'recentlyFailed' => SmsMessage::query()->where('status', SmsMessage::FAILED)->whereNotNull('phone')->where('updated_at', '>=', now()->subDays(3))->count(),
+            'recentlyFailed' => Messenger::retryableFailed()->count(), // what the button would try again
             'holdReason' => SendingControls::holdReason(),
             'testMode' => (bool) config('sms.test_mode'),
             'testNumbers' => SendingControls::testNumbers(),
@@ -137,7 +137,7 @@ new #[Title('Messages')] class extends Component
     @if ($recentlyFailed > 1 && $holdReason === null)
         {{-- A whole batch failed (wrong sender ID, key or credit at go-live): one click, not one per text. --}}
         <x-ui.notice variant="warning">
-            {{ number_format($recentlyFailed) }} texts failed in the last 3 days. Once the cause is fixed (Africa's Talking credit, key or sender ID), send them again together; numbers the network refuses for good are left out.
+            {{ number_format($recentlyFailed) }} texts failed in the last 3 days and can be tried again. Once the cause is fixed (Africa's Talking credit, key or sender ID), send them again together; numbers the network refuses for good are left out.
             <flux:button size="sm" class="ml-2" wire:click="retryFailed" wire:confirm="Try the failed texts of the last 3 days again?">Try failed texts again</flux:button>
         </x-ui.notice>
     @endif

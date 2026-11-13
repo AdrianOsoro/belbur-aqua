@@ -116,13 +116,15 @@ final class MpesaPayments
                             ? ['note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'), but it is recorded as a payment: reverse that payment in the customer\'s Payments tab.']
                             : ['status' => MpesaTransaction::IGNORED, 'note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'): no money was received.'])));
                 }
-                // Known only from a payment typed by hand: remembered too, or once that payment was reversed the
-                // code could be typed in again freely.
-                if ($rows->isEmpty() && $recorded) {
+                // Not known as a receipt row (only from a payment typed by hand, from before go-live, or on an earlier
+                // statement not read yet): remembered all the same, or the code could be recorded later.
+                if ($rows->isEmpty()) {
                     $summary['reversed']++;
                     MpesaTransaction::query()->create(['source' => 'STATEMENT', 'import_id' => $import->id, 'source_row' => $reversal['row'], 'trans_id' => $reversal['receipt'],
-                        'amount' => $live, 'paid_at' => now()->utc(), 'status' => MpesaTransaction::IGNORED, 'mpesa_reversed_at' => now(),
-                        'note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'), but it is recorded as a payment: reverse that payment in the customer\'s Payments tab.']);
+                        'amount' => $recorded ? $live : ($reversal['amount'] ?? '0.00'), 'paid_at' => now()->utc(), 'status' => MpesaTransaction::IGNORED, 'mpesa_reversed_at' => now(),
+                        'note' => $recorded
+                            ? 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'), but it is recorded as a payment: reverse that payment in the customer\'s Payments tab.'
+                            : 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'): no money was received.']);
                 }
                 if ($recorded) {
                     $reversedButRecorded[] = $reversal['receipt'];
@@ -294,6 +296,9 @@ final class MpesaPayments
             if (! in_array($row->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true) || Decimal::compare($live, (string) $row->amount) !== 0) {
                 throw ValidationException::withMessages(['assign' => 'Only a receipt whose whole amount is recorded can be kept as it is.']);
             }
+            if ($row->mpesa_reversed_at !== null) {
+                throw ValidationException::withMessages(['assign' => 'M-Pesa reversed this receipt: no money was received. Reverse its payment in the customer\'s Payments tab instead.']);
+            }
             $row->update(['status' => $row->payment_id !== null ? MpesaTransaction::RECORDED : MpesaTransaction::ALREADY_RECORDED,
                 'note' => 'Checked by '.$actor->name.': KES '.Decimal::format($live).' recorded is right.', 'resolved_by' => $actor->id, 'resolved_at' => now()]);
             // The figure that was checked is remembered, and only that one is not flagged again (a new figure is).
@@ -322,6 +327,9 @@ final class MpesaPayments
             $row = MpesaTransaction::query()->lockForUpdate()->findOrFail($transaction->id);
             if ($row->status !== MpesaTransaction::NEEDS_REVIEW) {
                 throw ValidationException::withMessages(['correctedAmount' => 'Only a receipt waiting for review can have its amount corrected.']);
+            }
+            if ($row->mpesa_reversed_at !== null) {
+                throw ValidationException::withMessages(['correctedAmount' => 'M-Pesa reversed this receipt: no money was received, so there is no amount to correct.']);
             }
             $live = self::liveTotal($row->trans_id);
             if (Decimal::compare($amount, '0') <= 0 || Decimal::compare($amount, $live) < 0) {
@@ -561,14 +569,15 @@ final class MpesaPayments
             // Part of it typed in by hand meanwhile: recorded automatically, the rest went quietly to the matched
             // customer, whoever held the part (and a hand entry of 300 for a receipt of 500 is likely a typo).
             $live = self::liveTotal($row->trans_id);
-            if ($row->status === MpesaTransaction::MATCHED && Decimal::compare($live, '0') > 0 && Decimal::compare($live, (string) $row->amount) < 0) {
+            // (Also a receipt in review that was never recorded from this page: only hand entries hold its money.)
+            if (($row->status === MpesaTransaction::MATCHED || ($strict && $row->payment_id === null)) && Decimal::compare($live, '0') > 0 && Decimal::compare($live, (string) $row->amount) < 0) {
                 $holders = Payment::query()->with('customer:id,customer_number')->where('method', 'MPESA')->whereNull('reversed_at')
                     ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($row->trans_id))])->where('customer_id', '!=', $strict ? $customer->id : ($row->customer_id ?? $customer->id))->get();
                 if ($strict && $holders->isNotEmpty()) {
                     throw ValidationException::withMessages(['assign' => 'KES '.Decimal::format($live).' of this receipt is already recorded by hand for '.$holders->map(fn (Payment $p) => $p->customer->customer_number)->unique()->implode(', ')
                         .'. Check who paid before recording the rest: Split it, or move that payment first.']);
                 }
-                if (! $strict) {
+                if (! $strict && $row->status === MpesaTransaction::MATCHED) {
                     $row->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => 'This receipt is recorded in the app as KES '.Decimal::format($live).', but M-Pesa says KES '.Decimal::format((string) $row->amount)
                         .'. Check which is right: assign the rest, or correct the payment.']);
 

@@ -106,8 +106,11 @@ it('does not resend an older corrected text once a later correction went out', f
     $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19');
     app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '4', $this->admin, 'Misread');
     $first = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->sole();
+    // A later correction that went out (since round 9 a failed one is re-used by the next correction, so the
+    // later one is made directly here).
+    SmsMessage::query()->create(['customer_id' => $first->customer_id, 'kind' => 'bill_issued', 'subject' => 'bill:'.$bill->id.':corrected:999999',
+        'phone' => $first->phone, 'body' => 'Corrected again', 'status' => SmsMessage::SENT, 'sent_at' => now()]);
     $first->update(['status' => SmsMessage::FAILED]);
-    app(MeterReadingCorrectionService::class)->correct($bill->meterReading->fresh(), '3', $this->admin, 'Misread again');
 
     app(Messenger::class)->retry($first->fresh());
 

@@ -113,7 +113,7 @@ class CustomerConnectionLifecycleService
                 'connected_at' => $attributes['connectedAt'],
                 'status' => 'ACTIVE',
             ]);
-            $meter = Meter::takeForInstall((string) $attributes['meterNumber']);
+            $meter = Meter::takeForInstall((string) $attributes['meterNumber'], installedOn: CarbonImmutable::parse((string) $attributes['connectedAt']));
             MeterInstallation::create([
                 'connection_id' => $connection->id,
                 'meter_id' => $meter->id,

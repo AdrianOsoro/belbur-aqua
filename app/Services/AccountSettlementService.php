@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\AccountAdjustment;
 use App\Models\Customer;
+use App\Models\MpesaTransaction;
+use App\Models\Payment;
 use App\Models\User;
 use App\Queries\CashUp;
 use App\Queries\CollectionsWorklist;
@@ -48,6 +50,15 @@ class AccountSettlementService
                 if (Decimal::compare($amount, $inDrawer) > 0) {
                     throw ValidationException::withMessages(['amount' => 'Only KES '.Decimal::format(Decimal::compare($inDrawer, '0') > 0 ? $inDrawer : '0.00').' cash is in the drawer (not yet banked). Refund by M-Pesa or bank instead.']);
                 }
+            }
+            // Credit from an M-Pesa payment whose receipt M-Pesa reversed (or that was set aside) is not money held:
+            // refunding it paid out money never received.
+            $doubtful = Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('method', 'MPESA')
+                ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))')
+                    ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')->orWhere('t.status', MpesaTransaction::IGNORED)))
+                ->value('transaction_reference');
+            if ($doubtful !== null) {
+                throw ValidationException::withMessages(['amount' => 'M-Pesa '.$doubtful.' on this account was reversed by M-Pesa or set aside as not a customer payment. Deal with that payment first (Data health lists it).']);
             }
             $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
             if (Decimal::compare($amount, $credit) > 0) {

@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Cache;
 class SmsDeliveryReportController extends Controller
 {
     /** Africa's Talking statuses that are final; the rest (Sent, Submitted, Buffered) are still on the way. */
-    private const FAILED = ['Failed', 'Rejected'];
+    private const FAILED = ['Failed', 'Rejected', 'AbsentSubscriber'];
 
     public function __invoke(Request $request, string $token): Response
     {

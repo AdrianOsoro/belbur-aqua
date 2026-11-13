@@ -119,8 +119,8 @@ final class CashUp
                 ->groupBy('assessed_at')->selectRaw("assessed_at::date AS date, 'New service fees' AS kind, SUM(standard_fee + piping_fee) AS amount")->get())
             ->concat(DB::table('account_adjustments')->whereBetween('adjustment_date', [$from->toDateString(), $to->toDateString()])
                 // Go-live opening credits (customers' prepayments, CUTOVER-…) apart from billing corrections.
-                ->groupByRaw("adjustment_date, COALESCE(category, type), (type = 'CREDIT_ADJUSTMENT' AND reference LIKE 'CUTOVER-%')")
-                ->selectRaw("adjustment_date::date AS date, CASE WHEN type = 'CREDIT_ADJUSTMENT' AND reference LIKE 'CUTOVER-%' THEN 'Opening balances (credit)' ELSE CASE COALESCE(category, type) WHEN 'OPENING_BALANCE' THEN 'Opening balances' WHEN 'DEBIT_ADJUSTMENT' THEN 'Debit adjustments' WHEN 'CREDIT_ADJUSTMENT' THEN 'Credit adjustments' WHEN 'REFUND' THEN 'Credit refunded' WHEN 'WRITE_OFF' THEN 'Debt written off' END END AS kind, SUM(amount) AS amount")->get())
+                ->groupByRaw("adjustment_date, COALESCE(category, type), COALESCE(type = 'CREDIT_ADJUSTMENT' AND reference LIKE 'CUTOVER-%', false)") // (a null reference made a second line)
+                ->selectRaw("adjustment_date::date AS date, CASE WHEN COALESCE(type = 'CREDIT_ADJUSTMENT' AND reference LIKE 'CUTOVER-%', false) THEN 'Opening balances (credit)' ELSE CASE COALESCE(category, type) WHEN 'OPENING_BALANCE' THEN 'Opening balances' WHEN 'DEBIT_ADJUSTMENT' THEN 'Debit adjustments' WHEN 'CREDIT_ADJUSTMENT' THEN 'Credit adjustments' WHEN 'REFUND' THEN 'Credit refunded' WHEN 'WRITE_OFF' THEN 'Debt written off' END END AS kind, SUM(amount) AS amount")->get())
             // The local date is computed once in a subquery, so the time zone is bound a single time.
             ->concat(DB::query()->fromSub(DB::table('payments')->whereNull('transferred_from_payment_id')
                 ->selectRaw('(paid_at AT TIME ZONE ?)::date AS local_date, method, amount', [$tz]), 'p')

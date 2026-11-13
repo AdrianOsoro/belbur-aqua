@@ -285,3 +285,37 @@ it('refuses a close for the rest of a month billed on a meter replaced in it, wi
         expect(collect($e->errors())->flatten()->first())->toContain('already billed on the meter replaced this month');
     }
 });
+
+// Round 9.
+
+it('splits meters pasted with tabs or spaces between full numbers, and keeps a grouped number together', function () {
+    $result = app(MeterStockService::class)->addToStock("91000001\t91000002\n91000004 91000005\n2310 3399", $this->admin);
+
+    expect($result['added'])->toBe(['91000001', '91000002', '91000004', '91000005', '23103399']);
+});
+
+it('does not send a second disconnection warning when two waited while paused', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19'); // owes something
+    $customer = $installation->connection->customer;
+    $make = fn (string $subject) => SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'disconnection_warning', 'subject' => $subject,
+        'phone' => '+254712345678', 'body' => 'Warning', 'status' => SmsMessage::QUEUED]);
+    $first = $make('customer:'.$customer->id.':2026-09-16');
+    $second = $make('customer:'.$customer->id.':2026-10-16');
+
+    expect(app(Messenger::class)->checkBeforeSend($second->fresh()))->toBeFalse()
+        ->and($second->fresh()->error)->toContain('already warned recently');
+});
+
+it('re-uses a failed corrected text for the next correction instead of adding another', function () {
+    config(['sms.bill_review' => true]);
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-19');
+    SmsMessage::query()->where('subject', 'bill:'.$bill->id)->update(['status' => SmsMessage::SENT, 'sent_at' => now()]);
+    app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '4', $this->admin, 'Misread');
+    SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->update(['status' => SmsMessage::FAILED, 'error' => 'Not enough SMS credit (InsufficientBalance)']);
+    app(MeterReadingCorrectionService::class)->correct($bill->meterReading->fresh(), '3', $this->admin, 'Misread again');
+
+    $corrections = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->get();
+    expect($corrections)->toHaveCount(1)->and($corrections[0]->status)->toBe(SmsMessage::HELD);
+});

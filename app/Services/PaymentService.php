@@ -543,10 +543,23 @@ class PaymentService
                 // A receipt set aside as "not a customer payment", now confirmed as this customer's: the M-Pesa page
                 // and data health no longer call it set aside.
                 if ($method === 'MPESA' && $transactionReference !== null) {
-                    MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($transactionReference))])
-                        ->where('status', MpesaTransaction::IGNORED)->whereNull('mpesa_reversed_at')
-                        ->update(['status' => MpesaTransaction::RECORDED, 'payment_id' => $payment->id, 'customer_id' => $customer->id,
-                            'note' => 'Set aside, then confirmed as '.$customer->customer_number.'\'s payment by '.$recordedBy->name.'.', 'updated_at' => now()]);
+                    $code = strtoupper(trim($transactionReference));
+                    $whole = fn (MpesaTransaction $row) => Decimal::compare(MpesaPayments::liveTotal($code), (string) $row->amount) === 0;
+                    foreach (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])->whereNull('mpesa_reversed_at')->whereNull('payment_id')
+                        ->whereIn('status', [MpesaTransaction::IGNORED, MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])->get() as $row) {
+                        if ($row->status === MpesaTransaction::IGNORED) {
+                            // Only part of it: the rest waits to be assigned (it dropped out of every list).
+                            $row->update($whole($row)
+                                ? ['status' => MpesaTransaction::RECORDED, 'payment_id' => $payment->id, 'customer_id' => $customer->id,
+                                    'note' => 'Set aside, then confirmed as '.$customer->customer_number.'\'s payment by '.$recordedBy->name.'.']
+                                : ['status' => MpesaTransaction::NEEDS_REVIEW, 'customer_id' => null,
+                                    'note' => 'Set aside, then KES '.Decimal::format(MpesaPayments::liveTotal($code)).' of it confirmed as a customer payment by '.$recordedBy->name.': assign the rest, or correct it.']);
+                        } elseif ($whole($row) && ($row->customer_id === null || $row->customer_id === $customer->id)) {
+                            // Typed in by hand in full while it waited: it leaves Needs attention.
+                            $row->update(['status' => MpesaTransaction::ALREADY_RECORDED, 'customer_id' => $customer->id, 'note' => 'Recorded by hand for '.$customer->customer_number.'.',
+                                'resolved_by' => $recordedBy->id, 'resolved_at' => now()]);
+                        }
+                    }
                 }
                 $this->applyCustomerCredit($customer);
                 // Paid enough to stop being due: take them off the field list straight away.

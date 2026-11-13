@@ -218,8 +218,8 @@ final class CustomerImporter
         // with one was refused and had to be added by hand).
         $existingMeters = [];
         foreach (array_chunk(array_map('strval', array_keys($meterCounts)), 1000) as $chunk) {
-            foreach (Meter::query()->whereIn(DB::raw(Meter::KEY_SQL), $chunk)->where('status', '!=', 'AVAILABLE')->pluck('meter_number') as $meter) {
-                $existingMeters[self::meterKey((string) $meter)] = true;
+            foreach (Meter::query()->whereIn(DB::raw(Meter::KEY_SQL), $chunk)->where('status', '!=', 'AVAILABLE')->pluck('status', 'meter_number') as $meter => $status) {
+                $existingMeters[self::meterKey((string) $meter)] = (string) $status;
             }
         }
 
@@ -307,7 +307,7 @@ final class CustomerImporter
      * @param  array<string,int>  $idCounts
      * @param  array<string,int>  $meterCounts
      * @param  array<string,Customer>  $existing
-     * @param  array<string,true>  $existingMeters
+     * @param  array<string,string>  $existingMeters  meter key => status
      * @param  array<string,Customer>  $unlinked
      * @param  array<string,Customer>  $loose
      * @return RowPlan
@@ -452,7 +452,7 @@ final class CustomerImporter
     /**
      * @param  array<string,?string>  $values
      * @param  array<string,int>  $meterCounts
-     * @param  array<string,true>  $existingMeters
+     * @param  array<string,string>  $existingMeters  meter key => status
      * @param  list<string>  $notes
      * @return ServicePlan|null
      */
@@ -466,7 +466,11 @@ final class CustomerImporter
             preg_match('/\A0+\z/', $meter) === 1 => 'Meter number is a placeholder (all zeros); add the connection manually.',
             mb_strlen($meter) > 50 => 'Meter number is longer than 50 characters; add the connection manually.',
             ($meterCounts[self::meterKey($meter)] ?? 0) > 1 => 'Meter '.$meter.' appears on '.$meterCounts[self::meterKey($meter)].' rows in this file (counting leading zeros as the same); add the connection manually to the correct customer.',
-            isset($existingMeters[self::meterKey($meter)]) => 'Meter '.$meter.' is already registered; add the connection manually.',
+            // Installed on another connection, or out of use: say which (a faulty one was "add it manually", and the
+            // manual form refused it too).
+            isset($existingMeters[self::meterKey($meter)]) => $existingMeters[self::meterKey($meter)] === 'INSTALLED'
+                ? 'Meter '.$meter.' is already registered; add the connection manually.'
+                : 'Meter '.$meter.' is marked '.strtolower(Meter::STATUSES[$existingMeters[self::meterKey($meter)]] ?? $existingMeters[self::meterKey($meter)]).' under Meters. If it is fine, put it back in stock there and upload again; otherwise use another meter.',
             $values['ConnectionDate'] === null => 'ConnectionDate is missing, so no connection was created.',
             $values['OpeningReading'] === null => 'OpeningReading is missing, so no meter was installed.',
             ! in_array($status, ['ACTIVE', 'DISCONNECTED'], true) => 'Status '.$status.' is not imported; add the connection manually.',

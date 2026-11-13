@@ -205,6 +205,11 @@ class PaymentReversalService
             'note' => 'M-Pesa reversed this receipt and its payment was reversed ('.$reason.'): no money was received.',
             'updated_at' => now(),
         ]);
+        // One set aside as not a customer payment, then confirmed as one: undoing that puts it back aside.
+        MpesaTransaction::query()->where('payment_id', $payment->id)->where('note', 'like', 'Set aside, then confirmed%')->update([
+            'status' => MpesaTransaction::IGNORED, 'payment_id' => null,
+            'note' => 'Set aside again: its payment was reversed ('.$reason.').', 'updated_at' => now(),
+        ]);
         MpesaTransaction::query()->where('payment_id', $payment->id)->update([
             'status' => MpesaTransaction::NEEDS_REVIEW, 'payment_id' => null,
             'note' => 'The payment recorded from this receipt was reversed ('.$reason.'). Assign it to the right customer, or ignore it if it was a duplicate.',

@@ -42,6 +42,7 @@ it('changes the status of meters not on a connection only', function () {
 
 it('lists meters with counts and raises a job for a faulty installed meter', function () {
     app(MeterStockService::class)->addToStock('S-1 S-2', $this->admin);
+    expect(Meter::query()->whereIn('meter_number', ['S-1', 'S-2'])->count())->toBe(2); // two meters, not "S-1S-2"
     app(CustomerConnectionLifecycleService::class)->createConnectionWithMeter($this->customer->id, ['connectedAt' => now()->toDateString(), 'zone' => 'Hill', 'address' => null, 'meterNumber' => 'S-1', 'initialReading' => '0'], $this->admin);
     $installationId = Connection::query()->first()->meterInstallations()->value('id');
 
