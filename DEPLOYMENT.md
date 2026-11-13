@@ -135,8 +135,11 @@ server {
     index index.php;
     client_max_body_size 12M;
 
-    add_header X-Frame-Options "SAMEORIGIN";
-    add_header X-Content-Type-Options "nosniff";
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    # Browsers then refuse plain http for a year (they ignore it until the certbot step below adds HTTPS).
+    add_header Strict-Transport-Security "max-age=31536000" always;
 
     location / { try_files $uri $uri/ /index.php?$query_string; }
     location ~ \.php$ {
@@ -229,6 +232,8 @@ sudo install -o root -g root -m 644 deploy/backup/belbur-backup.cron /etc/cron.d
 
 Re-run the `install` lines for the scripts after a release that changes them.
 
+The restore check does **not** restore as the `postgres` superuser. The checksum is stored in the same bucket as the dump, so it only catches damage, not a dump replaced on purpose. The script therefore creates a system account and database role called `belbur_restore` with no special rights the first time it runs. That role owns the scratch database, restores the dump into it and counts the rows. A doctored dump then cannot run commands on the server. Anyone with the instance's S3 write access could still plant a bad backup, so keep that IAM role limited to the instance.
+
 **4. Reporting.** Put a random secret of at least 32 characters (`openssl rand -hex 32`) in the app's `.env` as `BACKUP_REPORT_TOKEN`, run `php artisan config:cache`, and set `BACKUP_REPORT_URL=https://<your site>/backups/report/<that secret>` in `/etc/belbur-backup.env`.
 
 **5. Try it now** rather than waiting for the night: `sudo -u belbur /opt/belbur-backup/belbur-backup.sh`, then `sudo /opt/belbur-backup/belbur-restore-check.sh`. Both appear on *Administration → Backups*. Failures also go to `/var/log/belbur-backup.log` and the system log (`journalctl -t belbur-backup`).
@@ -265,7 +270,7 @@ php artisan up
 
 ## 11. Security notes
 
-- Set `TRUSTED_PROXIES=127.0.0.1` (or your load balancer's address range). The default `*` lets any visitor fake their IP address, which weakens sign-in rate limiting.
+- Keep `TRUSTED_PROXIES=127.0.0.1` (or your load balancer's address range). Never `*`: it lets any visitor fake their IP address, which weakens sign-in rate limiting.
 
 - Keep `APP_DEBUG=false`; never commit `.env`. `APP_KEY` encrypts stored import rows; losing it makes them unreadable, so keep a copy in a password manager.
 - Staff sign in with email and password; encourage two-factor authentication under Settings → Security. Deactivate leavers under Administration → Staff (they are signed out at once).

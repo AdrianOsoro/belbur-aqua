@@ -79,9 +79,18 @@ new #[Title('Security settings')] class extends Component {
             throw $e;
         }
 
-        Auth::user()->update([
+        $user = Auth::user();
+        $user->update([
             'password' => $validated['password'],
         ]);
+
+        // A new password ends every other sign-in: other browsers' sessions and "remember me" cookies. Someone
+        // who had stolen one would otherwise keep access after the password was changed.
+        $table = (string) config('session.table', 'sessions');
+        if (config('session.driver') === 'database' && \Illuminate\Support\Facades\Schema::hasTable($table)) {
+            \Illuminate\Support\Facades\DB::table($table)->where('user_id', $user->id)->where('id', '<>', session()->getId())->delete();
+        }
+        $user->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->saveQuietly();
 
         $this->reset('current_password', 'password', 'password_confirmation');
 

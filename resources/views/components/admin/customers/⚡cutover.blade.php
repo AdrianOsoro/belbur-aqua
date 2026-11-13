@@ -17,6 +17,12 @@ use Livewire\WithPagination;
 
 new class extends Component
 {
+    // Office staff only: a second check behind the route, so the component refuses even if mounted elsewhere.
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     use WithPagination;
 
     /** pending: customers with steps left; attention: those that need a decision; all. */
