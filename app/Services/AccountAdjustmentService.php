@@ -6,6 +6,7 @@ use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\User;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
 use App\Support\Staff;
@@ -55,6 +56,14 @@ class AccountAdjustmentService
             throw ValidationException::withMessages(['reference' => 'Adjustment reference must not exceed 255 characters.']);
         }
         $date = $adjustmentDate->toDateString();
+        // Dated as a payment would be: not in the future, and not inside a month already closed (the close dialog
+        // says later corrections go in as adjustments: in an open month, not back into the closed one).
+        if (BusinessDate::isFuture($adjustmentDate)) {
+            throw ValidationException::withMessages(['adjustmentDate' => 'The adjustment date cannot be in the future.']);
+        }
+        if (app(BillingPeriodService::class)->isClosed($adjustmentDate)) {
+            throw ValidationException::withMessages(['adjustmentDate' => $adjustmentDate->format('F Y').' is closed: date the adjustment in an open month (today, usually).']);
+        }
         $hash = Idempotency::hash([
             'customer' => $customer->id, 'connection' => $connection?->id, 'actor' => $createdBy->id,
             'type' => $type, 'amount' => $amount, 'date' => $date,

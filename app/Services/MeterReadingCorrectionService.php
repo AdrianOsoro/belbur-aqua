@@ -159,8 +159,22 @@ class MeterReadingCorrectionService
 
             $previousReading = $this->adjacentBillingReading($reading, true);
             $nextReading = $this->adjacentBillingReading($reading, false);
+            // The final reading of a connection closed or handed over (not of a meter replaced on a live
+            // connection) can be corrected: a mistyped final bill had no way back. The meter's final reading moves
+            // with it, and on a handover so does the new owner's starting reading, while nothing is billed from it.
+            $successor = null;
             if ($installation->removed_at !== null && ! $nextReading) {
-                throw ValidationException::withMessages(['correctedValue' => 'The latest billing reading on a retired meter cannot be changed. It must remain equal to the retirement final reading ('.$installation->final_reading.'). Contact billing support if the retirement record needs reconciliation.']);
+                $closedFinal = Connection::query()->whereKey($installation->connection_id)->value('status') === 'CLOSED'
+                    && ! MeterInstallation::query()->where('connection_id', $installation->connection_id)->where('installed_at', '>', $installation->installed_at)->exists()
+                    && Decimal::compare((string) $reading->reading_value, (string) $installation->final_reading, 4) === 0;
+                if (! $closedFinal) {
+                    throw ValidationException::withMessages(['correctedValue' => 'The latest billing reading on a replaced meter cannot be changed: it is the replacement\'s final reading ('.$installation->final_reading.'), which the new meter\'s starting point depends on.']);
+                }
+                $successor = MeterInstallation::query()->where('meter_id', $installation->meter_id)->where('connection_id', '!=', $installation->connection_id)
+                    ->whereDate('installed_at', $installation->removed_at->toDateString())->where('initial_reading', $installation->final_reading)->lockForUpdate()->first();
+                if ($successor !== null && $successor->readings()->exists()) {
+                    throw ValidationException::withMessages(['correctedValue' => 'The new owner has already been read or billed from this final reading. Correct their first reading instead, or ask for help: both bills depend on it.']);
+                }
             }
             $previousValue = (string) ($previousReading->reading_value ?? $installation->initial_reading);
             if (Decimal::compare($newValue, $previousValue, 4) < 0) {
@@ -213,6 +227,10 @@ class MeterReadingCorrectionService
             // The customer lock taken above keeps this inside the customer-first locking protocol.
             $this->payments->applyCustomerCredit($customer);
             $this->textCorrection($nextBill !== null ? [$bill, $nextBill] : [$bill], $correction);
+            if ($installation->removed_at !== null && ! $nextReading) {
+                $installation->update(['final_reading' => $newValue]);
+                $successor?->update(['initial_reading' => $newValue]);
+            }
 
             return $correction;
         });

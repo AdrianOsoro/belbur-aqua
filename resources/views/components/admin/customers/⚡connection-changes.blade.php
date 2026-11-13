@@ -66,6 +66,17 @@ new class extends Component
         Flux::modal('connection-change')->show();
     }
 
+    /** The tick is for the reading that was checked: another reading or date is checked again. */
+    public function updatedReading(): void
+    {
+        $this->confirmHighUse = false;
+    }
+
+    public function updatedDate(): void
+    {
+        $this->confirmHighUse = false;
+    }
+
     public function save(ConnectionChangeService $service): void
     {
         $actor = Auth::user();
@@ -79,9 +90,11 @@ new class extends Component
             $used = (float) $this->reading - (float) $last;
             $typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation);
             $months = max(1, app(\App\Services\BillingService::class)->monthsCovered($connection, Carbon::parse($this->date)->startOfMonth()));
-            if ($used >= 5 && $typical !== null && (float) $typical > 0 && $used > 3 * (float) $typical * $months) {
+            // A meter with no history yet (fitted this month): the first-bill ceiling the reading form uses.
+            $limit = $typical !== null && (float) $typical > 0 ? 3 * (float) $typical * $months : 30.0 * $months;
+            if ($used >= 5 && $used > $limit) {
                 $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ since the last reading ('.\App\Support\Decimal::format($last, 2)
-                    .'), more than three times the usual '.\App\Support\Decimal::format((string) round((float) $typical * $months, 2), 2).' m³. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+                    .'), more than '.($typical !== null && (float) $typical > 0 ? 'three times the usual '.\App\Support\Decimal::format((string) round((float) $typical * $months, 2), 2) : 'the '.\App\Support\Decimal::format((string) $limit, 0).' expected of a new meter').' m³. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
 
                 return;
             }

@@ -59,6 +59,7 @@ function discoveryOperationsRefusal(callable $operation, callable $observed): vo
 }
 
 it('discovery refuses a handover-month bill on the incoming owner whose billing starts next month', function () {
+    config(['billing.reading_cutoff_day' => 10]); // after the reading day: the handover month is November
     $old = ($this->makeConnection)();
     $incoming = Customer::create(['name' => 'Synthetic incoming owner', 'status' => 'ACTIVE']);
     $new = app(ConnectionChangeService::class)->changeOwner($old, $incoming, '110', Carbon::parse('2026-11-15'), $this->admin);

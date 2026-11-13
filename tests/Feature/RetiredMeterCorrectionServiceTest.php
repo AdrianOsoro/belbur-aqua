@@ -148,9 +148,9 @@ it('rejects retired terminal billing changes even when a later monitoring readin
     expect(($this->snapshot)())->toBe($before);
 })->with([
     'upward beyond final' => ['130.0001', '130.0000', 'Corrected reading cannot be higher than the retired meter final reading (130.0000). The retirement final reading cannot be changed.'],
-    'downward within billing bounds' => ['129.9999', '130.0000', 'The latest billing reading on a retired meter cannot be changed. It must remain equal to the retirement final reading (130.0000). Contact billing support if the retirement record needs reconciliation.'],
-    'downward below the previous reading' => ['119.9999', '130.0000', 'The latest billing reading on a retired meter cannot be changed.'],
-    'historical mismatch is not implicitly reconciled' => ['135.0000', '135.0000', 'The latest billing reading on a retired meter cannot be changed. It must remain equal to the retirement final reading (135.0000). Contact billing support if the retirement record needs reconciliation.'],
+    'downward within billing bounds' => ['129.9999', '130.0000', 'The latest billing reading on a replaced meter cannot be changed: it is the replacement\'s final reading (130.0000), which the new meter\'s starting point depends on.'],
+    'downward below the previous reading' => ['119.9999', '130.0000', 'The latest billing reading on a replaced meter cannot be changed'],
+    'historical mismatch is not implicitly reconciled' => ['135.0000', '135.0000', 'The latest billing reading on a replaced meter cannot be changed: it is the replacement\'s final reading (135.0000), which the new meter\'s starting point depends on.'],
 ]);
 
 it('preserves original pricing audits and allocated payment behavior for earlier active and retired corrections', function (
@@ -375,7 +375,7 @@ it('surfaces retired correction errors in the existing workspace without writes 
 
     expect(($this->snapshot)())->toBe($before);
 })->with([
-    'terminal rejection' => ['terminal', '125.0000', '130.0000', 'The latest billing reading on a retired meter cannot be changed. It must remain equal to the retirement final reading (130.0000). Contact billing support if the retirement record needs reconciliation.'],
+    'terminal rejection' => ['terminal', '125.0000', '130.0000', 'The latest billing reading on a replaced meter cannot be changed: it is the replacement\'s final reading (130.0000), which the new meter\'s starting point depends on.'],
     'missing historical final' => ['earlier', '115.0000', null, 'This retired meter has no recorded final reading. Contact billing support to reconcile the retirement record before correcting any readings.'],
     'monitoring final bound' => ['monitoring', '130.0001', '130.0000', 'Corrected reading cannot be higher than the retired meter final reading (130.0000). The retirement final reading cannot be changed.'],
 ]);

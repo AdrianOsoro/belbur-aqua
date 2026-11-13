@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -165,7 +166,13 @@ class ConnectionChangeService
 
             // The new owner's first bill is next month's, measured from the final reading: the month of the
             // change is billed to the outgoing owner.
-            $next = CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth();
+            // (The month after the one the final reading billed: a handover on the 1st billed the old owner a
+            // December standing fee and started the new owner in January.)
+            $finalBilled = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')->max('billing_period');
+            $next = CarbonImmutable::parse((string) ($finalBilled ?? $date->toDateString()))->startOfMonth()->addMonth();
+            if ($next->toDateString() < CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString()) {
+                $next = CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth();
+            }
             $new = Connection::query()->create([
                 'customer_id' => $newOwner->id, 'zone' => $stored->zone, 'address' => $stored->address, 'tariff_category' => $stored->tariff_category,
                 'status' => 'ACTIVE', 'connected_at' => $next->toDateString(),
@@ -302,7 +309,7 @@ class ConnectionChangeService
             return $value;
         }
         $value = $this->reading($value, 'finalReading');
-        $month = CarbonImmutable::parse($date->toDateString())->startOfMonth();
+        $month = $this->finalMonth($installation, $connection, $date);
         if ($last !== null && ! $last->is_estimated && $last->billing_period->toDateString() === $month->toDateString()) {
             if (Decimal::compare($value, (string) $last->reading_value, 4) !== 0) {
                 throw ValidationException::withMessages(['finalReading' => $month->format('F').' is already billed at '.Decimal::format((string) $last->reading_value, 4).'. Use that as the final reading, or correct that reading first.']);
@@ -313,6 +320,10 @@ class ConnectionChangeService
         // This month already billed on the meter replaced in it: a second bill for the month is refused, so the
         // close waits for the next month (the message used to point to Monitoring and Corrections).
         if (($last === null || $last->billing_period->toDateString() !== $month->toDateString()) && $this->billedOnAnotherMeter($connection, $installation, $month)) {
+            // No water on the new meter since: nothing to bill, the connection just closes.
+            if (Decimal::compare($value, $baseline, 4) === 0) {
+                return $value;
+            }
             throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' is already billed on the meter replaced this month. Close the connection from 1 '
                 .$month->addMonth()->format('F Y').', or date it then: the new meter\'s water is billed with the final reading.']);
         }
@@ -331,6 +342,30 @@ class ConnectionChangeService
             confirmedSameDayReadingId: $this->sameDayReading($installation, $date));
 
         return $value;
+    }
+
+    /**
+     * The month a final reading bills. Closed on the 1st, no water was used in the new month: the month before
+     * (a full standing fee was charged for a month with no supply). Early in a month whose previous month has no
+     * reading yet, the previous month, as an agent's reading that day would (a close on 3 Dec billed December,
+     * with its standing fee, for three days).
+     */
+    private function finalMonth(MeterInstallation $installation, Connection $connection, CarbonInterface $date): CarbonImmutable
+    {
+        $current = CarbonImmutable::parse($date->toDateString())->startOfMonth();
+        $previous = $current->subMonth();
+        $starts = max($installation->installed_at->copy()->startOfMonth()->toDateString(),
+            $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->startOfMonth()->toDateString() : '0000-00-00');
+        if ($previous->toDateString() < $starts) {
+            return $current;
+        }
+        if ((int) CarbonImmutable::parse($date->toDateString())->day === 1) {
+            return $previous;
+        }
+        $previousRead = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+            ->whereDate('billing_period', '>=', $previous->toDateString())->exists();
+
+        return ! $previousRead && ReadingRound::monthFor($date)->toDateString() === $previous->toDateString() ? $previous : $current;
     }
 
     /**

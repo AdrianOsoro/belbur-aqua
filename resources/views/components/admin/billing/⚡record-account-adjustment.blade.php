@@ -76,6 +76,12 @@ new class extends Component
         ]);
 
 
+        // One opening balance per customer: a second one doubled the debt the account started with.
+        if ($validated['type'] === 'OPENING_BALANCE' && \App\Models\AccountAdjustment::query()->where('customer_id', $this->customerId)->where('type', 'OPENING_BALANCE')->exists()) {
+            $this->addError('type', 'This customer already has an opening balance. Use a debit or credit adjustment to change it.');
+
+            return;
+        }
         try {
             $customer = Customer::findOrFail($this->customerId);
             $service->record(
@@ -109,6 +115,7 @@ new class extends Component
         $this->dispatch(
             'account-adjustment-recorded'
         );
+        $this->dispatch('toast', type: 'success', message: 'Adjustment of KES '.\App\Support\Decimal::format((string) $validated['amount']).' recorded.');
     }
 };
 
@@ -197,10 +204,12 @@ new class extends Component
 
         <div class="flex justify-end">
 
+            {{-- Checked before it goes on the account: a mistyped amount (5,000,000) went straight on with no word. --}}
             <flux:button
                 type="submit"
                 variant="primary"
                 wire:loading.attr="disabled"
+                x-on:click="if (! confirm('Record a ' + ({OPENING_BALANCE: 'opening balance', DEBIT_ADJUSTMENT: 'debit (the customer owes more)', CREDIT_ADJUSTMENT: 'credit (the customer owes less)'}[$wire.type] ?? 'adjustment') + ' of KES ' + Number($wire.amount || 0).toLocaleString('en-KE', {minimumFractionDigits: 2}) + '?')) { $event.preventDefault(); }"
             >
                 Record adjustment
             </flux:button>

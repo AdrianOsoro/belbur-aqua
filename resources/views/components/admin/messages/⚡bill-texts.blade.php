@@ -111,6 +111,10 @@ new #[Title('Bill texts to approve')] class extends Component
         $done === 0 && $this->alreadyDealtWith();
     }
 
+    /** The text as the edit dialog loaded it. */
+    #[\Livewire\Attributes\Locked]
+    public string $editingOriginal = '';
+
     public function edit(int $id): void
     {
         $message = $this->held()->find($id);
@@ -121,6 +125,7 @@ new #[Title('Bill texts to approve')] class extends Component
         }
         $this->editingId = $message->id;
         $this->editBody = $message->body;
+        $this->editingOriginal = $message->body;
         Flux::modal('edit-bill-text')->show();
     }
 
@@ -129,10 +134,17 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule()]]);
         // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
-        $saved = $this->held()->whereKey($this->editingId)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => now()]);
-        $this->reset('editingId', 'editBody');
+        // Only over the text as it was when the dialog opened: a reading corrected meanwhile rebuilt it, and saving
+        // put the old reading and amount back (and they were sent).
+        $saved = $this->held()->whereKey($this->editingId)->where('body', $this->editingOriginal)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => now()]);
+        $stillHeld = $this->held()->whereKey($this->editingId)->exists();
+        $this->reset('editingId', 'editBody', 'editingOriginal');
         Flux::modal('edit-bill-text')->close();
-        $saved === 0 && $this->alreadyDealtWith();
+        if ($saved === 0) {
+            $stillHeld
+                ? $this->dispatch('toast', type: 'warning', message: 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.')
+                : $this->alreadyDealtWith();
+        }
     }
 
     private function alreadyDealtWith(): void
@@ -212,7 +224,7 @@ new #[Title('Bill texts to approve')] class extends Component
                 ->join('bills', fn ($join) => $join->on(DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
                     // (Corrected-bill texts too: one for an older month was never offered.)
                     ->orOn('sms_messages.subject', 'like', DB::raw("CONCAT('bill:', bills.id, ':corrected:%')")))
-                ->selectRaw("DISTINCT TO_CHAR(bills.billing_period, 'YYYY-MM') AS month")->orderBy('month')->pluck('month')->all(),
+                ->selectRaw("TO_CHAR(bills.billing_period, 'YYYY-MM') AS month, COUNT(*) AS waiting")->groupByRaw("TO_CHAR(bills.billing_period, 'YYYY-MM')")->orderBy('month')->pluck('waiting', 'month')->map(fn ($n) => (int) $n)->all(),
             'zones' => Zone::names(),
         ];
     }
@@ -252,8 +264,13 @@ new #[Title('Bill texts to approve')] class extends Component
         @if (count($months) > 1)
             <flux:select wire:model.live="month" label="Bill month" class="w-44">
                 <flux:select.option value="">All months</flux:select.option>
-                @foreach ($months as $value)<flux:select.option :value="$value">{{ \Carbon\Carbon::parse($value.'-01')->format('F Y') }}</flux:select.option>@endforeach
+                @foreach ($months as $value => $waiting)<flux:select.option :value="$value">{{ \Carbon\Carbon::parse($value.'-01')->format('F Y') }} ({{ $waiting }})</flux:select.option>@endforeach
             </flux:select>
+        @endif
+        {{-- Texts waiting in other months are said, not only hidden in the list (the dashboard counted them). --}}
+        @php($elsewhere = $month !== '' ? array_sum(array_diff_key($months, [$month => 0])) : 0)
+        @if ($elsewhere > 0)
+            <flux:text class="pb-2 text-amber-700">{{ $elsewhere }} more waiting in other months: choose them under Bill month.</flux:text>
         @endif
         @if ($zones !== [])
             <flux:select wire:model.live="zone" label="Zone" class="w-44">

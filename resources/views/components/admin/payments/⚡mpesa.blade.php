@@ -70,6 +70,13 @@ new #[Title('M-Pesa payments')] class extends Component
         $result = $mpesa->recordImport($import, Auth::user(), array_map('intval', $this->hold));
         $this->reset('hold');
         Flux::modal('confirm-record-statement')->close();
+        // Nothing of it left here: the same statement was opened again on another screen, which took its rows.
+        if ($result['recorded'] + $result['already'] + $result['review'] === 0 && ($newer = MpesaImport::query()->where('id', '>', $import->id)->with('uploader:id,name')->latest('id')->first()) !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Nothing recorded: '.($newer->uploader?->name ?? 'another administrator').' opened a statement at '
+                .$newer->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i').' that took these rows. Record them from there, or from Needs attention below.');
+
+            return;
+        }
         $this->dispatch('toast', type: 'success', message: $result['recorded'].' M-Pesa '.($result['recorded'] === 1 ? 'payment' : 'payments').' recorded'
             .($result['already'] ? '; '.$result['already'].' already recorded by hand' : '')
             .($result['review'] ? '; '.$result['review'].' moved to Needs attention.' : '.'));

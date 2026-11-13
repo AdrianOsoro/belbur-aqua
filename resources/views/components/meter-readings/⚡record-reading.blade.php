@@ -723,9 +723,12 @@ new class extends Component
         <p x-show="used !== null && used < 0" class="rounded-lg bg-red-50 px-3 py-2 text-red-800">
             This is lower than the last reading ({{ $previousReading ?? '—' }}). Check the number, or report a replaced or faulty meter.
         </p>
-        <p x-show="used !== null && used >= 0 && typical !== null && typical > 0 && used > typical * 3" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-            That is more than three times this meter's usual <span x-text="typical"></span> m³. Check the number before saving.
+        {{-- The same rule as on saving (at least 5 m³ and three times usual), and not while saving has asked already. --}}
+        @unless ($errors->has('confirmHighUse'))
+        <p x-show="used !== null && used >= 5 && typical !== null && typical > 0 && used > typical * 3" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+            That is more than three times this meter's usual <span x-text="Number(typical).toFixed(2)"></span> m³. Check the number before saving.
         </p>
+        @endunless
         <p x-show="used === 0" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">No water used since the last bill. Check the meter is working.</p>
     </div>
 

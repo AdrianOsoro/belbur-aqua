@@ -109,6 +109,14 @@ new class extends Component
     }
 
 
+    /** Ticked after checking a corrected reading far above the usual use. */
+    public bool $confirmHighUse = false;
+
+    public function updatedCorrectedValue(): void
+    {
+        $this->confirmHighUse = false; // the tick is for the value that was checked
+    }
+
     /** Validate, then show what will change and ask for confirmation. */
     public function review(\App\Services\MeterReadingCorrectionService $service): void
     {
@@ -116,6 +124,21 @@ new class extends Component
         $this->errorMessage = '';
         $this->validateCorrection();
         $reading = \App\Models\MeterReading::query()->find($this->readingId);
+        // The same check as the reading form: a corrected 5000 for 19.88 went through with one click.
+        if ($reading !== null && $reading->reading_purpose === 'BILLING' && ! $this->confirmHighUse && ($installation = $reading->meterInstallation) !== null) {
+            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $reading->billing_period->toDateString())
+                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+            $used = (float) $this->correctedValue - (float) $previous;
+            $months = max(1, (int) (\App\Models\Bill::query()->where('meter_reading_id', $reading->id)->value('months_covered') ?? 1));
+            $typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation);
+            $limit = $typical !== null && (float) $typical > 0 ? 3 * (float) $typical * $months : 30.0 * $months;
+            if ($used >= 5 && $used > $limit) {
+                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ since the previous reading ('.\App\Support\Decimal::format($previous, 2)
+                    .'), more than '.\App\Support\Decimal::format((string) round($limit, 2), 2).' m³ expected. Check the dial. If the number is right, tick "I have checked the reading" and review again.');
+
+                return;
+            }
+        }
         $this->billChanges = $reading === null ? [] : $service->previewBills($reading, (string) $this->correctedValue);
         Flux::modal('confirm-correction')->show();
     }
@@ -525,6 +548,11 @@ new class extends Component
                     min="0"
                     required
                 />
+                @error('confirmHighUse')
+                    <div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+                        <flux:checkbox wire:model="confirmHighUse" label="I have checked the reading" />
+                    </div>
+                @enderror
 
                 @php
                     $currentValue = (float) $selectedReading->reading_value;
@@ -727,7 +755,7 @@ new class extends Component
                                                 @forelse ($correction->billRevisions as $revision)
                                                     <div class="mb-2">
                                                         <div>{{ $revision->after['bill_number'] }}</div>
-                                                        <div>KES {{ $revision->before['total_charges'] }} → {{ $revision->after['total_charges'] }}</div>
+                                                        <div>KES {{ \App\Support\Decimal::format((string) $revision->before['total_charges']) }} → {{ \App\Support\Decimal::format((string) $revision->after['total_charges']) }}</div>
                                                         <div class="text-xs text-zinc-500">Consumption: {{ $revision->before['consumption'] }} → {{ $revision->after['consumption'] }} m³</div>
                                                     </div>
                                                 @empty

@@ -131,7 +131,7 @@ class ReadingService
                 Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->exists()
                 || $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())->exists()
             )) {
-                throw ValidationException::withMessages(['billingPeriod' => 'This month already has a billing reading or bill. Save this as Monitoring only, or use Reading Corrections to amend the existing billing reading.']);
+                throw ValidationException::withMessages(['billingPeriod' => 'This month already has a billing reading or bill. Save it as "Check only (no bill)", or use Reading Corrections to amend the existing billing reading.']);
             }
 
             if ($readingPurpose === 'BILLING' && $estimateBasis === null) {

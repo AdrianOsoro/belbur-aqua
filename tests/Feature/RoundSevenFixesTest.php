@@ -6,11 +6,13 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
 use App\Models\MpesaTransaction;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\MpesaPayments;
+use App\Services\AccountAdjustmentService;
 use App\Services\BillingPeriodService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
@@ -318,4 +320,39 @@ it('re-uses a failed corrected text for the next correction instead of adding an
 
     $corrections = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->get();
     expect($corrections)->toHaveCount(1)->and($corrections[0]->status)->toBe(SmsMessage::HELD);
+});
+
+it('does not bill a month with no supply when a connection is closed on the 1st', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $this->travelTo(Carbon::parse('2026-12-01 08:00:00', 'Africa/Nairobi'));
+    ($this->billOn)($installation, '2026-11-01', '9', '2026-12-01');
+
+    app(ConnectionChangeService::class)->close($installation->connection->fresh(), '9', Carbon::parse('2026-12-01'), 'Moved out', $this->admin);
+
+    expect(Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', '2026-12-01')->exists())->toBeFalse();
+});
+
+it('corrects a mistyped final reading after a change of owner, moving the new owner\'s start with it', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $newOwner = Customer::create(['customer_number' => 'R9-NEW', 'name' => 'New owner', 'status' => 'ACTIVE', 'phone' => '0712345679']);
+    $new = app(ConnectionChangeService::class)->changeOwner($installation->connection, $newOwner, '45', Carbon::parse('2026-11-20'), $this->admin);
+    $final = MeterReading::query()->where('meter_installation_id', $installation->id)->latest('id')->first();
+
+    app(MeterReadingCorrectionService::class)->correct($final, '9', $this->admin, 'Typed 45 for 9');
+
+    expect((string) $installation->fresh()->final_reading)->toBe('9.0000')
+        ->and((string) $new->meterInstallations()->first()->initial_reading)->toBe('9.0000');
+});
+
+it('refuses an account adjustment dated in the future or in a closed month', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $record = fn (string $date) => app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '100', Carbon::parse($date), $this->admin, 'Test');
+    $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
+    app(BillingPeriodService::class)->close(Carbon::parse('2026-10-01'), $this->admin, 'Test: meter not read');
+
+    expect(fn () => $record('2026-12-05'))->toThrow(ValidationException::class)
+        ->and(fn () => $record('2026-10-15'))->toThrow(ValidationException::class)
+        ->and($record('2026-11-26')->amount)->toBe('100.00');
 });

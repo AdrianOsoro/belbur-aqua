@@ -102,6 +102,11 @@ class EstimationService
         // Calendar dates, not instants: between midnight and 3 am on the 1st, Nairobi's "today" is earlier
         // than the month's last moment in UTC, and the estimate was dated in the next month.
         $readingDate = CarbonImmutable::parse(min($month->endOfMonth()->toDateString(), BusinessDate::today()->toDateString()));
+        // Not before a reading already taken (the month before read late, on the 2nd): the estimate was refused.
+        $lastDate = $preview['installation']->readings()->where('reading_purpose', 'BILLING')->max('reading_date');
+        if ($lastDate !== null && $readingDate->toDateString() < substr((string) $lastDate, 0, 10)) {
+            $readingDate = CarbonImmutable::parse(substr((string) $lastDate, 0, 10));
+        }
 
         $bill = $this->readings->record($preview['installation'], $month, $readingDate, $preview['value'], $actor,
             notes: 'Estimated reading. '.$preview['basis'].'.', expectedConnectionId: $connection->id,

@@ -231,8 +231,9 @@ it('renders both affected bills and their revisions when selecting a corrected r
         ->assertSee('Review both affected bills.')
         ->assertSee($this->bill->bill_number)
         ->assertSee($nextBill->bill_number)
-        ->assertSee('KES 4100.00 → '.$currentTotal)
-        ->assertSee('KES 1750.00 → '.$nextTotal)
+        // (Amounts formatted, as everywhere else: "1121178.04" was shown raw.)
+        ->assertSee('KES 4,100.00 → '.\App\Support\Decimal::format($currentTotal))
+        ->assertSee('KES 1,750.00 → '.\App\Support\Decimal::format($nextTotal))
         ->assertSee('Consumption: 20.0000 → '.$currentConsumption.' m³')
         ->assertSee('Consumption: 10.0000 → '.$nextConsumption.' m³')
         ->assertDontSee('No bill revisions recorded');

@@ -71,6 +71,9 @@ it('closes an active connection with a final bill and returns the meter to stock
 });
 
 it('hands a connection to a new owner: final bill stays with the old owner, the meter carries on', function () {
+    // After the reading day: the handover's final reading bills November (before it, with October unread, it
+    // would bill October, as any reading that day does).
+    config(['billing.reading_cutoff_day' => 10]);
     $old = ($this->customer)('1');
     $new = ($this->customer)('2');
     $connection = ($this->active)($old);
