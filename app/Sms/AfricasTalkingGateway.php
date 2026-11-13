@@ -86,7 +86,7 @@ final class AfricasTalkingGateway implements SmsGateway
      */
     private static function neverConnected(ConnectionException $exception): bool
     {
-        return preg_match('/cURL error (6|7):|cURL error 28: (Connection|Resolving) timed out/', $exception->getMessage()) === 1;
+        return preg_match('/cURL error (6|7):|cURL error 28: (Connection|Resolving) timed out|cURL error 28: Failed to connect/', $exception->getMessage()) === 1;
     }
 
     /** @return array{status: 'UNCONFIRMED', error: string} */

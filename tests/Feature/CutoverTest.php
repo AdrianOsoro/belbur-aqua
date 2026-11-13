@@ -4,6 +4,7 @@ use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
+use App\Models\CustomerImportResult;
 use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
 use App\Models\Meter;
@@ -85,6 +86,9 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
         'batch_id' => $batch->id, 'source_row' => 4, 'category' => 'READY', 'legacy_customer_id' => '9100000000099',
         'fingerprint' => str_repeat('c', 64), 'source_values' => $normalized, 'source_types' => [], 'normalized_values' => $normalized, 'issues' => [],
     ]);
+    // This upload was imported: it created the customer (only such an upload's arrears count).
+    CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $batch->id, 'source_row' => 4,
+        'legacy_customer_id' => '9100000000099', 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $this->customer->id, 'messages' => [], 'imported_by' => $this->admin->id]);
     $this->actingAs($this->admin);
 
     Livewire::test('admin.customers.cutover')

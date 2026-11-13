@@ -31,15 +31,36 @@ new class extends Component
 
     public function mount(): void
     {
-        if ($this->day === '' || strtotime($this->day) === false) {
-            $this->day = BusinessDate::today()->toDateString();
-        }
+        $this->day = $this->validDay($this->day);
         $this->journalMonth = BusinessDate::today()->format('Y-m');
+    }
+
+    // A day or month typed or put in the address is checked, never passed to the date parser raw (that
+    // was a server error): anything not a real past-or-today date falls back to today.
+    public function updatedDay(): void
+    {
+        $this->day = $this->validDay($this->day);
+    }
+
+    public function updatedJournalMonth(): void
+    {
+        $date = \DateTimeImmutable::createFromFormat('!Y-m', $this->journalMonth);
+        if ($date === false || $date->format('Y-m') !== $this->journalMonth || $this->journalMonth > BusinessDate::today()->format('Y-m')) {
+            $this->journalMonth = BusinessDate::today()->format('Y-m');
+        }
+    }
+
+    private function validDay(string $day): string
+    {
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $day);
+
+        return $date !== false && $date->format('Y-m-d') === $day && $day <= BusinessDate::today()->toDateString()
+            ? $day : BusinessDate::today()->toDateString();
     }
 
     public function shift(int $days): void
     {
-        $this->day = Carbon::parse($this->day)->addDays($days)->toDateString();
+        $this->day = $this->validDay(Carbon::parse($this->validDay($this->day))->addDays($days)->toDateString());
     }
 
     public function bank(CashDepositService $deposits): void
@@ -52,13 +73,14 @@ new class extends Component
 
     public function exportJournal(CashUp $cashUp): StreamedResponse
     {
+        $this->updatedJournalMonth();
         $month = Carbon::parse($this->journalMonth.'-01');
 
         return response()->streamDownload(function () use ($cashUp, $month): void {
             $out = fopen('php://output', 'wb');
-            fputcsv($out, ['date', 'item', 'amount_kes'], ',', '"', '');
+            \App\Support\Csv::row($out, ['date', 'item', 'amount_kes'], ',', '"', '');
             foreach ($cashUp->monthJournal($month) as $row) {
-                fputcsv($out, [$row['date'], $row['kind'], $row['amount']], ',', '"', '');
+                \App\Support\Csv::row($out, [$row['date'], $row['kind'], $row['amount']], ',', '"', '');
             }
             fclose($out);
         }, 'accounts-'.$month->format('Y-m').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);

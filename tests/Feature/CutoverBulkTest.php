@@ -4,6 +4,7 @@ use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
+use App\Models\CustomerImportResult;
 use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
 use App\Models\Meter;
@@ -39,6 +40,9 @@ beforeEach(function () {
             'batch_id' => $this->batch->id, 'source_row' => (int) $suffix + 3, 'category' => 'READY', 'legacy_customer_id' => $customer->legacy_customer_id,
             'fingerprint' => hash('sha256', $suffix), 'source_values' => $values, 'source_types' => [], 'normalized_values' => $values, 'issues' => [],
         ]);
+        // This upload was imported: it created the customer (only such an upload's arrears count).
+        CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $this->batch->id, 'source_row' => (int) $suffix + 3,
+            'legacy_customer_id' => $customer->legacy_customer_id, 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $customer->id, 'messages' => [], 'imported_by' => $this->admin->id]);
 
         return [$customer, $installation];
     };

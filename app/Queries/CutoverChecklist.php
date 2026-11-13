@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Models\Customer;
+use App\Models\CustomerImportResult;
 use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
 use App\Support\Decimal;
@@ -209,7 +210,8 @@ final class CutoverChecklist
     }
 
     /**
-     * The spreadsheet OpeningArrears for each legacy ID, from its most recent upload.
+     * The spreadsheet OpeningArrears for each legacy ID, from the upload that actually created the customer.
+     * A file only previewed later (never imported) must not change the balance the go-live confirm posts.
      *
      * @param  array<int, string>  $legacyIds
      * @return array<string, string|null>
@@ -224,6 +226,10 @@ final class CutoverChecklist
             ->join('customer_import_batches', 'customer_import_batches.id', '=', 'customer_import_rows.batch_id')
             ->where('customer_import_batches.status', 'PREVIEWED')
             ->whereIn('customer_import_rows.legacy_customer_id', $legacyIds)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')
+                ->whereColumn('r.batch_id', 'customer_import_batches.id')
+                ->whereColumn('r.legacy_customer_id', 'customer_import_rows.legacy_customer_id')
+                ->where('r.outcome', CustomerImportResult::CREATED))
             ->orderBy('customer_import_batches.created_at')
             ->get(['customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values'])
             ->each(function (CustomerImportRow $row) use (&$arrears): void {

@@ -39,9 +39,9 @@ new #[Title('Financial reports')] class extends Component
     {
         return response()->streamDownload(function () use ($reports): void {
             $out = fopen('php://output', 'wb');
-            fputcsv($out, ['customer_number', 'customer', 'status', ...array_keys(FinancialReports::BANDS), 'total_owed', 'oldest_due', 'account_balance'], ',', '"', '');
+            \App\Support\Csv::row($out, ['customer_number', 'customer', 'status', ...array_keys(FinancialReports::BANDS), 'total_owed', 'oldest_due', 'account_balance'], ',', '"', '');
             $reports->agedDebt($this->search, $this->sort)->lazy(500)->each(function ($row) use ($out): void {
-                fputcsv($out, [$row->customer_number, $row->name, $row->status, ...array_map(fn ($band) => $row->{$band}, array_keys(FinancialReports::BANDS)), $row->total, $row->oldest_due, $row->balance], ',', '"', '');
+                \App\Support\Csv::row($out, [$row->customer_number, $row->name, $row->status, ...array_map(fn ($band) => \App\Support\Decimal::normalize((string) $row->{$band}), array_keys(FinancialReports::BANDS)), \App\Support\Decimal::normalize((string) $row->total), $row->oldest_due, \App\Support\Decimal::normalize((string) $row->balance)], ',', '"', '');
             });
             fclose($out);
         }, 'aged-debt-'.BusinessDate::today()->toDateString().'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
@@ -51,9 +51,9 @@ new #[Title('Financial reports')] class extends Component
     {
         return response()->streamDownload(function () use ($reports): void {
             $out = fopen('php://output', 'wb');
-            fputcsv($out, ['month', 'water_bills', 'fees', 'debit_adjustments', 'total_billed', 'collected', 'collection_efficiency_percent'], ',', '"', '');
+            \App\Support\Csv::row($out, ['month', 'water_bills', 'fees', 'debit_adjustments', 'total_billed', 'collected', 'collection_efficiency_percent'], ',', '"', '');
             foreach ($reports->billingAndCollections($this->months) as $row) {
-                fputcsv($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['efficiency']], ',', '"', '');
+                \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['efficiency']], ',', '"', '');
             }
             fclose($out);
         }, 'billing-and-collections-'.BusinessDate::today()->format('Y-m').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);

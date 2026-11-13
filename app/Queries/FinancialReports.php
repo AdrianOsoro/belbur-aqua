@@ -131,9 +131,15 @@ final class FinancialReports
         $adjustments = DB::table('account_adjustments')->where('type', 'DEBIT_ADJUSTMENT')
             ->where(fn ($q) => $q->whereNull('category')->orWhere('category', '<>', 'REFUND'))->where('adjustment_date', '>=', $from)
             ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(amount) AS amount")->groupByRaw('1');
-        // Payments are UTC instants; months are Nairobi calendar months.
-        $paid = DB::table('payments')->whereNull('reversed_at')->where('paid_at', '>=', BusinessDate::instant($start))
-            ->selectRaw("date_trunc('month', paid_at AT TIME ZONE ?)::date AS month, SUM(amount) AS amount", [BusinessDate::timezone()])->groupByRaw('1');
+        // Payments are UTC instants; months are Nairobi calendar months. As in the accountant's month journal
+        // (CashUp): money counts in the month it was received and a reversal in the month it was made, so a
+        // later reversal never rewrites a closed month. A payment moved between customers is the same money.
+        $tz = BusinessDate::timezone();
+        $received = DB::table('payments')->whereNull('transferred_from_payment_id')->where('paid_at', '>=', BusinessDate::instant($start))
+            ->selectRaw("date_trunc('month', paid_at AT TIME ZONE ?)::date AS month, amount", [$tz]);
+        $reversed = DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', BusinessDate::instant($start))
+            ->selectRaw("date_trunc('month', reversed_at AT TIME ZONE ?)::date AS month, -amount AS amount", [$tz]);
+        $paid = DB::query()->fromSub($received->unionAll($reversed), 'money')->groupBy('month')->selectRaw('month, SUM(amount) AS amount');
 
         $rows = DB::query()->fromSub($series, 's')
             ->leftJoinSub($water, 'water', 'water.month', '=', 's.month')
