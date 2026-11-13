@@ -37,10 +37,12 @@ final class BillReadingMismatch extends Check
         // PostgreSQL numeric arithmetic and ROUND match Decimal's half-away-from-zero rounding.
         // Pick the whole-consumption bracket from the bill's original schedule, not today's tariff.
         $consumption = '(b.current_reading - b.previous_reading)';
+        // A bill covering several months takes its band from the average use per month (BillingService).
+        $monthly = "ROUND({$consumption} / GREATEST(b.months_covered, 1), 4)";
         $rate = "(SELECT bracket.rate_per_m3 FROM tariff_brackets bracket
             WHERE bracket.tariff_schedule_id = b.tariff_schedule_id
-              AND bracket.min_consumption <= {$consumption}
-              AND (bracket.max_consumption IS NULL OR bracket.max_consumption >= {$consumption})
+              AND bracket.min_consumption <= {$monthly}
+              AND (bracket.max_consumption IS NULL OR bracket.max_consumption >= {$monthly})
             ORDER BY bracket.min_consumption, bracket.id LIMIT 1)";
         $charge = "ROUND({$consumption} * {$rate}, 2)";
         $query = $this->bills()->whereRaw("(b.current_reading <> r.reading_value

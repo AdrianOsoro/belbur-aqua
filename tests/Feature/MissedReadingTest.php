@@ -20,6 +20,8 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-15 09:00:00', 'Africa/Nairobi'));
+    // About missed-reading reasons, not the reading convention: read the current month (reading day the 1st).
+    config(['billing.reading_cutoff_day' => 1]);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $tariff = TariffSchedule::create(['name' => 'T', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id]);

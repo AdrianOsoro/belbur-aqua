@@ -33,60 +33,65 @@ beforeEach(function () {
     }
 });
 
-it('counts a month as read from its reading day, and earlier months as done', function () {
-    expect(ReadingRound::isDone(Carbon::parse('2026-11-01')))->toBeFalse()
-        ->and(ReadingRound::isDone(Carbon::parse('2026-10-01')))->toBeTrue()
-        ->and(ReadingRound::isDone(Carbon::parse('2026-12-01')))->toBeFalse();
+// Belbur reads meters early in the following month (owner's decision, 13 Nov 2026): a month's round runs
+// from its reading day (the 25th) to the 24th of the next month. On 13 Nov, October is being read.
+
+it('counts a month as read from the reading day of the following month', function () {
+    expect(ReadingRound::isDone(Carbon::parse('2026-09-01')))->toBeTrue()
+        ->and(ReadingRound::isDone(Carbon::parse('2026-10-01')))->toBeFalse()
+        ->and(ReadingRound::isDone(Carbon::parse('2026-11-01')))->toBeFalse()
+        ->and(ReadingRound::openMonth()->toDateString())->toBe('2026-10-01');
 
     $this->travelTo(Carbon::parse('2026-11-25 08:00:00', 'Africa/Nairobi'));
-    expect(ReadingRound::isDone(Carbon::parse('2026-11-01')))->toBeTrue();
+    expect(ReadingRound::isDone(Carbon::parse('2026-10-01')))->toBeTrue()
+        ->and(ReadingRound::openMonth()->toDateString())->toBe('2026-11-01');
 });
 
-it('refuses to estimate all or close the current month before the reading day', function () {
-    $november = Carbon::parse('2026-11-01');
+it('moves the open month on as soon as the previous month is closed', function () {
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now()]);
 
-    expect(fn () => app(EstimationService::class)->estimateMissing($november, $this->admin))
+    expect(ReadingRound::openMonth()->toDateString())->toBe('2026-11-01');
+});
+
+it('refuses to estimate all or close a month while it is still being read', function () {
+    $october = Carbon::parse('2026-10-01');
+
+    expect(fn () => app(EstimationService::class)->estimateMissing($october, $this->admin))
         ->toThrow(ValidationException::class, 'allowed from 25 November')
-        ->and(fn () => app(BillingPeriodService::class)->close($november, $this->admin, 'Early'))
+        ->and(fn () => app(BillingPeriodService::class)->close($october, $this->admin, 'Early'))
         ->toThrow(ValidationException::class, 'allowed from 25 November');
 
     // A single meter can still be estimated on purpose (a locked gate).
-    $this->travelTo(Carbon::parse('2026-10-13 09:00:00', 'Africa/Nairobi'));
-    expect(app(EstimationService::class)->estimate($this->connection, Carbon::parse('2026-10-01'), $this->admin)->meterReading->is_estimated)->toBeTrue();
+    expect(app(EstimationService::class)->estimate($this->connection, $october, $this->admin)->meterReading->is_estimated)->toBeTrue();
 });
 
-it('allows both once the reading day comes, and always for earlier months', function () {
-    expect(app(EstimationService::class)->estimateMissing(Carbon::parse('2026-10-01'), $this->admin)['estimated'])->toBe(['RR-CON-1']);
-    expect(app(BillingPeriodService::class)->close(Carbon::parse('2026-10-01'), $this->admin)->isClosed())->toBeTrue();
-
+it('allows both once the round is done, and never for the month being read or a future one', function () {
     $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
-    expect(app(EstimationService::class)->estimateMissing(Carbon::parse('2026-11-01'), $this->admin)['estimated'])->toBe(['RR-CON-1']);
-    // Regression: the current month used to be refused as "a future month" (UTC vs Nairobi midnight).
-    expect(app(BillingPeriodService::class)->close(Carbon::parse('2026-11-01'), $this->admin)->isClosed())->toBeTrue()
-        ->and(fn () => app(BillingPeriodService::class)->close(Carbon::parse('2026-12-01'), $this->admin, 'x'))->toThrow(ValidationException::class, 'future');
+    expect(app(EstimationService::class)->estimateMissing(Carbon::parse('2026-10-01'), $this->admin)['estimated'])->toBe(['RR-CON-1']);
+    expect(app(BillingPeriodService::class)->close(Carbon::parse('2026-10-01'), $this->admin)->isClosed())->toBeTrue()
+        ->and(fn () => app(BillingPeriodService::class)->close(Carbon::parse('2026-11-01'), $this->admin, 'x'))->toThrow(ValidationException::class, 'allowed from 25 December')
+        ->and(fn () => app(BillingPeriodService::class)->close(Carbon::parse('2026-12-01'), $this->admin, 'x'))->toThrow(ValidationException::class);
 });
 
 it('follows the reading day set on Settings', function () {
     Settings::save(['billing.reading_cutoff_day' => 10], $this->admin);
 
-    expect(ReadingRound::isDone(Carbon::parse('2026-11-01')))->toBeTrue();
+    expect(ReadingRound::isDone(Carbon::parse('2026-10-01')))->toBeTrue()
+        ->and(ReadingRound::openMonth()->toDateString())->toBe('2026-11-01');
     expect(fn () => Settings::save(['billing.reading_cutoff_day' => 31], $this->admin))->toThrow(ValidationException::class);
 });
 
-it('opens on last month while it is unfinished, explains the reading day, and hides the early buttons', function () {
+it('opens the billing run on the month being read, explains the reading day, and hides the early buttons', function () {
     $this->actingAs($this->admin);
 
     Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-10')
-        ->assertSee('Estimate all 1 missing')->assertSee('Close month');
-
-    Livewire::test('admin.billing.billing-run')->set('month', '2026-11')
         ->assertDontSee('Estimate all')
-        ->assertSee('Estimating all missing readings for November 2026 is allowed from 25 November')
-        ->assertSee('Closing November 2026 is allowed from 25 November');
+        ->assertSee('Estimating all missing readings for October 2026 is allowed from 25 November')
+        ->assertSee('Closing October 2026 is allowed from 25 November');
 
-    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now()]);
-    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-11');
+    Livewire::test('admin.billing.billing-run')->set('month', '2026-09')->assertSee('Close month');
 
     $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
-    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-11')->assertSee('Estimate all 1 missing');
+    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-11')
+        ->set('month', '2026-10')->assertSee('Estimate all 1 missing')->assertSee('Close month');
 });

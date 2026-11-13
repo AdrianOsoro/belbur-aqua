@@ -206,7 +206,11 @@ final class CutoverChecklist
             ->join('connections', 'connections.id', '=', 'meter_installations.connection_id')
             ->join('customers', 'customers.id', '=', 'connections.customer_id')
             ->whereNotNull('customers.legacy_customer_id')
-            ->whereNull('meter_installations.removed_at');
+            ->whereNull('meter_installations.removed_at')
+            // A meter fitted later to replace another was set up by staff, not imported: it has no opening
+            // reading to verify (replacements reopened the checklist and could be "verified as imported").
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('meter_installations as replaced')
+                ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
     }
 
     /**

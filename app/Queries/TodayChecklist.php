@@ -16,6 +16,7 @@ use App\Sms\SmsGateway;
 use App\Support\BackupStatus;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
@@ -132,11 +133,12 @@ final class TodayChecklist
                 ->orderByDesc('total_amount')->limit(self::ROWS)->get()
                 ->map(fn (PaymentArrangement $plan) => ['label' => $plan->customer->name, 'detail' => trim($plan->customer->customer_number.' · '.($plan->customer->phone ?? '').' · '.$plan->end_reason), 'url' => route('admin.billing.accounts.show', ['customer' => $plan->customer_id, 'list' => ['flag' => 'broken_plan']])])->all());
 
-        // Month end: read or estimate the rest before closing.
-        $missing = $missingReadings ?? $this->billingRun->summary($month)['missing_readings'];
-        $daysLeft = (int) $today->diffInDays($month->endOfMonth()->startOfDay());
-        $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in '.$month->format('F').'. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
-            fn () => collect($this->billingRun->missingReadings($month, self::ROWS)->items())
+        // End of the round (the month being read): read or estimate the rest before closing.
+        $readingMonth = ReadingRound::openMonth();
+        $missing = $readingMonth->equalTo($month) && $missingReadings !== null ? $missingReadings : $this->billingRun->summary($readingMonth)['missing_readings'];
+        $daysLeft = (int) $today->diffInDays(ReadingRound::doneFrom($readingMonth)->startOfDay());
+        $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread for '.$readingMonth->format('F').', with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in the round. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
+            fn () => collect($this->billingRun->missingReadings($readingMonth, self::ROWS)->items())
                 ->map(fn ($row) => ['label' => $row->customer_name, 'detail' => $row->connection_number.($row->zone ? ' · '.$row->zone : '').($row->missed_reason ? ' · not read: '.MissedReading::label($row->missed_reason) : ''), 'url' => route('readings.record', ['connection' => $row->id])])->all());
 
         $last = $month->subMonth();

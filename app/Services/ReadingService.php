@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -73,7 +74,13 @@ class ReadingService
             )) {
                 throw ValidationException::withMessages(['operationalContext' => 'Operational readings require an administrator, Monitoring purpose, a valid context and a reason.']);
             }
-            if ($connection->status !== 'ACTIVE' && ($readingPurpose !== 'MONITORING' || $operationalContext === null)) {
+            // Water used before a disconnection is billed: an administrator may record a billing reading for a
+            // disconnected connection for any month up to the one it was disconnected in (a final bill).
+            $finalBill = $connection->status === 'DISCONNECTED' && $readingPurpose === 'BILLING' && Staff::permits($recordedBy, 'manage')
+                && ($disconnectedOn = $connection->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('id')->value('effective_date')) !== null
+                && CarbonImmutable::parse((string) $disconnectedOn)->startOfMonth()->greaterThanOrEqualTo(CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth())
+                && CarbonImmutable::parse((string) $disconnectedOn)->greaterThan(CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth());
+            if ($connection->status !== 'ACTIVE' && ! $finalBill && ($readingPurpose !== 'MONITORING' || $operationalContext === null)) {
                 throw ValidationException::withMessages(['readingPurpose' => 'Non-active connections require an explicit administrator operational monitoring reading with a reason.']);
             }
             if ($installation->removed_at !== null) {

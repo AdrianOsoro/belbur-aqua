@@ -60,6 +60,12 @@ it('lets tariff periods overlap across categories but not within one', function 
 it('creates a commercial tariff and switches a connection to it from the screens', function () {
     Livewire::test('admin.billing.tariffs')->assertSee('Domestic');
     $installation = ($this->connection)('DOMESTIC');
+    // No commercial tariff yet: the change is refused, or every reading would fail to bill.
+    expect(fn () => app(CustomerConnectionLifecycleService::class)->updateConnectionDetails($installation->connection, null, null, $this->admin, 'COMMERCIAL'))
+        ->toThrow(ValidationException::class, 'There is no commercial tariff');
+
+    app(TariffService::class)->create('Commercial', Carbon::parse('2026-01-01'), null, '300.00', 15,
+        [['min_consumption' => '0', 'max_consumption' => null, 'rate_per_m3' => '150']], $this->admin, 'COMMERCIAL');
     app(CustomerConnectionLifecycleService::class)->updateConnectionDetails($installation->connection, null, null, $this->admin, 'COMMERCIAL');
     expect($installation->connection->fresh()->tariff_category)->toBe('COMMERCIAL');
 });

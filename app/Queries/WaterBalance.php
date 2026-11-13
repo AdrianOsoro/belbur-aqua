@@ -168,8 +168,8 @@ final class WaterBalance
      */
     public function latestMonthWithData(): ?CarbonImmutable
     {
-        $today = BusinessDate::today()->startOfMonth();
-        $cap = (ReadingRound::isDone($today) ? $today : $today->subMonth())->toDateString();
+        $previous = BusinessDate::today()->startOfMonth()->subMonth();
+        $cap = (ReadingRound::isDone($previous) ? $previous : $previous->subMonth())->toDateString();
         $latest = DB::query()->fromSub(
             DB::table('bills')->where('status', '<>', 'VOID')->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
                 ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period')),

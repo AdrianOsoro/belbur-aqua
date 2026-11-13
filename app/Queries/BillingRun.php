@@ -32,7 +32,7 @@ final class BillingRun
             'bills' => (int) $bills->bills,
             'total_charges' => Decimal::normalize((string) $bills->total),
             'billed_connections' => (int) $bills->connections,
-            'missing_readings' => $this->missingReadingsQuery($period)->count(),
+            'missing_readings' => $this->missingReadingsQuery($period, includeDisconnected: true)->count(),
             'estimated' => (int) $bills->estimated,
             'billing_period' => $billingPeriod,
         ];
@@ -54,17 +54,20 @@ final class BillingRun
             ->paginate($perPage, pageName: $pageName);
     }
 
-    /** @return LengthAwarePaginator<int, \stdClass> */
-    public function missingReadings(CarbonInterface $month, int $perPage = 25, string $pageName = 'missingPage'): LengthAwarePaginator
+    /**
+     * @param  bool  $includeDisconnected  also connections disconnected during or after the month (billing run only: the agent does not read them)
+     * @return LengthAwarePaginator<int, \stdClass>
+     */
+    public function missingReadings(CarbonInterface $month, int $perPage = 25, string $pageName = 'missingPage', bool $includeDisconnected = false): LengthAwarePaginator
     {
         $period = $this->period($month);
         // Why the meter was not read, when an agent reported it from the walk list.
         $missed = DB::table('missed_readings')->whereColumn('missed_readings.connection_id', 'connections.id')
             ->whereDate('missed_readings.billing_period', $period->toDateString())->latest('missed_readings.id')->limit(1);
 
-        return $this->missingReadingsQuery($period)
+        return $this->missingReadingsQuery($period, $includeDisconnected)
             ->join('customers', 'customers.id', '=', 'connections.customer_id')
-            ->select('connections.id', 'connections.connection_number', 'connections.zone', 'connections.address', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
+            ->select('connections.id', 'connections.connection_number', 'connections.status as connection_status', 'connections.zone', 'connections.address', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
             // The installed meter's number: what the agent finds on the plot.
             ->selectSub(DB::table('meter_installations')->join('meters', 'meters.id', '=', 'meter_installations.meter_id')
                 ->whereColumn('meter_installations.connection_id', 'connections.id')->whereNull('meter_installations.removed_at')
@@ -86,13 +89,19 @@ final class BillingRun
      * Active connections of active customers that had a meter installed during the month but have
      * neither a billing reading nor a bill for it.
      */
-    private function missingReadingsQuery(CarbonImmutable $period): Builder
+    private function missingReadingsQuery(CarbonImmutable $period, bool $includeDisconnected = false): Builder
     {
         $start = $period->toDateString();
         $end = $period->endOfMonth()->toDateString();
 
         return DB::table('connections')
-            ->where('connections.status', 'ACTIVE')
+            // A connection disconnected during or after the month still used water in it: it needs a final bill
+            // (it used to drop off this list, so that water was never billed).
+            ->where(fn (Builder $query) => $query->where('connections.status', 'ACTIVE')
+                ->when($includeDisconnected, fn (Builder $query) => $query->orWhere(fn (Builder $query) => $query->where('connections.status', 'DISCONNECTED')
+                    ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('connection_status_events as e')
+                        ->whereColumn('e.connection_id', 'connections.id')->where('e.event_type', 'DISCONNECTION')->whereDate('e.effective_date', '>', $start)
+                        ->whereRaw('e.id = (SELECT MAX(e2.id) FROM connection_status_events e2 WHERE e2.connection_id = connections.id)')))))
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('customers')
                 ->whereColumn('customers.id', 'connections.customer_id')->where('customers.status', 'ACTIVE'))
             ->where(fn (Builder $query) => $query->whereNull('connections.connected_at')->orWhereDate('connections.connected_at', '<=', $end))

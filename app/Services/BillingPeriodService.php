@@ -22,6 +22,12 @@ class BillingPeriodService
 {
     public function __construct(private BillingRun $run) {}
 
+    /** Whether the month is closed (call inside the bill writer's transaction, after its customer lock). */
+    public function isClosed(CarbonInterface $month): bool
+    {
+        return $this->lockedPeriod($month, forUpdate: false)->isClosed();
+    }
+
     /** Call inside the bill writer's transaction, after its customer lock. */
     public function assertOpen(CarbonInterface $month, string $field = 'billingPeriod'): void
     {
@@ -32,6 +38,7 @@ class BillingPeriodService
 
     public function close(CarbonInterface $month, User $actor, ?string $reason = null): BillingPeriod
     {
+        Staff::admin($actor); // permission first: a meter agent is refused, whatever the month
         $period = $this->month($month);
         // Compare calendar months, not instants: $period is midnight UTC, the business month starts at
         // midnight Nairobi time (3 hours earlier), so an instant comparison called this month "future".

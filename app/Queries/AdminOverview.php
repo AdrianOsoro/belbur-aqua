@@ -10,6 +10,7 @@ use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -52,13 +53,15 @@ final class AdminOverview
     public function data(): array
     {
         $today = BusinessDate::today();
-        $month = $today->startOfMonth();
+        // Readings and bills: the month being read (in early November, October). Money: this calendar month.
+        $month = ReadingRound::openMonth();
+        $calendarMonth = $today->startOfMonth();
         $run = $this->billingRun->summary($month);
 
         // Payment instants are stored in UTC; the month boundaries are Nairobi midnights.
         $collected = Payment::query()->counted()
-            ->where('paid_at', '>=', BusinessDate::instant($month))
-            ->where('paid_at', '<', BusinessDate::instant($month->addMonth()))
+            ->where('paid_at', '>=', BusinessDate::instant($calendarMonth))
+            ->where('paid_at', '<', BusinessDate::instant($calendarMonth->addMonth()))
             ->sum('amount');
 
         // The worklist rows carry the full count and total (window functions run before LIMIT),
@@ -77,6 +80,7 @@ final class AdminOverview
 
         return [
             'month' => $month,
+            'calendarMonth' => $calendarMonth,
             'monthStatus' => $run['status'],
             'readingsDone' => $run['billed_connections'],
             'readingsExpected' => $run['billed_connections'] + $run['missing_readings'],

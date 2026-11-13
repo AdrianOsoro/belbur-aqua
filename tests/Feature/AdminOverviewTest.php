@@ -15,6 +15,8 @@ use Carbon\Carbon;
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-11 09:00:00', 'Africa/Nairobi'));
+    // These tests are about what is shown, not the reading convention: read the current month (reading day the 1st).
+    config(['billing.reading_cutoff_day' => 1]);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $tariff = TariffSchedule::create(['name' => 'Overview', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
     $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 50]);
@@ -44,8 +46,8 @@ it('shows this month\'s progress and the work still to do', function () {
 
     $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()
         ->assertSee('Business overview')->assertSee('November 2026')
-        ->assertSeeInOrder(['Meters read this month', '1', 'of 3', '2 still to read'])
-        ->assertSeeInOrder(['Billed this month', 'KES 1,100.00'])
+        ->assertSeeInOrder(['Meters read for November', '1', 'of 3', '2 still to read'])
+        ->assertSeeInOrder(['Billed for November', 'KES 1,100.00'])
         ->assertSeeInOrder(['Collected this month', 'KES 250.00'])
         ->assertSeeInOrder(['Overdue water bills', 'KES 600.00', '1 customer past the due date'])
         ->assertSeeInOrder(['Meters still to read', 'Still To Read', 'CON-OV2'])

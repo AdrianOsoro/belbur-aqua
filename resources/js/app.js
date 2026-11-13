@@ -57,3 +57,39 @@ new MutationObserver((mutations) => {
         }
     }
 }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['open'] });
+
+/**
+ * Livewire disables a form while it is sent and enables it again when the reply arrives. With no signal
+ * no reply ever arrives, so the Save button stayed disabled for good and the agent had to reload and type
+ * the reading again. A form sent offline (or cut off by the signal dropping) is enabled again shortly
+ * after, and when the signal returns, so "press save again" works. Saving twice is refused by the server.
+ */
+const belburPendingForms = new Map();
+const belburRestoreForm = (form) => {
+    (belburPendingForms.get(form) ?? []).forEach((el) => {
+        el.disabled = false;
+        el.readOnly = false;
+    });
+    belburPendingForms.delete(form);
+};
+document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('wire:submit')) {
+        return;
+    }
+    // Captured before Livewire disables them, so only what was enabled is enabled again.
+    belburPendingForms.set(form, [...form.querySelectorAll('button, input, select, textarea')].filter((el) => !el.disabled && !el.readOnly));
+    if (!navigator.onLine) {
+        setTimeout(() => belburRestoreForm(form), 1500);
+    }
+}, true);
+window.addEventListener('offline', () => belburPendingForms.forEach((_, form) => setTimeout(() => belburRestoreForm(form), 1500)));
+window.addEventListener('online', () => belburPendingForms.forEach((_, form) => belburRestoreForm(form)));
+document.addEventListener('livewire:init', () => {
+    // A reply that arrived: Livewire has enabled the form itself.
+    window.Livewire?.hook?.('commit', ({ component, succeed }) => succeed(() => belburPendingForms.forEach((_, form) => {
+        if (component.el?.contains(form)) {
+            belburPendingForms.delete(form);
+        }
+    })));
+});

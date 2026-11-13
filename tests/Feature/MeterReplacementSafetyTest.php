@@ -131,7 +131,9 @@ it('replaces a billed meter without billing and uses the new baseline for the ne
     expect(Bill::count())->toBe(1)->and($reading->bill->fresh()->getAttributes())->toBe($oldBill);
     $next = app(ReadingService::class)->record($new, Carbon::parse('2026-07-01'), Carbon::parse('2026-07-02'), '8', $this->admin);
     expect($next->previous_reading)->toBe('5.0000')->and($next->current_reading)->toBe('8.0000')
-        ->and($next->consumption)->toBe('3.0000')->and($next->standing_fee)->toBe('200.00')
+        ->and($next->consumption)->toBe('3.0000')
+        // No reading for June (replaced on 1 June, next read for July): two months, two standing fees.
+        ->and($next->months_covered)->toBe(2)->and($next->standing_fee)->toBe('400.00')
         ->and(Bill::count())->toBe(2)->and($reading->bill->fresh()->getAttributes())->toBe($oldBill);
 });
 

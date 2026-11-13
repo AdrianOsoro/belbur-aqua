@@ -10,6 +10,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -132,6 +133,16 @@ class CustomerConnectionLifecycleService
             Staff::admin($actor);
             if ($tariffCategory !== null && ! array_key_exists($tariffCategory, TariffSchedule::CATEGORIES)) {
                 throw ValidationException::withMessages(['editCategory' => 'Choose a tariff.']);
+            }
+            // Without a tariff for the month being read, every reading for this connection would be refused when
+            // it is billed (the agent's readings were thrown away). Add the tariff first, then move the connection.
+            if ($tariffCategory !== null && $tariffCategory !== $connection->tariff_category) {
+                try {
+                    app(BillingService::class)->findTariff(ReadingRound::openMonth(), $tariffCategory);
+                } catch (ValidationException) {
+                    throw ValidationException::withMessages(['editCategory' => 'There is no '.strtolower(TariffSchedule::CATEGORIES[$tariffCategory]).' tariff for '
+                        .ReadingRound::openMonth()->format('F Y').' yet. Add one under Tariffs first, then change the category.']);
+                }
             }
             $connection->update(['zone' => $zone, 'address' => filled($address) ? trim((string) $address) : null]
                 + ($tariffCategory !== null ? ['tariff_category' => $tariffCategory] : []));

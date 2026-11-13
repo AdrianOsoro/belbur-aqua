@@ -35,6 +35,9 @@ final class GoLiveIncomplete extends Check
         $unverified = fn (Builder $q) => $q->selectRaw('1')->from('meter_installations as i')
             ->join('connections as c', 'c.id', '=', 'i.connection_id')
             ->whereColumn('c.customer_id', 'customer.id')->whereNull('i.removed_at')
+            // A meter fitted to replace another was set up by staff after go-live, not imported: nothing to verify.
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('meter_installations as replaced')
+                ->whereColumn('replaced.connection_id', 'i.connection_id')->whereNotNull('replaced.removed_at'))
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('cutover_events as e')
                 ->whereColumn('e.meter_installation_id', 'i.id')->where('e.type', 'OPENING_READING'));
         $query = DB::table('customers as customer')->whereNotNull('customer.legacy_customer_id')

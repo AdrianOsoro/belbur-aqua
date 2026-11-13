@@ -15,6 +15,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
+use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
@@ -147,8 +148,15 @@ class MeterReadingCorrectionService
                 if ($affectedBill->connection_id !== $connection->id) {
                     throw ValidationException::withMessages(['correctedValue' => 'Bill ownership does not match the corrected reading.']);
                 }
-                // A correction recalculates this bill and the next one; both months must be open.
-                $this->periods->assertOpen($affectedBill->billing_period, 'correctedValue');
+                // A correction recalculates this bill and the next one; both months must be open. The one exception
+                // is lowering an estimate to the actual reading that has just been taken: estimates are billed on
+                // that promise, and refusing it left the agent unable to save the reading at all.
+                if (! ($trueUp && $this->periods->isClosed($affectedBill->billing_period))) {
+                    $this->periods->assertOpen($affectedBill->billing_period, 'correctedValue');
+                } else {
+                    ActivityLog::record('estimate trued up', $affectedBill, [],
+                        'Estimated bill '.$affectedBill->bill_number.' in the closed month '.$affectedBill->billing_period->format('F Y').' lowered to the actual reading taken since.');
+                }
             }
 
             $correction = $this->recordCorrection($reading, $oldValue, $newValue, $correctedBy, $reason);
@@ -184,7 +192,7 @@ class MeterReadingCorrectionService
     {
         $before = $this->snapshot($bill);
         $tariff = TariffSchedule::query()->findOrFail($bill->tariff_schedule_id);
-        $result = $this->billingService->calculateForTariff($tariff, $previous, $current, (string) $bill->standing_fee);
+        $result = $this->billingService->calculateForTariff($tariff, $previous, $current, self::monthlyStandingFee($bill), (int) ($bill->months_covered ?? 1));
         // A bill raised by a correction gets a fresh due date for the customer to pay the new amount: it kept the
         // old one, so a paid-up customer became overdue (and due for a disconnection warning) the same day, for
         // money never billed before. A bill must never be overdue on the day it is made.
@@ -250,6 +258,14 @@ class MeterReadingCorrectionService
             ]));
     }
 
+    /** The bill's standing fee for one month (a bill covering several months charged one per month). */
+    private static function monthlyStandingFee(Bill $bill): string
+    {
+        $months = max(1, (int) ($bill->months_covered ?? 1));
+
+        return $months === 1 ? (string) $bill->standing_fee : Decimal::normalize(bcdiv((string) $bill->standing_fee, (string) $months, 4), 2);
+    }
+
     /** @return array{bill_number: string, tariff_schedule_id: int, billing_period: CarbonInterface, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, due_date: CarbonInterface, status: string} */
     private function snapshot(Bill $bill): array
     {
@@ -297,7 +313,7 @@ class MeterReadingCorrectionService
             'bill_number' => (string) $bill->bill_number,
             'month' => $bill->billing_period->format('F Y'),
             'before' => (string) $bill->total_charges,
-            'after' => $this->billingService->calculateForTariff($tariff, $previous, $current, (string) $bill->standing_fee)['total_charges'],
+            'after' => $this->billingService->calculateForTariff($tariff, $previous, $current, self::monthlyStandingFee($bill), (int) ($bill->months_covered ?? 1))['total_charges'],
         ];
     }
 

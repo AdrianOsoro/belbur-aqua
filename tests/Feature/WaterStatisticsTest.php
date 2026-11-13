@@ -154,21 +154,21 @@ it('picks clean axis ticks and readable numbers', function () {
 
 it('opens on the latest month whose reading round is done, not a half-read one', function () {
     config(['billing.reading_cutoff_day' => 25]);
-    ($this->bill)('D1', 'North', '2026-10-01', '10');
-    // November is being read: one meter so far, read today.
+    ($this->bill)('D1', 'North', '2026-09-01', '10');
+    // October is still being read on 11 Nov (meters are read early in the following month): one meter so far.
     $customer = Customer::create(['customer_number' => 'CUS-WSD2', 'name' => 'Household D2', 'status' => 'ACTIVE']);
     $connection = Connection::create(['connection_number' => 'CON-WSD2', 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'zone' => 'North']);
     $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'M-WSD2', 'status' => 'INSTALLED'])->id,
         'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
-    app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-11'), '2', $this->admin);
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-10-01'), Carbon::parse('2026-11-02'), '2', $this->admin);
 
-    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-10');
+    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-09');
     $this->actingAs($this->admin);
-    Livewire::test('admin.reports.water-statistics')->assertSet('month', '2026-10');
-    Livewire::test('admin.reports.water-statistics')->set('month', '2026-11')->assertSee('November 2026 is still being read');
+    Livewire::test('admin.reports.water-statistics')->assertSet('month', '2026-09');
+    Livewire::test('admin.reports.water-statistics')->set('month', '2026-10')->assertSee('October 2026 is still being read');
 
     $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
-    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-11');
+    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-10');
 });
 
 it('leaves voided bills out, as the finance reports do', function () {

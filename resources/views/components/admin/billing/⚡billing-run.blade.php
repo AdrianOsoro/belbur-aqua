@@ -58,13 +58,7 @@ new class extends Component
      */
     private function defaultMonth(): string
     {
-        $today = BusinessDate::today();
-        $previous = $today->startOfMonth()->subMonth();
-        if (! ReadingRound::isDone($today) && \App\Models\BillingPeriod::query()->whereDate('period', $previous->toDateString())->where('status', 'CLOSED')->doesntExist()) {
-            return $previous->format('Y-m');
-        }
-
-        return $today->format('Y-m');
+        return ReadingRound::openMonth()->format('Y-m');
     }
 
     public function updatedMonth(): void
@@ -187,7 +181,7 @@ new class extends Component
 
         return [
             'summary' => $summary,
-            'missing' => $run->missingReadings($period),
+            'missing' => $run->missingReadings($period, includeDisconnected: true),
             'estimatedBills' => $run->estimatedBills($period),
             'heldTexts' => $this->heldTexts()->with('customer:id,name,customer_number')->orderBy('id')->paginate(25, pageName: 'textsPage'),
             'zones' => DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')

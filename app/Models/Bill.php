@@ -35,6 +35,7 @@ class Bill extends Model
         'rate_per_m3',
         'consumption_charge',
         'standing_fee',
+        'months_covered',
         'total_charges',
         'due_date',
         'status',

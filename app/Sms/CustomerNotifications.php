@@ -61,7 +61,7 @@ final class CustomerNotifications
             '{curr}' => Decimal::format((string) $bill->current_reading, 2),
             '{used}' => Decimal::format((string) $bill->consumption, 2),
             '{charge}' => Decimal::format((string) $bill->consumption_charge),
-            '{standing}' => Decimal::format((string) $bill->standing_fee),
+            '{standing}' => Decimal::format((string) $bill->standing_fee).((int) $bill->months_covered > 1 ? ' for '.$bill->months_covered.' months' : ''),
             '{bill}' => Decimal::format((string) $bill->total_charges),
             '{paid}' => Decimal::compare($paid, '0') > 0 ? ' (paid KES '.Decimal::format($paid).')' : '',
             '{balance}' => $balanceLine,

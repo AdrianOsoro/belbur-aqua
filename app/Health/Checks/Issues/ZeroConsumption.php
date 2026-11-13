@@ -20,7 +20,7 @@ final class ZeroConsumption extends Check
 
     public function description(): string
     {
-        return 'Active meters whose recent bills all used no water. The meter may be stuck, bypassed, or readings may be estimated.';
+        return 'Active meters whose recent bills all used almost no water (under 0.1 m³). The meter may be stuck or bypassed, or the readings estimated.';
     }
 
     public function guidance(): string
@@ -36,7 +36,8 @@ final class ZeroConsumption extends Check
             ->selectRaw('ROW_NUMBER() OVER (PARTITION BY r.meter_installation_id ORDER BY b.billing_period DESC) AS position');
         $stuck = DB::query()->fromSub($recent, 'x')->where('x.position', '<=', $bills)
             ->select('x.meter_installation_id')->selectRaw('MIN(x.billing_period) AS since')
-            ->groupBy('x.meter_installation_id')->havingRaw('COUNT(*) = ? AND MAX(x.consumption) = 0', [$bills]);
+            // Nearly no water for months is as suspicious as none: a meter reading 0.44, 0.003, 0 was missed.
+            ->groupBy('x.meter_installation_id')->havingRaw('COUNT(*) = ? AND MAX(x.consumption) < 0.1', [$bills]);
         $query = DB::table('meter_installations as i')
             ->joinSub($stuck, 'stuck', 'stuck.meter_installation_id', '=', 'i.id')
             ->join('meters as m', 'm.id', '=', 'i.meter_id')
@@ -45,6 +46,6 @@ final class ZeroConsumption extends Check
             ->whereNull('i.removed_at')->where('c.status', 'ACTIVE');
 
         return $this->columns($query, 'i.id', "CONCAT(c.connection_number, ' / meter ', m.meter_number)", 'NULL',
-            "No water used in the last {$bills} bills.", "'Some water use'", "CONCAT('0 m³ since ', TO_CHAR(stuck.since, 'Mon YYYY'))");
+            "Almost no water (under 0.1 m³) in each of the last {$bills} bills.", "'Some water use'", "CONCAT('Under 0.1 m³ a month since ', TO_CHAR(stuck.since, 'Mon YYYY'))");
     }
 }

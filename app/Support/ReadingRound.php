@@ -2,38 +2,54 @@
 
 namespace App\Support;
 
+use App\Models\BillingPeriod;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The monthly meter-reading round. Until the reading day (Settings → Collections and billing) the round
- * is still going, so a month cannot be estimated in bulk or closed: doing so early would bill hundreds of
- * meters on estimates before the agent has read them. A single connection can still be estimated on
- * purpose (a locked gate), each with its own confirmation.
+ * The monthly meter-reading round. Belbur reads meters in the first days of the following month (owner's
+ * decision, 13 Nov 2026): a month's round runs from its reading day (Settings → Collections and billing,
+ * default the 25th) to the day before the reading day of the next month. So on 2 October a reading bills
+ * September, and on 26 October it bills October. Until a month's round is done it cannot be estimated in
+ * bulk or closed: doing so early would bill hundreds of meters on estimates while the agent is still
+ * reading them. A single connection can still be estimated on purpose (a locked gate), with its own
+ * confirmation. The agent's phone, the billing run and the dashboard all use the same month.
  */
 final class ReadingRound
 {
-    /** Day of the month from which that month's round counts as done. */
+    /** Day of the month on which the round moves on to that month. */
     public static function cutoffDay(): int
     {
         return max(1, min(28, (int) config('billing.reading_cutoff_day', 25)));
     }
 
-    /** Whether the month's reading round is done: an earlier month, or this month on or after the reading day. */
+    /**
+     * The month readings taken today are for: before the reading day, the previous month while it is still
+     * open (not closed); otherwise this month.
+     */
+    public static function openMonth(): CarbonImmutable
+    {
+        $today = BusinessDate::today();
+        $previous = $today->startOfMonth()->subMonth();
+        if ($today->day < self::cutoffDay()
+            && BillingPeriod::query()->whereDate('period', $previous->toDateString())->where('status', 'CLOSED')->doesntExist()) {
+            return $previous;
+        }
+
+        return $today->startOfMonth();
+    }
+
+    /** Whether the month's reading round is done: from the reading day of the following month. */
     public static function isDone(CarbonInterface $month): bool
     {
-        $month = self::month($month);
-        $today = BusinessDate::today();
-
-        return $month->lessThan($today->startOfMonth())
-            || ($month->equalTo($today->startOfMonth()) && $today->day >= self::cutoffDay());
+        return BusinessDate::today()->greaterThanOrEqualTo(self::doneFrom($month));
     }
 
     /** The first day bulk estimates and closing are allowed for the month. */
     public static function doneFrom(CarbonInterface $month): CarbonImmutable
     {
-        return self::month($month)->day(self::cutoffDay());
+        return self::month($month)->addMonthNoOverflow()->day(self::cutoffDay());
     }
 
     /** Refuse a bulk action while the month's reading round is still going. */

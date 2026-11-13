@@ -146,7 +146,8 @@ class MeterService
             }
 
             if (Decimal::compare($finalReading, $previousReading, 4) !== 0) {
-                throw ValidationException::withMessages(['oldMeterFinalReading' => 'Bill this final reading first, then return here to replace the meter. Payment is not required.']);
+                throw ValidationException::withMessages(['oldMeterFinalReading' => 'Bill this final reading first, then return here to replace the meter. Payment is not required. '
+                    .'If this month is already billed, correct its reading to this final reading under Reading corrections instead.']);
             }
 
             /*
