@@ -173,7 +173,10 @@ new class extends Component
         $this->perform(function () use ($service) {
             $service->cancel($this->selectedRequest(), Auth::user(), $this->notes);
             Flux::modal('confirm-cancel-reconnection')->close();
+            // A new request can be started from here: with the old retry key it came back as the cancelled one.
             $this->notes = '';
+            $this->selectedRequestId = null;
+            $this->requestOperationKey = (string) Str::uuid();
             $this->successMessage = 'Request cancelled. The fee is no longer charged; anything paid towards it is now credit on the account.';
         });
     }
@@ -412,6 +415,10 @@ new class extends Component
                         <dt class="text-zinc-500">Request</dt><dd class="flex flex-wrap items-center gap-2">{{ $request->request_number }} <x-ui.status-badge :status="$request->status" /></dd>
                         <dt class="text-zinc-500">Fee required</dt><dd><x-ui.money :amount="$request->fee_amount" /></dd>
                         <dt class="text-zinc-500">Fee paid</dt><dd><x-ui.money :amount="$request->payment_allocations_sum_amount ?? '0.00'" /></dd>
+                        @php($byCredit = \App\Support\Decimal::subtract(\App\Support\Decimal::subtract((string) $request->fee_amount, (string) ($request->payment_allocations_sum_amount ?? '0.00')), (string) $feeOutstanding))
+                        @if (\App\Support\Decimal::compare($byCredit, '0') > 0)
+                            <dt class="text-zinc-500">Covered by account credit</dt><dd class="text-green-700"><x-ui.money :amount="$byCredit" /></dd>
+                        @endif
                         <dt class="text-zinc-500">Fee outstanding</dt><dd class="font-semibold"><x-ui.money :amount="$feeOutstanding" /></dd>
                     @endif
                 </dl>
@@ -437,11 +444,11 @@ new class extends Component
                         </flux:modal.trigger>
                         <x-ui.confirm name="confirm-reconnection-fee" title="Charge the reconnection fee?" action="requestFee" confirmLabel="Charge {{ 'KES '.\App\Support\Decimal::format((string) config('billing.reconnection_fee')) }}">
                             <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is charged <strong><x-ui.money :amount="(string) config('billing.reconnection_fee')" /></strong> now. Any credit on the account pays it straight away.</p>
-                            <p>Water stays off. Taking the charge back later needs an account adjustment.</p>
+                            <p>Water stays off. If the customer changes their mind, Cancel request drops the fee.</p>
                         </x-ui.confirm>
                     @endif
 
-                    <flux:textarea wire:model="notes" label="Notes" rows="2" />
+                    <flux:textarea wire:model.live.blur="notes" label="Notes" rows="2" />
 
                     @if ($request?->status === 'PENDING')
                         <flux:text>Step 2. Approve once the fee is paid and water bills are settled, or record an exception below.</flux:text>

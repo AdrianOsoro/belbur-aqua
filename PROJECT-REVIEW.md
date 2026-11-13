@@ -1,6 +1,6 @@
 # Belbur Aqua engineering review
 
-Review date: 13 November 2026. Scope: the current working tree, including existing uncommitted changes. This is an architecture and source review with local verification, not a production penetration test or a measured production capacity assessment. No application behavior was changed for this review.
+Review date: 13 November 2026. Base commit: `c905167`. Scope: the working tree, including existing uncommitted changes. Additional source/test edits appeared during the review; isolated test runs exercise their copied source snapshot, not edits made after that copy. This is an architecture and source review with local verification, not a production penetration test or a measured production capacity assessment. No application behavior was changed for this review.
 
 ## Overall assessment
 
@@ -190,6 +190,7 @@ Domain services receive and validate an explicit actor, but generic activity log
 - **Zone names are identity:** connections use a mutable text name and outages use arrays of names. Stable zone IDs would reduce cross-table rename/merge synchronization, particularly when ended or queued notices reference old names.
 - **Build reproducibility:** font downloading adds external network availability to asset builds. Consider checked-in/self-hosted licensed font assets. CI and deployment document different Node versions; standardize the supported build runtime.
 - **Python tool checks are absent from CI:** the workflow runs PHP and browser checks but not the isolated-runner unit tests or the bridge's Python tests. Add them as independent jobs where their filesystem/process requirements are supported.
+- **Static analysis does not cover embedded component PHP:** `phpstan.neon` includes app/bootstrap/config/database/routes, but excludes the PHP embedded in Livewire Blade components. Keep consequential logic in analyzed services and consider supported component analysis or extracting complex component classes.
 
 ## Architecture and scalability recommendations
 
@@ -227,6 +228,10 @@ The UI has useful safeguards: confirmation flows, signed/locked operation identi
 
 The reading component catches browser photo-conversion failures and falls back to the original upload, which is appropriate. The generic pending-form Map needs failure/navigation cleanup so detached forms and controls are not retained after unsuccessful requests. Verify keyboard focus, mobile layouts, slow connections, upload failures and stale open tabs with browser tests. No claim of full accessibility compliance is established by the current tests.
 
+### Developer bridge
+
+The personal Python bridge is separate from the application runtime. It restricts tasks to owner-authored issues with explicit prefixes, distinguishes review from implementation tools, keeps work in separate worktrees, persists task claims and publishes draft PRs without merging. Its local unit tests passed (5 tests). Preserve that separation. The documented tool allowlist is not an operating-system sandbox; avoid treating it as containment for arbitrary repository content. Add its tests to CI and use an actual secret scanner if publishing automation expands. No bridge worker or external agent task was started by this review.
+
 ### Security and operations
 
 Keep private storage, active-user revalidation, login limiting, CSV formula escaping and bounded XML/ZIP parsing. Those are sound controls. Avoid passing secrets in callback paths where practical; otherwise explicitly redact nginx/proxy/application URLs and provider payloads, rotate tokens and minimize logged customer/payment information. `MpesaCallbackController` logs rejected full payloads, and the fallback SMS gateway logs message contents; these need an intentional retention/access policy.
@@ -252,7 +257,15 @@ Highest-value additional regressions:
 9. Query/memory budgets for one-account payment, global collections, CSV and bulk print on realistic distributions.
 10. Full restore of database, private files and decryption key with financial reconciliation.
 
-Verification results from this review are recorded below after the local runs complete. Production services, external providers, live cloud backups and deployed infrastructure were not accessed. Browser execution, dependency vulnerability feeds and production load tests were not performed; installed versions alone do not establish security or capacity.
+Local verification:
+
+- **Disposable PostgreSQL/Pest:** the compact rerun passed **1,743 tests, 43,834 assertions, zero skipped tests, zero failures/errors and zero PHPUnit issue events** in 210.15 seconds of test execution. The runner confirmed clean database shutdown and removed its owned temporary checkout. It used locally installed PostgreSQL 18.6; CI uses PostgreSQL 17.
+- **Earlier full run:** returned nonzero. Its very long output did not retain an actionable failure excerpt in this review, so it was followed by the compact run above. The working tree changed between snapshots; a later pass does not identify the earlier failure's cause.
+- **PHPStan:** the initial and final level-7 runs passed with zero errors. The final run required permission for the analyzer's local loopback socket.
+- **Pint:** the final recheck failed on `fully_qualified_strict_types` in `app/Support/AdminNavigation.php` and `no_unused_imports` in `tests/Feature/ReadingsFieldFixesTest.php`; no formatting fix was applied by this review.
+- **Python developer bridge:** 5 local unit tests passed.
+
+Production services, external providers, live cloud backups and deployed infrastructure were not accessed. Browser execution, dependency vulnerability feeds and production load tests were not performed; installed versions alone do not establish security or capacity. The findings are primarily source-derived and the proposed concurrent failure cases are not newly added regression tests.
 
 ## Suggested delivery sequence
 

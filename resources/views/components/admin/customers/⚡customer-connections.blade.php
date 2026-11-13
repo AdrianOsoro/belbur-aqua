@@ -394,7 +394,7 @@ new class extends Component
             <button type="button" class="text-xs font-medium text-teal-700 hover:underline" wire:click="editDetails({{ $connection->id }})">Edit zone, address or tariff</button>
         </div>
 
-        @if ($connection->address)
+        @if (\App\Models\Connection::usableAddress($connection->address))
 
             <div class="mt-2 text-sm">
                 {{ $connection->address }}

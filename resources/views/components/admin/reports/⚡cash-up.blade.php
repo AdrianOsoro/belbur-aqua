@@ -177,7 +177,6 @@ new class extends Component
                         <flux:button type="submit" variant="danger" size="sm">Remove deposit</flux:button>
                         <flux:button type="button" size="sm" wire:click="$set('removingDepositId', null)">Keep it</flux:button>
                     </form>
-                    <flux:error name="removeReason" />
                 @else
                     · <button type="button" class="ba-tap text-xs underline" wire:click="$set('removingDepositId', {{ $deposit->id }})">Remove</button>
                 @endif
@@ -190,7 +189,8 @@ new class extends Component
             <flux:checkbox wire:model="moreThanOnHand" label="More than the cash on hand is right" />
             <flux:button type="submit">Record deposit</flux:button>
         </form>
-        <flux:error name="depositAmount" /><flux:error name="depositReference" /><flux:error name="depositDate" />
+        {{-- The fields show their own errors; only the date (not a field here) needs one. --}}
+        <flux:error name="depositDate" />
     </section>
 
     <section class="space-y-2 border-t pt-4">

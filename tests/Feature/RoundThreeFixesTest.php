@@ -6,11 +6,13 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MpesaTransaction;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Queries\BillingRun;
 use App\Queries\CashUp;
+use App\Queries\TodayChecklist;
 use App\Services\AccountService;
 use App\Services\CashDepositService;
 use App\Services\ConnectionStatusService;
@@ -18,7 +20,9 @@ use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Services\ReconnectionService;
 use App\Sms\CustomerNotifications;
+use App\Sms\MessageTemplate;
 use App\Sms\Messenger;
 use App\Support\BusinessDate;
 use Carbon\Carbon;
@@ -166,4 +170,39 @@ it('checks a back-dated deposit against the cash on hand on every later day', fu
 
     expect(fn () => app(CashDepositService::class)->record(now()->subDays(2), '1000.00', 'SLIP-2', $this->admin))
         ->toThrow(ValidationException::class);
+});
+
+it('starts a new reconnection request after one was cancelled', function () {
+    $installation = ($this->installation)();
+    $installation->connection->update(['status' => 'DISCONNECTED']);
+    $service = app(ReconnectionService::class);
+    $first = $service->request($installation->connection, $this->admin);
+    $service->cancel($first, $this->admin, 'Customer moved away');
+
+    $second = $service->request($installation->connection, $this->admin);
+
+    expect($second->id)->not->toBe($first->id)->and($second->status)->toBe('PENDING')->and($second->fee_amount)->toBe('1000.00');
+});
+
+it('asks for a check before saving a large first reading on a new meter', function () {
+    $installation = ($this->installation)();
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $this->actingAs($agent);
+
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $installation->connection_id)
+        ->set('nextAfterSave', false)->set('currentReading', '400')->call('recordReading')
+        ->assertHasErrors('confirmHighUse');
+    expect(Bill::query()->count())->toBe(0);
+});
+
+it('lists statement payments matched but not recorded on Today', function () {
+    MpesaTransaction::query()->create(['source' => 'STATEMENT', 'trans_id' => 'TKR2000008', 'amount' => '3000', 'paid_at' => now(), 'status' => MpesaTransaction::MATCHED]);
+
+    expect(collect(app(TodayChecklist::class)->items())->pluck('key'))->toContain('mpesa-matched');
+});
+
+it('does not write "KES KES" when a message says KES {balance}', function () {
+    $customer = ($this->installation)()->connection->customer;
+
+    expect(MessageTemplate::render('Your balance is KES {balance}.', $customer, '2728.97'))->toBe('Your balance is KES 2,728.97.');
 });

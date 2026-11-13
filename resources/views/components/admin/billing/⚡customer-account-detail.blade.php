@@ -121,8 +121,10 @@ new class extends CustomerEditingComponent
         $onPlan ? ['blue', 'calendar', 'On a payment plan: no reminders or disconnection while it is kept.'] : null,
         $onHold ? ['blue', 'pause-circle', 'Collections paused until '.$onHold->until->format('j M Y').': '.$onHold->reason] : null,
         // Same rule, same figures as the Disconnections list (one definition, so the two cannot disagree).
-        $active->isNotEmpty() && app(\App\Queries\CollectionsWorklist::class)->isDue($customer->id)
-            ? ['red', 'exclamation-triangle', 'Due for disconnection: KES '.\App\Support\Decimal::format($overdue).' overdue for '.$overdueDays.' days.'] : null,
+        // The list's own row: its amount is what is overdue past the disconnection days, as in the warning text
+        // (all overdue water, a bigger figure, was shown here).
+        $active->isNotEmpty() && ($due = app(\App\Queries\CollectionsWorklist::class)->dueForDisconnection()->where('customers.id', $customer->id)->first()) !== null
+            ? ['red', 'exclamation-triangle', 'Due for disconnection: KES '.\App\Support\Decimal::format((string) $due->overdue).' overdue since '.\Carbon\CarbonImmutable::parse($due->since)->format('j M Y').'.'] : null,
         $estimated ? ['amber', 'calculator', 'The last bill used an estimated reading. Read the meter on the next round.'] : null,
         ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,
         \App\Support\Decimal::compare($serviceFeeOutstanding, '0') > 0 ? ['blue', 'wrench-screwdriver', 'New service fee still due: KES '.\App\Support\Decimal::format($serviceFeeOutstanding).'.'] : null,
@@ -372,7 +374,7 @@ new class extends CustomerEditingComponent
                             <div class="flex items-start justify-between gap-3 text-sm">
                                 <div class="min-w-0">
                                     <p class="font-medium text-zinc-900">{{ $connection->connection_number }}</p>
-                                    <p class="text-xs text-zinc-500">{{ collect([$connection->zone, $connection->address])->filter()->join(' · ') ?: 'No zone or address' }}@unless ($connection->has_meter) · no meter @endunless</p>
+                                    <p class="text-xs text-zinc-500">{{ collect([$connection->zone, \App\Models\Connection::usableAddress($connection->address)])->filter()->join(' · ') ?: 'No zone or address' }}@unless ($connection->has_meter) · no meter @endunless</p>
                                 </div>
                                 <x-ui.status-badge :status="$connection->status" />
                             </div>

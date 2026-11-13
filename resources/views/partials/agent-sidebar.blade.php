@@ -15,7 +15,7 @@
         </a>
 
         <flux:header class="border-b border-zinc-200 bg-white">
-            <a href="{{ route('dashboard') }}" class="me-4 flex shrink-0 items-center" wire:navigate>
+            <a href="{{ route('dashboard') }}" class="ba-tap-button me-4 flex shrink-0 items-center" wire:navigate>
                 <img src="{{ asset('images/brand/mark.png') }}" alt="Belbur Aqua Limited" width="36" height="36" class="size-9 sm:hidden">
                 <img src="{{ asset('images/brand/logo.png') }}" alt="Belbur Aqua Limited" width="148" height="40" class="hidden h-10 w-auto sm:block">
             </a>

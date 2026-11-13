@@ -20,6 +20,9 @@ final class MessageTemplate
         $balance ??= '0.00';
         $owed = Decimal::compare($balance, '0') > 0 ? 'KES '.Decimal::format($balance) : 'KES 0.00';
 
+        // {balance} already says "KES": written as "KES {balance}" it read "KES KES 2,728.97".
+        $body = (string) preg_replace('/\bKES\.?\s*\{balance\}/i', '{balance}', $body);
+
         return strtr($body, [
             '{name}' => $customer->name,
             '{first_name}' => strtok($customer->name, ' ') ?: $customer->name,

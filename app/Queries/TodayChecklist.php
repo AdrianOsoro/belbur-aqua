@@ -70,7 +70,7 @@ final class TodayChecklist
         // Texts tell customers how to pay and whom to call: with these unset they read "please pay via M-Pesa  to
         // avoid disconnection" (Settings, Business details).
         $missing = array_keys(array_filter(['the M-Pesa Paybill' => config('billing.business.mpesa_paybill'), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
-        $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(', ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
+        $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(' and ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
 
         // Backups: reported by the backup tool on the server (config/backup.php).
         $backup = BackupStatus::backupProblem();
@@ -105,7 +105,14 @@ final class TodayChecklist
             fn () => MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)->orderByDesc('amount')->limit(self::ROWS)->get()
                 ->map(fn (MpesaTransaction $t) => ['label' => $money($t->amount).' · '.$t->trans_id, 'detail' => trim(($t->payer ?? '').($t->account_reference ? ' · typed "'.$t->account_reference.'"' : '')), 'url' => route('admin.payments.mpesa', ['start' => 1]).'#queue-heading'])->all());
 
-        $held = SmsMessage::query()->where('status', SmsMessage::HELD)->count();
+        // Statement payments matched to a customer but not recorded yet: the customer still looks unpaid (and
+        // can be warned) until someone presses Record.
+        $matched = MpesaTransaction::query()->where('status', MpesaTransaction::MATCHED)->count();
+        $add('mpesa-matched', $matched > 0, 'amber', 'banknotes', $matched.' M-Pesa '.($matched > 1 ? 'payments are' : 'payment is').' matched to a customer but not recorded yet.', 'Record them', route('admin.payments.mpesa').'#queue-heading');
+
+        // Only texts that would still be sent: one for a bill past its due date is skipped when released.
+        $held = SmsMessage::query()->where('status', SmsMessage::HELD)->where(fn ($q) => $q->where('subject', 'like', 'bill:%:corrected:%')
+            ->orWhereIn('subject', DB::table('bills')->where('due_date', '>=', $today->toDateString())->selectRaw("CONCAT('bill:', id)")))->count();
         $add('held', $held > 0, 'amber', 'chat-bubble-left-right', $held.' bill '.($held > 1 ? 'texts are' : 'text is').' waiting for you to approve. Check the readings, then send.', 'Approve texts', route('admin.messages.bills'));
 
         $ready = $this->readyToReconnect()->count();

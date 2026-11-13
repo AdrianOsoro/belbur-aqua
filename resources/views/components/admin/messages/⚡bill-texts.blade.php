@@ -261,7 +261,7 @@ new #[Title('Bill texts to approve')] class extends Component
                                 </details>
                             </td>
                             <td class="ba-table-actions whitespace-nowrap text-right">
-                                <flux:button size="sm" variant="primary" wire:click="sendOne({{ $text->id }})">Send</flux:button>
+                                <flux:button size="sm" variant="primary" wire:click="sendOne({{ $text->id }})" :wire:confirm="$text->warning ? 'Send this text although: '.$text->warning : null">Send</flux:button>
                                 <flux:dropdown align="end">
                                     <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $text->customer_name }}" />
                                     <flux:menu>

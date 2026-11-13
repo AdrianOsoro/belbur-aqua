@@ -53,7 +53,7 @@ class ReconnectionService
             }
             $this->disconnected($connection);
             $existing = ReconnectionRequest::query()->where('connection_id', $connection->id)
-                ->where('status', '!=', 'CONFIRMED')->lockForUpdate()->first();
+                ->whereIn('status', ['PENDING', 'APPROVED'])->lockForUpdate()->first(); // a cancelled request does not block a new one
             if ($existing) {
                 $this->ownership($existing, $customer);
                 $this->currentCycle($existing, $connection);
@@ -212,7 +212,7 @@ class ReconnectionService
     {
         $reason = trim($reason);
         if (mb_strlen($reason) < 3) {
-            throw ValidationException::withMessages(['reason' => 'Say why the request is cancelled.']);
+            throw ValidationException::withMessages(['reason' => 'Say why the request is cancelled (at least 3 characters).']);
         }
 
         return $this->locked($request, function (ReconnectionRequest $request, Connection $connection, Customer $customer) use ($actor, $reason) {

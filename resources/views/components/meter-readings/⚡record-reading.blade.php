@@ -47,6 +47,9 @@ new class extends Component
     #[Locked]
     public array $pendingConfirmation = [];
 
+    /** m³ a month above which a meter's first bill is checked before saving (no usual use to compare with yet). */
+    private const FIRST_BILL_CEILING = 30;
+
     public function mount(): void
     {
         $this->billingPeriod = \App\Support\ReadingRound::openMonth()->toDateString();
@@ -232,6 +235,22 @@ new class extends Component
 
         // Far above this meter's usual use: most likely a misread or a typo (42.0 for 4.20 became a KES 8,705
         // bill). It is saved only once someone has checked the dial and ticked the box.
+        // A meter with no bills yet has no usual use: compare with a ceiling per month instead (400 m³ typed on a
+        // new meter became a KES 90,200 bill with no question asked).
+        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
+            && app(\App\Queries\MeterReadings::class)->typicalConsumption($installation) === null) {
+            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
+                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+            $used = (float) $this->currentReading - (float) $previous;
+            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
+            $ceiling = self::FIRST_BILL_CEILING * $months;
+            if ($used > $ceiling) {
+                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ on this meter\'s first bill, more than '.$ceiling
+                    .' m³. Check the dial and the starting reading ('.\App\Support\Decimal::format($previous, 2).'). If the number is right, tick "I have checked the reading" and save again.');
+
+                return;
+            }
+        }
         if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
             && ($typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation)) !== null && (float) $typical > 0) {
             // The reading before this month (an estimate for this month itself would be replaced, not added to).
@@ -380,6 +399,14 @@ new class extends Component
         $activeInstallation = $selectedConnection?->meterInstallations->firstWhere('id', $this->selectedInstallationId);
         $lastBilling = $activeInstallation?->readings()->where('reading_purpose', 'BILLING')
             ->orderByDesc('billing_period')->orderByDesc('id')->first(['billing_period', 'reading_value', 'is_estimated', 'estimate_basis']);
+        // For the live "used since last bill" check: the reading before this month. When this month was billed on an
+        // estimate the reading replaces it, so the estimate is not the one to compare with.
+        // (Usually the last billing reading itself: a second read only when that one is for this month.)
+        $thisMonth = $this->billingPeriod !== '' ? Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString() : null;
+        $beforeThisMonth = $lastBilling === null || $thisMonth === null || $lastBilling->billing_period->toDateString() < $thisMonth
+            ? $lastBilling?->reading_value
+            : $activeInstallation?->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $thisMonth)
+                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value');
 
         return [
             'missedReport' => $activeInstallation && $this->billingPeriod !== ''
@@ -394,7 +421,7 @@ new class extends Component
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
             // One query gives the baseline and whether that last bill was estimated.
-            'previousReading' => $activeInstallation ? (string) ($lastBilling?->reading_value ?? $activeInstallation->initial_reading) : null,
+            'previousReading' => $activeInstallation ? (string) ($beforeThisMonth ?? $activeInstallation->initial_reading) : null,
             'lastEstimate' => $lastBilling,
             'recentReadings' => $activeInstallation ? $readings->recent($activeInstallation) : collect(),
             'typicalUse' => $activeInstallation ? $readings->typicalConsumption($activeInstallation) : null,

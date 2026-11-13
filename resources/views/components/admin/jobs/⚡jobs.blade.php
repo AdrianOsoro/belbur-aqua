@@ -355,7 +355,7 @@ new #[Title('Jobs')] class extends Component
                 </div>
                 @if ($selected->customer)
                     <p class="text-sm"><a class="font-medium text-teal-700 hover:underline" href="{{ route('admin.billing.accounts.show', $selected->customer_id) }}" wire:navigate>{{ $selected->customer->name }} · {{ $selected->customer->customer_number }}</a>
-                        @if ($selected->connection)<span class="block text-zinc-500">{{ $selected->connection->connection_number }}@if ($selected->connection->address) · {{ $selected->connection->address }}@endif @if ($selected->zone) · {{ $selected->zone }}@endif</span>@endif
+                        @if ($selected->connection)<span class="block text-zinc-500">{{ $selected->connection->connection_number }}@if ($address = \App\Models\Connection::usableAddress($selected->connection->address)) · {{ $address }}@endif @if ($selected->zone) · {{ $selected->zone }}@endif</span>@endif
                         @if ($selected->customer->phone)<a class="block text-zinc-600" href="tel:{{ $selected->customer->phone }}">{{ $selected->customer->phone }}</a>@endif
                     </p>
                 @endif
