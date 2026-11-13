@@ -48,9 +48,11 @@ final class CustomerNotifications
                 ->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])->orderByDesc('id')->first();
             if ($waiting !== null) {
                 $failed = $waiting->status === SmsMessage::FAILED;
-                $waiting->update(['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null]
-                    // A failed one comes back for approval, with the new figures.
-                    + ($failed ? ['status' => SmsMessage::HELD, 'error' => 'Corrected again after it failed: check and send.'] : []));
+                // Dated now: it is this correction's text (kept with the first one's date, it was skipped as older
+                // than the bill text that went out with the first correction's figures).
+                // A failed one comes back for approval, with the new figures.
+                $waiting->update(($failed ? ['status' => SmsMessage::HELD, 'error' => 'Corrected again after it failed: check and send.'] : [])
+                    + ['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null, 'created_at' => now(), 'error' => null]);
 
                 return;
             }

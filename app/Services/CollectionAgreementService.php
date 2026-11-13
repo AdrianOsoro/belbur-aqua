@@ -10,6 +10,7 @@ use App\Models\SmsMessage;
 use App\Models\User;
 use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
+use App\Sms\Messenger;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -231,6 +232,13 @@ class CollectionAgreementService
         PaymentArrangement::query()->where('status', PaymentArrangement::ACTIVE)->with('customer')->orderBy('id')
             ->each(function (PaymentArrangement $plan) use ($on, &$sent) {
                 $next = $this->progress($plan, $on)['nextDue'];
+                // Reminded, unless that text never reached the customer (only logged in test week, or failed):
+                // then it is tried again (Messenger::queue re-sends it), as other collections texts are.
+                // (Logged ones only once texts are live: in test week it was logged again every day.)
+                if ($next !== null && $next->reminded_at !== null && SmsMessage::query()->where('kind', 'instalment_reminder')->where('subject', 'instalment:'.$next->id)
+                    ->whereIn('status', Messenger::isLive() ? [SmsMessage::LOGGED, SmsMessage::FAILED] : [SmsMessage::FAILED])->exists()) {
+                    $next->reminded_at = null;
+                }
                 if ($next === null || $next->reminded_at !== null) {
                     return;
                 }

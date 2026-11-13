@@ -69,9 +69,17 @@ new #[Title('New message')] class extends Component
             // Checked once filled in for the longest name and the real payment details: a text that fits as typed
             // was cut off after the placeholders were replaced.
             function (string $attribute, mixed $value, \Closure $fail): void {
-                $filled = mb_strlen(MessageTemplate::longest(trim((string) $value)));
+                $longest = MessageTemplate::longest(trim((string) $value));
+                $filled = mb_strlen($longest);
                 if (is_string($value) && $filled > Messenger::MAX_LENGTH) {
                     $fail('Once the names and payment details are filled in, this message can be '.$filled.' characters, over the '.Messenger::MAX_LENGTH.' limit. Shorten it by '.($filled - Messenger::MAX_LENGTH).'.');
+
+                    return;
+                }
+                // And in SMS parts: one emoji or special letter makes each part hold 70 characters, and the text
+                // was cut off mid-word after its payment details.
+                if (is_string($value) && ($parts = MessageTemplate::parts(Messenger::plain($longest, false))) > Messenger::MAX_PARTS) {
+                    $fail('Once filled in, this message would take '.$parts.' SMS parts; keep it to '.Messenger::MAX_PARTS.' (remove emoji and special letters, or shorten it).');
                 }
             }];
     }

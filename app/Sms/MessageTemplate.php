@@ -64,6 +64,10 @@ final class MessageTemplate
             $length += preg_match_all('/[\^{}\\\[\]~|€]/u', $text);
         }
         [$single, $multi] = $plain ? [160, 153] : [70, 67];
+        if (! $plain) {
+            // UCS-2 counts 16-bit units: an emoji takes two (counted as one, a "3-part" text went as 4).
+            $length = intdiv(strlen((string) mb_convert_encoding($text, 'UTF-16BE', 'UTF-8')), 2);
+        }
 
         return $length <= $single ? 1 : (int) ceil($length / $multi);
     }

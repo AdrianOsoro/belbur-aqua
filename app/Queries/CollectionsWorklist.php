@@ -205,7 +205,9 @@ final class CollectionsWorklist
                 // Same as Messenger::queue's retry: also skipped for no phone, or as out of date while paused.
                 ->whereNotIn('m.status', [SmsMessage::LOGGED, SmsMessage::FAILED])
                 ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)
-                    ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%'))))
+                    ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%')
+                        // (or skipped while a plan or hold covered it, which has ended with the bill still unpaid)
+                        ->orWhere('m.error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%'))))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
             ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')

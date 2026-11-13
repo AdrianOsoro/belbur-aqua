@@ -108,7 +108,10 @@ final class Messenger
                     // Skipped for no phone, or as out of date while sending was paused (it was lost for good).
                                         // ... or as no longer due while it waited (paid, a plan later cancelled): due again now, so warned now.
                     ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where(fn ($q) => $q->where('error', 'like', 'No valid mobile number%')->orWhere('error', 'like', 'Not sent: out of date%')
-                        ->orWhere('error', 'like', 'Not sent: the customer no longer owes%')->orWhere('error', 'like', 'Not sent: the customer is no longer due%'))))
+                        ->orWhere('error', 'like', 'Not sent: the customer no longer owes%')->orWhere('error', 'like', 'Not sent: the customer is no longer due%')
+                        // (one skipped for an earlier warning that then failed: the customer was never warned)
+                        ->orWhere('error', 'like', 'Not sent: the customer was already warned recently%')
+                        ->orWhere('error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%'))))
                 // Dated now: the field countdown runs from when the warning really goes out, not from a logged
                 // or failed attempt weeks earlier.
                 ->update(['phone' => $phone, 'body' => self::plain($body), 'status' => SmsMessage::QUEUED, 'error' => null, 'customer_id' => $customer->id, 'created_at' => now(), 'updated_at' => now()]);

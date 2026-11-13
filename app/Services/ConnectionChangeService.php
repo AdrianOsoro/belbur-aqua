@@ -168,7 +168,8 @@ class ConnectionChangeService
             // change is billed to the outgoing owner.
             // (The month after the one the final reading billed: a handover on the 1st billed the old owner a
             // December standing fee and started the new owner in January.)
-            $finalBilled = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')->max('billing_period');
+            // (On any meter of the connection: a meter replaced late in a month has no reading of its own yet.)
+            $finalBilled = Bill::query()->where('connection_id', $stored->id)->where('status', '!=', 'VOID')->max('billing_period');
             $next = CarbonImmutable::parse((string) ($finalBilled ?? $date->toDateString()))->startOfMonth()->addMonth();
             if ($next->toDateString() < CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString()) {
                 $next = CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth();
@@ -309,7 +310,10 @@ class ConnectionChangeService
             return $value;
         }
         $value = $this->reading($value, 'finalReading');
-        $month = $this->finalMonth($installation, $connection, $date);
+        $month = $this->finalMonth($installation, $connection, $date, $value, $baseline);
+        if ($month === null) {
+            return $value;
+        }
         if ($last !== null && ! $last->is_estimated && $last->billing_period->toDateString() === $month->toDateString()) {
             if (Decimal::compare($value, (string) $last->reading_value, 4) !== 0) {
                 throw ValidationException::withMessages(['finalReading' => $month->format('F').' is already billed at '.Decimal::format((string) $last->reading_value, 4).'. Use that as the final reading, or correct that reading first.']);
@@ -345,27 +349,43 @@ class ConnectionChangeService
     }
 
     /**
-     * The month a final reading bills. Closed on the 1st, no water was used in the new month: the month before
-     * (a full standing fee was charged for a month with no supply). Early in a month whose previous month has no
-     * reading yet, the previous month, as an agent's reading that day would (a close on 3 Dec billed December,
-     * with its standing fee, for three days).
+     * The month a final reading bills, or null when there is nothing to bill (the meter shows no use since a
+     * month already billed, and the new month has had no supply). Closed on the 1st, the new month had no supply.
+     * Early in a month whose previous month has no reading yet, the previous month, as an agent's reading that
+     * day would. Never a month before the connection's billing starts, one disconnected all month, or one
+     * already billed on another (replaced) meter.
      */
-    private function finalMonth(MeterInstallation $installation, Connection $connection, CarbonInterface $date): CarbonImmutable
+    private function finalMonth(MeterInstallation $installation, Connection $connection, CarbonInterface $date, string $value, string $baseline): ?CarbonImmutable
     {
         $current = CarbonImmutable::parse($date->toDateString())->startOfMonth();
         $previous = $current->subMonth();
-        $starts = max($installation->installed_at->copy()->startOfMonth()->toDateString(),
-            $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->startOfMonth()->toDateString() : '0000-00-00');
-        if ($previous->toDateString() < $starts) {
-            return $current;
+        $unchanged = Decimal::compare($value, $baseline, 4) === 0;
+        $billingStarts = $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->startOfMonth() : null;
+        // Before this connection's first billing month (a new owner leaving, or a handover to the wrong customer,
+        // the same month): nothing of it can be billed yet.
+        if ($billingStarts !== null && $current->lessThan($billingStarts)) {
+            if ($unchanged) {
+                return null;
+            }
+            throw ValidationException::withMessages(['finalReading' => 'Billing for this connection starts in '.$billingStarts->format('F Y').', so this water cannot be billed to it yet. '
+                .'Close it with the starting reading ('.Decimal::format($baseline, 4).') and add any charge on the account, or close it from 1 '.$billingStarts->format('F Y').'.']);
         }
+        $starts = max($installation->installed_at->copy()->startOfMonth()->toDateString(), $billingStarts?->toDateString() ?? '0000-00-00');
+        $previousAllowed = $previous->toDateString() >= $starts && ! app(BillingService::class)->disconnectedAllMonth($connection, $previous);
+        // Read already, on this meter or on one replaced since.
+        $previousBilled = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+            ->whereDate('billing_period', '>=', $previous->toDateString())->exists()
+            || Bill::query()->where('connection_id', $connection->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $previous->toDateString())->exists();
         if ((int) CarbonImmutable::parse($date->toDateString())->day === 1) {
-            return $previous;
-        }
-        $previousRead = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
-            ->whereDate('billing_period', '>=', $previous->toDateString())->exists();
+            if ($previousAllowed && ! $previousBilled) {
+                return $previous;
+            }
 
-        return ! $previousRead && ReadingRound::monthFor($date)->toDateString() === $previous->toDateString() ? $previous : $current;
+            // No supply in the new month yet: no water since, nothing to bill (a full standing fee was charged).
+            return $unchanged ? null : $current;
+        }
+
+        return $previousAllowed && ! $previousBilled && ReadingRound::monthFor($date)->toDateString() === $previous->toDateString() ? $previous : $current;
     }
 
     /**

@@ -124,7 +124,12 @@ class MeterReadingCorrectionService
                 if ($installation->final_reading === null) {
                     throw ValidationException::withMessages(['correctedValue' => 'This retired meter has no recorded final reading. Contact billing support to reconcile the retirement record before correcting any readings.']);
                 }
-                if (Decimal::compare($newValue, (string) $installation->final_reading, 4) > 0) {
+                // (Not the final reading of a connection closed or handed over: that one can be raised too, see below.)
+                $isClosedFinal = $connection->status === 'CLOSED'
+                    && ! MeterInstallation::query()->where('connection_id', $installation->connection_id)->where('installed_at', '>', $installation->installed_at)->exists()
+                    && Decimal::compare((string) $reading->reading_value, (string) $installation->final_reading, 4) === 0
+                    && ! MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')->where('billing_period', '>', $reading->billing_period)->exists();
+                if (! $isClosedFinal && Decimal::compare($newValue, (string) $installation->final_reading, 4) > 0) {
                     throw ValidationException::withMessages(['correctedValue' => 'Corrected reading cannot be higher than the retired meter final reading ('.$installation->final_reading.'). The retirement final reading cannot be changed.']);
                 }
             }
@@ -172,7 +177,7 @@ class MeterReadingCorrectionService
                 }
                 $successor = MeterInstallation::query()->where('meter_id', $installation->meter_id)->where('connection_id', '!=', $installation->connection_id)
                     ->whereDate('installed_at', $installation->removed_at->toDateString())->where('initial_reading', $installation->final_reading)->lockForUpdate()->first();
-                if ($successor !== null && $successor->readings()->exists()) {
+                if ($successor !== null && $successor->readings()->where('reading_purpose', 'BILLING')->exists()) {
                     throw ValidationException::withMessages(['correctedValue' => 'The new owner has already been read or billed from this final reading. Correct their first reading instead, or ask for help: both bills depend on it.']);
                 }
             }

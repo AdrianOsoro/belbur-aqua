@@ -80,25 +80,46 @@ new class extends Component
         $this->dispatch('toast', message: $this->period()->format('F Y').' is closed. Its bills can no longer change.', type: 'success');
     }
 
+    /** The text as the edit box loaded it. */
+    #[\Livewire\Attributes\Locked]
+    public string $textOriginal = '';
+
     public function editText(int $messageId): void
     {
-        $message = $this->heldTexts()->findOrFail($messageId);
+        $message = $this->heldTexts()->find($messageId);
+        if ($message === null) {
+            $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
+
+            return;
+        }
         $this->editingTextId = $message->id;
         $this->textBody = $message->body;
+        $this->textOriginal = $message->body;
     }
 
     public function saveText(): void
     {
         \App\Support\Staff::admin(Auth::user());
         $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH, \App\Sms\Messenger::partsRule()]]);
-        $this->heldTexts()->findOrFail($this->editingTextId)->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => now()]);
-        $this->reset('editingTextId', 'textBody');
+        // Only over the text as it was when the box opened (as on Bill texts): a reading corrected meanwhile
+        // rebuilt it, and saving put the old amounts back.
+        $saved = $this->heldTexts()->whereKey($this->editingTextId)->where('body', $this->textOriginal)
+            ->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => now()]);
+        $stillHeld = $this->heldTexts()->whereKey($this->editingTextId)->exists();
+        $this->reset('editingTextId', 'textBody', 'textOriginal');
+        if ($saved === 0) {
+            $this->dispatch('toast', type: 'warning', message: $stillHeld
+                ? 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.'
+                : 'That text was already dealt with by someone else (sent or skipped).');
+        }
     }
 
     public function skipText(int $messageId): void
     {
         $actor = \App\Support\Staff::admin(Auth::user());
-        $this->heldTexts()->findOrFail($messageId)->update(['status' => 'SKIPPED', 'error' => 'Not sent: skipped by '.$actor->name.' when reviewing bill texts.']);
+        if ($this->heldTexts()->whereKey($messageId)->update(['status' => 'SKIPPED', 'error' => 'Not sent: skipped by '.$actor->name.' when reviewing bill texts.']) === 0) {
+            $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
+        }
     }
 
     public function sendTexts(\App\Sms\Messenger $messenger): void

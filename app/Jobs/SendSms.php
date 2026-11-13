@@ -50,8 +50,9 @@ class SendSms implements ShouldQueue
         }
         // Test mode again on the phone as it is now: a customer's number corrected while the text waited took it
         // past test mode to the customer.
+        // (Always: checkBeforeSend refreshes the message, so comparing with it never saw the change.)
         $phone = (string) SmsMessage::query()->whereKey($message->id)->value('phone');
-        if ($phone !== $message->phone && SendingControls::blockedByTestMode($phone, $message->kind)) {
+        if (SendingControls::blockedByTestMode($phone, $message->kind)) {
             SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED)
                 ->update(['status' => SmsMessage::LOGGED, 'error' => 'Test mode: not sent to the customer.', 'sent_at' => null, 'updated_at' => now()]);
 
