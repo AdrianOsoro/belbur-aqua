@@ -502,7 +502,8 @@ final class MpesaPayments
         $inactiveAccount = $accountCustomer !== null && Customer::query()->whereKey($accountCustomer)->value('status') !== 'ACTIVE';
         $customerId = $recorded === null && ! $inactiveAccount ? $accountCustomer : null;
         $byPhone = false;
-        if ($recorded === null && $customerId === null && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
+        // (Not for a closed account's number: guessed by phone, it was recorded while the note asked for a choice.)
+        if ($recorded === null && $customerId === null && ! $inactiveAccount && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
             [$customerId, $byPhone] = [$phoneMatch, true];
         }
 

@@ -79,8 +79,9 @@ class AccountAdjustmentService
                     return $existing;
                 }
                 // No new debt on an inactive account: nobody chases it (refunds of credit are still allowed).
-                if ($customer->status !== 'ACTIVE' && $category === null && in_array($type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'], true)) {
-                    throw ValidationException::withMessages(['type' => $customer->name.' is inactive: reactivate the customer before adding a charge.']);
+                // (A credit as well: it would sit where no list shows it, as a payment would.)
+                if ($customer->status !== 'ACTIVE' && $category === null) {
+                    throw ValidationException::withMessages(['type' => $customer->name.' is inactive: reactivate the customer before adjusting the account.']);
                 }
                 // One opening balance per customer, checked under the customer's lock: two admins saving at once
                 // both passed the form's check and doubled the starting debt.

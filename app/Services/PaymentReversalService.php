@@ -131,7 +131,10 @@ class PaymentReversalService
                 allowRepeatedReference: $isSplitShare || (bool) $original->reference_shared || $original->method !== 'MPESA'
                     // (or one confirmed under a receipt set aside as not a customer payment)
                     || MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim((string) $original->transaction_reference))])
-                        ->where('payment_id', $original->id)->where('note', 'like', 'Set aside, then confirmed%')->exists(),
+                        ->where('payment_id', $original->id)->where('note', 'like', 'Set aside, then confirmed%')->exists()
+                    // (or one recorded on purpose over a bank or cash entry of the same code)
+                    || (Payment::query()->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+                        ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim((string) $original->transaction_reference))])->exists()),
             );
             // Its original date is older than the receiving customer's later payments: apply theirs in order too.
             $this->payments->reallocateOldestFirst($to, $actor, 'payment moved in from '.$from->customer_number);
