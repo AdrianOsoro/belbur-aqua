@@ -5,6 +5,7 @@ namespace App\Queries;
 use App\Health\Checks\Issues\EstimatedReading;
 use App\Models\Zone;
 use App\Services\AccountService;
+use App\Sms\PhoneNumber;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
@@ -293,6 +294,8 @@ final class CustomerDirectory
             ->where('customers.name', 'ilike', $like)
             ->orWhere('customers.customer_number', 'ilike', $like)
             ->orWhere('customers.phone', 'ilike', $like)
+            ->when(PhoneNumber::searchDigits($search), fn (Builder $query, string $digits) => $query
+                ->orWhereRaw("REGEXP_REPLACE(COALESCE(customers.phone, ''), '[^0-9]', '', 'g') LIKE ?", ['%'.$digits.'%']))
             ->orWhereExists(fn (Builder $query) => $query->selectRaw('1')->from('connections')
                 ->whereColumn('connections.customer_id', 'customers.id')
                 ->where(fn (Builder $query) => $query

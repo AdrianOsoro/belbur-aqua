@@ -102,8 +102,8 @@ new #[Title('Meters')] class extends Component
             ->select('m.id', 'm.meter_number', 'm.status', 'm.notes', 'cur.installation_id', 'cur.connection_number', 'cur.zone', 'cur.connection_status', 'cur.customer_id', 'cur.customer_name',
                 'lr.reading_value', 'lr.reading_date', 'lr.is_estimated', 'fu.first_installed', 'fu.installs')
             ->when($this->sort === 'oldest', fn ($q) => $q->orderByRaw('fu.first_installed NULLS LAST'), fn ($q) => $q->orderBy($this->sort === 'zone' ? 'cur.zone' : 'm.meter_number'))
-            ->orderBy('m.meter_number')
-            ->paginate(50);
+            ->orderBy('m.meter_number');
+        $meters = \App\Support\Paging::within($this, fn () => (clone $meters)->paginate(50));
 
         return [
             'meters' => $meters,

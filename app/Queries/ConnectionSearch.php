@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Models\Connection;
+use App\Sms\PhoneNumber;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -42,7 +43,9 @@ final class ConnectionSearch
                 ->orWhereHas('customer', fn (Builder $query) => $query
                     ->where('name', 'ilike', $like)
                     ->orWhere('customer_number', 'ilike', $like)
-                    ->orWhere('phone', 'ilike', $like))
+                    ->orWhere('phone', 'ilike', $like)
+                    ->when(PhoneNumber::searchDigits($term), fn (Builder $query, string $digits) => $query
+                        ->orWhereRaw("REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE ?", ['%'.$digits.'%'])))
                 ->when($matchMeters, fn (Builder $query) => $query
                     ->orWhereHas('meterInstallations.meter', fn (Builder $query) => $query->where('meter_number', 'ilike', $like))));
         }

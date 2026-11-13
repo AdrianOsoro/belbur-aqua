@@ -21,8 +21,8 @@
                     <flux:radio value="INSTITUTION" label="An institution" />
                 </flux:radio.group>
                 <div class="grid gap-3 sm:grid-cols-2">
-                    <flux:input wire:model="details.id_number" label="ID or registration no." />
-                    <flux:input wire:model="details.kra_pin" label="KRA PIN" />
+                    <flux:input wire:model="details.id_number" label="ID or registration no." maxlength="30" />
+                    <flux:input wire:model="details.kra_pin" label="KRA PIN" maxlength="20" />
                     <flux:input wire:model="details.alt_phone" label="Second phone" inputmode="tel" />
                     <flux:input wire:model="details.email" label="Email" type="email" />
                 </div>

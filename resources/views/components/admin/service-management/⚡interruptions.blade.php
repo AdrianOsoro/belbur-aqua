@@ -67,7 +67,7 @@ new #[Title('Interruptions')] class extends Component
         $this->validate([
             'startsAt' => ['required', 'date'], 'expectedEnd' => ['nullable', 'date'],
             'zones' => [$this->wholeNetwork ? 'nullable' : 'required', 'array'],
-        ], ['zones.required' => 'Choose the zones affected, or tick the whole network.']);
+        ], ['zones.required' => 'Choose the zones affected, or tick the whole network.'], ['startsAt' => 'start time', 'expectedEnd' => 'expected end']);
     }
 
     /** Customers the notice will text, counted when the form is reviewed. */
@@ -102,7 +102,7 @@ new #[Title('Interruptions')] class extends Component
     public function with(InterruptionService $service): array
     {
         $since = now()->subMonths(12);
-        $past = ServiceInterruption::query()->whereNotNull('ended_at')->latest('starts_at')->paginate(15);
+        $past = \App\Support\Paging::within($this, fn () => ServiceInterruption::query()->whereNotNull('ended_at')->latest('starts_at')->paginate(15));
         // Hours without water in the last twelve months, by zone (whole-network outages count for every zone).
         $hours = [];
         foreach (ServiceInterruption::query()->where('starts_at', '>=', \App\Support\BusinessDate::instant($since))->get() as $interruption) {

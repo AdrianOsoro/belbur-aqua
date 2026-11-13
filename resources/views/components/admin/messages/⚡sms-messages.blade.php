@@ -77,7 +77,7 @@ new #[Title('Messages')] class extends Component
         }
 
         return [
-            'messages' => $messages->paginate(50),
+            'messages' => \App\Support\Paging::within($this, fn () => (clone $messages)->paginate(50)),
             'sending' => config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key')),
             'counts' => SmsMessage::query()->where('created_at', '>=', now()->subDays(30))->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status'),
             'paused' => SmsMessage::query()->where('status', SmsMessage::PAUSED)->count(),

@@ -21,3 +21,28 @@ window.belburShrinkPhoto = async function (file, maxSide = 1600, quality = 0.8) 
 
     return new File([blob], (file.name.replace(/\.[^.]+$/, '') || 'meter') + '.jpg', { type: 'image/jpeg' });
 };
+
+/**
+ * When a dialog opens, put keyboard focus inside it: the first field, or the first button (in a
+ * confirmation that is "Go back", the safe choice). Focus otherwise stayed on the page behind, so
+ * Tab and screen readers started from the wrong place.
+ */
+const belburFocusDialog = (dialog) => {
+    requestAnimationFrame(() => {
+        if (!dialog.open || dialog.contains(document.activeElement)) {
+            return;
+        }
+        const target = dialog.querySelector('[autofocus]')
+            ?? dialog.querySelector('input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])')
+            ?? dialog.querySelector('button:not([disabled]), a[href]');
+        target?.focus({ preventScroll: true });
+    });
+};
+
+new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+        if (mutation.target instanceof HTMLDialogElement && mutation.target.open) {
+            belburFocusDialog(mutation.target);
+        }
+    }
+}).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['open'] });

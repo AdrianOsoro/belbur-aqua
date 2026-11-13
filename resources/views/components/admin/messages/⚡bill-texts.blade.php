@@ -129,7 +129,11 @@ new #[Title('Bill texts to approve')] class extends Component
 
     public function with(BillTextInbox $inbox): array
     {
-        $texts = $inbox->paginate($this->month, $this->zone, $this->search, $this->flagged);
+        // A month typed into the address (?month=2026-13, ?month=abc) used to reach the database and fail.
+        if ($this->month !== '' && (preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $this->month) !== 1)) {
+            $this->month = '';
+        }
+        $texts = \App\Support\Paging::within($this, fn () => $inbox->paginate($this->month, $this->zone, $this->search, $this->flagged), 'inboxPage');
 
         return [
             'texts' => $texts,

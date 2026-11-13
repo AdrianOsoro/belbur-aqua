@@ -157,7 +157,7 @@ final class Settings
             }
             $data[$field] = is_string($value) ? trim($value) : $value;
         }
-        $attributes = collect($values)->mapWithKeys(fn ($v, $key) => [self::field($key) => strtolower(self::DEFINITIONS[$key]['label'])])->all();
+        $attributes = collect($values)->mapWithKeys(fn ($v, $key) => [self::field($key) => self::DEFINITIONS[$key]['label']])->all();
         $validated = Validator::make($data, $rules, [], $attributes)->validate();
 
         $changed = DB::transaction(function () use ($validated, $actor) {

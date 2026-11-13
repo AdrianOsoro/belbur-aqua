@@ -140,11 +140,12 @@ new class extends CustomerEditingComponent
                 'balance' => $list['balance'] ?? null, 'sort' => $list['sort'] ?? null, 'zone' => $list['zone'] ?? null, 'flag' => $list['flag'] ?? null,
             ])) }}" wire:navigate class="ba-touch-link inline-flex items-center gap-2 font-medium text-zinc-500 hover:text-zinc-900"><flux:icon name="arrow-left" class="size-4" />Customers</a>
         @if ($position)
-            {{-- ← and → step through the list, unless typing in a field. --}}
+            {{-- ← and → step through the list only when nothing has focus: on a tab, a radio group, a button or
+                 in an open dialog the arrow keys belong to that control (it used to open a different customer). --}}
             <nav class="flex items-center gap-2" aria-label="Move through the customer list"
                 x-data
                 x-on:keydown.window="
-                    if (['INPUT', 'TEXTAREA', 'SELECT'].includes($event.target.tagName) || $event.target.isContentEditable || $event.metaKey || $event.ctrlKey || $event.altKey) return;
+                    if (($event.target !== document.body && $event.target !== document.documentElement) || document.querySelector('dialog[open]') || $event.metaKey || $event.ctrlKey || $event.altKey || $event.shiftKey) return;
                     const step = { ArrowLeft: 'previous', ArrowRight: 'next' }[$event.key];
                     const link = step && $el.querySelector('a[data-step=' + step + ']');
                     if (link) { $event.preventDefault(); link.click(); }
@@ -170,8 +171,8 @@ new class extends CustomerEditingComponent
                     <div><dt class="sr-only">Phone</dt><dd>
                         @if ($customer->phone)
                             {{ $customer->phone }}
-                            <a class="ml-1 font-medium text-teal-700 hover:underline" href="tel:{{ $digits }}">Call</a>
-                            @if ($reachable)<button type="button" class="ml-1 font-medium text-teal-700 hover:underline" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Text</button>@endif
+                            <a class="ba-tap ml-1 font-medium text-teal-700 hover:underline" href="tel:{{ $digits }}">Call</a>
+                            @if ($reachable)<button type="button" class="ba-tap ml-3 font-medium text-teal-700 hover:underline" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Text</button>@endif
                         @else
                             <span class="text-amber-700">No phone number</span>
                         @endif
@@ -180,7 +181,7 @@ new class extends CustomerEditingComponent
                     @if ($addresses !== '')<div><dt class="sr-only">Address</dt><dd>{{ $addresses }}</dd></div>@endif
                     <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->format('M Y') }}</dd></div>
                     @if ($customer->legacy_customer_id)<div><dt class="sr-only">Spreadsheet ID</dt><dd>Sheet ID {{ $customer->legacy_customer_id }}</dd></div>@endif
-                    @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="font-medium text-teal-700 hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
+                    @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="ba-tap font-medium text-teal-700 hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
                     @if ($customer->kind !== 'PERSON')<div><dt class="sr-only">Kind</dt><dd>{{ $customer->kind === 'BUSINESS' ? 'Business' : 'Institution' }}</dd></div>@endif
                     @if ($customer->id_number)<div><dt class="sr-only">ID</dt><dd>ID {{ $customer->id_number }}</dd></div>@endif
                     @if ($customer->email)<div><dt class="sr-only">Email</dt><dd><a class="hover:underline" href="mailto:{{ $customer->email }}">{{ $customer->email }}</a></dd></div>@endif
@@ -195,7 +196,7 @@ new class extends CustomerEditingComponent
                     x-data="{ copied: false }">
                     <flux:icon name="device-phone-mobile" variant="micro" class="size-4" />
                     <span>Pays to <strong class="font-semibold">{{ $payTo }}</strong></span>
-                    <button type="button" class="text-xs font-medium underline"
+                    <button type="button" class="ba-tap text-xs font-medium underline"
                         x-on:click="navigator.clipboard?.writeText(@js($payTo)); copied = true; setTimeout(() => copied = false, 1500)"
                         x-text="copied ? 'Copied' : 'Copy'">Copy</button>
                 </div>
@@ -365,7 +366,7 @@ new class extends CustomerEditingComponent
                     <section class="ba-card space-y-3 p-4" aria-labelledby="side-connections-heading">
                         <div class="flex items-center justify-between">
                             <h3 id="side-connections-heading" class="text-sm font-semibold text-zinc-900">Connections</h3>
-                            <button type="button" class="text-xs font-medium text-teal-700 hover:underline" x-on:click="select('connections')">Manage</button>
+                            <button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" x-on:click="select('connections')">Manage</button>
                         </div>
                         @forelse ($connections as $connection)
                             <div class="flex items-start justify-between gap-3 text-sm">

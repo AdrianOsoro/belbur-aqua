@@ -17,4 +17,20 @@ final class PhoneNumber
 
         return $local !== null && preg_match('/\A[17]\d{8}\z/', $local) === 1 ? '+254'.$local : null;
     }
+
+    /**
+     * The digits to look for when a search looks like a phone number, without the 0 or +254 in front:
+     * "+254712345678", "0712 345 678" and "712-345" all find a phone saved as 0712345678. Null when
+     * the search is not phone-like (letters, or fewer than 4 digits).
+     */
+    public static function searchDigits(string $search): ?string
+    {
+        if (preg_match('/\A[\d\s+().-]+\z/', trim($search)) !== 1) {
+            return null;
+        }
+        $digits = preg_replace('/\D+/', '', $search) ?? '';
+        $digits = (string) preg_replace('/\A(?:254|0)/', '', $digits);
+
+        return strlen($digits) >= 4 ? $digits : null;
+    }
 }

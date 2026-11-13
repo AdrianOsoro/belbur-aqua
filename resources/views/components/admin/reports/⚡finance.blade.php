@@ -67,7 +67,7 @@ new #[Title('Financial reports')] class extends Component
         }
 
         return [
-            'aged' => $aged ? DB::query()->fromSub($reports->agedDebt($this->search, $this->sort), 'aged')->orderBy($this->sort === 'oldest' ? 'oldest_due' : 'total', $this->sort === 'oldest' ? 'asc' : 'desc')->orderBy('id')->paginate(50) : null,
+            'aged' => $aged ? \App\Support\Paging::within($this, fn () => DB::query()->fromSub($reports->agedDebt($this->search, $this->sort), 'aged')->orderBy($this->sort === 'oldest' ? 'oldest_due' : 'total', $this->sort === 'oldest' ? 'asc' : 'desc')->orderBy('id')->paginate(50)) : null,
             'totals' => $aged ? $reports->agedDebtTotals() : null,
             'collections' => $aged ? [] : $reports->billingAndCollections(in_array($this->months, [6, 12, 24], true) ? $this->months : 12),
             'bands' => FinancialReports::BANDS,

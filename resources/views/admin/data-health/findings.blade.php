@@ -81,7 +81,7 @@
                                         </div>
                                     </form>
                                 @else
-                                    <button type="button" class="block text-xs underline" wire:click="startAcknowledging('{{ $finding->record_id }}')">Mark as OK</button>
+                                    <button type="button" class="ba-tap-button block text-xs underline" wire:click="startAcknowledging('{{ $finding->record_id }}')">Mark as OK</button>
                                 @endif
                             @endif
                         </td>

@@ -81,7 +81,12 @@ abstract class CustomerEditingComponent extends Component
             'details.email' => ['nullable', 'email', 'max:150'],
             'details.landlord_name' => ['nullable', 'string', 'max:150'],
             'details.landlord_phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s()-]*$/'],
-        ], ['phone.regex' => 'Use digits only, for example 0712 345 678.', 'details.alt_phone.regex' => 'Use digits only.', 'details.landlord_phone.regex' => 'Use digits only.']);
+        ], ['phone.regex' => 'Use digits only, for example 0712 345 678.', 'details.alt_phone.regex' => 'Use digits only.', 'details.landlord_phone.regex' => 'Use digits only.'], [
+            // The words staff see on the form, not the internal field names ("details.kra pin").
+            'details.kind' => 'customer type', 'details.id_number' => 'ID number', 'details.kra_pin' => 'KRA PIN',
+            'details.alt_phone' => 'other phone', 'details.email' => 'email', 'details.landlord_name' => 'landlord\'s name',
+            'details.landlord_phone' => 'landlord\'s phone',
+        ]);
 
         $editing = $this->editingCustomerId !== null;
         $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer($this->editingCustomerId, [

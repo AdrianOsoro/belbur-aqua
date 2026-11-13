@@ -56,7 +56,7 @@ final class CustomerTimeline
             ->get(['p.id', 'p.payment_number', 'p.amount', 'p.method', 'p.transaction_reference', 'p.paid_at', 'p.reversed_at', 'u.name as by'])
             ->each(fn ($payment) => $events->push($this->event("payment-{$payment->id}", CarbonImmutable::parse($payment->paid_at, 'UTC')->setTimezone($tz),
                 'payment', 'banknotes', $payment->reversed_at ? 'zinc' : 'green', $payment->reversed_at ? 'Payment received (later reversed)' : 'Payment received',
-                trim(Payment::methodLabel($payment->method).($payment->transaction_reference ? " · {$payment->transaction_reference}" : '')." · {$payment->payment_number}"),
+                trim(Payment::methodLabel($payment->method).(self::realReference($payment->transaction_reference, $payment->method) ? " · {$payment->transaction_reference}" : '')." · {$payment->payment_number}"),
                 (string) $payment->amount, $payment->by)));
 
         DB::table('payments as p')->leftJoin('users as u', 'u.id', '=', 'p.reversed_by')->where('p.customer_id', $customer->id)->whereNotNull('p.reversed_at')
@@ -153,5 +153,13 @@ final class CustomerTimeline
     private function event(string $key, CarbonImmutable $at, string $kind, string $icon, string $tone, string $title, ?string $detail = null, ?string $amount = null, ?string $by = null): array
     {
         return ['key' => $key, 'at' => $at, 'kind' => $kind, 'icon' => $icon, 'tone' => $tone, 'title' => $title, 'detail' => $detail, 'amount' => $amount, 'by' => $by];
+    }
+
+    /** A reference that only repeats the method ("M-PESA" on an M-Pesa payment) adds nothing: "M-Pesa · M-PESA". */
+    private static function realReference(?string $reference, ?string $method): bool
+    {
+        $plain = fn (?string $text) => strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $text));
+
+        return $plain($reference) !== '' && $plain($reference) !== $plain($method) && $plain($reference) !== $plain(Payment::methodLabel($method));
     }
 }
