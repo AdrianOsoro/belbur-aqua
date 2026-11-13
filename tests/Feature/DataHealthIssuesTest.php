@@ -89,7 +89,7 @@ it('flags a meter whose last three bills used no water', function () {
 
 it('flags finished months still open once the grace period is over', function () {
     ($this->billMonths)(($this->metered)('01'), [5, 5, 5, 5, 5]); // June to October
-    BillingPeriod::query()->whereDate('period', '2026-07-01')->update(['status' => 'CLOSED']); // Rows exist once a month is billed.
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-07-01'], ['status' => 'CLOSED']); // a month's row is made when it is closed
 
     // October is read until 25 November (the reading day): it is late to close only 10 days after that.
     expect(($this->found)('open_past_month'))->toBe(['June 2026', 'August 2026', 'September 2026']);

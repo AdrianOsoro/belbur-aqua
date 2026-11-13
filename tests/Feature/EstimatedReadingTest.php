@@ -102,7 +102,7 @@ it('lowers a run of estimates in order when the actual reading is below them', f
 
 it('saves an actual reading below an estimate in a closed month, lowering the estimate as promised', function () {
     $estimated = $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin);
-    BillingPeriod::query()->whereDate('period', '2026-09-01')->update(['status' => 'CLOSED']);
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-09-01'], ['status' => 'CLOSED']);
 
     // The agent's reading used to be refused, and could only be saved after reopening September.
     $october = ($this->read)('2026-10-01', '40');

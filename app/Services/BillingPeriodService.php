@@ -87,18 +87,23 @@ class BillingPeriodService
         });
     }
 
-    /** Ensure the month's row exists, then lock it (share for bill writers, update for close/reopen). */
+    /**
+     * Lock the month: shared for bill writers, exclusive for close and reopen, through an advisory lock on the
+     * month. Writers no longer create the month's row (two first bills of a month waited on each other for
+     * it); a month without a row is open. Close and reopen create the row under the exclusive lock.
+     */
     private function lockedPeriod(CarbonInterface $month, bool $forUpdate): BillingPeriod
     {
         $period = $this->month($month)->toDateString();
-        // Created only when missing: inserting it every time made concurrent bill writers wait on each other.
-        // Rows for this month and the next are made ahead of time (routes/console.php), so this is rare.
-        if (! DB::table('billing_periods')->whereDate('period', $period)->exists()) {
-            DB::table('billing_periods')->insertOrIgnore(['period' => $period, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
-        }
-        $query = BillingPeriod::query()->whereDate('period', $period);
+        if (! $forUpdate) {
+            DB::select('SELECT pg_advisory_xact_lock_shared(hashtext(?))', ['billing-period:'.$period]);
 
-        return ($forUpdate ? $query->lockForUpdate() : $query->sharedLock())->firstOrFail();
+            return BillingPeriod::query()->whereDate('period', $period)->first() ?? new BillingPeriod(['period' => $period, 'status' => 'OPEN']);
+        }
+        DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['billing-period:'.$period]);
+        DB::table('billing_periods')->insertOrIgnore(['period' => $period, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
+
+        return BillingPeriod::query()->whereDate('period', $period)->lockForUpdate()->firstOrFail();
     }
 
     private function month(CarbonInterface $month): CarbonImmutable

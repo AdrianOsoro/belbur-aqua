@@ -40,16 +40,21 @@ class EstimationService
         $billing = $installation->readings()->where('reading_purpose', 'BILLING')
             ->where('billing_period', '<', $month->toDateString())
             ->orderByDesc('billing_period')->orderByDesc('id');
+        // Counted in months of water, not estimate bills (owner's decision, 13 Nov 2026): one estimate for a
+        // four-month gap was "one estimate" and passed a limit of two.
         $streak = 0;
-        foreach ((clone $billing)->limit(24)->get(['is_estimated']) as $reading) {
+        foreach ((clone $billing)->with('bill:id,meter_reading_id,months_covered')->limit(24)->get(['id', 'is_estimated']) as $reading) {
             if (! $reading->is_estimated) {
                 break;
             }
-            $streak++;
+            $streak += max(1, (int) ($reading->bill->months_covered ?? 1));
         }
         $limit = (int) config('billing.estimation.max_consecutive', 2);
-        if ($streak >= $limit) {
-            return ['error' => "Already estimated {$streak} months in a row: the meter must be read."];
+        $wouldCover = app(BillingService::class)->monthsCovered($connection, $month);
+        if ($streak + $wouldCover > $limit) {
+            return ['error' => $streak > 0
+                ? "Already estimated {$streak} ".($streak === 1 ? 'month' : 'months').' in a row; this would make '.($streak + $wouldCover).': the meter must be read.'
+                : "This estimate would cover {$wouldCover} months without an actual reading (the limit is {$limit}): the meter must be read."];
         }
 
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
