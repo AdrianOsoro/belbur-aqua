@@ -20,13 +20,17 @@ use Illuminate\Validation\ValidationException;
 class CustomerConnectionLifecycleService
 {
     /** @param array{status: string, name?: string, phone?: string|null, legacy_customer_id?: string|null} $attributes */
-    public function saveCustomer(?int $customerId, array $attributes, User $actor): Customer
+    public function saveCustomer(?int $customerId, array $attributes, User $actor, ?string $expectedVersion = null): Customer
     {
-        return DB::transaction(function () use ($customerId, $attributes, $actor) {
+        return DB::transaction(function () use ($customerId, $attributes, $actor, $expectedVersion) {
             $customer = $customerId === null
                 ? new Customer
                 : Customer::query()->lockForUpdate()->findOrFail($customerId);
             Staff::admin($actor);
+            // Checked under the lock: two saves at the same moment both passed the form's check, and one was lost.
+            if ($expectedVersion !== null && $customer->exists && $customer->updated_at?->toIso8601ZuluString('microsecond') !== $expectedVersion) {
+                throw ValidationException::withMessages(['name' => 'Someone else changed this customer since you opened the form. Close it and open Edit details again to see their changes.']);
+            }
 
             if ($attributes['status'] === 'INACTIVE' && $customer->exists
                 && $customer->connections()->where('status', 'ACTIVE')->exists()) {

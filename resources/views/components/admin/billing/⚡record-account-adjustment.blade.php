@@ -33,6 +33,9 @@ new class extends Component
 
     public string $reason = '';
 
+    /** Ticked to record an adjustment the same as one made for this customer a few minutes ago. */
+    public bool $confirmRepeat = false;
+
 
     public function mount(): void
     {
@@ -83,6 +86,15 @@ new class extends Component
 
             return;
         }
+        // The same adjustment for this customer a few minutes ago (two admins, or entered twice): asked first.
+        if (! $this->confirmRepeat && ($twin = \App\Models\AccountAdjustment::query()->with('createdBy:id,name')->where('customer_id', $this->customerId)->where('type', $validated['type'])
+            ->where('amount', \App\Support\Decimal::normalize((string) $validated['amount']))->where('operation_key', '!=', $this->operationKey)
+            ->where('created_at', '>=', now()->subMinutes(10))->latest('id')->first()) !== null) {
+            $this->addError('confirmRepeat', 'The same adjustment (KES '.\App\Support\Decimal::format((string) $twin->amount).') was recorded for this customer at '
+                .$twin->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i').($twin->createdBy ? ' by '.$twin->createdBy->name : '').'. If this is another one, tick the box and save again.');
+
+            return;
+        }
         try {
             $customer = Customer::findOrFail($this->customerId);
             $service->record(
@@ -109,7 +121,8 @@ new class extends Component
         $this->reset(
             'amount',
             'reference',
-            'reason'
+            'reason',
+            'confirmRepeat'
         );
 
 
@@ -203,6 +216,7 @@ new class extends Component
         />
 
 
+        @error('confirmRepeat')<div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><flux:checkbox wire:model="confirmRepeat" label="This is another adjustment" /></div>@enderror
         <div class="flex justify-end">
 
             {{-- Checked before it goes on the account: a mistyped amount (5,000,000) went straight on with no word. --}}

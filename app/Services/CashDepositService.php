@@ -20,8 +20,12 @@ class CashDepositService
      * @param  bool  $moreThanOnHand  the administrator confirmed banking more than the cash the app shows on hand
      *                                (a typo of 50,000 for 5,000 otherwise left the cash-up negative for good)
      */
+    /** Whether the last record() found the slip already recorded (by someone else, or a repeat). */
+    public bool $lastWasReplay = false;
+
     public function record(CarbonInterface $date, string $amount, string $reference, User $actor, ?string $notes = null, bool $moreThanOnHand = false): int
     {
+        $this->lastWasReplay = false;
         if (preg_match('/\.\d{3,}\s*\z/', trim($amount)) === 1) {
             throw ValidationException::withMessages(['depositAmount' => 'Enter the amount in shillings and cents (at most 2 decimals).']);
         }
@@ -49,6 +53,8 @@ class CashDepositService
             $same = DB::table('cash_deposits')->whereRaw('UPPER(TRIM(bank_reference)) = ?', [mb_strtoupper(trim($reference))])->first();
             if ($same !== null) {
                 if ((string) $same->deposited_on === $date->toDateString() && Decimal::compare((string) $same->amount, $amount) === 0) {
+                    $this->lastWasReplay = true;
+
                     return (int) $same->id;
                 }
                 throw ValidationException::withMessages(['depositReference' => 'Slip '.trim($reference).' is already recorded (KES '.Decimal::format((string) $same->amount).' on '.CarbonImmutable::parse((string) $same->deposited_on)->format('j M Y').').']);

@@ -59,15 +59,35 @@ new class extends Component
         $this->editZone = (string) $connection->zone;
         $this->editAddress = (string) \App\Models\Connection::usableAddress($connection->address); // not "0.0" from an import
         $this->editCategory = (string) ($connection->tariff_category ?? 'DOMESTIC');
+        $this->detailsLoaded = ['zone' => $this->editZone, 'address' => $this->editAddress, 'category' => $this->editCategory];
     }
+
+    /** @var array<string, string> the connection's details as the form loaded them */
+    #[\Livewire\Attributes\Locked]
+    public array $detailsLoaded = [];
 
     public function saveDetails(): void
     {
         $this->validate(['editZone' => ['nullable', 'string', 'max:100'], 'editAddress' => ['nullable', 'string', 'max:1000'], 'editCategory' => ['required', 'in:'.implode(',', array_keys(\App\Models\TariffSchedule::CATEGORIES))]]);
         $connection = \App\Models\Connection::query()->where('customer_id', $this->customerId)->findOrFail($this->editingDetailsId);
-        app(CustomerConnectionLifecycleService::class)->updateConnectionDetails($connection, $this->editZone, $this->editAddress, Auth::user(), $this->editCategory);
+        // Only what this admin changed, and not over another admin's change since the form opened (a stale save
+        // undid their zone or tariff).
+        $now = ['zone' => (string) $connection->zone, 'address' => (string) \App\Models\Connection::usableAddress($connection->address), 'category' => (string) ($connection->tariff_category ?? 'DOMESTIC')];
+        $mine = ['zone' => $this->editZone, 'address' => $this->editAddress, 'category' => $this->editCategory];
+        foreach ($mine as $field => $value) {
+            $loaded = $this->detailsLoaded[$field] ?? $now[$field];
+            if ($value === $loaded) {
+                $mine[$field] = $now[$field];
+            } elseif ($now[$field] !== $loaded && $now[$field] !== $value) {
+                $this->addError(['zone' => 'editZone', 'address' => 'editAddress', 'category' => 'editCategory'][$field], 'Someone else changed this since you opened the form (it is now "'.$now[$field].'"). Open Edit again to see it.');
+
+                return;
+            }
+        }
+        app(CustomerConnectionLifecycleService::class)->updateConnectionDetails($connection, $mine['zone'], $mine['address'], Auth::user(), $mine['category']);
         $this->editingDetailsId = null;
         $this->successMessage = 'Connection details saved.';
+        $this->dispatch('account-adjustment-recorded'); // the header shows the zone too
     }
 
     public function createConnection(): void

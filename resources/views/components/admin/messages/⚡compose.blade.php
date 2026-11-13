@@ -89,14 +89,35 @@ new #[Title('New message')] class extends Component
         $actor = Staff::admin(Auth::user());
         $this->validate(['body' => self::bodyRules()]);
         $audiences->count($this->audience, $this->options()); // validates the group
-        $campaign = SmsCampaign::query()->create([
-            'body' => trim($this->body), 'audience' => $this->audience, 'audience_options' => $this->options(),
-            'audience_label' => $audiences->label($this->audience, $this->options()), 'created_by' => $actor->id,
-        ]);
+        // The same announcement to the same group just now (two admins with the dialog open): not sent twice.
+        $campaign = \Illuminate\Support\Facades\DB::transaction(function () use ($actor, $audiences) {
+            \Illuminate\Support\Facades\DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-campaigns'))");
+            $twin = SmsCampaign::query()->with('author:id,name')->where('body', trim($this->body))->where('audience', $this->audience)
+                ->where('created_at', '>=', now()->subMinutes(30))->latest('id')->first();
+            if ($twin !== null) {
+                Flux::modal('confirm-campaign')->close();
+                $this->dispatch('toast', type: 'warning', message: 'Not sent: the same announcement went to this group at '.$twin->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i')
+                    .($twin->author ? ' (sent by '.$twin->author->name.')' : '').'.');
+
+                return null;
+            }
+
+            return SmsCampaign::query()->create([
+                'body' => trim($this->body), 'audience' => $this->audience, 'audience_options' => $this->options(),
+                'audience_label' => $audiences->label($this->audience, $this->options()), 'created_by' => $actor->id,
+            ]);
+        });
+        if ($campaign === null) {
+            return;
+        }
         SendSmsCampaign::dispatch($campaign->id);
         Flux::modal('confirm-campaign')->close();
         $this->reset('body');
-        $this->dispatch('toast', type: 'success', message: 'Announcement queued. It appears under Messages as each text goes out.');
+        // Said plainly when texts are held (it read as sent while sending was paused).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $this->dispatch('toast', type: $hold === null ? 'success' : 'warning', message: $hold === null
+            ? 'Announcement queued. It appears under Messages as each text goes out.'
+            : 'Announcement queued but not going out yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.');
     }
 
     public function with(MessageAudience $audiences): array
@@ -183,7 +204,7 @@ new #[Title('New message')] class extends Component
     </form>
 
     <x-ui.confirm name="confirm-campaign" title="Send this announcement?" action="send" confirmLabel="Send to {{ number_format($count['recipients'] ?? 0) }}">
-        <p><strong>{{ $label }}</strong>: {{ number_format($count['recipients'] ?? 0) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients'] ?? 0) }}, about {{ number_format(($count['recipients'] ?? 0) * $parts) }} SMS parts in all.</p>
+        <p><strong>{{ $label }}</strong>: {{ number_format($count['recipients'] ?? 0) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients'] ?? 0) }}, about {{ number_format(($count['recipients'] ?? 0) * $parts) }} SMS {{ \Illuminate\Support\Str::plural('part', ($count['recipients'] ?? 0) * $parts) }} in all.</p>
         @if ($preview !== '')
             <p class="text-xs font-medium text-zinc-500">How it reads for one of them:</p>
             <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $preview }}</p>

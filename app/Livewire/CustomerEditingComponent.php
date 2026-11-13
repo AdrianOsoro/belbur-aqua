@@ -121,7 +121,7 @@ abstract class CustomerEditingComponent extends Component
             'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
             'status' => $validated['status'],
             'sms_opt_out' => $this->smsOptOut,
-        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user());
+        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user(), $editing ? $this->editingVersion : null);
 
         $this->resetForm();
         $this->announceCustomerChange($customer, $editing ? 'Customer details saved.' : "{$customer->name} added as {$customer->customer_number}.");

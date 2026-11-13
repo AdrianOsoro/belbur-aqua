@@ -62,6 +62,9 @@ new class extends Component
     /** The administrator confirmed a repeated (non-M-Pesa) reference is a different payment. */
     public bool $differentPayment = false;
 
+    /** Ticked to record a payment the same as one recorded for this customer a few minutes ago. */
+    public bool $confirmRepeat = false;
+
     /** Date and time as staff read it on the business clock (Africa/Nairobi by default). */
     public string $paidAt = '';
 
@@ -196,6 +199,7 @@ new class extends Component
             );
             $this->operationKey = (string) Str::uuid();
             $this->differentPayment = false;
+            $this->confirmRepeat = false;
             $this->receiptPaymentId = $payment->id;
             $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.';
             $this->automaticAllocation();
@@ -287,6 +291,18 @@ new class extends Component
         }
         if (count(array_filter([$this->selectedBillId, $this->selectedReconnectionRequestId, $this->selectedAdjustmentId, $this->selectedServiceFeeId])) > 1) {
             $this->addError('target', 'Choose one charge, or let the payment settle the oldest charges first.');
+
+            return false;
+        }
+        // The same amount and method for this customer a few minutes ago (two admins at the desk, or one entered
+        // twice): asked, not recorded twice unseen.
+        if (! $this->confirmRepeat && is_numeric($this->amount) && ($twin = Payment::query()->with('recordedBy:id,name')->where('customer_id', $this->selectedCustomerId)
+            ->where('method', $this->method)->whereNull('reversed_at')->where('amount', \App\Support\Decimal::normalize((string) $this->amount))
+            // (not this very payment sent again after a lost reply: that replays it)
+            ->where(fn ($q) => $q->whereNull('operation_key')->orWhere('operation_key', '!=', $this->operationKey))
+            ->where('created_at', '>=', now()->subMinutes(10))->latest('id')->first()) !== null) {
+            $this->addError('confirmRepeat', 'KES '.\App\Support\Decimal::format((string) $twin->amount).' '.strtolower((string) $twin->method).' was recorded for this customer at '
+                .$twin->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i').($twin->recordedBy ? ' by '.$twin->recordedBy->name : '').' ('.$twin->payment_number.'). If this is another payment, tick the box and save again.');
 
             return false;
         }
@@ -663,6 +679,7 @@ new class extends Component
             <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
                 <flux:heading id="payment-details" size="lg">Payment details</flux:heading>
                 <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
+                @error('confirmRepeat')<div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><flux:checkbox wire:model="confirmRepeat" label="This is another payment" /></div>@enderror
                 <flux:select wire:model="method" label="Method">
                     @foreach ($methodLabels as $value => $label)
                         <flux:select.option :value="$value">{{ $label }}</flux:select.option>

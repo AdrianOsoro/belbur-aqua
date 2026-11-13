@@ -82,7 +82,11 @@ new #[Title('Interruptions')] class extends Component
             $this->notify, Auth::user(), $this->wholeNetwork);
         Flux::modal('confirm-interruption')->close();
         $this->showForm = false;
-        $this->dispatch('toast', message: $this->notify ? 'Interruption logged. '.number_format($this->recipients).' affected '.Str::plural('customer', $this->recipients).' are being texted.' : 'Interruption logged.', type: 'success');
+        // Said plainly when texts are held (customers were thought warned while sending was paused).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $this->dispatch('toast', message: ! $this->notify ? 'Interruption logged.' : ($hold === null
+            ? 'Interruption logged. '.number_format($this->recipients).' affected '.Str::plural('customer', $this->recipients).' are being texted.'
+            : 'Interruption logged, but texts are not going out: '.lcfirst(Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.'), type: $hold === null || ! $this->notify ? 'success' : 'warning');
     }
 
     public function startEnd(int $id): void

@@ -46,13 +46,18 @@ new #[Title('Settings')] class extends Component
     #[\Livewire\Attributes\Locked]
     public array $loaded = [];
 
-    private function loadValues(): void
+    /** Load every setting, or only one tab's (saving one tab kept throwing away unsaved edits on the others). */
+    private function loadValues(?string $group = null): void
     {
         foreach (Settings::DEFINITIONS as $key => $definition) {
+            if ($group !== null && ($definition['group'] ?? null) !== $group) {
+                continue;
+            }
             $value = config($key);
-            $this->values[Settings::field($key)] = $definition['type'] === 'boolean' ? (bool) $value : (string) $value;
+            $field = Settings::field($key);
+            $this->values[$field] = $definition['type'] === 'boolean' ? (bool) $value : (string) $value;
+            $this->loaded[$field] = $this->values[$field];
         }
-        $this->loaded = $this->values;
     }
 
     public function save(string $group): void
@@ -82,7 +87,7 @@ new #[Title('Settings')] class extends Component
             // Show each error beside its field (values.<field>).
             throw \Illuminate\Validation\ValidationException::withMessages(collect($e->errors())->mapWithKeys(fn ($messages, $field) => ['values.'.$field => $messages])->all());
         }
-        $this->loadValues();
+        $this->loadValues($group);
         $this->dispatch('toast', message: $changed === [] ? 'Nothing changed.' : 'Saved '.count($changed).' '.Str::plural('setting', count($changed)).'.', type: 'success');
     }
 
@@ -91,7 +96,7 @@ new #[Title('Settings')] class extends Component
         Settings::reset(Settings::key($field), Auth::user());
         // The default comes back from config on the next request; reload it now from the config files.
         config([Settings::key($field) => data_get(require config_path(Str::before(Settings::key($field), '.').'.php'), Str::after(Settings::key($field), '.'))]);
-        $this->loadValues();
+        $this->loadValues(Settings::DEFINITIONS[Settings::key($field)]['group'] ?? null);
         $this->dispatch('toast', message: 'Returned to the default.', type: 'success');
     }
 
@@ -200,7 +205,8 @@ new #[Title('Settings')] class extends Component
                     @endif
                     @if (isset($definition['help']))<p class="text-xs text-zinc-500">{{ $definition['help'] }}</p>@endif
                     {{-- (A labelled textarea shows its own error: shown twice.) --}}
-                    @unless ($definition['type'] === 'template')<flux:error name="values.{{ $field }}" />@endunless
+                    {{-- (Labelled inputs show their own error; only checkboxes need one here.) --}}
+                    @if ($definition['type'] === 'boolean')<flux:error name="values.{{ $field }}" />@endif
                     @if (array_key_exists($key, $saved))
                         <button type="button" class="text-xs text-zinc-500 underline" wire:click="resetSetting('{{ $field }}')" wire:confirm="Return this setting to its default?">Use default</button>
                     @endif

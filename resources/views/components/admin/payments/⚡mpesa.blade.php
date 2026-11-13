@@ -212,7 +212,10 @@ new #[Title('M-Pesa payments')] class extends Component
     /** One click from a suggestion: record for that customer, oldest charge first. */
     public function assignTo(int $transactionId, int $customerId, MpesaPayments $mpesa): void
     {
-        $transaction = $mpesa->assign(MpesaTransaction::query()->findOrFail($transactionId), Customer::query()->findOrFail($customerId), Auth::user());
+        $transaction = $this->unlessDealtWith($transactionId, fn () => $mpesa->assign(MpesaTransaction::query()->findOrFail($transactionId), Customer::query()->findOrFail($customerId), Auth::user()));
+        if ($transaction === null) {
+            return;
+        }
         $this->cancel();
         $this->openNext($transactionId);
         $this->dispatch('toast', type: 'success', message: $transaction->status === \App\Models\MpesaTransaction::ALREADY_RECORDED
