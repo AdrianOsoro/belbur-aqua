@@ -116,7 +116,7 @@ it('splits and assigns from suggestions on the M-Pesa page', function () {
     $this->actingAs($this->admin);
     $path = (string) tempnam(sys_get_temp_dir(), 'kcb-');
     file_put_contents($path, "Transaction Date,Transaction Details,Money In\n05/11/2026 10:00:00,MPS 2547****111 UHKQB38YON FAMILY 8104670,1200.00\n06/11/2026 10:00:00,MPS 2547****678 UGC11BX7C2 JANE WANJIKU 8104670,800.00\n");
-    $page = Livewire::test('admin.payments.mpesa')->set('statement', new File('kcb.csv', fopen($path, 'r')))->call('upload');
+    $page = Livewire::test('admin.payments.mpesa')->set('statement', new File('kcb.csv', fopen($path, 'r')))->call('readStatement');
     $split = MpesaTransaction::query()->where('trans_id', 'UHKQB38YON')->sole();
     $suggested = MpesaTransaction::query()->where('trans_id', 'UGC11BX7C2')->sole();
 

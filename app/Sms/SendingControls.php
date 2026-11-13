@@ -35,8 +35,13 @@ final class SendingControls
     }
 
     /** In test mode, whether this number must not receive a real text. */
-    public static function blockedByTestMode(string $phone): bool
+    public static function blockedByTestMode(string $phone, ?string $kind = null): bool
     {
+        // Staff system alerts go to staff phones, so test mode does not hold them back.
+        if ($kind === 'system_alert' && in_array($phone, PhoneNumber::list((string) config('monitoring.alert_phones', '')), true)) {
+            return false;
+        }
+
         return (bool) config('sms.test_mode') && ! in_array($phone, self::testNumbers(), true);
     }
 

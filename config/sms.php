@@ -32,8 +32,8 @@ return [
     'templates' => [
         'bill_issued' => "Dear {name}, your Belbur Aqua water bill for {month} is ready{estimated}.\n"
             ."Meter {meter}: Prev {prev} m3 -> Curr {curr} m3 | Used {used} m3\n"
-            ."Charge: KES {charge} | Standing fee: KES {standing} | Bill: KES {bill}\n"
-            ."Arrears: KES {arrears} | TOTAL DUE: KES {total}\n"
+            ."Charge: KES {charge} | Standing fee: KES {standing} | Bill: KES {bill}{paid}\n"
+            ."{balance}\n"
             ."Pay via M-Pesa: {pay}\n"
             .'Due date: {due}. Queries: {phone}',
         'payment_received' => 'Dear {name}, payment of KES {amount} received (Ref: {ref}, {date}). New balance: KES {balance}. Thank you - Belbur Aqua.',

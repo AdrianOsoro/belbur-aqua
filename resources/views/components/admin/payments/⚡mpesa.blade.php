@@ -54,7 +54,9 @@ new #[Title('M-Pesa payments')] class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
-    public function upload(MpesaPayments $mpesa): void
+    // Not named upload(): that is Livewire's own file-upload helper in the browser ($wire.upload), so a form
+    // calling it never reached the server.
+    public function readStatement(MpesaPayments $mpesa): void
     {
         $this->validate(['statement' => ['required', 'file', 'max:5120']], ['statement.required' => 'Choose the statement file.']);
         $import = $mpesa->stageStatement($this->statement, Auth::user());
@@ -257,7 +259,7 @@ new #[Title('M-Pesa payments')] class extends Component
 
     {{-- 1. Upload --}}
     @if (! $import)
-        <form wire:submit="upload" class="space-y-3 rounded-xl border p-5">
+        <form wire:submit="readStatement" class="space-y-3 rounded-xl border p-5">
             <flux:heading size="lg">Upload a Paybill statement</flux:heading>
             <flux:text>Download the statement of the collection account (KCB, or the M-Pesa portal) for the period and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Each payment is matched by the account reference the payer typed (e.g. 8104670#CUS-0042) or their phone number; the rest wait below with suggested customers. Payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
             <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />

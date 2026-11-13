@@ -136,7 +136,7 @@ it('runs the whole flow from the M-Pesa page', function () {
     $this->travelBack();
     $this->actingAs($this->admin);
     $page = Livewire::test('admin.payments.mpesa')
-        ->set('statement', new File('statement.csv', fopen(($this->statementPath)(), 'r')))->call('upload')->assertHasNoErrors()
+        ->set('statement', new File('statement.csv', fopen(($this->statementPath)(), 'r')))->call('readStatement')->assertHasNoErrors()
         ->assertSee('2 matched')->assertSee('Record 2 payments');
     $bobRow = MpesaTransaction::query()->where('trans_id', 'QK00000002')->sole();
 

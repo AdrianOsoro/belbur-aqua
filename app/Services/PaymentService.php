@@ -66,8 +66,14 @@ class PaymentService
         foreach ($targets as [$table, $column, $date, $amount]) {
             $allocated = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
                 ->whereColumn($column, $table.'.id');
-            $query = DB::table($table)->selectRaw("$table.id, '$column' AS target_type, $date AS charge_date, $amount AS charge_amount")
-                ->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
+            // A bill not yet due is paid after everything else that is owed now. A customer reconnecting pays
+            // the overdue water and the fee; that money used to go to the newer bill first (it is dated by
+            // its billing month), leaving the fee short and the reconnection refused.
+            $query = DB::table($table)->selectRaw("$table.id, '$column' AS target_type, $date AS charge_date, $amount AS charge_amount");
+            $table === 'bills'
+                ? $query->selectRaw('CASE WHEN bills.due_date > ? THEN 1 ELSE 0 END AS not_yet_due', [BusinessDate::today()->toDateString()])
+                : $query->selectRaw('0 AS not_yet_due');
+            $query->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
             if ($table === 'bills') {
                 $query->whereIn('connection_id', Connection::query()->where('customer_id', $customer->id)->select('id'));
                 $query->where('status', '!=', 'VOID');
@@ -85,12 +91,12 @@ class PaymentService
             $union->unionAll(DB::table('service_fees')
                 ->join('connections', 'connections.id', '=', 'service_fees.connection_id')
                 ->where('connections.customer_id', $customer->id)
-                ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount")
+                ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount, 0 AS not_yet_due")
                 ->selectSub($allocated, 'allocated_amount')
                 ->where($charge, '>', $allocated));
         }
 
-        return DB::query()->fromSub($union, 'eligible_charges')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
+        return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
     }
 
     /** Customer lock precedes charge/payment locks; all targets consume the same receipt pool. */

@@ -181,6 +181,7 @@ Artisan::command('system:alert', function () {
     $batch = BusinessDate::today()->toDateString().':'.substr(md5(implode(',', $keys)), 0, 8);
     $body = Messenger::plain('Belbur Aqua needs attention, see '.route('admin.system.index').' - '.implode(' ', $problems));
     $sent = 0;
+    $failed = [];
     foreach ($phones as $phone) {
         try {
             $message = DB::transaction(fn () => SmsMessage::query()->create(['kind' => 'system_alert', 'subject' => 'alert:'.$batch.':'.$phone,
@@ -190,9 +191,23 @@ Artisan::command('system:alert', function () {
         }
         // Sent right here, not through the queue: the queue worker may be the thing that stopped.
         SendSms::dispatchSync($message->id);
-        $sent++;
+        $message->refresh();
+        if (in_array($message->status, [SmsMessage::SENT, SmsMessage::UNCONFIRMED], true)) {
+            $sent++;
+
+            continue;
+        }
+        // Not sent (a gateway error, a retry that cannot wait here): free today's slot so the next hourly
+        // check tries again, instead of reporting success and staying quiet for the rest of the day.
+        SmsMessage::query()->whereKey($message->id)->update([
+            'subject' => null, 'status' => $message->status === SmsMessage::QUEUED ? SmsMessage::FAILED : $message->status, 'updated_at' => now(),
+        ]);
+        $failed[] = $phone.': '.($message->error ?? $message->status);
     }
     $this->info($sent.' alert '.Str::plural('text', $sent).' sent.');
+    foreach ($failed as $line) {
+        $this->warn('Not sent to '.$line);
+    }
 
     return 0;
 })->purpose('Text the staff alert phones when something needs attention (errors, failed tasks, stopped worker)');

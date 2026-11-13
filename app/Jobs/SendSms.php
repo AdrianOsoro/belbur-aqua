@@ -31,7 +31,17 @@ class SendSms implements ShouldQueue
             return;
         }
 
-        if (($reason = SendingControls::holdReason()) !== null) {
+        // Test mode first: a text it holds back is LOGGED for good. Checked after the pause, such texts were
+        // PAUSED instead, and "Send paused texts" later sent them for real, with weeks-old figures.
+        if (SendingControls::blockedByTestMode($message->phone, $message->kind)) {
+            SmsMessage::query()->whereKey($message->id)->whereIn('status', [SmsMessage::QUEUED, SmsMessage::FAILED])
+                ->update(['status' => SmsMessage::LOGGED, 'error' => 'Test mode: not sent to the customer.', 'sent_at' => null, 'updated_at' => now()]);
+
+            return;
+        }
+
+        // Staff alerts are not held by the pause or the daily limit: they may be about why texts are held.
+        if ($message->kind !== 'system_alert' && ($reason = SendingControls::holdReason()) !== null) {
             SmsMessage::query()->whereKey($message->id)->whereIn('status', [SmsMessage::QUEUED, SmsMessage::FAILED])
                 ->update(['status' => SmsMessage::PAUSED, 'error' => $reason, 'updated_at' => now()]);
 
@@ -46,12 +56,6 @@ class SendSms implements ShouldQueue
         // The claim was a query-builder UPDATE; reload so later updates compare against SENDING and are
         // always written (an Eloquent update skips a status equal to the stale in-memory one).
         $message->refresh();
-
-        if (SendingControls::blockedByTestMode($message->phone)) {
-            $message->update(['status' => SmsMessage::LOGGED, 'error' => 'Test mode: not sent to the customer.', 'sent_at' => null]);
-
-            return;
-        }
 
         $result = $gateway->send($message->phone, $message->body);
         $attempts = $message->attempts + 1;

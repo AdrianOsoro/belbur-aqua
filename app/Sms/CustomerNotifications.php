@@ -42,7 +42,16 @@ final class CustomerNotifications
         $outstanding = Decimal::subtract((string) $bill->total_charges, $paid);
         $balance = $this->accounts->accountBalance($customer);
         $total = Decimal::compare($balance, '0') > 0 ? $balance : '0.00';
-        $arrears = Decimal::subtract($total, Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00');
+        $outstanding = Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00';
+        // Everything else on the account, so the text always adds up: bill − paid on it + other = total due.
+        // Other is negative when credit covers part of it (an opening credit, a write-off); the text then
+        // says so, instead of "Arrears 0.00 | TOTAL DUE 0.00" under a bill (texts were sent that did not add up).
+        $other = Decimal::subtract($total, $outstanding);
+        $arrears = Decimal::compare($other, '0') > 0 ? $other : '0.00';
+        $balanceLine = Decimal::compare($other, '0') >= 0
+            ? 'Arrears: KES '.Decimal::format($other).' | TOTAL DUE: KES '.Decimal::format($total)
+            : 'Less credit: KES '.Decimal::format(Decimal::subtract('0', $other)).' | TOTAL DUE: KES '.Decimal::format($total)
+                .(Decimal::compare($balance, '0') < 0 ? ' | Credit left: KES '.Decimal::format(Decimal::subtract('0', $balance)) : '');
 
         return $this->render('bill_issued', $customer, [
             '{month}' => $bill->billing_period->format('F Y'),
@@ -54,7 +63,9 @@ final class CustomerNotifications
             '{charge}' => Decimal::format((string) $bill->consumption_charge),
             '{standing}' => Decimal::format((string) $bill->standing_fee),
             '{bill}' => Decimal::format((string) $bill->total_charges),
-            '{arrears}' => Decimal::format(Decimal::compare($arrears, '0') > 0 ? $arrears : '0.00'),
+            '{paid}' => Decimal::compare($paid, '0') > 0 ? ' (paid KES '.Decimal::format($paid).')' : '',
+            '{balance}' => $balanceLine,
+            '{arrears}' => Decimal::format($arrears),
             '{total}' => Decimal::format($total),
             '{due}' => $bill->due_date->format('j M Y'),
         ]);

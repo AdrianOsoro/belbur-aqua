@@ -36,6 +36,9 @@ use Throwable;
  */
 final class CustomerImporter
 {
+    /** Warnings that do not need a person's attention, so are not shown as notes on the plan. */
+    private const QUIET_WARNINGS = ['TEXT_TRIMMED', 'STATUS_NORMALIZED', 'NUMERIC_IDENTIFIER_CONVERTED'];
+
     public const CREATE = 'CREATE';
 
     public const ADD_SERVICE = 'ADD_SERVICE';
@@ -240,9 +243,10 @@ final class CustomerImporter
                 $action = self::CREATE;
             }
 
-            // Warnings worth a look (an ID converted from a number, a phone format, a shortened reason).
+            // Warnings worth a look (a phone format, a shortened reason). Routine ones are left out: on a real
+            // workbook every row had an ID stored as a number by Excel, and the note on all of them hid the rest.
             foreach ($result['issues'] as $issue) {
-                if ($issue['severity'] !== 'error' && ! in_array($issue['code'], ['TEXT_TRIMMED', 'STATUS_NORMALIZED'], true)) {
+                if ($issue['severity'] !== 'error' && ! in_array($issue['code'], self::QUIET_WARNINGS, true)) {
                     $notes[] = $issue['field'].': '.$issue['message'];
                 }
             }

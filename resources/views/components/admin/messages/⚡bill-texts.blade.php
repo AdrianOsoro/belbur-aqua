@@ -51,6 +51,20 @@ new #[Title('Bill texts to approve')] class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
+    /**
+     * Open on the latest bill month waiting, not "All months": with every month showing, "Send all" once
+     * offered June to September together, several bill texts to one phone at once.
+     */
+    public function mount(): void
+    {
+        if ($this->month === '' && ! request()->query->has('month')) {
+            $latest = SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
+                ->join('bills', DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                ->max('bills.billing_period');
+            $this->month = $latest !== null ? substr((string) $latest, 0, 7) : '';
+        }
+    }
+
     public function updated(string $property): void
     {
         if (in_array($property, ['month', 'zone', 'search', 'flagged'], true)) {
@@ -277,7 +291,7 @@ new #[Title('Bill texts to approve')] class extends Component
                 @else
                     The texts you ticked.
                 @endif
-                Each shows the account as it stands when sent.
+                Each shows the account as it stands when sent. Out-of-date texts are skipped, not sent: a bill with a later bill after it, or issued more than {{ \App\Sms\Messenger::BILL_TEXT_MAX_AGE_DAYS }} days ago.
             </flux:text>
             <div class="flex justify-end gap-2">
                 <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>
