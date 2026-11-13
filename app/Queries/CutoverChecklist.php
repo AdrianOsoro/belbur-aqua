@@ -241,11 +241,14 @@ final class CutoverChecklist
      *
      * Narrows a query over meter_installations.
      */
-    public static function onlyImportedConnections(\Illuminate\Contracts\Database\Query\Builder $query): void
+    public static function onlyImportedConnections(\Illuminate\Contracts\Database\Query\Builder $query, string $installations = 'meter_installations'): void
     {
-        $query->where(fn ($query) => $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.connection_id', 'meter_installations.connection_id'))
-            ->orWhereNotExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->join('connections as own', 'own.id', '=', 'meter_installations.connection_id')
-                ->whereColumn('r.customer_id', 'own.customer_id')->whereNotNull('r.connection_id')));
+        // The import records the connection it created: a connection with no such result was added by staff, also
+        // for a customer imported without one (that reopened the finished checklist). Customers with no import
+        // results at all (imported before results were kept) count all their connections.
+        $query->where(fn ($query) => $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.connection_id', $installations.'.connection_id'))
+            ->orWhereNotExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->join('connections as own', 'own.id', '=', $installations.'.connection_id')
+                ->whereColumn('r.customer_id', 'own.customer_id')));
     }
 
     /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */

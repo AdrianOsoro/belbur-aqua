@@ -419,6 +419,13 @@ class PaymentService
                     .'). If it really is this customer\'s payment, confirm it and save again.']);
             }
         }
+        // The other way round: an M-Pesa code already recorded as a bank or cash payment (KCB paybill money typed
+        // as Bank) is most likely the same money: confirm it first.
+        if ($method === 'MPESA' && ! $allowRepeated && ($other = Payment::query()->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->first()) !== null) {
+            throw ValidationException::withMessages(['transactionReference' => strtoupper(trim($reference)).' is already recorded as a '.strtolower((string) $other->method).' payment ('.$other->payment_number
+                .'). If that was this M-Pesa money, it is recorded already; if it really is a different payment, confirm it and save again.']);
+        }
         // A bank or cash reference that is a known M-Pesa receipt code is most likely that M-Pesa payment keyed
         // under the wrong method (its notification would then be recorded a second time): confirm it first.
         if ($method !== 'MPESA' && ! $allowRepeated && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->exists()) {

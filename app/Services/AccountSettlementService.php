@@ -57,8 +57,13 @@ class AccountSettlementService
                 ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))')
                     ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')->orWhere('t.status', MpesaTransaction::IGNORED)))
                 ->value('transaction_reference');
+            // ... or from a receipt recorded for more than M-Pesa says it brought in (1,500 typed for 150).
+            $doubtful ??= Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('method', 'MPESA')
+                ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))')
+                    ->whereRaw("t.amount < (SELECT COALESCE(SUM(p2.amount), 0) FROM payments p2 WHERE p2.method = 'MPESA' AND p2.reversed_at IS NULL AND UPPER(TRIM(p2.transaction_reference)) = UPPER(TRIM(t.trans_id)))"))
+                ->value('transaction_reference');
             if ($doubtful !== null) {
-                throw ValidationException::withMessages(['amount' => 'M-Pesa '.$doubtful.' on this account was reversed by M-Pesa or set aside as not a customer payment. Deal with that payment first (Data health lists it).']);
+                throw ValidationException::withMessages(['amount' => 'M-Pesa '.$doubtful.' on this account was reversed by M-Pesa, set aside as not a customer payment, or recorded for more than M-Pesa received. Deal with that payment first (see the M-Pesa page and Data health).']);
             }
             $credit = Decimal::multiply($this->accounts->accountBalance($customer), '-1', 2);
             if (Decimal::compare($amount, $credit) > 0) {

@@ -29,7 +29,7 @@ final class StatementReader
         'status' => ['transactionstatus', 'status'],
         'details' => ['details', 'transactiondetails', 'description', 'narrative', 'narration', 'particulars', 'remarks', 'reasontype', 'transactiontype'],
         'linked' => ['linkedtransactionid', 'linkedtransaction', 'originaltransactionid', 'originalreceipt'],
-        'withdrawn' => ['withdrawn', 'withdrawals', 'paidout', 'moneyout', 'debit', 'debits', 'debitamount'],
+        'withdrawn' => ['withdrawn', 'withdrawal', 'withdrawals', 'amountwithdrawn', 'withdrawnamount', 'paidout', 'moneyout', 'debit', 'debits', 'debitamount'],
     ];
 
     /**
@@ -95,6 +95,12 @@ final class StatementReader
                             continue;
                         }
                     }
+                    $skipped['not money received']++;
+
+                    continue;
+                }
+                // Money in that says it is a reversal (a charge refunded): not a customer's payment.
+                if (stripos($value('details'), 'revers') !== false) {
                     $skipped['not money received']++;
 
                     continue;

@@ -8,6 +8,7 @@ use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\MpesaTransaction;
+use App\Models\Payment;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
@@ -355,4 +356,35 @@ it('refuses an account adjustment dated in the future or in a closed month', fun
     expect(fn () => $record('2026-12-05'))->toThrow(ValidationException::class)
         ->and(fn () => $record('2026-10-15'))->toThrow(ValidationException::class)
         ->and($record('2026-11-26')->amount)->toBe('100.00');
+});
+
+// Round 10.
+
+it('does not record M-Pesa money already typed in as a bank payment again', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'BANK', now(), $this->admin, 'SZB1000001');
+    $row = MpesaTransaction::query()->create(['trans_id' => 'SZB1000001', 'amount' => '1000.00', 'paid_at' => now(), 'source' => 'C2B',
+        'status' => MpesaTransaction::MATCHED, 'customer_id' => $customer->id]);
+
+    expect(fn () => app(MpesaPayments::class)->assign($row, $customer, $this->admin))->toThrow(ValidationException::class);
+    expect(Payment::query()->where('transaction_reference', 'SZB1000001')->count())->toBe(1);
+});
+
+it('refuses a second opening balance for a customer', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $service = app(AccountAdjustmentService::class);
+    $service->record($customer, 'OPENING_BALANCE', '1500', now(), $this->admin, 'Opening');
+
+    expect(fn () => $service->record($customer, 'OPENING_BALANCE', '1500', now(), $this->admin, 'Again'))->toThrow(ValidationException::class);
+});
+
+it('closes a connection on the 1st with no water since the last bill without billing the new month', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-27');
+    $this->travelTo(Carbon::parse('2026-11-01 10:00:00', 'Africa/Nairobi'));
+
+    app(ConnectionChangeService::class)->close($installation->connection->fresh(), '5', Carbon::parse('2026-11-01'), 'Moved out', $this->admin);
+
+    expect($installation->connection->fresh()->status)->toBe('CLOSED')
+        ->and(Bill::query()->where('connection_id', $installation->connection_id)->count())->toBe(1);
 });

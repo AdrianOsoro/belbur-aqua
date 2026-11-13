@@ -122,13 +122,22 @@ new class extends Component
         }
     }
 
-    public function sendTexts(\App\Sms\Messenger $messenger): void
+    /** Up to the newest text the page showed: ones arriving while the dialog was open were sent too, unseen. */
+    public function sendTexts(\App\Sms\Messenger $messenger, ?int $upTo = null): void
     {
         \App\Support\Staff::admin(Auth::user());
-        $sent = $messenger->release($this->heldTexts()->orderBy('id')->get());
+        $sent = $messenger->release($this->heldTexts()->when($upTo !== null, fn ($q) => $q->where('id', '<=', $upTo))->orderBy('id')->get());
         $this->reset('editingTextId', 'textBody');
         Flux::modal('confirm-send-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' sent for '.$this->period()->format('F Y').'.'.$messenger->leftOutNote());
+        // What happened, as on Bill texts: approved is not always sent (paused, test week).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $outcome = match (true) {
+            $hold !== null => 'approved; not sent yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
+            (bool) config('sms.test_mode') => 'approved; test mode sends only to the test numbers, the others are logged.',
+            config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key')) => 'approved and logged: texts are not connected to Africa\'s Talking yet.',
+            default => 'sent.',
+        };
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' for '.$this->period()->format('F Y').' '.$outcome.$messenger->leftOutNote());
     }
 
     /** Bill texts for this month still waiting for review. */
@@ -361,7 +370,7 @@ new class extends Component
                     <flux:button variant="primary" icon="paper-airplane">Send all {{ number_format($heldTexts->total()) }}</flux:button>
                 </flux:modal.trigger>
             </div>
-            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill texts?" action="sendTexts" confirmLabel="Send texts">
+            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill texts?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
                 <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
             </x-ui.confirm>
             <div class="overflow-x-auto rounded-lg border">

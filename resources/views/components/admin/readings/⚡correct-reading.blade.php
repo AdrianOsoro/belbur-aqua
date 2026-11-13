@@ -109,6 +109,10 @@ new class extends Component
     }
 
 
+    /** The reading's value when the confirmation was shown: another admin's correction meanwhile is not overwritten unseen. */
+    #[\Livewire\Attributes\Locked]
+    public string $reviewedValue = '';
+
     /** Ticked after checking a corrected reading far above the usual use. */
     public bool $confirmHighUse = false;
 
@@ -140,6 +144,7 @@ new class extends Component
             }
         }
         $this->billChanges = $reading === null ? [] : $service->previewBills($reading, (string) $this->correctedValue);
+        $this->reviewedValue = $reading === null ? '' : (string) $reading->reading_value;
         Flux::modal('confirm-correction')->show();
     }
 
@@ -187,6 +192,13 @@ new class extends Component
             ->findOrFail(
                 $validated['readingId']
             );
+        if ($this->reviewedValue !== '' && \App\Support\Decimal::compare((string) $reading->reading_value, $this->reviewedValue, 4) !== 0) {
+            Flux::modal('confirm-correction')->close();
+            $this->errorMessage = 'Someone else corrected this reading to '.\App\Support\Decimal::format((string) $reading->reading_value, 4).' meanwhile. Nothing was changed: review it again.';
+            $this->reviewedValue = '';
+
+            return;
+        }
 
         try {
             $service->correct(

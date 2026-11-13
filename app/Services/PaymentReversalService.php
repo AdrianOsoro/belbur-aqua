@@ -138,11 +138,14 @@ class PaymentReversalService
             $moved->forceFill(['transferred_from_payment_id' => $original->id])->save();
             $original->forceFill(['transferred_to_payment_id' => $moved->id])->save();
 
-            MpesaTransaction::query()->where('payment_id', $original->id)->update([
+            MpesaTransaction::query()->where('payment_id', $original->id)->get()->each(fn (MpesaTransaction $row) => $row->update([
                 'payment_id' => $moved->id, 'customer_id' => $to->id,
-                'note' => 'Moved from '.$from->customer_number.' to '.$to->customer_number.': '.$reason,
-                'resolved_by' => $actor->id, 'resolved_at' => now(), 'updated_at' => now(),
-            ]);
+                // (A receipt set aside then confirmed keeps saying so: undoing it later puts it back aside.)
+                'note' => str_starts_with((string) $row->note, 'Set aside, then')
+                    ? $row->note.' Moved from '.$from->customer_number.' to '.$to->customer_number.'.'
+                    : 'Moved from '.$from->customer_number.' to '.$to->customer_number.': '.$reason,
+                'resolved_by' => $actor->id, 'resolved_at' => now(),
+            ]));
 
             ActivityLog::record('transferred', $original, ['customer' => [$from->customer_number, $to->customer_number]], 'Payment moved to '.$to->customer_number.' as '.$moved->payment_number.': '.$reason);
 

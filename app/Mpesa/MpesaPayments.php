@@ -121,7 +121,8 @@ final class MpesaPayments
                 if ($rows->isEmpty()) {
                     $summary['reversed']++;
                     MpesaTransaction::query()->create(['source' => 'STATEMENT', 'import_id' => $import->id, 'source_row' => $reversal['row'], 'trans_id' => $reversal['receipt'],
-                        'amount' => $recorded ? $live : ($reversal['amount'] ?? '0.00'), 'paid_at' => now()->utc(), 'status' => MpesaTransaction::IGNORED, 'mpesa_reversed_at' => now(),
+                        // (Amount unknown when the statement shows none: a token amount, since a row needs one.)
+                        'amount' => $recorded ? $live : ($reversal['amount'] ?? '0.01'), 'paid_at' => now()->utc(), 'status' => MpesaTransaction::IGNORED, 'mpesa_reversed_at' => now(),
                         'note' => $recorded
                             ? 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'), but it is recorded as a payment: reverse that payment in the customer\'s Payments tab.'
                             : 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'): no money was received.']);
@@ -478,7 +479,16 @@ final class MpesaPayments
         // wrong amount (1,500 for 150), or entered for two customers as a "split", used to pass unnoticed.
         $recordedTotal = $recorded === null ? '0.00' : self::liveTotal($receipt);
         $mismatch = $recorded !== null && Decimal::compare($recordedTotal, $amount) !== 0;
-        $customerId = $recorded === null ? $this->matcher->customerId($account) : null;
+        // The account typed on the receipt, also when the code is already recorded: one typed in by hand for
+        // another customer was closed as "already recorded" and the payer stayed in debt.
+        $accountCustomer = $this->matcher->customerId($account);
+        $holders = $recorded === null ? [] : Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->pluck('customer_id')->unique()->all();
+        $wrongHolder = $recorded !== null && $accountCustomer !== null && ! in_array($accountCustomer, $holders, true);
+        // The same code already recorded as a bank or cash payment (KCB paybill money typed as Bank): recording
+        // it again as M-Pesa doubled the money.
+        $otherMethod = $recorded === null ? Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$receipt])->first() : null;
+        $customerId = $recorded === null ? $accountCustomer : null;
         $byPhone = false;
         if ($recorded === null && $customerId === null && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
             [$customerId, $byPhone] = [$phoneMatch, true];
@@ -488,14 +498,18 @@ final class MpesaPayments
             'source' => $source, 'import_id' => $importId, 'source_row' => $row, 'trans_id' => $receipt,
             'amount' => $amount, 'paid_at' => $paidAt->utc(), 'account_reference' => $account, 'payer' => $payer, 'raw' => $raw,
             'status' => match (true) {
-                $mismatch => MpesaTransaction::NEEDS_REVIEW,
+                $mismatch, $wrongHolder, $otherMethod !== null => MpesaTransaction::NEEDS_REVIEW,
                 $recorded !== null => MpesaTransaction::ALREADY_RECORDED,
                 $customerId !== null => MpesaTransaction::MATCHED,
                 default => MpesaTransaction::NEEDS_REVIEW,
             },
-            'customer_id' => $customerId,
+            'customer_id' => $otherMethod !== null ? null : $customerId,
             'payment_id' => null,
             'note' => match (true) {
+                $otherMethod !== null => 'This code is already recorded as a '.strtolower((string) $otherMethod->method).' payment ('.$otherMethod->payment_number.' for '.$otherMethod->customer?->customer_number
+                    .'). If that was this M-Pesa money, it is recorded: mark this as not a customer payment. If not, assign it.',
+                $wrongHolder => 'Recorded by hand for '.implode(', ', Customer::query()->whereIn('id', $holders)->pluck('customer_number')->all())
+                    .', but the account number "'.$account.'" is another customer\'s. Check who paid: move the payment if it is wrong, or keep it as recorded.',
                 $mismatch => 'This receipt is recorded in the app as KES '.Decimal::format($recordedTotal).', but the statement says KES '.Decimal::format($amount).'. Check which is right and correct the payment.',
                 $recorded !== null => 'This receipt was already recorded as a payment.',
                 $byPhone => 'Matched by the payer\'s phone number.',
@@ -531,6 +545,15 @@ final class MpesaPayments
     public static function recheckRecorded(string $receipt, string $why): void
     {
         $live = self::liveTotal($receipt);
+        // Nothing of it recorded any more, and it was money M-Pesa took back, or set aside as not a customer's
+        // (part of it confirmed by hand, then reversed): set aside again, not left to assign as customer money.
+        if (Decimal::compare($live, '0') === 0) {
+            MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($receipt))])
+                ->whereIn('status', [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::RECORDED])
+                ->where(fn ($q) => $q->whereNotNull('mpesa_reversed_at')->orWhere('note', 'like', 'Set aside, then%'))
+                ->update(['status' => MpesaTransaction::IGNORED, 'payment_id' => null, 'customer_id' => null, 'updated_at' => now(),
+                    'note' => DB::raw("CASE WHEN mpesa_reversed_at IS NOT NULL THEN 'M-Pesa reversed this receipt and its payment was reversed: no money was received.' ELSE 'Set aside again: the part confirmed as a customer payment was reversed.' END")]);
+        }
         MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($receipt))])->where('status', MpesaTransaction::ALREADY_RECORDED)->get()
             ->each(function (MpesaTransaction $row) use ($live, $why) {
                 // M-Pesa itself took this money back: reversing its payment was the fix, nothing is left to place.

@@ -42,7 +42,8 @@ beforeEach(function () {
         ]);
         // This upload was imported: it created the customer (only such an upload's arrears count).
         CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $this->batch->id, 'source_row' => (int) $suffix + 3,
-            'legacy_customer_id' => $customer->legacy_customer_id, 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $customer->id, 'messages' => [], 'imported_by' => $this->admin->id]);
+            'legacy_customer_id' => $customer->legacy_customer_id, 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $customer->id,
+            'connection_id' => $installation->connection_id, 'messages' => [], 'imported_by' => $this->admin->id]); // (as the importer records it)
 
         return [$customer, $installation];
     };

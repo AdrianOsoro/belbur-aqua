@@ -77,6 +77,11 @@ class AccountAdjustmentService
                 if ($existing = Idempotency::replay(AccountAdjustment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
+                // One opening balance per customer, checked under the customer's lock: two admins saving at once
+                // both passed the form's check and doubled the starting debt.
+                if ($type === 'OPENING_BALANCE' && AccountAdjustment::query()->where('customer_id', $customer->id)->where('type', 'OPENING_BALANCE')->exists()) {
+                    throw ValidationException::withMessages(['type' => 'This customer already has an opening balance. Use a debit or credit adjustment to change it.']);
+                }
                 if ($connection !== null) {
                     $connection = Connection::query()->lockForUpdate()->findOrFail($connection->id);
                     if ($connection->customer_id !== $customer->id) {

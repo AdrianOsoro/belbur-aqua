@@ -55,6 +55,7 @@ new class extends Component
                 'required',
                 'numeric',
                 'gt:0',
+                'decimal:0,2', // cents only: 100.005 was rounded quietly
             ],
 
             'adjustmentDate' => [
@@ -209,7 +210,7 @@ new class extends Component
                 type="submit"
                 variant="primary"
                 wire:loading.attr="disabled"
-                x-on:click="if (! confirm('Record a ' + ({OPENING_BALANCE: 'opening balance', DEBIT_ADJUSTMENT: 'debit (the customer owes more)', CREDIT_ADJUSTMENT: 'credit (the customer owes less)'}[$wire.type] ?? 'adjustment') + ' of KES ' + Number($wire.amount || 0).toLocaleString('en-KE', {minimumFractionDigits: 2}) + '?')) { $event.preventDefault(); }"
+                x-on:click="if (! confirm('Record ' + ({OPENING_BALANCE: 'an opening balance', DEBIT_ADJUSTMENT: 'a debit (the customer owes more)', CREDIT_ADJUSTMENT: 'a credit (the customer owes less)'}[$wire.type] ?? 'an adjustment') + ' of KES ' + Number($wire.amount || 0).toLocaleString('en-KE', {minimumFractionDigits: 2}) + '?')) { $event.preventDefault(); }"
             >
                 Record adjustment
             </flux:button>

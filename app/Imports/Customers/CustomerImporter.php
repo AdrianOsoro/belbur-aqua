@@ -16,6 +16,7 @@ use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -141,7 +142,7 @@ final class CustomerImporter
         foreach (array_chunk(array_map('strval', array_keys($idCounts)), 1000) as $chunk) {
             Customer::query()->whereIn('legacy_customer_id', $chunk)->withCount('connections')
                 ->with(['connections' => fn ($q) => $q->select(['id', 'customer_id', 'status', 'zone', 'address', 'connected_at'])->orderBy('id'), 'connections.meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter:id,meter_number')])
-                ->get(['id', 'customer_number', 'name', 'phone', 'legacy_customer_id'])
+                ->get(['id', 'customer_number', 'name', 'phone', 'legacy_customer_id', 'status'])
                 ->each(function (Customer $customer) use (&$existing): void {
                     $existing[(string) $customer->legacy_customer_id] = $customer;
                 });
@@ -374,6 +375,9 @@ final class CustomerImporter
                     if ($changes !== []) {
                         $notes[] = 'Changed in the file but NOT applied (change it on the customer\'s page): '.implode('; ', $changes).'.';
                     }
+                } elseif ($customer->status !== 'ACTIVE') {
+                    // Refused on import (an inactive customer gets no service): said in the plan, not only after.
+                    array_unshift($notes, 'Customer '.$customerNumber.' is inactive, so its connection cannot be added. Reactivate the customer first, then upload again.');
                 } else {
                     $action = self::ADD_SERVICE;
                     array_unshift($notes, 'Customer '.$customerNumber.' already exists; its connection and meter will be added.');
@@ -560,6 +564,10 @@ final class CustomerImporter
             return [CustomerImportResult::SKIPPED, null, null, ['This customer was imported by another request at the same time; nothing was duplicated.']];
         } catch (ValidationException $exception) {
             return [CustomerImportResult::FAILED, $item['customer_id'], null, [$this->describe($exception)]];
+        } catch (AuthorizationException $exception) {
+            // The admin running it was deactivated meanwhile: the whole run stops with that said (each remaining
+            // row failed as "unexpected error").
+            throw $exception;
         } catch (Throwable $exception) {
             Log::error('Customer import row failed.', ['source_row' => $item['source_row'], 'exception' => $exception]);
 

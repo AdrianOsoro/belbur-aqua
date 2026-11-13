@@ -238,7 +238,8 @@ new class extends Component
         // A meter with no bills yet has no usual use: compare with a ceiling per month instead (400 m³ typed on a
         // new meter became a KES 90,200 bill with no question asked).
         if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
-            && app(\App\Queries\MeterReadings::class)->typicalConsumption($installation) === null) {
+            // (A usual use of 0, a vacant house, is no measure either: it got no question at all.)
+            && (float) (app(\App\Queries\MeterReadings::class)->typicalConsumption($installation) ?? 0) <= 0) {
             $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
                 ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
             $used = (float) $this->currentReading - (float) $previous;

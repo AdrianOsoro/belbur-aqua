@@ -33,6 +33,10 @@ class MeterStockService
     {
         $list = collect(preg_split('/[\r\n\t,;]+/', $numbers) ?: [])->flatMap(fn ($line) => self::numbersOnLine((string) $line))
             ->map(fn ($n) => Meter::clean((string) $n))->filter()->unique(fn ($n) => Meter::key($n))->values();
+        // A meter number has digits: a note pasted with it ("New meter", "Faulty") became a meter of its own.
+        if (($junk = $list->first(fn ($n) => preg_match('/\d/', $n) !== 1)) !== null) {
+            throw ValidationException::withMessages(['newMeters' => '"'.$junk.'" is not a meter number. Enter only meter numbers, one per line.']);
+        }
         if ($list->isEmpty()) {
             throw ValidationException::withMessages(['newMeters' => 'Enter one or more meter numbers.']);
         }

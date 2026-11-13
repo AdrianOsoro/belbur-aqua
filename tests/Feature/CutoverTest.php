@@ -88,7 +88,9 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
     ]);
     // This upload was imported: it created the customer (only such an upload's arrears count).
     CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $batch->id, 'source_row' => 4,
-        'legacy_customer_id' => '9100000000099', 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $this->customer->id, 'messages' => [], 'imported_by' => $this->admin->id]);
+        'legacy_customer_id' => '9100000000099', 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $this->customer->id,
+        // (The importer records the connection it created: only those are go-live steps.)
+        'connection_id' => $this->installation->connection_id, 'messages' => [], 'imported_by' => $this->admin->id]);
     $this->actingAs($this->admin);
 
     Livewire::test('admin.customers.cutover')

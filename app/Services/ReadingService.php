@@ -131,7 +131,10 @@ class ReadingService
                 Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->exists()
                 || $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())->exists()
             )) {
-                throw ValidationException::withMessages(['billingPeriod' => 'This month already has a billing reading or bill. Save it as "Check only (no bill)", or use Reading Corrections to amend the existing billing reading.']);
+                // A meter agent has neither option: say what to do instead.
+                throw ValidationException::withMessages(['billingPeriod' => Staff::permits($recordedBy, 'manage')
+                    ? 'This month already has a billing reading or bill. Save it as "Check only (no bill)", or use Reading Corrections to amend the existing billing reading.'
+                    : $billingPeriod->format('F Y').' is already read for this meter. Nothing was saved: go on to the next meter, and tell the office if your number is different.']);
             }
 
             if ($readingPurpose === 'BILLING' && $estimateBasis === null) {

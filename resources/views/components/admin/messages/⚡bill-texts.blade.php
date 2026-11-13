@@ -165,17 +165,26 @@ new #[Title('Bill texts to approve')] class extends Component
             return;
         }
         $this->sending = in_array($what, ['selected', 'normal', 'all'], true) ? $what : 'selected';
-        Flux::modal('confirm-send-bill-texts')->show();
-    }
-
-    public function send(Messenger $messenger, BillTextInbox $inbox): void
-    {
-        Staff::admin(Auth::user());
-        $ids = match ($this->sending) {
+        // The texts the dialog counts, fixed now: ones arriving while it is open (an agent's new readings) were
+        // sent too, unseen.
+        $inbox = app(BillTextInbox::class);
+        $this->sendIds = match ($this->sending) {
             'normal' => $inbox->normalIds($this->month, $this->zone, $this->search),
             'all' => $inbox->ids($this->month, $this->zone, $this->search),
             default => array_map('intval', $this->selected),
         };
+        Flux::modal('confirm-send-bill-texts')->show();
+    }
+
+    /** @var list<int> the held texts the open send dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $sendIds = [];
+
+    public function send(Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        $ids = $this->sendIds;
+        $this->sendIds = [];
         $sent = $messenger->release($this->held()->whereIn('id', $ids)->orderBy('id')->get());
         $this->selected = [];
         Flux::modal('confirm-send-bill-texts')->close();
@@ -318,7 +327,7 @@ new #[Title('Bill texts to approve')] class extends Component
                                 <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $text->customer_id) }}" wire:navigate>{{ $text->customer_name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $text->customer_number }} · {{ $text->connection_number }}@if ($text->zone) · {{ $text->zone }}@endif</span>
                             </td>
-                            <td data-label="Reading" class="whitespace-nowrap">
+                            <td data-label="Reading" class="sm:whitespace-nowrap">
                                 {{ Decimal::format((string) $text->previous_reading, 2) }} → <strong>{{ Decimal::format((string) $text->current_reading, 2) }}</strong>
                                 <span class="block text-xs text-zinc-500">Meter {{ $text->meter_number }} · {{ \Carbon\Carbon::parse($text->reading_date)->format('j M') }}@if ($text->read_by) · {{ $text->read_by }}@endif</span>
                                 @if ($text->photo_path)<a class="text-xs text-teal-700 underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
@@ -363,7 +372,7 @@ new #[Title('Bill texts to approve')] class extends Component
 
     <flux:modal name="confirm-send-bill-texts" class="w-full max-w-md">
         <div class="space-y-4">
-            <flux:heading size="lg">Send {{ number_format($countFor[$sending] ?? 0) }} bill {{ Str::plural('text', $countFor[$sending] ?? 0) }}?</flux:heading>
+            <flux:heading size="lg">Send {{ number_format(count($sendIds)) }} bill {{ Str::plural('text', count($sendIds)) }}?</flux:heading>
             <flux:text>
                 @if ($sending === 'normal')
                     Only the texts whose reading looks normal. Those marked to check stay here.
