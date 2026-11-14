@@ -102,9 +102,15 @@ class CutoverService
      */
     public static function handAdjustments(int $customerId): Collection
     {
+        // Not an undone debit, nor the Undo / Waive fee credits themselves: an undone debit was offered as the opening
+        // balance, and linking it left the account at 0 while the checklist said it was confirmed.
         return AccountAdjustment::query()->where('customer_id', $customerId)->whereNull('category')
             ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
-            ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->orderBy('id')->get();
+            ->where(fn ($q) => $q->whereNull('reference')->orWhere(fn ($q) => $q->where('reference', 'not like', 'CUTOVER-%')
+                ->where('reference', 'not like', AccountSettlementService::UNDO_PREFIX.'%')->where('reference', 'not like', AccountSettlementService::WAIVE_PREFIX.'%')))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as undone')
+                ->whereRaw("undone.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id)"))
+            ->orderBy('id')->get();
     }
 
     /**

@@ -109,6 +109,10 @@ class ServiceFeeService
 
     public function balance(ServiceFee $serviceFee): string
     {
+        if ($serviceFee->isWaived()) {
+            return '0.00';
+        }
+
         return Decimal::subtract(
             $this->required($serviceFee),
             $this->paid($serviceFee),
@@ -118,6 +122,9 @@ class ServiceFeeService
 
     public function status(ServiceFee $serviceFee): string
     {
+        if ($serviceFee->isWaived()) {
+            return 'WAIVED';
+        }
         $paid = $this->paid($serviceFee);
         $required = $this->required($serviceFee);
 
@@ -149,6 +156,9 @@ class ServiceFeeService
     ): Payment {
         if ($notes !== null && mb_strlen($notes) > 2000) {
             throw ValidationException::withMessages(['notes' => 'Payment notes must not exceed 2000 characters.']);
+        }
+        if ($serviceFee->isWaived()) {
+            throw ValidationException::withMessages(['amount' => 'This new-service fee was waived: nothing more is owed on it. Record the payment against the account instead.']);
         }
         // Ownership is read from storage; PaymentService re-verifies it under its locks.
         $customer = ServiceFee::query()->with('connection.customer')->findOrFail($serviceFee->id)->connection->customer;

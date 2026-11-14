@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use App\Services\AccountSettlementService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -34,6 +35,12 @@ class ServiceFee extends Model
             'piping_fee' => 'decimal:2',
             'assessed_at' => 'date',
         ];
+    }
+
+    /** Waived (application closed before installation): settled by a linked credit, takes no more payments. */
+    public function isWaived(): bool
+    {
+        return AccountAdjustment::query()->where('reference', AccountSettlementService::WAIVE_PREFIX.$this->id)->exists();
     }
 
     /** @return BelongsTo<Connection, $this> */

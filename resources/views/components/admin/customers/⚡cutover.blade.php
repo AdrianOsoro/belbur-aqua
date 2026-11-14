@@ -371,7 +371,9 @@ new class extends Component
                         <td class="p-3">
                             <div class="font-medium">{{ $customer->name }}</div>
                             <div class="text-zinc-500">{{ $customer->customer_number }} · ID {{ $customer->legacy_customer_id }}</div>
+                            {{-- (Not the opening-balance note when the refusal is shown on this row already: it was said twice.) --}}
                             @foreach ($review['attention'][$customer->id] ?? [] as $reason)
+                                @continue($refusedRow === $customer->id && $errors->has('openingBalance') && str_starts_with($reason, 'Opening balance:'))
                                 <div class="mt-1 text-xs text-amber-700">{{ $reason }}</div>
                             @endforeach
                         </td>
@@ -429,7 +431,7 @@ new class extends Component
                                     @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($review['attention'][$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))
                                         <flux:select wire:model="handChoice.{{ $customer->id }}" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" aria-label="Which adjustment is the opening balance">
                                             <flux:select.option value="">Which adjustment is the opening balance?</flux:select.option>
-                                            @foreach (\App\Models\AccountAdjustment::query()->where('customer_id', $customer->id)->whereNull('category')->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->orderBy('id')->get() as $hand)
+                                            @foreach (\App\Services\CutoverService::handAdjustments($customer->id) as $hand)
                                                 <flux:select.option :value="$hand->id">{{ $hand->type === 'CREDIT_ADJUSTMENT' ? 'Credit' : 'Debit' }} KES {{ \App\Support\Decimal::format((string) $hand->amount) }} · {{ $hand->adjustment_date->format('j M') }} · {{ \Illuminate\Support\Str::limit($hand->reason, 30) }}</flux:select.option>
                                             @endforeach
                                             <flux:select.option value="none">None of these is the opening balance</flux:select.option>

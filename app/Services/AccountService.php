@@ -69,7 +69,7 @@ class AccountService
         $feeTotals = DB::query()->fromSub($this->reconnectionBalances($customer), 'fee_balances')
             ->selectRaw('COALESCE(SUM(outstanding), 0) AS reconnection_outstanding');
         $serviceFeeTotals = DB::query()->fromSub($this->serviceFeeBalances([$customer->id]), 'service_fee_balances')
-            ->selectRaw('COALESCE(SUM(GREATEST(charged - paid, 0)), 0) AS service_fee_outstanding');
+            ->selectRaw('COALESCE(SUM(CASE WHEN waived THEN 0 ELSE GREATEST(charged - paid, 0) END), 0) AS service_fee_outstanding');
         // The balance comes from balanceQuery() inside this same statement: one definition, one snapshot.
         $balanceTotals = DB::query()->fromSub($this->balanceQuery([$customer->id]), 'customer_balance')
             ->selectRaw('COALESCE(SUM(balance), 0) AS account_balance');
@@ -90,7 +90,7 @@ class AccountService
     }
 
     /**
-     * New-service fees per fee, with the receipts allocated to them; outstanding is GREATEST(charged - paid, 0).
+     * New-service fees per fee, with the receipts allocated to them; outstanding is CASE WHEN waived THEN 0 ELSE GREATEST(charged - paid, 0) END.
      *
      * @param  array<int, int>|null  $customerIds
      */
@@ -99,7 +99,10 @@ class AccountService
         $paid = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')->whereColumn('service_fee_id', 'service_fees.id');
         $query = DB::table('service_fees')->join('connections', 'connections.id', '=', 'service_fees.connection_id')
             ->selectRaw('connections.customer_id, service_fees.standard_fee + service_fees.piping_fee AS charged')
-            ->selectSub($paid, 'paid');
+            ->selectSub($paid, 'paid')
+            // Waived (a linked credit settles it): nothing outstanding. Counted as owed, it hid that much overdue water
+            // from collections, and staff were shown a fee debt that did not exist.
+            ->selectRaw("EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id)) AS waived");
 
         return $customerIds === null ? $query : $query->whereIntegerInRaw('connections.customer_id', $customerIds);
     }
@@ -309,7 +312,7 @@ class AccountService
             ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('rr.customer_id', $customerIds))
             ->selectRaw('rr.customer_id, GREATEST(rr.fee_amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.reconnection_request_id = rr.id), 0), 0) AS outstanding');
         $serviceFees = DB::query()->fromSub($this->serviceFeeBalances($customerIds), 'sf')
-            ->selectRaw('customer_id, GREATEST(charged - paid, 0) AS outstanding');
+            ->selectRaw('customer_id, CASE WHEN waived THEN 0 ELSE GREATEST(charged - paid, 0) END AS outstanding');
         $fees = DB::query()->fromSub($reconnectionFees->unionAll($serviceFees), 'fee_rows')
             ->groupBy('customer_id')->selectRaw('customer_id, SUM(outstanding) AS outstanding');
 
@@ -333,7 +336,7 @@ class AccountService
         }
         $balances = $this->accountBalances($ids);
         $serviceFees = DB::query()->fromSub($this->serviceFeeBalances($ids->all()), 'service_fee_balances')
-            ->groupBy('customer_id')->selectRaw('customer_id, COALESCE(SUM(GREATEST(charged - paid, 0)), 0) AS outstanding')
+            ->groupBy('customer_id')->selectRaw('customer_id, COALESCE(SUM(CASE WHEN waived THEN 0 ELSE GREATEST(charged - paid, 0) END), 0) AS outstanding')
             ->pluck('outstanding', 'customer_id');
         $perRequest = DB::table('reconnection_requests')
             ->leftJoin('payment_allocations', 'payment_allocations.reconnection_request_id', '=', 'reconnection_requests.id')

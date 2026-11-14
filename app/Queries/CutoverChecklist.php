@@ -12,6 +12,7 @@ use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -104,6 +105,22 @@ final class CutoverChecklist
     }
 
     /**
+     * Whether an opening balance of exactly this amount was typed by hand (it is linked on confirm, so an inactive
+     * customer needs no reactivating for it).
+     *
+     * @param  Collection<int, int>  $handTyped
+     */
+    private function typedAs(int $customerId, string $amount, Collection $handTyped): bool
+    {
+        if (! $handTyped->has($customerId)) {
+            return false;
+        }
+        $typed = CutoverService::handAdjustments($customerId)->where('type', 'OPENING_BALANCE');
+
+        return $typed->isNotEmpty() && Decimal::compare($typed->reduce(fn (string $sum, $a) => Decimal::add($sum, (string) $a->amount), '0.00'), $amount) === 0;
+    }
+
+    /**
      * What a bulk confirmation would do now. A step is in the batch when its value is the one imported
      * from the spreadsheet: an unverified opening reading still at its imported value, or an unconfirmed
      * balance with spreadsheet arrears. A value edited on screen, a missing spreadsheet amount or a
@@ -124,7 +141,7 @@ final class CutoverChecklist
         // Customers with adjustments typed by hand (checked one by one only for these).
         $handTyped = AccountAdjustment::query()->whereIn('customer_id', $customers->modelKeys())->whereNull('category')
             ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
-            ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->distinct()->pluck('customer_id')->flip();
+            ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->distinct()->pluck('customer_id')->flip(); // (narrowed by CutoverService::handAdjustments)
         $attention = [];
         $pending = [];
         $balances = [];
@@ -145,7 +162,7 @@ final class CutoverChecklist
                     : 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
             } elseif ($edit !== null && $this->decimal($edit, 2) !== $amount) {
                 $attention[$customer->id][] = 'Opening balance changed from the spreadsheet.';
-            } elseif ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0) {
+            } elseif ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0 && ! $this->typedAs($customer->id, $amount, $handTyped)) {
                 // Refused for an inactive customer (CutoverService): left in the batch it failed every bulk confirm.
                 $attention[$customer->id][] = 'Opening balance: '.$customer->name.' is inactive: reactivate the customer to confirm a balance, or confirm 0.';
             } elseif (isset($handTyped[$customer->id]) && ($refusal = CutoverService::handRefusal(CutoverService::handAdjustments($customer->id), $amount)) !== null) {

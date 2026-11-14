@@ -101,7 +101,10 @@ class PaymentService
                 ->where('connections.customer_id', $customer->id)
                 ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount, 0 AS not_yet_due")
                 ->selectSub($allocated, 'allocated_amount')
-                ->where($charge, '>', $allocated));
+                ->where($charge, '>', $allocated)
+                // Not a waived fee: it took payments meant for water bills, which then stayed overdue.
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as waived')
+                    ->whereRaw("waived.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id)")));
         }
 
         return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
@@ -273,6 +276,9 @@ class PaymentService
             $connectionId = ServiceFee::query()->whereKey($target->id)->value('connection_id');
             $connection = Connection::query()->whereKey($connectionId)->lockForUpdate()->firstOrFail();
             $fee = ServiceFee::query()->lockForUpdate()->findOrFail($target->id);
+            if ($fee->isWaived()) {
+                throw ValidationException::withMessages(['amount' => 'This new-service fee was waived: nothing more is owed on it.']);
+            }
             if ($connection->customer_id !== $customer->id || $fee->connection_id !== $connection->id) {
                 throw ValidationException::withMessages(['amount' => 'Service fee ownership changed while recording the payment. Please retry.']);
             }

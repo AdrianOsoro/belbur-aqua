@@ -28,6 +28,7 @@ use App\Services\CustomerConnectionLifecycleService;
 use App\Services\CutoverService;
 use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
+use App\Services\MeterService;
 use App\Services\MeterStockService;
 use App\Services\MissedReadingService;
 use App\Services\PaymentReversalService;
@@ -817,7 +818,7 @@ it('does not refund debt forgiven by a second write-off when a payment reversed 
         ->and(AccountSettlementService::refundableCredit($customer, '300.00'))->toBe('0.00');
 });
 
-it('leaves a change of owner\'s short final bill out of the new owner\'s estimate', function () {
+it('weights a change of owner\'s short final bill by its days in the new owner\'s estimate', function () {
     $installation = ($this->installation)();
     ($this->billOn)($installation, '2026-09-01', '4', '2026-09-26');
     ($this->billOn)($installation, '2026-10-01', '8', '2026-10-26');
@@ -828,7 +829,8 @@ it('leaves a change of owner\'s short final bill out of the new owner\'s estimat
 
     $preview = app(EstimationService::class)->preview($new, Carbon::parse('2026-12-01'));
 
-    expect($preview['basis'])->toContain('Average of the last 2 bills: 4.00');
+    // The 8-day final bill counts as the quarter-month it was read over, not as a month (it read 0.1 m³, not 4).
+    expect($preview['basis'])->toContain('Average of the last 3 bills (2 months): 3.58 m³ a month');
 });
 
 it('does not reopen a reconnection job whose request was cancelled', function () {
@@ -911,4 +913,76 @@ it('undoes a hand debit from the account statement once', function () {
     $page->call('undo', $debit->id)->assertDispatched('toast', type: 'success');
     $page->call('undo', $debit->id)->assertDispatched('toast', type: 'error');
     expect(app(AccountService::class)->accountBalance($customer))->toBe('0.00');
+});
+
+it('estimates the month after a mid-month meter replacement from the meter it replaced', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-09-01', '5', '2026-09-26');
+    ($this->billOn)($installation, '2026-10-01', '10', '2026-10-26');
+    $this->travelTo(Carbon::parse('2026-11-10 09:00:00', 'Africa/Nairobi'));
+    Meter::create(['meter_number' => 'R20-NEW', 'status' => 'AVAILABLE']);
+    $new = app(MeterService::class)->replaceMeter($installation->connection, $installation, '10', 'R20-NEW', '0', now(), $this->admin, 'Broken');
+    ($this->billOn)($new, '2026-11-01', '3', '2026-11-26');
+    $this->travelTo(Carbon::parse('2026-12-31 09:00:00', 'Africa/Nairobi'));
+
+    $preview = app(EstimationService::class)->preview($installation->connection->fresh(), Carbon::parse('2026-12-01'));
+
+    expect($preview)->not->toHaveKey('error');
+});
+
+it('refuses Undo and Waive fee for a charge already cancelled another way', function () {
+    $installation = ($this->installation)();
+    $customer = $installation->connection->customer;
+    $settle = app(AccountSettlementService::class);
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed on the wrong account');
+    app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Corrected by hand');
+    expect(fn () => $settle->undoAdjustment($debit, 'x', $this->admin))->toThrow(ValidationException::class, 'already cancelled');
+
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 3', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
+    app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+    $settle->writeOff($customer, '5000', 'Forgiven by the board, agreed', $this->admin);
+    expect(fn () => $settle->waiveServiceFee($fee, 'x', $this->admin))->toThrow(ValidationException::class, 'written off');
+});
+
+it('treats a waived fee as settled: no payments on it, and no overdue water hidden behind it', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-02'); // 700, due 17 Oct
+    $customer = $installation->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 4', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
+    app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+    app(AccountSettlementService::class)->waiveServiceFee($fee, 'Closed', $this->admin);
+
+    expect(app(ServiceFeeService::class)->status($fee))->toBe('WAIVED')
+        ->and(fn () => app(ServiceFeeService::class)->recordPayment($fee, '100', now(), 'CASH', $this->admin))->toThrow(ValidationException::class, 'waived')
+        ->and(app(AccountService::class)->accountBalance($customer))->toBe('700.00')
+        ->and(app(AccountService::class)->overdueWaterArrears($customer))->toBe('700.00')
+        ->and(app(AccountService::class)->waterArrears($customer))->toBe('700.00');
+});
+
+it('does not offer an undone debit as the go-live opening balance', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '1500', now(), $this->admin, 'Typed on the wrong customer');
+    app(AccountSettlementService::class)->undoAdjustment($debit, 'Entered by mistake', $this->admin);
+
+    expect(CutoverService::handAdjustments($customer->id))->toHaveCount(0);
+});
+
+it('still refunds new money after a cheque bounced between two write-offs', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700
+    $customer = $installation->connection->customer;
+    $cheque = app(PaymentService::class)->recordAndAllocate($customer, null, '300.00', 'CASH', now(), $this->admin, 'CHQ-1');
+    $settle = app(AccountSettlementService::class);
+    $this->travel(1)->hours();
+    $settle->writeOff($customer, '400', 'Hardship case agreed by the office', $this->admin);
+    $this->travel(1)->hours();
+    app(PaymentReversalService::class)->reverse($cheque, $this->admin, 'Cheque bounced');
+    $this->travel(1)->hours();
+    $settle->writeOff($customer, '300', 'Forgiven again by the office', $this->admin);
+    $this->travel(1)->hours();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R20-NEW');
+
+    expect(AccountSettlementService::refundableCredit($customer, '1000.00'))->toBe('1000.00');
 });

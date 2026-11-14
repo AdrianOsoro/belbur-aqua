@@ -672,7 +672,7 @@ new class extends Component
                         {{-- RECORD PAYMENT --}}
                         {{-- ================================================= --}}
 
-                        @if ($status !== 'PAID')
+                        @if (! in_array($status, ['PAID', 'WAIVED'], true))
                             {{-- Fee payments use the one Record payment screen, so they get the same
                                  checks, confirmation step and receipt as every other payment. --}}
                             <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5">

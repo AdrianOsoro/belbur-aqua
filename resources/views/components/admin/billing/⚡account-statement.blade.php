@@ -56,6 +56,8 @@ new class extends Component
             $this->dispatch('account-adjustment-recorded');
         } catch (\Illuminate\Validation\ValidationException $e) {
             $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+            // (The other admin's change is on the account: the cards and balance refresh too.)
+            $this->dispatch('account-adjustment-recorded');
         }
     }
 
@@ -74,13 +76,12 @@ new class extends Component
         return [
             'ledger' => $ledger,
             'customer' => $customer,
-            // Hand debits not yet undone, and fees of applications closed before installation not yet waived.
-            'undoable' => array_flip(array_diff($debitIds, \App\Models\AccountAdjustment::query()->whereIn('reference', array_map(fn ($id) => AccountSettlementService::UNDO_PREFIX.$id, $debitIds))
-                ->pluck('reference')->map(fn ($r) => (int) substr((string) $r, strlen(AccountSettlementService::UNDO_PREFIX)))->all())),
-            'waivable' => array_flip(\App\Models\ServiceFee::query()->whereKey($feeIds)
-                ->whereHas('connection', fn ($q) => $q->where('status', 'CLOSED')->whereDoesntHave('meterInstallations'))
-                ->whereNotIn(DB::raw("CONCAT('".AccountSettlementService::WAIVE_PREFIX."', id)"), \App\Models\AccountAdjustment::query()->where('customer_id', $customer->id)->where('reference', 'like', AccountSettlementService::WAIVE_PREFIX.'%')->select('reference'))
-                ->pluck('id')->all()),
+            // Hand debits and closed applications' fees that can still be undone or waived (the same checks as the
+            // actions themselves).
+            'undoable' => array_flip(\App\Models\AccountAdjustment::query()->whereKey($debitIds)->get()
+                ->filter(fn ($debit) => AccountSettlementService::cannotUndo($debit) === null)->modelKeys()),
+            'waivable' => array_flip(\App\Models\ServiceFee::query()->whereKey($feeIds)->get()
+                ->filter(fn ($fee) => AccountSettlementService::cannotWaive($fee) === null)->modelKeys()),
         ];
     }
 };

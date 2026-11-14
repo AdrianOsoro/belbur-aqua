@@ -60,30 +60,36 @@ class EstimationService
         }
 
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
-        // Not a bill of a few days (a change of owner's or a close's final bill, the first after a meter was fitted):
-        // counted as a month, an 8-day bill cut the average by a quarter, and a 0-day one made it zero.
+        // The premises' water: this meter, the meters it replaced on this connection, and the same meter before a
+        // change of owner (a meter replaced mid-month left nothing to estimate from).
+        $premises = array_values(array_unique([...$meterHistory, ...$connection->meterInstallations()->pluck('id')->all()]));
         $usage = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
-            ->whereIn('r.meter_installation_id', $meterHistory)->where('r.is_estimated', false)
+            ->whereIn('r.meter_installation_id', $premises)->where('r.is_estimated', false)
             ->where('bills.billing_period', '<', $month->toDateString())
-            ->orderByDesc('bills.billing_period')->limit($history * 4)
-            ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'r.reading_date', 'r.meter_installation_id'])
-            ->filter(fn (Bill $bill) => (int) ($bill->months_covered ?? 1) > 1 || $this->daysRead($bill, $meterHistory) >= self::MIN_DAYS)
-            ->take($history)->values();
+            ->orderByDesc('bills.billing_period')->limit($history)
+            ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'r.reading_date', 'r.meter_installation_id']);
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
         }
-        // An average per MONTH: a bill after months without a reading covers all of them (40 m³ over five
-        // months is 8 a month, not 40). Each bill spans the months since the meter's previous billing reading;
-        // a meter's first bill counts as one month (its starting reading may be the last spreadsheet reading,
-        // not one taken at installation).
+        // An average per MONTH by the days each bill was read over: an 8-day final bill counted as a month cut the
+        // average by a quarter (and a 0-day one made it zero), and a 49-day bill counted as one month raised it.
+        // A meter's very first bill counts as the months it charged (its starting reading may be the last
+        // spreadsheet reading, not one taken at fitting).
+        // (A bill read over a normal span counts as the months it charged, as before; only one read over clearly
+        // fewer or more days, under 20 or over 45 a month, counts by its days.)
         $total = '0.0000';
-        $months = 0;
+        $span = 0.0;
         foreach ($usage as $bill) {
             $total = Decimal::add($total, (string) $bill->consumption, 4);
-            // The months the bill charged for (disconnected months left out), not the calendar gap.
-            $months += max(1, (int) ($bill->months_covered ?? 1));
+            $charged = max(1, (int) ($bill->months_covered ?? 1));
+            $days = $this->daysRead($bill, $premises);
+            $span += $days === null || ($days >= self::MIN_DAYS * $charged && $days <= self::MAX_DAYS * $charged) ? $charged : $days / self::DAYS_PER_MONTH;
         }
-        $average = Decimal::normalize(bcdiv($total, (string) $months, 8), 4);
+        if ($span * self::DAYS_PER_MONTH < self::MIN_DAYS) {
+            return ['error' => 'Only '.(int) round($span * self::DAYS_PER_MONTH).' days of readings since the meter was fitted: too few to estimate from. The meter must be read.'];
+        }
+        $average = Decimal::normalize(bcdiv($total, number_format($span, 8, '.', ''), 8), 4);
+        $months = (int) round($span);
         $previous = (string) ($billing->value('reading_value') ?? $installation->initial_reading);
         $bills = $usage->count().' '.($usage->count() === 1 ? 'bill' : 'bills');
         // This estimate's bill covers every month since the last billing reading (BillingService::monthsCovered):
@@ -98,22 +104,25 @@ class EstimationService
         ];
     }
 
-    /** A bill read over fewer days than this is too short to average (a final or first bill of a few days). */
+    /** Fewer days of readings than this are too few to estimate from. */
     private const MIN_DAYS = 20;
 
-    /**
-     * Days between a bill's reading and the reading before it on the same meter (or the meter's fitting).
-     *
-     * @param  list<int>  $meterHistory
-     */
-    private function daysRead(Bill $bill, array $meterHistory): int
-    {
-        // (reading_date and meter_installation_id come from the joined reading.)
-        $previous = MeterReading::query()->whereIn('meter_installation_id', $meterHistory)->where('reading_purpose', 'BILLING')
-            ->where('billing_period', '<', $bill->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->value('reading_date')
-            ?? MeterInstallation::query()->whereKey($bill->getAttribute('meter_installation_id'))->value('installed_at');
+    private const MAX_DAYS = 45;
 
-        return $previous === null ? self::MIN_DAYS : (int) CarbonImmutable::parse((string) $previous)->diffInDays(CarbonImmutable::parse((string) $bill->getAttribute('reading_date')));
+    private const DAYS_PER_MONTH = 30.4375;
+
+    /**
+     * Days between a bill's reading and the billing reading before it at the premises; null for the first one.
+     *
+     * @param  list<int>  $premises
+     */
+    private function daysRead(Bill $bill, array $premises): ?float
+    {
+        // (reading_date comes from the joined reading.)
+        $previous = MeterReading::query()->whereIn('meter_installation_id', $premises)->where('reading_purpose', 'BILLING')
+            ->where('billing_period', '<', $bill->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->value('reading_date');
+
+        return $previous === null ? null : (float) CarbonImmutable::parse((string) $previous)->diffInDays(CarbonImmutable::parse((string) $bill->getAttribute('reading_date')));
     }
 
     /**
