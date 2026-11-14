@@ -19,11 +19,13 @@ return [
         'max_consecutive' => (int) env('BILLING_ESTIMATE_MAX_CONSECUTIVE', 2),
         // Bill the meters still unread this many days after the reading day on estimates, automatically
         // (billing:month-end). 0 leaves it to the administrator (Billing run → Estimate all).
-        'auto_after_days' => (int) env('BILLING_ESTIMATE_AUTO_AFTER_DAYS', 0),
+        // Owner's choice (15 Nov 2026): 3 days, so the agent can finish late meters first.
+        'auto_after_days' => (int) env('BILLING_ESTIMATE_AUTO_AFTER_DAYS', 3),
     ],
     // Close a finished month this many days after the reading day, automatically, once every meter is billed and
     // no bill text waits for review. 0 leaves it to the administrator (Billing run → Close month).
-    'auto_close_after_days' => (int) env('BILLING_AUTO_CLOSE_AFTER_DAYS', 0),
+    // Owner's choice (15 Nov 2026): 7 days, a week after estimating to approve held texts and fix misreads.
+    'auto_close_after_days' => (int) env('BILLING_AUTO_CLOSE_AFTER_DAYS', 7),
 
     // Collections (business rules decided 2026-11-12: no late penalty, reminders only).
     'collections' => [

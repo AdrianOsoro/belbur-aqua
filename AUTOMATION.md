@@ -37,7 +37,7 @@ around them.
 | Field list (`collections:field-list`) | Daily 09:30 | Customers still due 3 days after a warning that was actually sent go on the disconnection list | The disconnection itself |
 | Plans and promises (`collections:review-plans`) | Daily 08:30 | Closes plans and promises once paid and marks missed ones broken. Also reminds instalments, closes field jobs for payers and withdraws approvals that no longer qualify | Calling customers whose plan or promise broke (Today list) |
 | M-Pesa matching | Statement upload or Daraja callback | Matches by account number, full phone, or a payer seen before (same phone and name, only ever paying for one customer). Callback payments are recorded automatically | Unmatched or ambiguous payments, with suggestions led by the payer's history |
-| Month-end (`billing:month-end`) | Daily 06:00, **off until switched on** | Estimates unread meters N days after the reading day and raises a "Read this meter" job for any it cannot estimate. Closes the month M days after, once every meter is billed and every bill text is sent | Anything blocking the close |
+| Month-end (`billing:month-end`) | Daily 06:00 | Estimates unread meters 3 days after the reading day and raises a "Read this meter" job for any it cannot estimate. Closes the month 7 days after the reading day, once every meter is billed and every bill text is sent | Anything blocking the close |
 | Recurring maintenance (`jobs:recurring`) | Daily 06:30 | Raises each repeating job on its due date. After downtime, raises one job rather than a backlog | Doing the work |
 | Repeated faults | Today list | Connections with 3 or more fault jobs in 90 days | Finding the cause |
 | No working phone | Today list, Customers → No working phone number | Customers whose latest text to their current number failed for good | Correcting the number |
@@ -65,5 +65,3 @@ Every switch is on Settings → Automation. In tests the switches are off (`phpu
    already exists.
 5. **A dormant accounts queue.** Connections disconnected for 6 months or more, with debt, would be
    offered for closure or write-off review rather than sitting unnoticed.
-6. **Turn on month-end** (for example, estimates 2 days and closing 5 days after the reading day) once
-   one month has been watched by hand.
