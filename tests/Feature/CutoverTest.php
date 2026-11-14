@@ -169,3 +169,18 @@ it('refuses a correction of a verified opening reading made from a page showing 
 it('refuses a date whose year has a figure too many or too few', function (string $value, bool $passes) {
     expect(Validator::make(['d' => $value], ['d' => 'required|date'])->passes())->toBe($passes);
 })->with([['2026-05-20', true], ['2026-11-14T10:00', true], ['20266-05-20', false], ['0026-05-20', false], ['226-05-20', false]]);
+
+it('refuses to verify an opening reading another administrator verified meanwhile', function () {
+    // The other admin verifies 110 first; this page still shows the meter unverified.
+    $this->cutover->verifyOpeningReading($this->installation, '110', $this->admin, 'Photo shows 110');
+
+    expect(fn () => $this->cutover->verifyOpeningReading($this->installation, '120', $this->admin, 'Photo shows 120', firstVerify: true))
+        ->toThrow(ValidationException::class, 'Another administrator verified this meter\'s opening reading as 110.0000 meanwhile');
+    expect($this->installation->fresh()->initial_reading)->toBe('110.0000');
+});
+
+it('names the field as the screen does when a date is refused', function () {
+    $errors = Validator::make(['balanceAsOf' => '20266-05-20'], ['balanceAsOf' => 'date'])->errors();
+
+    expect($errors->first('balanceAsOf'))->toBe('Enter a real date for the opening balance date, with a four-figure year.');
+});

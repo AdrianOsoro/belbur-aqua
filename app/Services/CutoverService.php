@@ -30,7 +30,7 @@ class CutoverService
      * Confirm the installation's opening reading, correcting it if it is still unused. Once any
      * reading has been recorded against the meter, the baseline can only be confirmed as-is.
      */
-    public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null, ?string $seen = null): CutoverEvent
+    public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null, ?string $seen = null, bool $firstVerify = false): CutoverEvent
     {
         try {
             $reading = Decimal::nonNegative($reading, 4);
@@ -38,7 +38,7 @@ class CutoverService
             throw ValidationException::withMessages(['openingReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
         }
 
-        return DB::transaction(function () use ($installation, $reading, $actor, $reason, $seen) {
+        return DB::transaction(function () use ($installation, $reading, $actor, $reason, $seen, $firstVerify) {
             $connectionId = MeterInstallation::query()->whereKey($installation->id)->value('connection_id');
             $customer = Customer::query()->whereHas('connections', fn ($query) => $query->whereKey($connectionId))->lockForUpdate()->firstOrFail();
             $actor = Staff::admin($actor);
@@ -55,6 +55,11 @@ class CutoverService
             }
             $verified = CutoverEvent::query()->where('meter_installation_id', $installation->id)->where('type', CutoverEvent::OPENING_READING)->lockForUpdate()->first();
             if ($verified !== null) {
+                // (Verified from a page that showed it unverified: the other administrator's value was replaced, or
+                // the same value was refused as a correction with no reason.)
+                if ($firstVerify) {
+                    throw ValidationException::withMessages(['openingReading' => 'Another administrator verified this meter\'s opening reading as '.$installation->initial_reading.' meanwhile. Check it, and use Correct if it is wrong.']);
+                }
                 // (Corrected from a page showing another value: two admins correcting at once, the second silently
                 // replaced the first with a value they never saw.)
                 if ($seen !== null && Decimal::compare((string) $installation->initial_reading, $seen, 4) !== 0) {

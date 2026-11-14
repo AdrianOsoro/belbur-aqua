@@ -1483,3 +1483,15 @@ it('treats a failed text sent again as a new send when it reached nobody, or its
     'refused for good' => ['Refused by the network (InvalidPhoneNumber)', '0712345678'],
     'phone corrected' => ['Not enough SMS credit (InsufficientBalance)', '0711222333'],
 ]);
+
+it('refuses job details saved from a panel opened before another administrator changed them', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $job = app(WorkOrderService::class)->create(['type' => 'LEAK', 'title' => 'Leak', 'customer_id' => $customer->id], $this->admin);
+    $seen = ['assignee' => '', 'due_on' => '', 'priority' => (string) $job->priority];
+    // The other admin assigns a plumber first.
+    app(WorkOrderService::class)->update($job, ['assignee' => 'Plumber Kamau'], $this->admin, $seen);
+
+    Livewire::test('admin.jobs.jobs')->set('openId', $job->id)->call('saveDetails', '', now()->toDateString(), (string) $job->priority, $seen)
+        ->assertDispatched('toast', type: 'error');
+    expect($job->fresh()->assignee)->toBe('Plumber Kamau');
+});

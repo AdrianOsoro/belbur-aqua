@@ -78,14 +78,17 @@ new class extends Component
     public ?int $errorInstallationId = null;
 
     /** @param  string|null  $seen  for a correction, the verified reading the page showed */
-    public function verifyReading(int $installationId, ?string $seen = null): void
+    public function verifyReading(int $installationId, ?string $seen = null, bool $firstVerify = false): void
     {
         $this->resetValidation();
         $this->errorInstallationId = $installationId;
         $installation = MeterInstallation::query()->whereNull('removed_at')
             ->whereHas('connection.customer', fn ($query) => $query->whereNotNull('legacy_customer_id'))->findOrFail($installationId);
-        $event = app(CutoverService::class)->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null, $seen);
+        $event = app(CutoverService::class)->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null, $seen, $firstVerify);
         unset($this->batchFailures[$installation->connection->customer_id]);
+        // (The correction box closes once saved: it stayed open with the value and reason.)
+        unset($this->readingReasons[$installationId]);
+        $this->dispatch('reading-saved', id: $installationId);
         $this->dispatch('toast', message: $seen !== null ? 'Opening reading corrected to '.$event->confirmed_value.'.' : 'Opening reading verified.', type: 'success');
     }
 
@@ -462,7 +465,7 @@ new class extends Component
                                     <div class="text-xs text-zinc-500">Meter {{ $installation->meter?->meter_number }}</div>
                                     @if (in_array($installation->id, $customer->verified_installation_ids, true))
                                         {{-- Correctable until a reading depends on it (a typo confirmed in bulk). --}}
-                                        <div x-data="{ correcting: false }" class="space-y-1">
+                                        <div x-data="{ correcting: false }" x-on:reading-saved.window="if ($event.detail.id === {{ $installation->id }}) correcting = false" class="space-y-1">
                                             <div class="flex items-center gap-2">
                                                 <flux:badge color="green" size="sm">Verified · {{ $installation->initial_reading }}</flux:badge>
                                                 @if ($installation->readings_exists)
@@ -484,7 +487,7 @@ new class extends Component
                                     @else
                                         <div class="flex flex-wrap items-start gap-2">
                                             <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-44 min-w-44" aria-label="Opening reading" />
-                                            <flux:button size="sm" wire:click="verifyReading({{ $installation->id }})">Verify</flux:button>
+                                            <flux:button size="sm" wire:click="verifyReading({{ $installation->id }}, null, true)">Verify</flux:button>
                                         </div>
                                         @if (($openingReadings[$installation->id] ?? (string) $installation->initial_reading) !== (string) $installation->initial_reading)
                                             <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the change" class="w-72" />

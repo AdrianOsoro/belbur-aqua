@@ -131,10 +131,11 @@ new #[Title('Jobs')] class extends Component
         $service->update(WorkOrder::query()->findOrFail($this->openId), ['status' => $status], Auth::user());
     }
 
-    public function saveDetails(string $assignee, string $dueOn, string $priority, WorkOrderService $service): void
+    /** @param  array<string, string>|null  $seen  the job's details as the panel showed them */
+    public function saveDetails(string $assignee, string $dueOn, string $priority, ?array $seen = null): void
     {
         try {
-            $service->update(WorkOrder::query()->findOrFail($this->openId), ['assignee' => trim($assignee) ?: null, 'due_on' => $dueOn ?: null, 'priority' => $priority], Auth::user());
+            app(WorkOrderService::class)->update(WorkOrder::query()->findOrFail($this->openId), ['assignee' => trim($assignee) ?: null, 'due_on' => $dueOn ?: null, 'priority' => $priority], Auth::user(), $seen);
         } catch (\Illuminate\Validation\ValidationException $e) {
             // (The details row has no place for a field message: a refusal showed nothing, or an error page.)
             $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
@@ -406,7 +407,7 @@ new #[Title('Jobs')] class extends Component
                         <flux:select x-model="priority" label="Priority" size="sm">
                             @foreach (WorkOrder::PRIORITIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
                         </flux:select>
-                        <div class="flex items-end"><flux:button size="sm" x-on:click="$wire.saveDetails(assignee, dueOn, priority)">Save</flux:button></div>
+                        <div class="flex items-end"><flux:button size="sm" x-on:click="$wire.saveDetails(assignee, dueOn, priority, @js(['assignee' => (string) $selected->assignee, 'due_on' => (string) $selected->due_on?->toDateString(), 'priority' => (string) $selected->priority]))">Save</flux:button></div>
                     </div>
                     @if ($selected->status === 'OPEN')
                         <flux:button size="sm" variant="ghost" wire:click="setStatus('IN_PROGRESS')">Mark in progress</flux:button>

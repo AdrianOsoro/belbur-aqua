@@ -109,12 +109,24 @@ class WorkOrderService
         }
     }
 
-    /** @param  array{status?: string, priority?: string, assignee?: string|null, due_on?: string|null, description?: string|null, title?: string}  $changes */
-    public function update(WorkOrder $order, array $changes, User $actor): WorkOrder
+    /**
+     * @param  array{status?: string, priority?: string, assignee?: string|null, due_on?: string|null, description?: string|null, title?: string}  $changes
+     * @param  array<string, string>|null  $seen  the details as the screen showed them (refused if changed since)
+     */
+    public function update(WorkOrder $order, array $changes, User $actor, ?array $seen = null): WorkOrder
     {
-        return DB::transaction(function () use ($order, $changes, $actor) {
+        return DB::transaction(function () use ($order, $changes, $actor, $seen) {
             $actor = Staff::admin($actor);
             $order = WorkOrder::query()->lockForUpdate()->findOrFail($order->id);
+            // (Saved from a panel opened before another administrator changed the job: their assignee was erased.)
+            if ($seen !== null) {
+                $now = ['assignee' => (string) $order->assignee, 'due_on' => (string) $order->due_on?->toDateString(), 'priority' => (string) $order->priority];
+                foreach ($seen as $field => $value) {
+                    if (array_key_exists($field, $now) && $now[$field] !== (string) $value) {
+                        throw ValidationException::withMessages(['status' => 'Another administrator changed this job meanwhile. Reopen it to see their changes, then save again.']);
+                    }
+                }
+            }
             if (! $order->isOpen()) {
                 throw ValidationException::withMessages(['status' => 'This job is closed. Reopen it to change it.']);
             }
