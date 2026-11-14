@@ -817,6 +817,41 @@ it('does not refund debt forgiven by a second write-off when a payment reversed 
         ->and(AccountSettlementService::refundableCredit($customer, '300.00'))->toBe('0.00');
 });
 
+it('leaves a change of owner\'s short final bill out of the new owner\'s estimate', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-09-01', '4', '2026-09-26');
+    ($this->billOn)($installation, '2026-10-01', '8', '2026-10-26');
+    $newOwner = Customer::create(['customer_number' => 'R19-B', 'name' => 'New owner', 'status' => 'ACTIVE', 'phone' => '0712345671']);
+    // Handed over 8 days after the last reading, with almost no water since.
+    $new = app(ConnectionChangeService::class)->changeOwner($installation->connection, $newOwner, '8.1', Carbon::parse('2026-11-03'), $this->admin);
+    $this->travelTo(Carbon::parse('2026-12-31 09:00:00', 'Africa/Nairobi'));
+
+    $preview = app(EstimationService::class)->preview($new, Carbon::parse('2026-12-01'));
+
+    expect($preview['basis'])->toContain('Average of the last 2 bills: 4.00');
+});
+
+it('does not reopen a reconnection job whose request was cancelled', function () {
+    $installation = ($this->installation)();
+    $job = WorkOrder::query()->create(['type' => 'RECONNECTION', 'status' => 'CANCELLED', 'priority' => 'URGENT', 'title' => 'Reconnect', 'connection_id' => $installation->connection_id,
+        'customer_id' => $installation->connection->customer_id, 'source' => 'reconnection:999999', 'created_by' => $this->admin->id]);
+
+    expect(fn () => app(WorkOrderService::class)->reopen($job, $this->admin))->toThrow(ValidationException::class, 'no longer approved');
+});
+
+it('reopens a meter-fault job cancelled by deactivation when the customer is reactivated', function () {
+    $installation = ($this->installation)();
+    $customer = $installation->connection->customer;
+    $job = WorkOrder::query()->create(['type' => 'METER_FAULT', 'status' => 'CANCELLED', 'priority' => 'NORMAL', 'title' => 'Meter broken', 'connection_id' => $installation->connection_id,
+        'customer_id' => $customer->id, 'source' => 'meter-fault:'.$installation->connection_id, 'outcome' => WorkOrderService::CUSTOMER_DEACTIVATED,
+        'completed_at' => now()->addMinute(), 'created_by' => $this->admin->id]);
+    $customer->update(['status' => 'INACTIVE']);
+
+    app(CustomerConnectionLifecycleService::class)->saveCustomer($customer->id, ['status' => 'ACTIVE'], $this->admin);
+
+    expect($job->fresh()->status)->toBe('OPEN');
+});
+
 it('moves one meter-fault job on a change of owner when a second was made by hand', function () {
     $installation = ($this->installation)();
     $connectionId = $installation->connection_id;

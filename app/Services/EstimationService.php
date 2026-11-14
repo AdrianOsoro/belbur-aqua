@@ -60,10 +60,15 @@ class EstimationService
         }
 
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
+        // Not a bill of a few days (a change of owner's or a close's final bill, the first after a meter was fitted):
+        // counted as a month, an 8-day bill cut the average by a quarter, and a 0-day one made it zero.
         $usage = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
             ->whereIn('r.meter_installation_id', $meterHistory)->where('r.is_estimated', false)
             ->where('bills.billing_period', '<', $month->toDateString())
-            ->orderByDesc('bills.billing_period')->limit($history)->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered']);
+            ->orderByDesc('bills.billing_period')->limit($history * 4)
+            ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'r.reading_date', 'r.meter_installation_id'])
+            ->filter(fn ($bill) => (int) ($bill->months_covered ?? 1) > 1 || $this->daysRead($bill, $meterHistory) >= self::MIN_DAYS)
+            ->take($history)->values();
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
         }
@@ -91,6 +96,23 @@ class EstimationService
             'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' months)' : '').': '.Decimal::normalize($average, 2).' m³'
                 .($months !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
+    }
+
+    /** A bill read over fewer days than this is too short to average (a final or first bill of a few days). */
+    private const MIN_DAYS = 20;
+
+    /**
+     * Days between a bill's reading and the reading before it on the same meter (or the meter's fitting).
+     *
+     * @param  list<int>  $meterHistory
+     */
+    private function daysRead(object $bill, array $meterHistory): int
+    {
+        $previous = MeterReading::query()->whereIn('meter_installation_id', $meterHistory)->where('reading_purpose', 'BILLING')
+            ->where('billing_period', '<', $bill->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->value('reading_date')
+            ?? MeterInstallation::query()->whereKey($bill->meter_installation_id)->value('installed_at');
+
+        return $previous === null ? self::MIN_DAYS : (int) CarbonImmutable::parse((string) $previous)->diffInDays(CarbonImmutable::parse((string) $bill->reading_date));
     }
 
     /**

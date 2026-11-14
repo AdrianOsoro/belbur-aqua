@@ -462,6 +462,12 @@ class ConnectionChangeService
             if ($previousAllowed && (! $previousBilled || $previousEstimated) && ! app(BillingPeriodService::class)->isClosed($previous)) {
                 return $previous;
             }
+            // The month before was never billed and is closed: its standing fee went to nobody, or its water went on
+            // the new month's bill. Reopening it is the way, as for the other closes.
+            if ($previousAllowed && ! $previousBilled && app(BillingPeriodService::class)->isClosed($previous)) {
+                throw ValidationException::withMessages(['finalReading' => $previous->format('F Y').' was never billed for this connection and is closed. '
+                    .'Reopen '.$previous->format('F Y').' on Billing, do this, then close the month again (or date it later in the month).']);
+            }
 
             // No supply in the new month yet: no water since, nothing to bill (a full standing fee was charged).
             return $unchanged ? null : $current;

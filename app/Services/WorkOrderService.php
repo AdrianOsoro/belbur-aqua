@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\ReconnectionRequest;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\Zone;
@@ -144,6 +145,14 @@ class WorkOrderService
                 Customer::query()->lockForUpdate()->findOrFail($order->customer_id);
                 if (Connection::query()->whereKey($order->connection_id)->value('status') !== 'ACTIVE' || ! app(CollectionsWorklist::class)->isDue((int) $order->customer_id)) {
                     throw ValidationException::withMessages(['status' => 'The customer is no longer due for disconnection (paid, on a payment plan or on hold, or the water is already off): this job cannot be reopened.']);
+                }
+            }
+            // A reconnection job only while its request is approved and the water still off: one cancelled with its
+            // request (or done) was reopened, and a crew could turn on water nobody had approved.
+            if ($order->type === 'RECONNECTION' && str_starts_with((string) $order->source, 'reconnection:')) {
+                $request = ReconnectionRequest::query()->find((int) substr((string) $order->source, strlen('reconnection:')));
+                if ($request?->status !== 'APPROVED' || Connection::query()->whereKey($order->connection_id)->value('status') !== 'DISCONNECTED') {
+                    throw ValidationException::withMessages(['status' => 'Its reconnection request is no longer approved, or the water is already back on: this job cannot be reopened.']);
                 }
             }
             if ($order->source !== null && WorkOrder::query()->open()->where('source', $order->source)->exists()) {

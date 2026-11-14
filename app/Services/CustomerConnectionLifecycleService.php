@@ -11,6 +11,8 @@ use App\Models\MeterReading;
 use App\Models\ReconnectionRequest;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Models\WorkOrder;
+use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
@@ -109,7 +111,24 @@ class CustomerConnectionLifecycleService
                     }
                 }
             }
+            $reactivated = ($attributes['status'] ?? null) === 'ACTIVE' && $customer->exists && $customer->status === 'INACTIVE';
             $customer->fill($attributes)->save();
+            // Back again: a meter fault cancelled only because they were deactivated is open again (the meter was never
+            // fixed; a later change of owner left it behind and the broken meter went back into stock).
+            if ($reactivated) {
+                WorkOrder::query()->where('customer_id', $customer->id)->where('type', 'METER_FAULT')->where('status', 'CANCELLED')
+                    ->where('outcome', WorkOrderService::CUSTOMER_DEACTIVATED)->get()
+                    ->each(function (WorkOrder $job) {
+                        $connection = Connection::query()->find($job->connection_id);
+                        $current = $connection?->meterInstallations()->whereNull('removed_at')->first();
+                        if ($connection === null || $connection->status === 'CLOSED' || $current === null || $current->created_at->greaterThan($job->completed_at)
+                            || WorkOrder::query()->open()->where('type', 'METER_FAULT')->where('connection_id', $connection->id)->exists()) {
+                            return;
+                        }
+                        $job->update(['status' => 'OPEN', 'outcome' => null, 'completed_at' => null, 'completed_by' => null]);
+                        ActivityLog::record('reopened', $job, [], $job->number().' reopened: customer reactivated');
+                    });
+            }
 
             return $customer;
         });
