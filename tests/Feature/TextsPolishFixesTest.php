@@ -87,7 +87,7 @@ it('cleans an edited bill text and flags one edited before a payment', function 
     $this->travel(1)->minutes();
     app(PaymentService::class)->recordAndAllocate($this->customer, null, '500.00', 'CASH', now(), $this->admin);
     $row = collect(app(BillTextInbox::class)->paginate()->items())->firstWhere('id', $text->id);
-    expect($row->warning)->toContain('Edited before a payment');
+    expect($row->warning)->toContain('Edited before the account changed');
 });
 
 it('warns about a disconnection debt once, not again on the 1st of the next month', function () {

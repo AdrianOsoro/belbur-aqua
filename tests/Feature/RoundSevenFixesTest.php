@@ -1955,3 +1955,17 @@ it('keeps the M-Pesa time, and sends no thank-you text, when a re-dated receipt 
     expect($moved->notes)->toContain('M-Pesa time 21 Oct 2026 08:00')
         ->and(SmsMessage::query()->where('kind', 'payment_received')->count())->toBe($texts);
 });
+
+it('treats a reconnection cancelled after a bill text was edited as an account change, on the row and in the list', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-26');
+    $event = app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2026-11-02'), 'Arrears', $this->admin);
+    $this->travel(1)->hours();
+    $request = app(ReconnectionService::class)->request($installation->connection->fresh(), $this->admin, expectedDisconnectionId: $event->id, operationKey: (string) Str::uuid());
+    $this->travel(1)->hours();
+    $edited = now()->copy();
+    $this->travel(1)->hours();
+    app(ReconnectionService::class)->cancel($request->fresh(), $this->admin, 'Customer changed their mind');
+
+    expect(BillTextInbox::accountChangedSince($installation->connection->customer_id, $edited))->toBeTrue();
+});
