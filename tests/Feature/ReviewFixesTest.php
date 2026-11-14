@@ -137,3 +137,49 @@ it('records the status a connection had before it was closed', function () {
     $entry = Activity::query()->where('action', 'closed')->latest('id')->first();
     expect($entry->changes['status'])->toBe(['ACTIVE', 'CLOSED']);
 });
+
+it('starts the field countdown again for a customer with no mobile number when an old debt comes back', function () {
+    config(['billing.collections.auto_field_after_days' => 7, 'sms.send.disconnection_warning' => true]);
+    $this->customer->update(['phone' => null]);
+    $this->artisan('sms:collections')->assertSuccessful();
+    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->where('status', SmsMessage::SKIPPED)->count())->toBe(1);
+    // Paid the next day: nothing to send the crew for.
+    $this->travel(1)->days();
+    $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '3000', 'CASH', now(), $this->admin, 'R1');
+
+    // Five weeks later the payment is reversed: the old attempt no longer stands.
+    $this->travelTo(Carbon::parse('2026-12-21 09:00:00', 'Africa/Nairobi'));
+    app(PaymentReversalService::class)->reverse($payment, $this->admin, 'Cheque bounced');
+    $this->artisan('collections:field-list')->assertSuccessful();
+    expect(WorkOrder::query()->count())->toBe(0);
+
+    // A new attempt (dated key), then the field visit a week after it, not the same morning; no attempt every day.
+    $this->artisan('sms:collections')->assertSuccessful();
+    $this->travel(1)->days();
+    $this->artisan('sms:collections')->assertSuccessful();
+    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(2);
+    $this->artisan('collections:field-list')->assertSuccessful();
+    expect(WorkOrder::query()->count())->toBe(0);
+    $this->travel(7)->days();
+    $this->artisan('collections:field-list')->assertSuccessful();
+    expect(WorkOrder::query()->where('type', 'DISCONNECTION')->open()->count())->toBe(1);
+});
+
+it('does not reopen a field job for a customer who paid or agreed a plan', function (string $how) {
+    ($this->sendToField)();
+    match ($how) {
+        'pays' => app(PaymentService::class)->recordAndAllocate($this->customer, null, '3000', 'CASH', now(), $this->admin, 'R1'),
+        'plan' => app(CollectionAgreementService::class)->createPlan($this->customer, '3000', 3, Carbon::parse('2026-11-20'), 'MONTHLY', $this->admin, notify: false),
+    };
+    $job = WorkOrder::query()->sole();
+    expect($job->status)->toBe('CANCELLED')
+        ->and(fn () => app(WorkOrderService::class)->reopen($job, $this->admin))->toThrow(ValidationException::class, 'no longer due');
+})->with(['pays', 'plan']);
+
+it('reopens a field job cancelled by mistake while the customer is still due', function () {
+    ($this->sendToField)();
+    $job = WorkOrder::query()->sole();
+    app(WorkOrderService::class)->cancel($job, 'Cancelled by mistake', $this->admin);
+
+    expect(app(WorkOrderService::class)->reopen($job->fresh(), $this->admin)->status)->toBe('OPEN');
+});

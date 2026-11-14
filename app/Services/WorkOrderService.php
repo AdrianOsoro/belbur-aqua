@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\Zone;
+use App\Queries\CollectionsWorklist;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Staff;
@@ -136,6 +137,14 @@ class WorkOrderService
             }
             if ($order->customer_id !== null && Customer::query()->whereKey($order->customer_id)->value('status') !== 'ACTIVE') {
                 throw ValidationException::withMessages(['status' => 'The customer is inactive: reactivate them before reopening this job.']);
+            }
+            // A collections field job only while the customer is still due: one cancelled because they paid or
+            // agreed a plan was reopened, and a crew could be sent to a paid-up customer.
+            if ($order->type === 'DISCONNECTION' && str_starts_with((string) $order->source, 'disconnection:') && $order->customer_id !== null) {
+                Customer::query()->lockForUpdate()->findOrFail($order->customer_id);
+                if (Connection::query()->whereKey($order->connection_id)->value('status') !== 'ACTIVE' || ! app(CollectionsWorklist::class)->isDue((int) $order->customer_id)) {
+                    throw ValidationException::withMessages(['status' => 'The customer is no longer due for disconnection (paid, on a payment plan or on hold, or the water is already off): this job cannot be reopened.']);
+                }
             }
             if ($order->source !== null && WorkOrder::query()->open()->where('source', $order->source)->exists()) {
                 throw ValidationException::withMessages(['status' => 'Another open job already covers this.']);

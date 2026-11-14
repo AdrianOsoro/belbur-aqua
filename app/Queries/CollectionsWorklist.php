@@ -58,34 +58,57 @@ final class CollectionsWorklist
             // Only a warning about this debt counts: one sent before its oldest bill fell due was about an earlier
             // debt. And only one that can have reached the customer: a skipped (no mobile number) or failed
             // warning used to count, and the field job then said "warned" when nobody was.
-            ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
+            ->selectSub($this->standingWarnings(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
                 // Paused, held or only logged (texts not live yet) has not reached anyone either.
-                ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
+                ->whereIn('status', self::REACHED_STATUSES)), 'warned_at')
+            // A warning that could never reach them (no mobile number, or one the network refuses for good): the
+            // field countdown runs from that attempt, or such a customer never reached the field list.
+            // (Counted like a warning sent: about this debt, since collections resumed, and still standing. From the
+            // debt's start only, a payment reversed weeks later sent the crew out that morning with no new attempt.)
+            ->selectSub($this->standingWarnings(self::whereUnreachable(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')
+                ->where('kind', 'disconnection_warning'))), 'unreachable_at')
+            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
+            // Customers on an agreed payment plan or a collections hold are left alone on purpose.
+            ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));
+    }
+
+    /** Statuses of a warning that can have reached the customer. */
+    public const REACHED_STATUSES = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED];
+
+    /**
+     * Warnings that could never reach the customer: no mobile number, or a number the network refuses for good.
+     *
+     * @template T of \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder
+     *
+     * @param  T  $query
+     * @return T
+     */
+    public static function whereUnreachable($query)
+    {
+        return $query->where(fn ($q) => $q->where(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'No valid mobile number%'))
+            ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where(function ($q) {
+                foreach (Messenger::PERMANENT_FAILURES as $code) {
+                    $q->orWhere('error', 'ilike', '%'.$code.'%');
+                }
+            })));
+    }
+
+    /** Warnings that count for the debt in the outer query (o.since): about it, since collections resumed, still standing. */
+    private function standingWarnings(Builder $query): Builder
+    {
+        return $query
                 // Sent once this debt was itself due for disconnection: a warning about an earlier debt, paid
                 // since, counted for the next one and the customer went on the field list unwarned about it.
                 // (from business-day midnight of the day it became due: a warning sent the day before, about a debt
                 // one day older that was then paid, counted for this one and the field job said "warned")
-                ->whereRaw("created_at >= ((o.since + ?::int)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')",
-                    [(int) config('billing.collections.disconnect_after_days', 30), BusinessDate::timezone()])
+            ->whereRaw("created_at >= ((o.since + ?::int)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')",
+                [(int) config('billing.collections.disconnect_after_days', 30), BusinessDate::timezone()])
                 // ... and after any plan or hold that paused collections ended (a warning from before a plan that then
                 // broke sent the crew out the morning it broke, with no new text).
-                ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')', [...self::resumedBindings(), ...self::resumedBindings()])
+            ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')', [...self::resumedBindings(), ...self::resumedBindings()])
                 // ... and still standing: one from weeks ago (paid, then the payment reversed five weeks later) sent
                 // the crew out that morning with no new text.
-                ->where('created_at', '>=', now()->subDays(self::warningLastsDays())), 'warned_at')
-            // A warning that could never reach them (no mobile number, or one the network refuses for good): the
-            // field countdown runs from that attempt, or such a customer never reached the field list.
-            ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
-                ->whereColumn('created_at', '>=', 'o.since')
-                ->where(fn ($q) => $q->where(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'No valid mobile number%'))
-                    ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where(function ($q) {
-                        foreach (Messenger::PERMANENT_FAILURES as $code) {
-                            $q->orWhere('error', 'ilike', '%'.$code.'%');
-                        }
-                    }))), 'unreachable_at')
-            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
-            // Customers on an agreed payment plan or a collections hold are left alone on purpose.
-            ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));
+            ->where('created_at', '>=', now()->subDays(self::warningLastsDays()));
     }
 
     /**

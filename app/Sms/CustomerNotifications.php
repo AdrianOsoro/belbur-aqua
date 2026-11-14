@@ -177,8 +177,10 @@ final class CustomerNotifications
         // the customer was warned again two days later for money the first warning covered (and the field
         // countdown restarted each time).
         $resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r');
+        // (An attempt that could not reach them, no mobile number, counts too while it stands: it starts the field
+        // countdown, and a new attempt every day would restart it.)
         $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
-            ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
+            ->where(fn ($q) => $q->whereIn('status', CollectionsWorklist::REACHED_STATUSES)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)))
             ->where('created_at', '>=', now()->subDays(CollectionsWorklist::warningLastsDays()))
             // ... a warning about this debt: one sent before it was itself due for disconnection was about an
             // earlier debt (paid since), and this one went to the field list unwarned.
@@ -201,9 +203,10 @@ final class CustomerNotifications
                 .($resumed !== null && $sinceDate !== null && CarbonImmutable::parse((string) $resumed)->greaterThan($sinceDate) ? ':'.CarbonImmutable::parse((string) $resumed)->format('YmdHis') : '');
             // A warning under this key that no longer counts (the days setting was raised, or it is older than a
             // warning stands): warn again under today's date. The same key was refused and the customer was
-            // never warned again nor put on the field list.
+            // never warned again nor put on the field list. (Also an old attempt that could not reach them: with
+            // no new attempt, a payment reversed weeks later sent the crew out that morning.)
             if (SmsMessage::query()->where('kind', 'disconnection_warning')->where('subject', $subject)
-                ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])->exists()) {
+                ->where(fn ($q) => $q->whereIn('status', CollectionsWorklist::REACHED_STATUSES)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)))->exists()) {
                 $subject .= ':w'.BusinessDate::today()->format('Ymd');
             }
             $this->messenger->queue($customer, 'disconnection_warning', $body, $subject);
