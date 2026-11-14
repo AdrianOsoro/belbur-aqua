@@ -76,6 +76,8 @@
             {{ $slot }}
         </main>
 
+        @include('partials.toasts')
+
         @fluxScripts
     </body>
 </html>

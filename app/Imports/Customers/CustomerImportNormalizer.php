@@ -264,7 +264,7 @@ final class CustomerImportNormalizer
         }
 
         if (strcmp($value, $today) > 0) {
-            $issues[] = $this->issue('FUTURE_DATE', $field, 'Source dates cannot be in the future relative to the current UTC date.');
+            $issues[] = $this->issue('FUTURE_DATE', $field, 'Dates cannot be after today.');
 
             return null;
         }

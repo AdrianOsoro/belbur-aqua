@@ -33,6 +33,9 @@ new class extends Component
 
     public string $tariffCategory = 'DOMESTIC';
 
+    /** Ticked to record a second application at premises that already have one waiting. */
+    public bool $allowSecond = false;
+
     public string $meterNumber = '';
 
     public string $reading = '';
@@ -59,7 +62,7 @@ new class extends Component
     public function open(string $action, ?int $connection = null): void
     {
         $this->resetValidation();
-        $this->reset('zone', 'address', 'notes', 'meterNumber', 'reading', 'reason', 'unpaidFeeReason', 'ownerSearch', 'newOwnerId', 'confirmHighUse');
+        $this->reset('zone', 'address', 'notes', 'meterNumber', 'reading', 'reason', 'unpaidFeeReason', 'ownerSearch', 'newOwnerId', 'confirmHighUse', 'allowSecond');
         $this->action = $action;
         $this->connectionId = $connection !== null ? Connection::query()->where('customer_id', $this->customerId)->findOrFail($connection)->id : null;
         $this->date = BusinessDate::today()->toDateString();
@@ -100,7 +103,7 @@ new class extends Component
             }
         }
         $message = match ($this->action) {
-            'apply' => 'Application recorded as '.$service->apply(Customer::query()->findOrFail($this->customerId), $this->zone, $this->address, $actor, $this->notes, $this->tariffCategory)->connection_number.'. An installation job is on the Jobs list.',
+            'apply' => 'Application recorded as '.$service->apply(Customer::query()->findOrFail($this->customerId), $this->zone, $this->address, $actor, $this->notes, $this->tariffCategory, $this->allowSecond)->connection_number.'. An installation job is on the Jobs list.',
             'install' => 'Meter '.$service->install($connection, $this->meterNumber, $this->reading, Carbon::parse($this->date), $actor, $this->unpaidFeeReason ?: null)->meter->meter_number.' installed; the connection is active.',
             'close' => (function () use ($service, $connection, $actor) {
                 $service->close($connection, $this->reading, Carbon::parse($this->date), $this->reason, $actor);
@@ -165,6 +168,10 @@ new class extends Component
                         @foreach (\App\Models\TariffSchedule::CATEGORIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
                     </flux:select>
                     <flux:input wire:model="notes" label="Notes (optional)" placeholder="e.g. Needs 40 m of pipe from the road" />
+                    @error('allowSecond')
+                        <flux:error name="allowSecond" />
+                        <flux:checkbox wire:model="allowSecond" label="Record a second application at these premises" />
+                    @enderror
                 @elseif ($action === 'install')
                     @if ($connection?->serviceFee === null)
                         <x-ui.notice variant="warning">No new service fee has been assessed for this connection.</x-ui.notice>
@@ -184,7 +191,8 @@ new class extends Component
                         {{-- An application never installed: no meter, no reading. --}}
                         <flux:text>For an application that will not go ahead. Its installation job is cancelled and the connection cannot be reopened. The customer's balance stays.</flux:text>
                     @else
-                    <flux:text>For a customer moving out or giving up the service. The final reading is billed for this month (when the water is on), the meter comes off and goes back into stock, and the connection cannot be reconnected. The customer's balance stays; refund credit or write off debt from the More menu.</flux:text>
+                    @php($faultOpen = $connection !== null && \App\Models\WorkOrder::query()->open()->where('type', 'METER_FAULT')->where('connection_id', $connection->id)->exists())
+                    <flux:text>For a customer moving out or giving up the service. The final reading is billed for this month (when the water is on), the meter comes off and {{ $faultOpen ? 'is marked faulty (it has an open meter-fault job, which is cancelled)' : 'goes back into stock' }}, and the connection cannot be reconnected. The customer's balance stays; refund credit or write off debt from the More menu.</flux:text>
                     @endif
                     <div class="grid gap-3 sm:grid-cols-2">
                         @if ($connection?->status !== 'PENDING')

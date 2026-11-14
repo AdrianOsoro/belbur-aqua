@@ -35,6 +35,9 @@ new class extends Component
     public string $billingPeriod = '';
     public string $readingDate = '';
     public ?string $successMessage = null;
+
+    /** What was just done, shown above the search list once the meter's form has closed. */
+    public ?string $listMessage = null;
     public string $readingPurpose = 'BILLING';
     public ?string $billNumber = null;
     public string $missedReason = '';
@@ -136,6 +139,7 @@ new class extends Component
         $this->confirmHighUse = false;
         $this->photo = null;
         $this->successMessage = null;
+        $this->listMessage = null;
         $this->billNumber = null;
         $connection = Connection::query()->findOrFail($connectionId);
         // The agent's search only lists active connections; a crafted request for another is refused too.
@@ -376,10 +380,12 @@ new class extends Component
                 Storage::disk('reading-photos')->delete($photoPath);
             }
         }
-        $this->dispatch('toast', message: 'Reported: '.\App\Models\MissedReading::label($this->missedReason).'.', type: 'success');
+        $done = 'Reported '.($installation->connection?->connection_number ?? 'the meter').' not read: '.\App\Models\MissedReading::label($this->missedReason).'.';
+        $this->dispatch('toast', message: $done, type: 'success');
         $this->reset('missedReason', 'missedNotes');
-        // Back to the walk list for the next meter.
+        // Back to the walk list for the next meter, saying what was done (a toast is easy to miss outdoors).
         $this->clearSelection();
+        $this->listMessage = $done;
     }
 
     public function with(ConnectionSearch $search, MeterReadings $readings, BillingRun $billingRun): array
@@ -455,6 +461,9 @@ new class extends Component
     @endif
 
     @if (! $selectedConnection)
+        @if ($listMessage)
+            <x-ui.notice>{{ $listMessage }}</x-ui.notice>
+        @endif
 
         <flux:input
             wire:model.live.debounce.300ms="search"

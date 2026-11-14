@@ -155,3 +155,34 @@ it('confirms readings alone without a total when every balance is done', functio
 
     expect(CutoverEvent::query()->where('type', CutoverEvent::OPENING_READING)->count())->toBe(4);
 });
+
+it('counts steps another administrator confirmed during the batch as done, not as needing attention', function () {
+    $other = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    app()->instance(CutoverService::class, new class(app(AccountAdjustmentService::class), $other, $this->owes, $this->owesMeter) extends CutoverService
+    {
+        private bool $raced = false;
+
+        public function __construct(AccountAdjustmentService $adjustments, private User $other, private Customer $owes, private MeterInstallation $owesMeter)
+        {
+            parent::__construct($adjustments);
+        }
+
+        public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null): CutoverEvent
+        {
+            if (! $this->raced) {
+                // The other admin's bulk confirm gets to this customer first.
+                $this->raced = true;
+                parent::verifyOpeningReading($this->owesMeter, (string) $this->owesMeter->initial_reading, $this->other);
+                parent::confirmOpeningBalance($this->owes, '1500.25', now(), $this->other, 'Other admin');
+            }
+
+            return parent::verifyOpeningReading($installation, $reading, $actor, $reason);
+        }
+    });
+
+    Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook')->set('expectedTotal', '1340.25')
+        ->call('confirmMatching', app(CutoverChecklist::class)->review()['fingerprint'])
+        ->assertHasNoErrors()
+        ->assertSet('batchFailures', [])
+        ->assertDispatched('toast', type: 'success', message: 'Confirmed 4 go-live steps. 2 were already confirmed by another administrator meanwhile.');
+});

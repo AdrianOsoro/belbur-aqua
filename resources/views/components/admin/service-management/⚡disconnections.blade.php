@@ -122,12 +122,18 @@ new class extends Component
     public function sendSelectedToField(): void
     {
         $count = 0;
+        $skipped = [];
         foreach ($this->selectedIds() as $connectionId) {
-            $this->orderDisconnection($connectionId);
-            $count++;
+            try {
+                $this->raiseDisconnectionJob($connectionId);
+                $count++;
+            } catch (ValidationException $e) {
+                $skipped[] = collect($e->errors())->flatten()->first();
+            }
         }
         $this->selected = [];
-        $this->successMessage = $count.' '.Str::plural('customer', $count).' added to the field list (Jobs). Print it from Jobs → Print field list.';
+        $this->successMessage = $count.' '.Str::plural('customer', $count).' added to the field list (Jobs). Print it from Jobs → Print field list.'
+            .($skipped === [] ? '' : ' Not added: '.implode(' ', $skipped));
     }
 
     public function reviewBulk(): void
@@ -206,13 +212,37 @@ new class extends Component
     /** Send someone to turn the water off: a job on the field list, closed when the disconnection is recorded. */
     public function orderDisconnection(int $connectionId): void
     {
-        $connection = Connection::query()->with('customer')->where('status', 'ACTIVE')->findOrFail($connectionId);
-        $order = app(\App\Services\WorkOrderService::class)->raise('disconnection:'.$connection->id, [
-            'type' => 'DISCONNECTION', 'connection_id' => $connection->id,
-            'title' => 'Disconnect '.$connection->connection_number.' for arrears',
-            'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.',
-        ], Auth::user());
-        $this->successMessage = $order->number().' is on the field list for '.$connection->customer->name.'.';
+        try {
+            $this->successMessage = $this->raiseDisconnectionJob($connectionId);
+        } catch (ValidationException $e) {
+            $this->successMessage = null;
+            $this->dispatch('toast', message: collect($e->errors())->flatten()->first(), type: 'error');
+        }
+    }
+
+    /**
+     * Raise the field job, checked again under the customer's lock: a page opened earlier may still list a customer
+     * who has since paid, agreed a plan or been put on hold (which cancel open jobs under the same lock).
+     */
+    private function raiseDisconnectionJob(int $connectionId): string
+    {
+        return DB::transaction(function () use ($connectionId) {
+            $connection = Connection::query()->with('customer')->find($connectionId);
+            if ($connection === null || $connection->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['field' => ($connection?->connection_number ?? 'This connection').' is no longer connected: nothing to send.']);
+            }
+            \App\Models\Customer::query()->lockForUpdate()->findOrFail($connection->customer_id);
+            if (! app(CollectionsWorklist::class)->isDue($connection->customer_id)) {
+                throw ValidationException::withMessages(['field' => $connection->customer->name.' is no longer due for disconnection (paid, on a payment plan or on hold).']);
+            }
+            $order = app(\App\Services\WorkOrderService::class)->raise('disconnection:'.$connection->id, [
+                'type' => 'DISCONNECTION', 'connection_id' => $connection->id,
+                'title' => 'Disconnect '.$connection->connection_number.' for arrears',
+                'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.',
+            ], Auth::user());
+
+            return $order->number().' is on the field list for '.$connection->customer->name.'.';
+        });
     }
 
     public function selectConnection(int $connectionId): void

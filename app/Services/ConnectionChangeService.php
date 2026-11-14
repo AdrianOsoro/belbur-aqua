@@ -43,17 +43,27 @@ class ConnectionChangeService
         private WorkOrderService $jobs,
     ) {}
 
-    public function apply(Customer $customer, ?string $zone, ?string $address, User $actor, ?string $notes = null, string $tariffCategory = 'DOMESTIC'): Connection
+    /** $allowSecond: the administrator confirmed a second application at the same premises is intended. */
+    public function apply(Customer $customer, ?string $zone, ?string $address, User $actor, ?string $notes = null, string $tariffCategory = 'DOMESTIC', bool $allowSecond = false): Connection
     {
         if (! array_key_exists($tariffCategory, TariffSchedule::CATEGORIES)) {
             throw ValidationException::withMessages(['tariffCategory' => 'Choose a tariff.']);
         }
 
-        return DB::transaction(function () use ($customer, $zone, $address, $actor, $notes, $tariffCategory) {
+        return DB::transaction(function () use ($customer, $zone, $address, $actor, $notes, $tariffCategory, $allowSecond) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
             $actor = Staff::admin($actor);
             if ($customer->status !== 'ACTIVE') {
                 throw ValidationException::withMessages(['zone' => 'Applications are for active customers.']);
+            }
+            // Two admins recording the same application (or one recording it twice) made two connections and two
+            // installation jobs. A second one at the same premises needs saying so.
+            $premises = mb_strtolower(trim((string) $address));
+            $pending = Connection::query()->where('customer_id', $customer->id)->where('status', 'PENDING')->get()
+                ->first(fn (Connection $open) => mb_strtolower(trim((string) $open->address)) === $premises);
+            if ($pending !== null && ! $allowSecond) {
+                throw ValidationException::withMessages(['allowSecond' => 'This customer already has an application '.($premises === '' ? 'with no address' : 'at '.trim((string) $address))
+                    .' waiting to be installed ('.$pending->connection_number.', perhaps just recorded by another administrator). Tick the box to record a second one anyway.']);
             }
             $connection = Connection::query()->create([
                 'customer_id' => $customer->id, 'zone' => $zone, 'address' => filled($address) ? trim((string) $address) : null,

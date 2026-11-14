@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Customer;
+use App\Models\CutoverEvent;
 use App\Models\MeterInstallation;
 use App\Queries\CutoverChecklist;
 use App\Services\CutoverService;
@@ -141,12 +142,18 @@ new class extends Component
         @set_time_limit(300);
         $actor = Auth::user();
         $failures = [];
+        // Steps another administrator confirmed while this ran (two bulk confirms at once): done, not failed.
+        $byOthers = 0;
         $installations = MeterInstallation::query()->whereKey(array_keys($review['readings']))->get()->keyBy('id');
         foreach ($review['readings'] as $installationId => $reading) {
             try {
                 $cutover->verifyOpeningReading($installations[$installationId], $reading['value'], $actor);
             } catch (ValidationException $exception) {
-                $failures[$reading['customer_id']][] = 'Opening reading: '.collect($exception->errors())->flatten()->first();
+                if (CutoverEvent::query()->where('meter_installation_id', $installationId)->where('type', CutoverEvent::OPENING_READING)->exists()) {
+                    $byOthers++;
+                } else {
+                    $failures[$reading['customer_id']][] = 'Opening reading: '.collect($exception->errors())->flatten()->first();
+                }
             }
         }
         $customers = Customer::query()->whereKey(array_keys($review['balances']))->get()->keyBy('id');
@@ -155,17 +162,22 @@ new class extends Component
             try {
                 $cutover->confirmOpeningBalance($customers[$customerId], $amount, $asOf, $actor, $this->balanceSource);
             } catch (ValidationException $exception) {
-                $failures[$customerId][] = 'Opening balance: '.collect($exception->errors())->flatten()->first();
+                if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+                    $byOthers++;
+                } else {
+                    $failures[$customerId][] = 'Opening balance: '.collect($exception->errors())->flatten()->first();
+                }
             }
         }
 
         $this->batchFailures = $failures + $this->batchFailures;
         $failedSteps = array_sum(array_map('count', $failures));
-        $done = count($review['readings']) + count($review['balances']) - $failedSteps;
+        $done = count($review['readings']) + count($review['balances']) - $failedSteps - $byOthers;
+        $others = $byOthers > 0 ? " {$byOthers} ".($byOthers === 1 ? 'was' : 'were').' already confirmed by another administrator meanwhile.' : '';
         Flux::modal('confirm-bulk')->close();
         $this->dispatch('toast', type: $failures === [] ? 'success' : 'warning', message: $failures === []
-            ? "Confirmed {$done} go-live steps."
-            : "Confirmed {$done} go-live steps; {$failedSteps} could not be confirmed and are listed under Needs attention.");
+            ? "Confirmed {$done} go-live steps.".$others
+            : "Confirmed {$done} go-live steps; {$failedSteps} could not be confirmed and are listed under Needs attention.".$others);
         if ($failures !== []) {
             $this->show = 'attention';
             $this->resetPage('cutoverPage');

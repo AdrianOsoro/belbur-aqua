@@ -55,6 +55,18 @@ it('records an application, waits for the fee, then installs a meter', function 
         ->and(WorkOrder::query()->open()->count())->toBe(0);
 });
 
+it('refuses a second application at the same premises unless the administrator confirms it', function () {
+    $customer = ($this->customer)('1');
+    $first = $this->service->apply($customer, 'West', 'Plot 9', $this->admin);
+
+    expect(fn () => $this->service->apply($customer, 'West', ' plot 9 ', $this->admin))
+        ->toThrow(ValidationException::class, $first->connection_number);
+    $this->service->apply($customer, 'West', 'Plot 12', $this->admin);
+    $this->service->apply($customer, 'West', 'Plot 9', $this->admin, allowSecond: true);
+
+    expect(Connection::query()->where('customer_id', $customer->id)->where('status', 'PENDING')->count())->toBe(3);
+});
+
 it('closes an active connection with a final bill and returns the meter to stock', function () {
     $customer = ($this->customer)('1');
     $connection = ($this->active)($customer);

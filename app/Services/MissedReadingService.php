@@ -63,7 +63,7 @@ class MissedReadingService
             if ($missed->isMeterFault()) {
                 app(WorkOrderService::class)->raise('meter-fault:'.$installation->connection_id, [
                     'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
-                    'title' => 'Meter '.MissedReading::label($reason).' – replace or repair',
+                    'title' => MissedReading::label($reason).' – replace or repair',
                     'description' => 'Reported from the walk list for '.$period->format('F Y').($notes ? ': '.$notes : '.').' Bills are estimated until the meter is replaced.',
                 ], $actor);
             }

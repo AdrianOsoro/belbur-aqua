@@ -71,12 +71,20 @@ new #[Title('Meters')] class extends Component
     /** An installed meter that is not working: raise a job to replace it. */
     public function reportFault(int $installationId, WorkOrderService $jobs): void
     {
-        $installation = \App\Models\MeterInstallation::query()->with('meter')->whereNull('removed_at')->findOrFail($installationId);
+        $installation = \App\Models\MeterInstallation::query()->with('meter')->whereNull('removed_at')->find($installationId);
+        if ($installation === null) {
+            // The page was opened before the meter came off (connection closed, meter replaced).
+            $this->dispatch('toast', message: 'This meter is no longer on a connection: nothing to report. The list has been refreshed.', type: 'error');
+
+            return;
+        }
         $job = $jobs->raise('meter-fault:'.$installation->connection_id, [
             'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
             'title' => 'Meter '.$installation->meter->meter_number.' faulty – replace or repair',
         ], Auth::user());
-        $this->dispatch('toast', message: $job->number().' raised to replace the meter.', type: 'success');
+        $this->dispatch('toast', message: $job->wasRecentlyCreated
+            ? $job->number().' raised to replace the meter.'
+            : $job->number().' is already open for this meter: no second job raised.', type: $job->wasRecentlyCreated ? 'success' : 'info');
     }
 
     public function with(): array

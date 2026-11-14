@@ -81,7 +81,9 @@ it('reports from the reading screen and returns to the walk list', function () {
         ->set('missedReason', 'METER_COVERED')
         ->call('reportMissed')
         ->assertHasNoErrors()
-        ->assertSet('selectedConnectionId', null);
+        ->assertSet('selectedConnectionId', null)
+        // Said on the list it returns to, not only in a toast.
+        ->assertSee('Reported '.$installation->connection->connection_number.' not read: Meter buried or covered.');
 
     expect(MissedReading::query()->first()->reported_by)->toBe($this->agent->id);
 });

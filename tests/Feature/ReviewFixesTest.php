@@ -62,6 +62,18 @@ it('takes a customer off the field list when they pay up, agree a plan or are pu
         ->and(WorkOrder::query()->first())->status->toBe('CANCELLED')->outcome->toContain('No longer due');
 })->with(['pays', 'plan', 'hold', 'writeoff']);
 
+it('refuses Send to field from a page opened before the customer stopped being due', function (string $how) {
+    $page = Livewire::test('admin.service-management.disconnections');
+    match ($how) {
+        'hold' => app(CollectionAgreementService::class)->hold($this->customer, Carbon::parse('2026-11-30'), 'Disputed bill', $this->admin),
+        'pays' => app(PaymentService::class)->recordAndAllocate($this->customer, null, '3000', 'CASH', now(), $this->admin, 'R1'),
+    };
+
+    $page->call('orderDisconnection', $this->connection->id)->assertDispatched('toast', type: 'error');
+    $page->set('selected', [(string) $this->connection->id])->call('sendSelectedToField');
+    expect(WorkOrder::query()->where('type', 'DISCONNECTION')->count())->toBe(0);
+})->with(['hold', 'pays']);
+
 it('keeps a job open while the customer still owes, and leaves jobs raised by hand alone', function () {
     ($this->sendToField)();
     app(PaymentService::class)->recordAndAllocate($this->customer, null, '500', 'CASH', now(), $this->admin, 'R1');

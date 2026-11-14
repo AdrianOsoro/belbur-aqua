@@ -288,8 +288,7 @@
         </script>
 
 
-    {{-- Toast container --}}
-    <div id="ba-toast-container" class="ba-toast-container" aria-live="polite"></div>
+    @include('partials.toasts')
 
     {{-- Shortcuts legend --}}
     <div id="ba-shortcuts" class="ba-shortcuts" hidden>
@@ -451,31 +450,6 @@
             });
             document.addEventListener('click', (e) => {
                 if (e.target.classList?.contains('ba-command-palette__backdrop')) closePalette();
-            });
-        })();
-    </script>
-
-    <script>
-        (function () {
-            const container = document.getElementById('ba-toast-container');
-            window.baToast = function (message, type) {
-                type = type || 'success';
-                const toast = document.createElement('div');
-                toast.className = 'ba-toast ba-toast--' + type;
-                toast.textContent = message;
-                container.appendChild(toast);
-                requestAnimationFrame(() => toast.classList.add('is-visible'));
-                setTimeout(() => {
-                    toast.classList.remove('is-visible');
-                    setTimeout(() => toast.remove(), 250);
-                }, 3200);
-            };
-
-            document.addEventListener('livewire:init', () => {
-                Livewire.on('toast', (payload) => {
-                    const data = Array.isArray(payload) ? payload[0] : payload;
-                    window.baToast(data.message || data, data.type || 'success');
-                });
             });
         })();
     </script>
