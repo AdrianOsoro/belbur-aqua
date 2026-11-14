@@ -1941,3 +1941,17 @@ it('says plainly that a month before the current meter was fitted cannot be esti
     expect(app(EstimationService::class)->preview($installation->connection->fresh(), Carbon::parse('2026-10-01')))
         ->toBe(['error' => 'The meter on now was fitted in November 2026: October 2026 is billed with its first reading.']);
 });
+
+it('keeps the M-Pesa time, and sends no thank-you text, when a re-dated receipt is moved to its real owner', function () {
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $owner = ($this->installation)()->connection->customer;
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+    $late = app(PaymentService::class)->recordAndAllocate($customer, null, '1300.00', 'MPESA', Carbon::parse('2026-10-21 08:00', 'Africa/Nairobi'), $this->admin, 'RA2AB2CD3E');
+    $texts = SmsMessage::query()->where('kind', 'payment_received')->count();
+    $this->travel(1)->days();
+
+    $moved = app(PaymentReversalService::class)->transfer($late->fresh(), $owner, $this->admin, 'Paid for the neighbour');
+    expect($moved->notes)->toContain('M-Pesa time 21 Oct 2026 08:00')
+        ->and(SmsMessage::query()->where('kind', 'payment_received')->count())->toBe($texts);
+});

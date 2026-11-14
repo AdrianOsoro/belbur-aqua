@@ -124,7 +124,9 @@ class PaymentReversalService
                 $original->paid_at,
                 $actor,
                 $original->transaction_reference,
-                notes: trim('Moved from '.$from->customer_number.' ('.$original->payment_number.'): '.$reason),
+                // (Re-dated out of a closed month: its real M-Pesa time goes with it, as the new owner paid then.)
+                notes: trim('Moved from '.$from->customer_number.' ('.$original->payment_number.'): '.$reason
+                    .(preg_match('/(M-Pesa time [^:]+:\d{2}: .+ was closed, so it is recorded today\.)/u', (string) $original->notes, $time) === 1 ? ' · '.$time[1] : '')),
                 operationKey: 'transfer:'.$original->id,
                 // Already accepted once: a split share, a reference confirmed as shared, or a non-M-Pesa
                 // reference (deposit slips repeat). Moving it used to be refused, and the dialog hid why.

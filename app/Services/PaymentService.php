@@ -618,6 +618,8 @@ class PaymentService
                 app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
                 // Sent after commit, and never blocks the payment. (Not for a receipt re-dated out of a closed month: it is
                 // weeks old, and the text would thank them for a payment on a day they did not pay.)
+                // (Nor a move of one, which carries the note: the new owner was thanked for a payment that day.)
+                $redated = $redated || str_contains((string) $notes, 'was closed, so it is recorded today');
                 if (! $redated) {
                     app(CustomerNotifications::class)->paymentReceived($payment);
                 }
