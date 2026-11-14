@@ -115,6 +115,10 @@ new #[Title('Bill texts to approve')] class extends Component
     #[\Livewire\Attributes\Locked]
     public string $editingOriginal = '';
 
+    /** When the edit box loaded the figures: the edit is dated then, so a payment while it was open is noticed. */
+    #[\Livewire\Attributes\Locked]
+    public string $editingOpenedAt = '';
+
     public function edit(int $id): void
     {
         $message = $this->held()->find($id);
@@ -126,6 +130,7 @@ new #[Title('Bill texts to approve')] class extends Component
         $this->editingId = $message->id;
         $this->editBody = app(Messenger::class)->refreshHeldBillText($message);
         $this->editingOriginal = $this->editBody;
+        $this->editingOpenedAt = now()->toIso8601String();
         Flux::modal('edit-bill-text')->show();
     }
 
@@ -136,9 +141,9 @@ new #[Title('Bill texts to approve')] class extends Component
         // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
         // Only over the text as it was when the dialog opened: a reading corrected meanwhile rebuilt it, and saving
         // put the old reading and amount back (and they were sent).
-        $saved = $this->held()->whereKey($this->editingId)->where('body', $this->editingOriginal)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => now()]);
+        $saved = $this->held()->whereKey($this->editingId)->where('body', $this->editingOriginal)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => $this->editingOpenedAt !== '' ? \Carbon\CarbonImmutable::parse($this->editingOpenedAt) : now()]);
         $stillHeld = $this->held()->whereKey($this->editingId)->exists();
-        $this->reset('editingId', 'editBody', 'editingOriginal');
+        $this->reset('editingId', 'editBody', 'editingOriginal', 'editingOpenedAt');
         Flux::modal('edit-bill-text')->close();
         if ($saved === 0) {
             $stillHeld

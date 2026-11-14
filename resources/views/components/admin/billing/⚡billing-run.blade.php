@@ -84,6 +84,10 @@ new class extends Component
     #[\Livewire\Attributes\Locked]
     public string $textOriginal = '';
 
+    /** When the edit box loaded the figures: the edit is dated then, so a payment while it was open is noticed. */
+    #[\Livewire\Attributes\Locked]
+    public string $textOpenedAt = '';
+
     public function editText(int $messageId): void
     {
         $message = $this->heldTexts()->find($messageId);
@@ -95,6 +99,7 @@ new class extends Component
         $this->editingTextId = $message->id;
         $this->textBody = app(\App\Sms\Messenger::class)->refreshHeldBillText($message);
         $this->textOriginal = $this->textBody;
+        $this->textOpenedAt = now()->toIso8601String();
     }
 
     public function saveText(): void
@@ -104,9 +109,9 @@ new class extends Component
         // Only over the text as it was when the box opened (as on Bill texts): a reading corrected meanwhile
         // rebuilt it, and saving put the old amounts back.
         $saved = $this->heldTexts()->whereKey($this->editingTextId)->where('body', $this->textOriginal)
-            ->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => now()]);
+            ->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => $this->textOpenedAt !== '' ? \Carbon\CarbonImmutable::parse($this->textOpenedAt) : now()]);
         $stillHeld = $this->heldTexts()->whereKey($this->editingTextId)->exists();
-        $this->reset('editingTextId', 'textBody', 'textOriginal');
+        $this->reset('editingTextId', 'textBody', 'textOriginal', 'textOpenedAt');
         if ($saved === 0) {
             $this->dispatch('toast', type: 'warning', message: $stillHeld
                 ? 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.'

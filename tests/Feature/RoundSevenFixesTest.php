@@ -19,6 +19,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Mpesa\MpesaPayments;
+use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
 use App\Queries\FinancialReports;
 use App\Services\AccountAdjustmentService;
@@ -1712,4 +1713,38 @@ it('reminds the first instalment when new debt during a plan is paid on the spot
 
     $progress = $agreements->progress($plan->fresh());
     expect($progress['nextDue']?->id)->toBe($plan->instalments()->orderBy('due_date')->first()->id);
+});
+
+it('does not send a held STOP confirmation after the customer texted START', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k', 'sms.paused' => true]);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $customer->update(['phone' => '0712345678']);
+    app(SelfService::class)->handle('+254712345678', 'STOP');
+    $stop = SmsMessage::query()->where('kind', 'self_service')->sole();
+    SmsMessage::query()->whereKey($stop->id)->update(['status' => SmsMessage::PAUSED]);
+    $this->travel(11)->minutes();
+    config(['sms.paused' => false]);
+    app(SelfService::class)->handle('+254712345678', 'START');
+
+    app(Messenger::class)->resumePaused();
+    expect($stop->fresh()->status)->toBe(SmsMessage::SKIPPED)->and($stop->fresh()->error)->toContain('changed this since');
+});
+
+it('dates an edited bill text when its editor opened, so a payment while it was open is noticed', function () {
+    config(['sms.bill_review' => true]);
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '15', '2026-11-19');
+    $text = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$bill->id)->sole();
+    $text->update(['status' => SmsMessage::HELD, 'edited_at' => null]);
+
+    $page = Livewire::test('admin.messages.bill-texts')->call('edit', $text->id);
+    $opened = now()->copy();
+    $this->travel(3)->minutes();
+    app(PaymentService::class)->recordAndAllocate($installation->connection->customer, null, '500.00', 'CASH', now(), $this->admin, 'R35-OPEN');
+    $this->travel(2)->minutes();
+    $page->set('editBody', 'Hello. '.$text->fresh()->body)->call('saveEdit');
+
+    expect($text->fresh()->edited_at->lte($opened->addSecond()))->toBeTrue()
+        ->and(BillTextInbox::accountChangedSince($installation->connection->customer_id, $text->fresh()->edited_at))->toBeTrue();
 });

@@ -578,6 +578,11 @@ final class Messenger
         if ($customer !== null && $message->kind === 'announcement' && $customer->sms_opt_out) {
             return 'Not sent: the customer texted STOP for announcements.';
         }
+        // A STOP or START confirmation that waited, when the customer has changed it back since: sent last, it told
+        // them announcements were off when they were on again.
+        if ($customer !== null && preg_match('/\Aopt:(stop|start):/', (string) $message->subject, $opt) === 1 && (bool) $customer->sms_opt_out !== ($opt[1] === 'stop')) {
+            return 'Not sent: the customer changed this since.';
+        }
         // An announcement that waited (paused, failed) and whose audience the customer has left since, such as
         // "owing at least 1,000" after paying in full: it told a customer who had paid to pay or be disconnected.
         if ($customer !== null && $from !== SmsMessage::QUEUED && ($campaign = $this->campaignOf($message)) !== null
