@@ -36,16 +36,17 @@ new class extends Component
     /**
      * Load the customer's chronological ledger.
      */
-    public function undo(int $adjustmentId, AccountSettlementService $settlement): void
+    /** $linkCreditId: the credit already typed that the administrator says cancelled it (no new credit added). */
+    public function undo(int $adjustmentId, AccountSettlementService $settlement, ?int $linkCreditId = null): void
     {
         $this->settle(fn () => $settlement->undoAdjustment(\App\Models\AccountAdjustment::query()->where('customer_id', $this->customerId)->findOrFail($adjustmentId),
-            'Entered by mistake', Auth::user()), 'Debit undone: a matching credit was added.');
+            'Entered by mistake', Auth::user(), $linkCreditId), 'Debit undone: a matching credit was added.');
     }
 
-    public function waiveFee(int $feeId, AccountSettlementService $settlement): void
+    public function waiveFee(int $feeId, AccountSettlementService $settlement, ?int $linkCreditId = null): void
     {
         $fee = \App\Models\ServiceFee::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $this->customerId))->findOrFail($feeId);
-        $this->settle(fn () => $settlement->waiveServiceFee($fee, 'Application closed before installation', Auth::user()), 'New-service fee waived: a matching credit was added.');
+        $this->settle(fn () => $settlement->waiveServiceFee($fee, 'Application closed before installation', Auth::user(), $linkCreditId), 'New-service fee waived: a matching credit was added.');
     }
 
     private function settle(callable $action, string $done): void
@@ -80,10 +81,13 @@ new class extends Component
             'customer' => $customer,
             // Hand debits and closed applications' fees that can still be undone or waived (the same checks as the
             // actions themselves).
-            'undoable' => array_flip(\App\Models\AccountAdjustment::query()->whereKey($debitIds)->get()
-                ->filter(fn ($debit) => AccountSettlementService::cannotUndo($debit) === null)->modelKeys()),
-            'waivable' => array_flip(\App\Models\ServiceFee::query()->whereKey($feeIds)->get()
-                ->filter(fn ($fee) => AccountSettlementService::cannotWaive($fee) === null)->modelKeys()),
+            // ... with the credit already typed that may have cancelled it, offered to link (never automatic).
+            'undoable' => \App\Models\AccountAdjustment::query()->whereKey($debitIds)->get()
+                ->filter(fn ($debit) => AccountSettlementService::cannotUndo($debit) === null)
+                ->mapWithKeys(fn ($debit) => [$debit->id => AccountSettlementService::linkableCredit($debit->customer_id, (string) $debit->amount, $debit->created_at)])->all(),
+            'waivable' => \App\Models\ServiceFee::query()->whereKey($feeIds)->with('connection:id,customer_id')->get()
+                ->filter(fn ($fee) => AccountSettlementService::cannotWaive($fee) === null)
+                ->mapWithKeys(fn ($fee) => [$fee->id => AccountSettlementService::linkableCredit((int) $fee->connection->customer_id, \App\Support\Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at)])->all(),
         ];
     }
 };
@@ -120,10 +124,18 @@ new class extends Component
                         <td data-label="Entry" class="font-medium text-zinc-900">{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}</td>
                         <td data-label="Reference">
                             {{ $entry['reference'] ?? '—' }}
-                            @if ($entry['type'] === 'DEBIT_ADJUSTMENT' && isset($undoable[$entry['id']]))
-                                <flux:button size="xs" variant="ghost" wire:click="undo({{ $entry['id'] }})" wire:confirm="Undo this debit of KES {{ Decimal::format($entry['debit']) }}? A matching credit is added; use it only for a debit entered by mistake.">Undo</flux:button>
-                            @elseif ($entry['type'] === 'SERVICE_FEE' && isset($waivable[$entry['id']]))
-                                <flux:button size="xs" variant="ghost" wire:click="waiveFee({{ $entry['id'] }})" wire:confirm="Waive this new-service fee of KES {{ Decimal::format($entry['debit']) }}? The application was closed before installation; a matching credit is added.">Waive fee</flux:button>
+                            @if ($entry['type'] === 'DEBIT_ADJUSTMENT' && array_key_exists($entry['id'], $undoable))
+                                @php($link = $undoable[$entry['id']])
+                                <flux:button size="xs" variant="ghost" wire:click="undo({{ $entry['id'] }})" wire:confirm="Undo this debit of KES {{ Decimal::format($entry['debit']) }}? A matching credit is added; use it only for a debit entered by mistake.{{ $link ? ' If the credit ADJ-'.$link->id.' typed on '.$link->adjustment_date->format('j M').' already cancelled it, use Link instead.' : '' }}">Undo</flux:button>
+                                @if ($link)
+                                    <flux:button size="xs" variant="ghost" wire:click="undo({{ $entry['id'] }}, {{ $link->id }})" wire:confirm="Link the credit ADJ-{{ $link->id }} (KES {{ Decimal::format((string) $link->amount) }}, {{ $link->adjustment_date->format('j M Y') }}: {{ \Illuminate\Support\Str::limit($link->reason, 60) }}) as the one that cancelled this debit? No new credit is added. Only if that credit was for this debit.">Link ADJ-{{ $link->id }}</flux:button>
+                                @endif
+                            @elseif ($entry['type'] === 'SERVICE_FEE' && array_key_exists($entry['id'], $waivable))
+                                @php($link = $waivable[$entry['id']])
+                                <flux:button size="xs" variant="ghost" wire:click="waiveFee({{ $entry['id'] }})" wire:confirm="Waive this new-service fee of KES {{ Decimal::format($entry['debit']) }}? The application was closed before installation; a matching credit is added.{{ $link ? ' If the credit ADJ-'.$link->id.' typed on '.$link->adjustment_date->format('j M').' already cancelled it, use Link instead.' : '' }}">Waive fee</flux:button>
+                                @if ($link)
+                                    <flux:button size="xs" variant="ghost" wire:click="waiveFee({{ $entry['id'] }}, {{ $link->id }})" wire:confirm="Link the credit ADJ-{{ $link->id }} (KES {{ Decimal::format((string) $link->amount) }}, {{ $link->adjustment_date->format('j M Y') }}: {{ \Illuminate\Support\Str::limit($link->reason, 60) }}) as the one that cancelled this fee? No new credit is added. Only if that credit was for this fee.">Link ADJ-{{ $link->id }}</flux:button>
+                                @endif
                             @endif
                         </td>
                         <td data-label="Connection">{{ $entry['connection'] ?? '—' }}</td>

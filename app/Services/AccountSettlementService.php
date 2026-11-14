@@ -29,6 +29,9 @@ class AccountSettlementService
     public function refundCredit(Customer $customer, string $amount, string $method, string $reference, string $reason, User $actor, ?string $operationKey = null): AccountAdjustment
     {
         $amount = $this->amount($amount);
+        if (trim($reason) === '') {
+            throw ValidationException::withMessages(['reason' => 'Say why the credit is refunded.']);
+        }
         // A cash refund has no M-Pesa or bank reference: a receipt or voucher number if there is one.
         if (trim($reference) === '' && strtolower(trim($method)) !== 'cash') {
             throw ValidationException::withMessages(['reference' => 'Enter the M-Pesa or bank reference of the refund.']);
@@ -179,38 +182,55 @@ class AccountSettlementService
     }
 
     /**
-     * A credit typed by hand since the charge, for the same amount and not yet linked to anything: the charge was
-     * already cancelled with it. Undo / Waive fee then link that credit (one credit to one charge) instead of adding
-     * another, which created credit never paid in; refusing instead left the fee "unpaid" for ever, hiding that much
-     * overdue water.
+     * The credit typed by hand since the charge, for the same amount and not linked to anything, that the
+     * administrator may say cancelled it ("Link" on the statement, never automatic: a goodwill credit of the same
+     * amount was used up and the customer lost it). Not one dated in a closed month (its row went to the accountant).
      */
-    private static function matchingHandCredit(int $customerId, string $amount, mixed $since): ?AccountAdjustment
+    public static function linkableCredit(int $customerId, string $amount, mixed $since): ?AccountAdjustment
     {
-        return AccountAdjustment::query()->where('customer_id', $customerId)->where('type', 'CREDIT_ADJUSTMENT')->where('created_at', '>=', $since)
+        return AccountAdjustment::query()->where('customer_id', $customerId)->where('type', 'CREDIT_ADJUSTMENT')->where('created_at', '>', $since)
             ->whereNull('category')->where('amount', $amount)
             ->where(fn ($q) => $q->whereNull('reference')->orWhere(fn ($q) => $q->where('reference', 'not like', self::UNDO_PREFIX.'%')
                 ->where('reference', 'not like', self::WAIVE_PREFIX.'%')->where('reference', 'not like', 'CUTOVER-%')))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cutover_events')->whereColumn('cutover_events.account_adjustment_id', 'account_adjustments.id'))
-            ->orderBy('id')->lockForUpdate()->first();
+            ->whereNotIn(DB::raw("TO_CHAR(adjustment_date, 'YYYY-MM-01')"), DB::table('billing_periods')->where('status', 'CLOSED')->selectRaw("TO_CHAR(period, 'YYYY-MM-01')"))
+            ->orderBy('id')->first();
+    }
+
+    /** Link the chosen hand credit as the one cancelling this charge, keeping its own reference in the log. */
+    private function linkCredit(Customer $customer, int $creditId, string $amount, mixed $since, string $reference, string $what): AccountAdjustment
+    {
+        if ($customer->status !== 'ACTIVE') {
+            throw ValidationException::withMessages(['undo' => $customer->name.' is inactive: reactivate the customer first.']);
+        }
+        $credit = self::linkableCredit($customer->id, $amount, $since);
+        if ($credit === null || $credit->id !== $creditId) {
+            throw ValidationException::withMessages(['undo' => 'That credit can no longer be linked (changed meanwhile). Nothing was changed: look again.']);
+        }
+        $credit = AccountAdjustment::query()->lockForUpdate()->findOrFail($credit->id);
+        $old = $credit->reference;
+        // (Its own typed reference, a receipt or M-Pesa code, is kept in the reason, where the statement still shows it.)
+        $credit->update(['reference' => $reference] + (filled($old) ? ['reason' => mb_substr($credit->reason.' (ref '.$old.')', 0, 1000)] : []));
+        ActivityLog::record('linked', $credit, ['reference' => [$old, $reference]], 'Credit ADJ-'.$credit->id.' linked as cancelling '.$what);
+
+        return $credit;
     }
 
     /**
      * Cancel a debit typed by hand (by mistake) with a credit linked to it. A plain credit could not be told from
      * a correction of written-off debt, so after a write-off the customer's own money was refused for refund.
      */
-    public function undoAdjustment(AccountAdjustment $debit, string $reason, User $actor): AccountAdjustment
+    /** $linkCreditId: the administrator chose that credit (typed since) as the one that cancelled this debit. */
+    public function undoAdjustment(AccountAdjustment $debit, string $reason, User $actor, ?int $linkCreditId = null): AccountAdjustment
     {
-        return DB::transaction(function () use ($debit, $reason, $actor) {
+        return DB::transaction(function () use ($debit, $reason, $actor, $linkCreditId) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($debit->customer_id);
             $debit = AccountAdjustment::query()->lockForUpdate()->findOrFail($debit->id);
             if (($why = self::cannotUndo($debit)) !== null) {
                 throw ValidationException::withMessages(['undo' => $why]);
             }
-            if (($credit = self::matchingHandCredit($customer->id, (string) $debit->amount, $debit->created_at)) !== null) {
-                $credit->update(['reference' => self::UNDO_PREFIX.$debit->id]);
-                ActivityLog::record('linked', $credit, [], 'Credit ADJ-'.$credit->id.' linked as the undoing of ADJ-'.$debit->id);
-
-                return $credit;
+            if ($linkCreditId !== null) {
+                return $this->linkCredit($customer, $linkCreditId, (string) $debit->amount, $debit->created_at, self::UNDO_PREFIX.$debit->id, 'ADJ-'.$debit->id);
             }
 
             return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', (string) $debit->amount, BusinessDate::today(), $actor,
@@ -222,20 +242,17 @@ class AccountSettlementService
      * Waive the new-service fee of an application closed before it was installed: a credit linked to the fee. (A
      * credit typed by hand was refused for refund after a write-off, as if it were written-off debt.)
      */
-    public function waiveServiceFee(ServiceFee $fee, string $reason, User $actor): AccountAdjustment
+    public function waiveServiceFee(ServiceFee $fee, string $reason, User $actor, ?int $linkCreditId = null): AccountAdjustment
     {
-        return DB::transaction(function () use ($fee, $reason, $actor) {
+        return DB::transaction(function () use ($fee, $reason, $actor, $linkCreditId) {
             $connection = Connection::query()->findOrFail($fee->connection_id);
             $customer = Customer::query()->lockForUpdate()->findOrFail($connection->customer_id);
             $fee = ServiceFee::query()->lockForUpdate()->findOrFail($fee->id);
             if (($why = self::cannotWaive($fee)) !== null) {
                 throw ValidationException::withMessages(['waive' => $why]);
             }
-            if (($credit = self::matchingHandCredit($customer->id, Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at)) !== null) {
-                $credit->update(['reference' => self::WAIVE_PREFIX.$fee->id]);
-                ActivityLog::record('linked', $credit, [], 'Credit ADJ-'.$credit->id.' linked as the waiver of SF-'.$fee->id);
-
-                return $credit;
+            if ($linkCreditId !== null) {
+                return $this->linkCredit($customer, $linkCreditId, Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at, self::WAIVE_PREFIX.$fee->id, 'SF-'.$fee->id);
             }
 
             return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), BusinessDate::today(), $actor,

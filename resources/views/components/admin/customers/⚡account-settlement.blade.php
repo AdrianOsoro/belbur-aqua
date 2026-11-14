@@ -77,10 +77,11 @@ new class extends Component
         } catch (\Illuminate\Validation\ValidationException $e) {
             // Changed by another administrator meanwhile (a refund or write-off at the same moment): say so, and
             // refresh the figures behind the dialog, which still showed the old credit.
+            // (Only for a refusal about the amount; one about the reference or reason stays as it is, on its field.)
             $now = app(AccountService::class)->accountBalance($customer);
-            if ($this->openedBalance !== '' && Decimal::compare($now, $this->openedBalance) !== 0) {
+            if (isset($e->errors()['amount']) && $this->openedBalance !== '' && Decimal::compare($now, $this->openedBalance) !== 0) {
                 $this->dispatch('account-adjustment-recorded');
-                throw \Illuminate\Validation\ValidationException::withMessages(['amount' => collect($e->errors())->flatten()->first()
+                throw \Illuminate\Validation\ValidationException::withMessages(['amount' => collect($e->errors()['amount'])->first()
                     .' The account changed since you opened this (perhaps another administrator recorded a refund, write-off or payment): check the figures again.']);
             }
             throw $e;

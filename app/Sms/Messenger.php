@@ -615,7 +615,10 @@ final class Messenger
             return 'Not sent: the account changed after the wording was edited. Edit it again, or send that text on its own.';
         }
         // A paused receipt or reminder is only worth sending soon after it was written.
-        if ($from !== SmsMessage::HELD && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
+        // (Not a failed collections text sent again: the checks above already confirm it is still due and it is
+        // rebuilt with today's figures. Refused as "out of date", it turned SKIPPED and the field countdown was lost.)
+        $failedCollections = $from === SmsMessage::FAILED && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true);
+        if ($from !== SmsMessage::HELD && ! $failedCollections && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
             if ($message->created_at !== null && $message->created_at->lt(now()->subDays(2))) {
                 return 'Not sent: out of date, it waited more than 2 days.';
             }

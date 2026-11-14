@@ -831,7 +831,7 @@ it('weights a change of owner\'s short final bill by its days in the new owner\'
     $preview = app(EstimationService::class)->preview($new, Carbon::parse('2026-12-01'));
 
     // The 8-day final bill counts as the quarter-month it was read over, not as a month (it read 0.1 m³, not 4).
-    expect($preview['basis'])->toContain('Average of the last 3 bills (2 months): 3.58 m³ a month');
+    expect($preview['basis'])->toContain('Average of the last 3 bills (2.3 months): 3.58 m³ a month');
 });
 
 it('does not reopen a reconnection job whose request was cancelled', function () {
@@ -936,9 +936,11 @@ it('refuses Undo and Waive fee for a charge already cancelled another way', func
     $customer = $installation->connection->customer;
     $settle = app(AccountSettlementService::class);
     $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed on the wrong account');
+    $this->travel(1)->minutes();
     $hand = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Corrected by hand');
     // Already cancelled by a hand credit: Undo links that credit instead of adding another (no credit never paid in).
-    expect($settle->undoAdjustment($debit, 'x', $this->admin)->id)->toBe($hand->id)
+    expect(AccountSettlementService::linkableCredit($customer->id, '500.00', $debit->created_at)?->id)->toBe($hand->id)
+        ->and($settle->undoAdjustment($debit, 'x', $this->admin, $hand->id)->id)->toBe($hand->id)
         ->and($hand->fresh()->reference)->toBe(AccountSettlementService::UNDO_PREFIX.$debit->id)
         ->and(app(AccountService::class)->accountBalance($customer))->toBe('0.00');
 
@@ -1040,10 +1042,11 @@ it('waives a closed application\'s fee already credited by hand by linking that 
     $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 7', $this->admin);
     $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
     app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+    $this->travel(1)->minutes();
     $hand = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '5000', now(), $this->admin, 'Fee cancelled');
     expect(app(AccountService::class)->overdueWaterArrears($customer))->toBe('0.00'); // hidden behind the "unpaid" fee
 
-    expect(app(AccountSettlementService::class)->waiveServiceFee($fee, 'Closed', $this->admin)->id)->toBe($hand->id)
+    expect(app(AccountSettlementService::class)->waiveServiceFee($fee, 'Closed', $this->admin, $hand->id)->id)->toBe($hand->id)
         ->and(app(AccountService::class)->overdueWaterArrears($customer))->toBe('700.00')
         ->and(app(AccountService::class)->accountBalance($customer))->toBe('700.00');
 });
@@ -1056,4 +1059,41 @@ it('tells the admin who loses a refund race that the account changed meanwhile',
     app(AccountSettlementService::class)->refundCredit($customer, '1000', 'cash', '', 'Moving away', $this->admin);
 
     $form->call('save')->assertHasErrors('amount')->assertSee('changed since you opened this');
+});
+
+it('never uses up a credit given for something else without the admin choosing it', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Meter box, typed by mistake');
+    $this->travel(1)->minutes();
+    $goodwill = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Outage goodwill', reference: 'GOODWILL-NOV');
+
+    app(AccountSettlementService::class)->undoAdjustment($debit, 'Entered by mistake', $this->admin);
+
+    expect($goodwill->fresh()->reference)->toBe('GOODWILL-NOV')
+        ->and(app(AccountService::class)->accountBalance($customer))->toBe('-500.00');
+});
+
+it('offers Link beside Undo when a credit of the same amount was typed since', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '300', now(), $this->admin, 'Typed by mistake');
+    $this->travel(1)->minutes();
+    $hand = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '300', now(), $this->admin, 'Corrected');
+
+    Livewire::test('admin.billing.account-statement', ['customerId' => $customer->id])->assertSee('Link ADJ-'.$hand->id)
+        ->call('undo', $debit->id, $hand->id)->assertDispatched('toast', type: 'success');
+    expect($hand->fresh()->reference)->toBe(AccountSettlementService::UNDO_PREFIX.$debit->id)
+        ->and(app(AccountService::class)->accountBalance($customer))->toBe('0.00');
+});
+
+it('asks for a reason on a refund, and keeps a linked credit\'s own reference', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '100.00', 'CASH', now(), $this->admin, 'R22-R');
+    expect(fn () => app(AccountSettlementService::class)->refundCredit($customer, '100', 'cash', '', '  ', $this->admin))->toThrow(ValidationException::class, 'Say why');
+
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '300', now(), $this->admin, 'Typed by mistake');
+    $this->travel(1)->minutes();
+    $hand = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '300', now(), $this->admin, 'Corrected', reference: 'RCPT-7781');
+    app(AccountSettlementService::class)->undoAdjustment($debit, 'x', $this->admin, $hand->id);
+
+    expect($hand->fresh()->reason)->toContain('RCPT-7781');
 });

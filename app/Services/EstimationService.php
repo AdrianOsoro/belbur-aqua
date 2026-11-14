@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Bill;
 use App\Models\Connection;
+use App\Models\ConnectionStatusEvent;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\User;
@@ -77,7 +78,20 @@ class EstimationService
             ->whereIn('r.meter_installation_id', $premises)->where('bills.status', '!=', 'VOID')
             ->where('bills.billing_period', '<=', $lastActual)
             ->orderByDesc('bills.billing_period')->orderByDesc('bills.id')->limit($history)
-            ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'r.reading_date', 'r.meter_installation_id']);
+            ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'bills.connection_id', 'r.reading_date', 'r.meter_installation_id']);
+        // ... and never cut through a run of estimates: while the oldest bill followed an estimate, that estimate
+        // comes in too, so a run and the actual bill that settled it are always averaged together (cut through,
+        // the settling bill's leftover counted as a month and the next estimates ran a third low or high).
+        for ($i = 0; $i < 24 && $usage->isNotEmpty(); $i++) {
+            $before = MeterReading::query()->whereIn('meter_installation_id', $premises)->where('reading_purpose', 'BILLING')
+                ->where('billing_period', '<', $usage->last()->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->first(['id', 'is_estimated']);
+            $estimateBill = $before?->is_estimated ? Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')->where('bills.meter_reading_id', $before->id)
+                ->where('bills.status', '!=', 'VOID')->first(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'bills.connection_id', 'r.reading_date', 'r.meter_installation_id']) : null;
+            if ($estimateBill === null) {
+                break;
+            }
+            $usage->push($estimateBill);
+        }
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
         }
@@ -93,13 +107,19 @@ class EstimationService
             $total = Decimal::add($total, (string) $bill->consumption, 4);
             $charged = max(1, (int) ($bill->months_covered ?? 1));
             $days = $this->daysRead($bill, $premises);
-            $span += $days === null || ($days >= self::MIN_DAYS * $charged && $days <= self::MAX_DAYS * $charged) ? $charged : $days / self::DAYS_PER_MONTH;
+            // (A long span over a disconnection counts as the months it charged: the months off were not billed and
+            // used no water, and counted as days they halved the first estimate after a reconnection.)
+            $offBetween = $days !== null && $days > self::MAX_DAYS * $charged && ConnectionStatusEvent::query()->where('connection_id', $bill->connection_id)
+                ->where('event_type', 'DISCONNECTION')->whereBetween('effective_date', [CarbonImmutable::parse((string) $bill->getAttribute('reading_date'))->subDays((int) $days)->toDateString(), (string) $bill->getAttribute('reading_date')])->exists();
+            $span += $days === null || $offBetween || ($days >= self::MIN_DAYS * $charged && $days <= self::MAX_DAYS * $charged) ? $charged : $days / self::DAYS_PER_MONTH;
         }
         if ($span * self::DAYS_PER_MONTH < self::MIN_DAYS) {
             return ['error' => 'Only '.(int) round($span * self::DAYS_PER_MONTH).' days of readings since the meter was fitted: too few to estimate from. The meter must be read.'];
         }
         $average = Decimal::normalize(bcdiv($total, number_format($span, 8, '.', ''), 8), 4);
-        $months = (int) round($span);
+        // (Shown to one decimal when not whole: rounded, 2.56 months printed as no months at all.)
+        $months = round($span, 1);
+        $monthsShown = ((float) $months === (float) (int) $months) ? (int) $months : $months;
         $previous = (string) ($billing->value('reading_value') ?? $installation->initial_reading);
         $bills = $usage->count().' '.($usage->count() === 1 ? 'bill' : 'bills');
         // This estimate's bill covers every month since the last billing reading (BillingService::monthsCovered):
@@ -109,8 +129,8 @@ class EstimationService
         return [
             'installation' => $installation,
             'value' => Decimal::add($previous, Decimal::multiply($average, (string) $covered, 4), 4),
-            'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' '.($months === 1 ? 'month' : 'months').')' : '').': '.Decimal::normalize($average, 2).' m³'
-                .($months !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
+            'basis' => 'Average of the last '.$bills.($monthsShown !== $usage->count() ? ' ('.$monthsShown.' '.($monthsShown === 1 ? 'month' : 'months').')' : '').': '.Decimal::normalize($average, 2).' m³'
+                .($monthsShown !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
     }
 

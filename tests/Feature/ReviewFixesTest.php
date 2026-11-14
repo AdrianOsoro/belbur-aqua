@@ -26,6 +26,7 @@ use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -286,4 +287,15 @@ it('sends the field job a week after an evening warning, by business day', funct
     $this->artisan('collections:field-list')->assertSuccessful();
 
     expect(WorkOrder::query()->where('type', 'DISCONNECTION')->value('title'))->toContain('warned 15 Nov');
+});
+
+it('sends a failed warning again by hand days later instead of calling it out of date', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k', 'sms.test_mode' => false, 'sms.paused' => false]);
+    Queue::fake();
+    $warning = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$this->customer->id.':2026-09-16',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::FAILED, 'error' => 'CouldNotRoute', 'created_at' => now()->subDays(3)]);
+
+    app(Messenger::class)->retry($warning);
+
+    expect($warning->fresh()->status)->not->toBe(SmsMessage::SKIPPED);
 });
