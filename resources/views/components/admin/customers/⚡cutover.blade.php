@@ -154,6 +154,13 @@ new class extends Component
         $sheet = app(CutoverChecklist::class)->sheetArrears($customer);
         $differs = $this->differsFromSheet($sheet, $typedBalance);
         if ($differs && mb_strlen(trim((string) ($this->balanceReasons[$customerId] ?? ''))) < 5) {
+            // (Checked again here: confirmed by the other admin a moment ago, the row is gone and this refusal had
+            // nowhere to show.)
+            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+                $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
+
+                return;
+            }
             $this->refusedRow = $customerId;
             throw \Illuminate\Validation\ValidationException::withMessages(['openingBalance' => 'This differs from the spreadsheet (KES '.Decimal::format($sheet).'): say why in the box below, then confirm.']);
         }

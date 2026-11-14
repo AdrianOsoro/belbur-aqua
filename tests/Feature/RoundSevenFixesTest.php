@@ -1939,7 +1939,7 @@ it('says plainly that a month before the current meter was fitted cannot be esti
     $installation->update(['installed_at' => '2026-11-20']);
 
     expect(app(EstimationService::class)->preview($installation->connection->fresh(), Carbon::parse('2026-10-01')))
-        ->toBe(['error' => 'The meter on now was fitted in November 2026: October 2026 is billed with its first reading.']);
+        ->toBe(['error' => 'The meter fitted now went on in November 2026: October 2026 is billed with its first reading.']);
 });
 
 it('keeps the M-Pesa time, and sends no thank-you text, when a re-dated receipt is moved to its real owner', function () {
@@ -1968,4 +1968,12 @@ it('treats a reconnection cancelled after a bill text was edited as an account c
     app(ReconnectionService::class)->cancel($request->fresh(), $this->admin, 'Customer changed their mind');
 
     expect(BillTextInbox::accountChangedSince($installation->connection->customer_id, $edited))->toBeTrue();
+});
+
+it('does not offer "tick and save again" for an M-Pesa code already recorded for the customer', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '89.00', 'MPESA', now(), $this->admin, 'TK38RACE02');
+
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '89.00', 'MPESA', now(), $this->admin, 'TK38RACE02', askIfRepeated: true))
+        ->toThrow(ValidationException::class, 'already recorded');
 });

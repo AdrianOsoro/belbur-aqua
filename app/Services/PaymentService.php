@@ -552,7 +552,12 @@ class PaymentService
                 // The same amount and method for this customer a few minutes ago, asked under the customer's lock (two
                 // admins at the desk at the same moment both recorded it, and the customer got two receipts).
                 if ($askIfRepeated && ($twin = Payment::query()->with('recordedBy:id,name')->where('customer_id', $customer->id)->where('method', $method)->whereNull('reversed_at')
-                    ->where('amount', $amount)->where('created_at', '>=', now()->subMinutes(10))->latest('id')->first()) !== null) {
+                    ->where('amount', $amount)->where('created_at', '>=', now()->subMinutes(10))
+                    // (Not the same M-Pesa code: that is refused below as already recorded, and "tick and save again"
+                    // led only to that refusal.)
+                    ->when($method === 'MPESA' && $transactionReference !== null, fn ($q) => $q->where(fn ($q) => $q->whereNull('transaction_reference')
+                        ->orWhereRaw('UPPER(TRIM(transaction_reference)) <> ?', [strtoupper(trim($transactionReference))])))
+                    ->latest('id')->first()) !== null) {
                     throw ValidationException::withMessages(['confirmRepeat' => 'KES '.Decimal::format((string) $twin->amount).' '.(['MPESA' => 'M-Pesa', 'CASH' => 'cash', 'BANK' => 'bank', 'OTHER' => 'other'][$twin->method] ?? $twin->method).' was recorded for this customer at '
                         .$twin->created_at?->timezone(BusinessDate::timezone())->format('H:i').($twin->recordedBy ? ' by '.$twin->recordedBy->name : '').' ('.$twin->payment_number.'). If this is another payment, tick "This is another payment" and save again.']);
                 }
