@@ -42,7 +42,9 @@ use App\Services\ServiceFeeService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
+use App\Support\Decimal;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -1237,7 +1239,25 @@ it('does not count money from before a plan, moved away and back, as paid on the
     $reversals->transfer($reversals->transfer($payment, Customer::create(['customer_number' => 'R27-O', 'name' => 'Other', 'status' => 'ACTIVE']), $this->admin, 'Wrong account'),
         $customer, $this->admin, 'Moved back');
 
-    expect($agreements->progress($plan->fresh())['paid'])->toBe('0.00');
+    // The money that came back pays off its own reversal: nothing counts towards the plan, which is not complete.
+    $progress = $agreements->progress($plan->fresh());
+    expect($progress['complete'])->toBeFalse()
+        ->and(Decimal::subtract($progress['paid'], $progress['newBills']))->toBe('0.00');
+});
+
+it('does not break a plan the morning after a cheque from before it bounced', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $cheque = app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', now(), $this->admin, 'R28-CHQ');
+    $this->travel(1)->hours();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1200', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->days();
+    app(PaymentReversalService::class)->reverse($cheque, $this->admin, 'Cheque bounced');
+    $this->travel(1)->days();
+
+    expect($agreements->progress($plan->fresh())['onTrack'])->toBeTrue();
 });
 
 it('refuses a cash payment or deposit dated in a closed month', function () {
@@ -1258,4 +1278,29 @@ it('refuses a close dated on the 1st of a closed month with nothing to bill', fu
 
     expect(fn () => app(ConnectionChangeService::class)->close($installation->connection, '5', Carbon::parse('2026-11-01'), 'Moving out', $this->admin))
         ->toThrow(ValidationException::class, 'November 2026 is closed');
+});
+
+it('raises no meter-fault job from a not-read report for an inactive customer', function () {
+    $installation = ($this->installation)();
+    $installation->connection->customer->update(['status' => 'INACTIVE']);
+
+    app(MissedReadingService::class)->report($installation, Carbon::parse('2026-11-01'), 'METER_BROKEN', $this->admin);
+
+    expect(WorkOrder::query()->where('type', 'METER_FAULT')->count())->toBe(0);
+});
+
+it('refuses removing a deposit in a closed month, and names where a payment was already moved', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', Carbon::parse('2026-10-20 10:00', 'Africa/Nairobi'), $this->admin, 'R28-C');
+    $deposits = app(CashDepositService::class);
+    $deposits->record(Carbon::parse('2026-10-20'), '300', 'R28-SLIP', $this->admin);
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+    expect(fn () => $deposits->remove((int) DB::table('cash_deposits')->value('id'), $this->admin, 'Typed twice'))
+        ->toThrow(ValidationException::class, 'October 2026 is closed');
+
+    $payment = app(PaymentService::class)->recordAndAllocate($customer, null, '200.00', 'CASH', now(), $this->admin, 'R28-M');
+    $other = Customer::create(['customer_number' => 'R28-TO', 'name' => 'Real owner', 'status' => 'ACTIVE']);
+    app(PaymentReversalService::class)->transfer($payment, $other, $this->admin, 'Wrong account');
+    expect(fn () => app(PaymentReversalService::class)->transfer($payment, $other, $this->admin, 'Wrong account'))
+        ->toThrow(ValidationException::class, 'already moved to R28-TO');
 });

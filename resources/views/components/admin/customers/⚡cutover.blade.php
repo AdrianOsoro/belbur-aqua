@@ -457,7 +457,7 @@ new class extends Component
                                         </div>
                                     @else
                                         <div class="flex flex-wrap items-start gap-2">
-                                            <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-44" aria-label="Opening reading" />
+                                            <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-44 min-w-44" aria-label="Opening reading" />
                                             <flux:button size="sm" wire:click="verifyReading({{ $installation->id }})">Verify</flux:button>
                                         </div>
                                         @if (($openingReadings[$installation->id] ?? (string) $installation->initial_reading) !== (string) $installation->initial_reading)

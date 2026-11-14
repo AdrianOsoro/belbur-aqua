@@ -155,12 +155,15 @@ class CollectionAgreementService
             ->where(fn ($q) => $q->whereNotNull('reconnection_request_id')->orWhere(fn ($q) => $q->whereNotNull('service_fee_id')
                 ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', payment_allocations.service_fee_id))")))->sum('amount');
         $paid = Decimal::subtract(Decimal::normalize((string) (clone $payments)->sum('amount')), Decimal::normalize($toFees));
-        // ... less money from before the plan that came back as a new row since (moved away and back, reversed and
-        // recorded again): it was already in the balance the plan was set from, and a plan with nothing paid since
-        // was closed "Paid in full".
-        $paid = Decimal::subtract($paid, Decimal::normalize((string) DB::table('payments')->where('customer_id', $plan->customer_id)
+        // Money from before the plan reversed since (a cheque that bounced, moved to its real owner, or moved away to
+        // come back as a new row) is new debt the plan must cover, due after the grace days like a new bill: the
+        // plan was set from a balance that counted it. (Taken off what was paid instead, a bounced cheque broke the
+        // plan the next morning; not counted at all, money moved away and back closed a plan "Paid in full".)
+        $reversedSince = DB::table('payments')->where('customer_id', $plan->customer_id)
             ->where('created_at', '<', $start->format('Y-m-d H:i:s'))->where('paid_at', '<', BusinessDate::instant($start))
-            ->whereNotNull('reversed_at')->where('reversed_at', '>=', $start->format('Y-m-d H:i:s'))->sum('amount')));
+            ->whereNotNull('reversed_at')->where('reversed_at', '>=', $start->format('Y-m-d H:i:s'));
+        $reversedTotal = Decimal::normalize((string) (clone $reversedSince)->sum('amount'));
+        $reversedDue = Decimal::normalize((string) (clone $reversedSince)->where('reversed_at', '<', BusinessDate::instant(CarbonImmutable::parse($graceCutoff, BusinessDate::timezone())->addDay()))->sum('amount'));
         $newBills = DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->where('connections.customer_id', $plan->customer_id)->where('bills.status', '<>', 'VOID')->where('bills.created_at', '>', $start);
         $newBillsTotal = (string) (clone $newBills)->sum('bills.total_charges');
@@ -169,6 +172,8 @@ class CollectionAgreementService
         $instalmentsDue = $instalments->filter(fn (PaymentArrangementInstalment $i) => $i->due_date->toDateString() <= $graceCutoff)
             ->reduce(fn (string $sum, PaymentArrangementInstalment $i) => Decimal::add($sum, (string) $i->amount), '0.00');
 
+        $newBillsDue = Decimal::add($newBillsDue, $reversedDue);
+        $newBillsTotal = Decimal::add($newBillsTotal, $reversedTotal);
         $expected = Decimal::add($instalmentsDue, $newBillsDue);
         $required = Decimal::add((string) $plan->total_amount, $newBillsTotal);
         $shortfall = Decimal::subtract($expected, $paid);

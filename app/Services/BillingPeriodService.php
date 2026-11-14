@@ -34,7 +34,10 @@ class BillingPeriodService
      */
     public function closedFrom(CarbonInterface $date): ?CarbonImmutable
     {
-        $this->isClosed($date);
+        // (Each month from $date's up to now, so a close of a later month waits for this change too.)
+        for ($month = CarbonImmutable::parse($date->toDateString())->startOfMonth(); $month->lte(BusinessDate::today()); $month = $month->addMonth()) {
+            $this->isClosed($month);
+        }
         $closed = BillingPeriod::query()->where('status', 'CLOSED')->whereDate('period', '>=', CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString())->max('period');
 
         return $closed === null ? null : CarbonImmutable::parse((string) $closed);

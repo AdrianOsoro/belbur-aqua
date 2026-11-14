@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Connection;
+use App\Models\Customer;
 use App\Models\MeterInstallation;
 use App\Models\MissedReading;
 use App\Models\User;
@@ -60,7 +61,9 @@ class MissedReadingService
                 ['connection_id' => $installation->connection_id, 'reason' => $reason, 'notes' => $notes, 'reported_by' => $actor->id]
                     + ($photoPath !== null ? ['photo_path' => $photoPath] : []),
             );
-            if ($missed->isMeterFault()) {
+            // (Not for an inactive customer: deactivation closed their field jobs, and a crew was sent to replace the
+            // meter of a customer whose water is off.)
+            if ($missed->isMeterFault() && Customer::query()->whereKey($installation->connection?->customer_id)->value('status') === 'ACTIVE') {
                 app(WorkOrderService::class)->raise('meter-fault:'.$installation->connection_id, [
                     'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
                     'title' => MissedReading::label($reason).' – replace or repair',

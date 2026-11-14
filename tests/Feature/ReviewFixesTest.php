@@ -356,3 +356,15 @@ it('does not count a warning that failed and was then parked by the pause as one
     $warning->update(['sent_at' => now()->subHour()]);
     expect(app(CollectionsWorklist::class)->dueForDisconnection()->first()->warned_at)->not->toBeNull();
 });
+
+it('dates a held warning that never went out by when it really goes', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k', 'sms.test_mode' => false, 'sms.paused' => false]);
+    Queue::fake();
+    // Busy at the gateway (an attempt, nothing sent), then held by the pause overnight.
+    $warning = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$this->customer->id.':2026-09-16',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::PAUSED, 'attempts' => 1, 'sent_at' => null, 'created_at' => now()->subDay()]);
+
+    app(Messenger::class)->resumePaused();
+
+    expect($warning->fresh()->created_at->greaterThanOrEqualTo(now()->subMinute()))->toBeTrue();
+});

@@ -481,7 +481,7 @@ final class Messenger
         if (isset($this->freshBodies[$message->id])) {
             // (Not re-dated when it may already have reached the customer and was parked after being sent again: its
             // countdown runs from the first send.)
-            $changes += ['body' => self::plain($this->freshBodies[$message->id])] + ($from === SmsMessage::PAUSED && $message->attempts > 0 ? [] : ['created_at' => now()]);
+            $changes += ['body' => self::plain($this->freshBodies[$message->id])] + ($from === SmsMessage::PAUSED && $message->sent_at !== null ? [] : ['created_at' => now()]);
             unset($this->freshBodies[$message->id]);
         }
         // (A failed collections text sent again is dated now too, so the send job's age check lets it go.)

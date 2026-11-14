@@ -96,6 +96,10 @@ class CashDepositService
             $actor = Staff::admin($actor);
             $deposit = DB::table('cash_deposits')->where('id', $depositId)->lockForUpdate()->first()
                 ?? throw ValidationException::withMessages(['removeReason' => 'That deposit no longer exists.']);
+            // Not one in a closed month: that month's cash banked changed after it went to the accountant.
+            if (app(BillingPeriodService::class)->isClosed(CarbonImmutable::parse((string) $deposit->deposited_on))) {
+                throw ValidationException::withMessages(['removeReason' => CarbonImmutable::parse((string) $deposit->deposited_on)->format('F Y').' is closed: reopen the month to remove this deposit.']);
+            }
             DB::table('cash_deposits')->where('id', $depositId)->delete();
             ActivityLog::record('deposit removed', null, [], 'Cash deposit removed by '.$actor->name.': KES '.Decimal::format((string) $deposit->amount)
                 .' ('.$deposit->bank_reference.', '.$deposit->deposited_on.'). Reason: '.trim($reason));

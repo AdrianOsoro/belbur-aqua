@@ -164,7 +164,11 @@ class PaymentReversalService
             throw ValidationException::withMessages(['payment' => 'The payment changed while it was being reversed. Please try again.']);
         }
         if ($payment->reversed_at !== null) {
-            throw ValidationException::withMessages(['payment' => 'This payment was already reversed on '.$payment->reversed_at->timezone(config('app.business_timezone'))->format('j M Y').'.']);
+            // (Moved by another administrator meanwhile: say where, not "reversed", which read as money taken off.)
+            $movedTo = Payment::query()->where('transferred_from_payment_id', $payment->id)->with('customer:id,customer_number,name')->first();
+            throw ValidationException::withMessages(['payment' => $movedTo !== null
+                ? 'This payment was already moved to '.$movedTo->customer?->customer_number.' ('.$movedTo->customer?->name.') on '.$payment->reversed_at->timezone(config('app.business_timezone'))->format('j M Y').'. Nothing more was changed.'
+                : 'This payment was already reversed on '.$payment->reversed_at->timezone(config('app.business_timezone'))->format('j M Y').'.']);
         }
 
         $allocations = PaymentAllocation::query()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
