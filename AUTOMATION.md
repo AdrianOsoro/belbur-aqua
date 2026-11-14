@@ -32,7 +32,7 @@ around them.
 |---|---|---|---|
 | Reconnections (`reconnections:advance`) | After each payment by a disconnected customer, plus a sweep every 10 min | Disconnected for unpaid bills, then paid all overdue water: requests the reconnection and charges the fee. Fee paid: approves it and raises an urgent job | Recording that the water is back on, from the job. Cancelled requests stand. Disconnections for other reasons are left alone |
 | Field results on jobs | Staff press "Record reconnection" or "Record disconnection" on the job | Calls the same services as the specialist pages, then closes the job | – |
-| Bill texts | Bill issued | Normal bills text straight away. Estimated, unusually high or zero use, a meter's first bill, and corrected bills are held | Approving the held ones on Bill texts |
+| Bill texts | Bill issued | Normal bills text straight away. Held: estimated readings; use at least 1.5 times the usual (and 3 m³ more), under half of it (and 3 m³ less), or none; a meter agent's reading with no photo; a meter's first bill; corrected bills | Approving the held ones on Bill texts |
 | Payment-aware collections (`sms:collections`) | Daily 09:00 | Reminders and disconnection warnings, each checked again just before sending (paid, plan, promise, hold) | – |
 | Field list (`collections:field-list`) | Daily 09:30 | Customers still due 3 days after a warning that was actually sent go on the disconnection list | The disconnection itself |
 | Plans and promises (`collections:review-plans`) | Daily 08:30 | Closes plans and promises once paid and marks missed ones broken. Also reminds instalments, closes field jobs for payers and withdraws approvals that no longer qualify | Calling customers whose plan or promise broke (Today list) |

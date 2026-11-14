@@ -33,7 +33,8 @@ beforeEach(function () {
         foreach ($readings as $i => $value) {
             $month = Carbon::parse('2026-07-01')->addMonths($i);
             $this->travelTo($month->copy()->addDays(5));
-            app(ReadingService::class)->record($installation, $month, $month->copy()->addDays(4), (string) $value, $this->agent);
+            // With a photo of the dial: an agent's reading without one is held for checking.
+            app(ReadingService::class)->record($installation, $month, $month->copy()->addDays(4), (string) $value, $this->agent, photoPath: 'readings/dial.jpg');
         }
 
         return $installation;

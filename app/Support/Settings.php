@@ -57,7 +57,7 @@ final class Settings
             'help' => 'When a disconnected customer pays and owes no overdue water, the reconnection is requested and the fee charged; once the fee is paid it is approved and an urgent job raised. You only confirm the water is back on, from the job.'],
         'sms.bill_review' => ['group' => 'automation', 'label' => 'Hold bill texts for review before sending', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.bill_review_flagged_only' => ['group' => 'automation', 'label' => 'Hold only bill texts worth checking; send normal ones straight away', 'type' => 'boolean', 'rules' => ['boolean'],
-            'help' => 'Held: estimated readings, unusually high or zero use, a meter\'s first bill, and corrected bills. Applies while the setting above is on.'],
+            'help' => 'Held: estimated readings; use 1.5 times the usual or more, under half of it, or none; a meter agent\'s reading with no photo; a meter\'s first bill; and corrected bills. Applies while the setting above is on.'],
         'billing.collections.auto_field_after_days' => ['group' => 'automation', 'label' => 'Put customers on the field list this many days after their disconnection warning (0 = never, do it by hand)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:0', 'max:60']],
         'billing.estimation.auto_after_days' => ['group' => 'automation', 'label' => 'Estimate meters still unread this many days after the reading day (0 = never, do it by hand)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:0', 'max:20'],
             'help' => 'Estimated bills are marked as estimated and their texts wait for your review. A meter estimated too many times in a row is left for a real reading.'],

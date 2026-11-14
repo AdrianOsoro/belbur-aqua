@@ -16,14 +16,22 @@ use Illuminate\Support\Facades\DB;
  */
 final class BillTextInbox
 {
-    /** Use this many times the meter's average (and at least SPIKE_MIN m³ more) is flagged as unusually high. */
-    public const SPIKE_FACTOR = 2;
+    /**
+     * Use this many times the meter's average (and at least SPIKE_MIN m³ more) is flagged as unusually high. Tightened
+     * from 2 times and 5 m³ (owner, 15 Nov 2026) once normal bill texts stopped waiting for approval: a misread that
+     * raised 10 m³ to 18 went out unseen.
+     */
+    public const SPIKE_FACTOR = 1.5;
 
-    public const SPIKE_MIN = 5;
+    public const SPIKE_MIN = 3;
 
-    /** The same rules as warning(), in SQL, on the inbox subquery (factor 2, at least 5 m³ more). */
-    private const FLAG_SQL = '(inbox.is_estimated OR inbox.usual IS NULL'
-        .' OR (inbox.usual > 0 AND inbox.consumption >= inbox.usual * 2 AND inbox.consumption - inbox.usual >= 5)'
+    /** Under this share of the meter's average (and at least SPIKE_MIN m³ less) is flagged as unusually low. */
+    public const DROP_FACTOR = 0.5;
+
+    /** The same rules as warning(), in SQL, on the inbox subquery. */
+    private const FLAG_SQL = '(inbox.is_estimated OR inbox.usual IS NULL OR inbox.no_photo'
+        .' OR (inbox.usual > 0 AND inbox.consumption >= inbox.usual * '.self::SPIKE_FACTOR.' AND inbox.consumption - inbox.usual >= '.self::SPIKE_MIN.')'
+        .' OR (inbox.usual > 0 AND inbox.consumption < inbox.usual * '.self::DROP_FACTOR.' AND inbox.usual - inbox.consumption >= '.self::SPIKE_MIN.')'
         .' OR (inbox.consumption = 0 AND inbox.usual > 0)'
         .' OR (inbox.edited_at IS NOT NULL AND (EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = inbox.customer_id AND (p.created_at > inbox.edited_at OR p.reversed_at > inbox.edited_at))'
         .' OR EXISTS (SELECT 1 FROM account_adjustments a WHERE a.customer_id = inbox.customer_id AND a.created_at > inbox.edited_at)'
@@ -32,6 +40,9 @@ final class BillTextInbox
         .' OR EXISTS (SELECT 1 FROM service_fees sf JOIN connections fc ON fc.id = sf.connection_id WHERE fc.customer_id = inbox.customer_id AND sf.created_at > inbox.edited_at)'
         .' OR EXISTS (SELECT 1 FROM reconnection_requests rr WHERE rr.customer_id = inbox.customer_id AND (rr.created_at > inbox.edited_at OR rr.cancelled_at > inbox.edited_at))'
         .' OR EXISTS (SELECT 1 FROM bills nb JOIN connections nc ON nc.id = nb.connection_id WHERE nc.customer_id = inbox.customer_id AND nb.created_at > inbox.edited_at))))';
+
+    /** A meter agent's reading with no photo of the dial (an admin's reading, or an estimate, needs none). */
+    private const NO_PHOTO_SQL = "r.photo_path IS NULL AND NOT r.is_estimated AND EXISTS (SELECT 1 FROM users ru WHERE ru.id = r.recorded_by AND ru.role = 'METER_AGENT')";
 
     /** Every held bill text with its bill, reading and the meter's average over its previous three bills. */
     public function query(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false): Builder
@@ -59,6 +70,7 @@ final class BillTextInbox
                 'c.connection_number', 'c.zone', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
             ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption)'), 'usual')
             ->selectRaw('(SELECT name FROM users WHERE users.id = r.recorded_by) AS read_by')
+            ->selectRaw('('.self::NO_PHOTO_SQL.') AS no_photo')
             ->when($month !== '', fn (Builder $q) => $q->whereDate('b.billing_period', $month.'-01'))
             ->when($zone !== '', fn (Builder $q) => $q->where('c.zone', $zone))
             ->when(trim($search) !== '', function (Builder $q) use ($search) {
@@ -125,7 +137,8 @@ final class BillTextInbox
      */
     public function needsReview(Bill $bill): bool
     {
-        $reading = DB::table('meter_readings')->where('id', $bill->meter_reading_id)->first(['meter_installation_id', 'is_estimated']);
+        $reading = DB::table('meter_readings as r')->where('r.id', $bill->meter_reading_id)
+            ->selectRaw('r.meter_installation_id, r.is_estimated, ('.self::NO_PHOTO_SQL.') AS no_photo')->first();
         if ($reading === null) {
             return true;
         }
@@ -138,7 +151,7 @@ final class BillTextInbox
 
         return $this->warning((object) [
             'consumption' => $bill->consumption, 'usual' => $usual, 'is_estimated' => $reading->is_estimated,
-            'edited_at' => null, 'customer_id' => null,
+            'no_photo' => $reading->no_photo, 'edited_at' => null, 'customer_id' => null,
         ]) !== null;
     }
 
@@ -156,6 +169,8 @@ final class BillTextInbox
             (bool) $row->is_estimated => 'Estimated: the meter was not read.',
             $usual !== null && $usual > 0 && $used >= $usual * self::SPIKE_FACTOR && $used - $usual >= self::SPIKE_MIN => 'Unusually high: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
             $used == 0.0 && $usual !== null && $usual > 0 => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.',
+            $usual !== null && $usual > 0 && $used < $usual * self::DROP_FACTOR && $usual - $used >= self::SPIKE_MIN => 'Unusually low: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
+            (bool) ($row->no_photo ?? false) => 'No photo of the meter: check the reading looks right before sending.',
             $usual === null => 'First bill on this meter: no earlier use to compare with.',
             default => null,
         };

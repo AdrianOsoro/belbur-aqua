@@ -189,6 +189,32 @@ it('texts a normal bill straight away and holds only bills worth checking', func
     expect($october('12')->status)->toBe(SmsMessage::HELD);
 });
 
+it('holds smaller misreads too: 1.5 times usual, under half, and an agent reading without a photo', function () {
+    $this->actingAs($this->admin);
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $tariff = TariffSchedule::create(['name' => 'T', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
+    // Three months of 10 m³, then October's reading by $by (with or without a photo).
+    $meter = function (string $n, int $october, User $by, ?string $photo): string {
+        $customer = Customer::create(['customer_number' => 'MR-'.$n, 'name' => 'Misread '.$n, 'status' => 'ACTIVE', 'phone' => '07130000'.$n]);
+        $connection = Connection::create(['connection_number' => 'MR-CON-'.$n, 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+        $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'MR-M-'.$n, 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
+        foreach ([10, 20, 30, 30 + $october] as $i => $value) {
+            $month = Carbon::parse('2026-07-01')->addMonths($i);
+            $this->travelTo($month->copy()->addDays(5));
+            app(ReadingService::class)->record($installation, $month, $month->copy()->addDays(4), (string) $value, $i === 3 ? $by : $this->admin, photoPath: $i === 3 ? $photo : null);
+        }
+
+        return SmsMessage::query()->where('customer_id', $customer->id)->where('body', 'like', '%October%')->sole()->status;
+    };
+
+    expect($meter('10', 12, $agent, 'readings/dial.jpg'))->not->toBe(SmsMessage::HELD) // a little more: normal
+        ->and($meter('11', 18, $agent, 'readings/dial.jpg'))->toBe(SmsMessage::HELD)     // 1.8 times usual
+        ->and($meter('12', 4, $agent, 'readings/dial.jpg'))->toBe(SmsMessage::HELD)      // under half
+        ->and($meter('13', 10, $agent, null))->toBe(SmsMessage::HELD)                    // agent, no photo
+        ->and($meter('14', 10, $this->admin, null))->not->toBe(SmsMessage::HELD);        // an admin's own reading
+});
+
 it('learns a payer who pays to the shared account and matches them next time, unless they paid for two customers', function () {
     config(['billing.business.mpesa_account' => '8104670']);
     $jane = Customer::create(['customer_number' => 'CUS-0101', 'name' => 'Jane Wanjiku Mwangi', 'status' => 'ACTIVE', 'phone' => '0712345678']);
