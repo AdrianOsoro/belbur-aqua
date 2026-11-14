@@ -1863,3 +1863,16 @@ it('sends only the newest of several STOP and START confirmations held by a paus
     expect(SmsMessage::query()->where('kind', 'self_service')->where('status', SmsMessage::QUEUED)->count())->toBe(1)
         ->and(SmsMessage::query()->where('kind', 'self_service')->where('status', SmsMessage::QUEUED)->value('subject'))->toStartWith('opt:stop:');
 });
+
+it('records an M-Pesa receipt dated in a closed month today, keeping its own time in the note', function () {
+    $customer = ($this->installation)()->connection->customer;
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-05-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+
+    $payment = app(PaymentService::class)->recordAndAllocate($customer, null, '321.00', 'MPESA', Carbon::parse('2026-05-12 10:15', 'Africa/Nairobi'), $this->admin, 'TK36MAY001');
+
+    expect($payment->paid_at->timezone('Africa/Nairobi')->toDateString())->toBe(now()->timezone('Africa/Nairobi')->toDateString())
+        ->and($payment->notes)->toContain('M-Pesa time 12 May 2026 10:15')->toContain('May 2026 was closed');
+    // A receipt in an open month keeps its own date.
+    $open = app(PaymentService::class)->recordAndAllocate($customer, null, '100.00', 'MPESA', Carbon::parse('2026-11-10 09:00', 'Africa/Nairobi'), $this->admin, 'TK36NOV001');
+    expect($open->paid_at->timezone('Africa/Nairobi')->toDateString())->toBe('2026-11-10');
+});

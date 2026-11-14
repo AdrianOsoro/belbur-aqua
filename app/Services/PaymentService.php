@@ -561,6 +561,15 @@ class PaymentService
                     throw ValidationException::withMessages(['customer' => $customer->name.' is inactive. Reactivate the customer to take a payment, or record it for the customer who now has the connection.']);
                 }
                 $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer, $amount, $receiptRemainder);
+                // An M-Pesa receipt dated in a month already closed (a late statement, a callback missed then): recorded
+                // today, its own time kept in the note. Recorded on its own date, the closed month's figures changed
+                // after they went to the accountant (owner's decision, 14 Nov 2026). (The replay hash keeps the receipt's
+                // time, so a retry still matches.)
+                $receiptTime = CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone());
+                if ($method === 'MPESA' && app(BillingPeriodService::class)->isClosed($receiptTime)) {
+                    $notes = trim(($notes ?? '').' M-Pesa time '.$receiptTime->format('j M Y H:i').': '.$receiptTime->format('F Y').' was closed, so it is recorded today.');
+                    $paidAt = now()->utc()->startOfSecond();
+                }
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,
