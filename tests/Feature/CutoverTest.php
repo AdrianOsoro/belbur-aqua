@@ -12,8 +12,10 @@ use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\User;
+use App\Queries\BillingRun;
 use App\Services\AccountService;
 use App\Services\CutoverService;
+use App\Services\ReadingService;
 use App\Support\BusinessDate;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -195,4 +197,23 @@ it('tells the admin as a toast when their verify lost to another administrator\'
     $page->call('verifyReading', $this->installation->id, null, true)
         ->assertDispatched('toast', type: 'error')->assertHasErrors('openingReading');
     expect($this->installation->fresh()->initial_reading)->toBe('110.0000');
+});
+
+it('does not take a first reading for an imported connection for a month before it was imported', function () {
+    $this->travelTo(Carbon::parse('2026-11-14 10:00:00', 'Africa/Nairobi'));
+    $this->installation->forceFill(['created_at' => now()])->save();
+    $batch = CustomerImportBatch::query()->create([
+        'id' => (string) Str::uuid(), 'created_by' => $this->admin->id, 'source_name' => 'live.xlsx', 'source_type' => 'xlsx',
+        'storage_path' => 'cutover/source.xlsx', 'source_checksum' => str_repeat('a', 64), 'policy_version' => 'customer-preview-v1',
+        'status' => 'PREVIEWED', 'manifest_hash' => str_repeat('b', 64), 'summary' => ['total' => 1],
+    ]);
+    CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $batch->id, 'source_row' => 4,
+        'legacy_customer_id' => '9100000000099', 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $this->customer->id,
+        'connection_id' => $this->installation->connection_id, 'messages' => [], 'imported_by' => $this->admin->id]);
+
+    // The starting reading (and the arrears) already count July's water: billing it again added a standing fee per month.
+    expect(fn () => app(ReadingService::class)->record($this->installation, Carbon::parse('2026-07-01'), now(), '60', $this->admin))
+        ->toThrow(ValidationException::class, 'its first bill is for that month or later')
+        ->and(app(BillingRun::class)->missingConnectionIds(Carbon::parse('2026-07-01')))->not->toContain($this->installation->connection_id)
+        ->and(app(BillingRun::class)->missingConnectionIds(Carbon::parse('2026-10-01')))->toContain($this->installation->connection_id);
 });

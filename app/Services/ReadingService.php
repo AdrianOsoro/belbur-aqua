@@ -10,6 +10,7 @@ use App\Models\MeterReading;
 use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -108,6 +109,17 @@ class ReadingService
             }
             if ($readingPurpose === 'BILLING' && $billingPeriod->format('Y-m') < $installation->installed_at->format('Y-m')) {
                 throw ValidationException::withMessages(['billingPeriod' => 'This meter was installed in '.$installation->installed_at->format('F Y').': there is nothing to bill for '.$billingPeriod->format('F Y').'.']);
+            }
+            // An imported connection's first bill is for the round its starting reading was imported in, at the
+            // earliest: that reading (and the opening arrears) already counts the water before it. A first reading for
+            // an earlier month billed those months again, with a standing fee for each one in between.
+            if ($readingPurpose === 'BILLING' && $installation->created_at !== null
+                && DB::table('customer_import_results')->where('connection_id', $connection->id)->exists()
+                && ! MeterReading::query()->where('reading_purpose', 'BILLING')->whereIn('meter_installation_id', MeterInstallation::query()->where('connection_id', $connection->id)->select('id'))->exists()) {
+                $firstRound = ReadingRound::monthFor($installation->created_at->timezone(BusinessDate::timezone()));
+                if ($billingPeriod->format('Y-m') < $firstRound->format('Y-m')) {
+                    throw ValidationException::withMessages(['billingPeriod' => 'This meter\'s starting reading was entered for '.$firstRound->format('F Y').': its first bill is for that month or later, not '.$billingPeriod->format('F Y').'.']);
+                }
             }
             // A month's reading is taken in that month or later (a late reading), never before it starts.
             if ($readingPurpose === 'BILLING' && $readingDate->toDateString() < $billingPeriod->copy()->startOfMonth()->toDateString()) {

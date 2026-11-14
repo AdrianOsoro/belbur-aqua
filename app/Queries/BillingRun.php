@@ -3,7 +3,9 @@
 namespace App\Queries;
 
 use App\Models\BillingPeriod;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -112,6 +114,16 @@ final class BillingRun
                 ." AND NOT EXISTS (SELECT 1 FROM connection_status_events r WHERE r.connection_id = connections.id AND r.event_type = 'RECONNECTION' AND r.effective_date > ? AND r.effective_date <= ?)",
                 [$start, $start, $end]))
             ->where(fn (Builder $query) => $query->whereNull('connections.connected_at')->orWhereDate('connections.connected_at', '<=', $end))
+            // Not a month before the round an imported connection's starting reading was imported in, while it has no
+            // billing reading yet:
+            // an imported meter's reading already counts that water, and the list led staff to enter readings that
+            // billed it again (ReadingService refuses them now).
+            ->where(fn (Builder $query) => $query->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('customer_import_results as ir')->whereColumn('ir.connection_id', 'connections.id'))
+                ->orWhereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_readings as fr')
+                    ->join('meter_installations as fmi', 'fmi.id', '=', 'fr.meter_installation_id')
+                    ->whereColumn('fmi.connection_id', 'connections.id')->where('fr.reading_purpose', 'BILLING'))
+                ->orWhereRaw('(SELECT MIN(smi.created_at) FROM meter_installations smi WHERE smi.connection_id = connections.id) < ?',
+                    [BusinessDate::instant(CarbonImmutable::parse($start, BusinessDate::timezone())->addMonth()->addDays(ReadingRound::cutoffDay() - 1))]))
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_installations')
                 ->whereColumn('meter_installations.connection_id', 'connections.id')
                 ->whereDate('meter_installations.installed_at', '<=', $end)
