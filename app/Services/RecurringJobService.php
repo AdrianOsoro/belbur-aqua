@@ -79,7 +79,7 @@ class RecurringJobService
         $today ??= BusinessDate::today();
         $system = Staff::automatic();
         $raised = 0;
-        $due = RecurringJob::query()->where('active', true)->whereDate('next_due_on', '<=', $today->toDateString())->orderBy('id')->pluck('id');
+        $due = RecurringJob::query()->where('active', true)->whereDate('next_due_on', '<=', $today->toDateString())->orderBy('id')->pluck('id')->map(fn ($id): int => (int) $id);
         foreach ($due as $id) {
             $raised += DB::transaction(function () use ($id, $today, $system): int {
                 $job = RecurringJob::query()->lockForUpdate()->find($id);

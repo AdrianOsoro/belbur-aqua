@@ -349,7 +349,7 @@ class ReconnectionService
                 ->whereRaw("p.created_at > (SELECT MAX(e.created_at) FROM connection_status_events e WHERE e.connection_id = c.id AND e.event_type = 'DISCONNECTION')"))
             ->pluck('c.customer_id');
 
-        return $pending->merge($paidSince)->map(fn ($id): int => (int) $id)->unique()->sort()->values()->all();
+        return array_values($pending->merge($paidSince)->map(fn ($id): int => (int) $id)->unique()->sort()->all());
     }
 
     private function locked(ReconnectionRequest $request, callable $operation): mixed

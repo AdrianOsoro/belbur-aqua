@@ -147,7 +147,7 @@ final class BillTextInbox
             ->where('pr.meter_installation_id', $reading->meter_installation_id)
             ->where('pb.billing_period', '<', $bill->billing_period)
             ->where('pr.is_estimated', false)
-            ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption'), 'avg_bills')->value(DB::raw('AVG(consumption)'));
+            ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption'), 'avg_bills')->avg('consumption');
 
         return $this->warning((object) [
             'consumption' => $bill->consumption, 'usual' => $usual, 'is_estimated' => $reading->is_estimated,

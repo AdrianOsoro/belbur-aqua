@@ -26,7 +26,7 @@ final class Automation
      * Each automation: label, what it does, when it runs, how many hours may pass between runs before it is
      * reported as stopped, the setting that switches it on (null: always on), and where its exceptions go.
      *
-     * @var array<string, array{label: string, does: string, runs: string, max_hours: int, enabled: (callable(): bool)|null, exceptions: string}>
+     * @return array<string, array{label: string, does: string, runs: string, max_hours: int, enabled: (callable(): bool)|null, exceptions: string}>
      */
     public static function definitions(): array
     {
