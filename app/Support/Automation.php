@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -35,6 +36,10 @@ final class Automation
                 'runs' => 'Daily 08:30', 'max_hours' => 26, 'enabled' => null, 'exceptions' => 'Broken plans and promises on the Today list.'],
             'sms:collections' => ['label' => 'Reminders and disconnection warnings', 'does' => 'Texts overdue reminders and disconnection warnings. Each is checked again just before it is sent: a customer who paid, or is on a plan, promise or hold, is not texted.',
                 'runs' => 'Daily 09:00', 'max_hours' => 26, 'enabled' => null, 'exceptions' => 'Customers with no working phone number (Customers → No working phone).'],
+            'sms:retry-failed' => ['label' => 'Failed texts tried again', 'does' => 'Each morning, tries again texts that failed for a reason worth retrying (no SMS credit, a gateway fault). Never a number refused for good, nor one that may already have reached the customer.',
+                'runs' => 'Daily 08:45', 'max_hours' => 26, 'enabled' => null, 'exceptions' => 'Messages → Failed; numbers refused for good go to Customers → No working phone.'],
+            'sms:recover' => ['label' => 'Stuck texts', 'does' => 'Queues again any text whose sending job was lost (the server stopped at the wrong moment). Each text is still sent at most once.',
+                'runs' => 'Every 15 minutes', 'max_hours' => 2, 'enabled' => null, 'exceptions' => 'Messages.'],
             'collections:field-list' => ['label' => 'Disconnection field list', 'does' => 'Puts customers still due for disconnection on the field list a set number of days after their warning was sent. The crew still records each disconnection.',
                 'runs' => 'Daily 09:30', 'max_hours' => 26, 'enabled' => fn () => (int) config('billing.collections.auto_field_after_days', 0) > 0, 'exceptions' => 'Disconnection jobs on the Jobs page.'],
             'reconnections:advance' => ['label' => 'Reconnections', 'does' => 'When a customer disconnected for unpaid bills has paid the overdue water, requests the reconnection (charging the fee); once the fee is paid, approves it and raises an urgent job.',
@@ -70,7 +75,7 @@ final class Automation
     {
         $id = DB::table('automation_runs')->insertGetId(['automation' => $name, 'started_at' => now()]);
         try {
-            $result = $work();
+            $result = self::asSystem($work);
         } catch (Throwable $e) {
             DB::table('automation_runs')->where('id', $id)->update(['finished_at' => now(), 'failed' => true, 'summary' => mb_substr('Stopped: '.$e->getMessage(), 0, 500)]);
             throw $e;
@@ -80,6 +85,28 @@ final class Automation
         DB::table('automation_runs')->where('started_at', '<', now()->subDays(90))->delete();
 
         return $result;
+    }
+
+    /**
+     * Do work as the automatic account when nobody is signed in (the scheduler, a queued job), so the activity log
+     * names "Automatic (system)" instead of nobody. Inside a staff member's request, it stays theirs.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    public static function asSystem(callable $work): mixed
+    {
+        if (Auth::check()) {
+            return $work();
+        }
+        Auth::setUser(Staff::automatic());
+        try {
+            return $work();
+        } finally {
+            Auth::forgetUser();
+        }
     }
 
     /** @return object{started_at: CarbonImmutable, finished_at: ?CarbonImmutable, failed: bool, summary: ?string}|null */

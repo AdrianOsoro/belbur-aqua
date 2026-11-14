@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Customer;
 use App\Services\ReconnectionService;
+use App\Support\Automation;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -23,7 +24,7 @@ class AdvanceReconnections implements ShouldQueue
     public function handle(ReconnectionService $reconnections): void
     {
         if (($customer = Customer::query()->find($this->customerId)) !== null) {
-            $reconnections->advanceAutomatically($customer);
+            Automation::asSystem(fn () => $reconnections->advanceAutomatically($customer));
         }
     }
 }

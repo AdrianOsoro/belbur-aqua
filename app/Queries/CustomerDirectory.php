@@ -94,7 +94,9 @@ final class CustomerDirectory
         if ($onlyIds !== null) {
             $directory->whereIntegerInRaw('id', $onlyIds);
         }
-        foreach ($directory->get()->chunk(500) as $chunk) {
+        // A page of 500 at a time, in the list's own order (every sort ends with the id, so pages are stable): get()
+        // then chunk() loaded the whole directory before the first line went out.
+        for ($page = 1; ($chunk = (clone $directory)->forPage($page, 500)->get())->isNotEmpty(); $page++) {
             $rows = $hasBalances ? $chunk : $this->attachBalances($chunk->values());
             $payments = $this->lastPayments($rows->pluck('id')->map(fn ($id) => (int) $id)->all());
             foreach ($rows as $row) {

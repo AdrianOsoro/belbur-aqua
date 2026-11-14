@@ -23,6 +23,7 @@ use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use App\Sms\PhoneNumber;
+use App\Sms\SendingControls;
 use App\Support\ActivityLog;
 use App\Support\Automation;
 use App\Support\BusinessDate;
@@ -33,6 +34,7 @@ use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Str;
@@ -194,6 +196,46 @@ Artisan::command('billing:month-end', function (EstimationService $estimates, Bi
 
     return 0;
 })->purpose('Estimate unread meters and close the finished month, when switched on in Settings');
+
+// Texts whose sending job was never created or was lost (the server stopped between saving the text and queueing
+// it, a queue table restored from backup): still QUEUED a while later, they are queued again. Safe to repeat: the job
+// claims the text QUEUED → SENDING in one update, so it is sent at most once. At most once every 6 hours per text,
+// so a stopped worker does not pile up copies.
+Artisan::command('sms:recover', function () {
+    Automation::run('sms:recover', function () {
+        $requeued = 0;
+        SmsMessage::query()->where('status', SmsMessage::QUEUED)->whereNotNull('phone')->where('updated_at', '<', now()->subMinutes(15))
+            ->orderBy('id')->limit(500)->pluck('id')->each(function ($id) use (&$requeued) {
+                if (Cache::add('sms-requeued:'.$id, true, now()->addHours(6))) {
+                    SendSms::dispatch((int) $id);
+                    $requeued++;
+                }
+            });
+        $this->info($summary = "Stuck texts queued again: {$requeued}.");
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Queue again texts whose sending job was lost');
+
+// Texts that failed for a reason worth trying again (no SMS credit, a gateway fault): tried again each morning, before
+// the reminders, by the same rules as Messages → "Try failed texts again" (never a number refused for good, nor one
+// that may already have reached the customer; each is checked again before it goes).
+Artisan::command('sms:retry-failed', function (Messenger $messenger) {
+    Automation::run('sms:retry-failed', function () use ($messenger) {
+        // Not while sending is paused or the day's limit is reached: as the button, they would only be parked.
+        if (($held = SendingControls::holdReason()) !== null) {
+            return 'Not tried: '.$held;
+        }
+        $queued = $messenger->retryFailed();
+        $this->info($summary = "Failed texts tried again: {$queued}".($messenger->skipped ? "; {$messenger->skipped} out of date, not sent" : '').'.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Try again texts that failed for a reason worth retrying');
 
 // Repeating maintenance (Jobs → Repeating jobs): each is raised as a job on its due date.
 Artisan::command('jobs:recurring', function (RecurringJobService $recurring) {
@@ -392,6 +434,8 @@ Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
 Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('sms:retry-failed')->dailyAt('08:45')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('sms:recover')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping();

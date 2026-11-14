@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\SendSms;
 use App\Models\AccountAdjustment;
 use App\Models\Activity;
 use App\Models\BillingPeriod;
@@ -34,7 +35,9 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 
@@ -417,4 +420,61 @@ it('suggests the customers a payer paid for before, even when there are several'
 
     expect($third->status)->toBe(MpesaTransaction::NEEDS_REVIEW)
         ->and($mpesa->suggestions($third)->pluck('id')->sort()->values()->all())->toBe([$a->id, $b->id]);
+});
+
+it('queues again a text whose sending job was lost, once, and never sends it twice', function () {
+    Queue::fake();
+    $customer = Customer::create(['customer_number' => 'Q-1', 'name' => 'Stuck', 'status' => 'ACTIVE', 'phone' => '0712000444']);
+    $stuck = SmsMessage::query()->forceCreate(['customer_id' => $customer->id, 'phone' => '254712000444', 'kind' => 'manual', 'body' => 'Hi',
+        'status' => SmsMessage::QUEUED, 'created_at' => now()->subHour(), 'updated_at' => now()->subHour()]);
+    $fresh = SmsMessage::query()->create(['customer_id' => $customer->id, 'phone' => '254712000444', 'kind' => 'manual', 'body' => 'Hi again', 'status' => SmsMessage::QUEUED]);
+
+    Artisan::call('sms:recover');
+    Artisan::call('sms:recover');
+    Queue::assertPushed(SendSms::class, 1);
+    Queue::assertPushed(SendSms::class, fn ($job) => $job->messageId === $stuck->id);
+    expect(Automation::lastRun('sms:recover')->summary)->toBe('Stuck texts queued again: 0.')
+        ->and($fresh->id)->toBeGreaterThan($stuck->id);
+});
+
+it('tries failed texts again each morning, but not a number refused for good, nor while sending is paused', function () {
+    Queue::fake();
+    $customer = Customer::create(['customer_number' => 'R-1', 'name' => 'Retry', 'status' => 'ACTIVE', 'phone' => '0712000333']);
+    $credit = SmsMessage::query()->create(['customer_id' => $customer->id, 'phone' => '254712000333', 'kind' => 'manual', 'body' => 'Hi', 'status' => SmsMessage::FAILED, 'error' => 'InsufficientCredit']);
+    $refused = SmsMessage::query()->create(['customer_id' => $customer->id, 'phone' => '254712000333', 'kind' => 'manual', 'body' => 'Hi', 'status' => SmsMessage::FAILED, 'error' => 'InvalidPhoneNumber']);
+
+    config(['sms.paused' => true]);
+    Artisan::call('sms:retry-failed');
+    expect($credit->fresh()->status)->toBe(SmsMessage::FAILED)
+        ->and(Automation::lastRun('sms:retry-failed')->summary)->toContain('Not tried');
+
+    config(['sms.paused' => false]);
+    Artisan::call('sms:retry-failed');
+    expect($credit->fresh()->status)->toBe(SmsMessage::QUEUED)
+        ->and($refused->fresh()->status)->toBe(SmsMessage::FAILED);
+});
+
+it('names the automatic account in the activity log for work done with nobody signed in', function () {
+    $connection = ($this->disconnected)();
+    $this->actingAs($this->admin);
+    ($this->pay)($connection, '800'); // the request opens, inside the admin's own payment: theirs
+    expect(Activity::query()->where('action', 'requested automatically')->value('actor_id'))->toBe($this->admin->id);
+
+    ($this->pay)($connection, '1000');
+    ReconnectionRequest::query()->update(['status' => 'PENDING']); // as if the after-payment run had been missed
+    Auth::logout(); // the scheduler: nobody signed in
+    Artisan::call('reconnections:advance');
+    expect(Activity::query()->where('action', 'approved automatically')->latest('id')->value('actor_id'))->toBe(Staff::automatic()->id);
+});
+
+it('exports the customer list a page at a time, in order, without losing or repeating anyone', function () {
+    foreach (range(1, 1203) as $i) {
+        $rows[] = ['customer_number' => sprintf('EX-%04d', $i), 'name' => sprintf('Export %04d', $i), 'status' => 'ACTIVE', 'created_at' => now(), 'updated_at' => now()];
+    }
+    DB::table('customers')->insert($rows);
+
+    $numbers = collect(app(CustomerDirectory::class)->export(['status' => 'ACTIVE', 'search' => 'Export']))->pluck('customer_number')->all();
+    expect($numbers)->toHaveCount(1203)
+        ->and($numbers[0])->toBe('EX-0001')->and($numbers[1202])->toBe('EX-1203')
+        ->and(array_unique($numbers))->toHaveCount(1203);
 });
