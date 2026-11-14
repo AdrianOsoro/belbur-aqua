@@ -134,6 +134,15 @@ new class extends Component
         }
 
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
+        // Confirmed by another administrator meanwhile: said first (with a different amount typed, the "say why" refusal
+        // came first and had nowhere to show on the now-confirmed row, so the admin's amount was dropped in silence).
+        if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+            $this->askNotOpening = null;
+            unset($this->batchFailures[$customerId]);
+            $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
+
+            return;
+        }
         // A balance other than the spreadsheet's needs a reason on the row, as a changed reading does: a sign typed
         // the wrong way turned an 800 debt into an 800 refundable credit with nothing to show for it.
         try {

@@ -241,3 +241,25 @@ it('counts an imported connection\'s first round from its first meter, and not f
         expect(collect($e->errors())->flatten()->implode(' '))->not->toContain('starting reading');
     }
 });
+
+it('tells the second admin the balance was confirmed meanwhile, even when they typed a different amount', function () {
+    $batch = CustomerImportBatch::query()->create([
+        'id' => (string) Str::uuid(), 'created_by' => $this->admin->id, 'source_name' => 'live.xlsx', 'source_type' => 'xlsx',
+        'storage_path' => 'cutover/source.xlsx', 'source_checksum' => str_repeat('a', 64), 'policy_version' => 'customer-preview-v1',
+        'status' => 'PREVIEWED', 'manifest_hash' => str_repeat('b', 64), 'summary' => ['total' => 1],
+    ]);
+    $normalized = ['CustomerID' => '9100000000099', 'OpeningArrears' => '450.50'] + array_fill_keys(['Name', 'MeterNo', 'Phone', 'Zone', 'Address', 'ConnectionDate', 'OpeningReading', 'Status', 'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote'], null);
+    CustomerImportRow::query()->create(['batch_id' => $batch->id, 'source_row' => 4, 'category' => 'READY', 'legacy_customer_id' => '9100000000099',
+        'fingerprint' => str_repeat('c', 64), 'source_values' => $normalized, 'source_types' => [], 'normalized_values' => $normalized, 'issues' => []]);
+    CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $batch->id, 'source_row' => 4,
+        'legacy_customer_id' => '9100000000099', 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $this->customer->id,
+        'connection_id' => $this->installation->connection_id, 'messages' => [], 'imported_by' => $this->admin->id]);
+    $this->actingAs($this->admin);
+    $page = Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook')
+        ->set('openingBalances.'.$this->customer->id, '0');
+    $this->cutover->confirmOpeningBalance($this->customer, '450.50', now(), $this->admin, 'LIVE workbook');
+
+    $page->call('confirmBalance', $this->customer->id)
+        ->assertDispatched('toast', type: 'error', message: 'Cutover customer\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.');
+    expect(CutoverEvent::query()->where('type', 'OPENING_BALANCE')->count())->toBe(1);
+});

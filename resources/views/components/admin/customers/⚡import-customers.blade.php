@@ -353,11 +353,11 @@ new class extends Component
                 <div class="grid gap-3 sm:grid-cols-3">
                     <button type="button" wire:click="$set('actionFilter', 'CREATE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'CREATE' ? 'ring-2 ring-green-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['CREATE']) }}</span>
-                        <span class="text-sm text-zinc-500">new customers will be created</span>
+                        <span class="text-sm text-zinc-500">{{ $counts['CREATE'] === 1 ? 'new customer' : 'new customers' }} will be created</span>
                     </button>
                     <button type="button" wire:click="$set('actionFilter', 'ADD_SERVICE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'ADD_SERVICE' ? 'ring-2 ring-teal-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['ADD_SERVICE']) }}</span>
-                        <span class="text-sm text-zinc-500">existing customers will get their connection</span>
+                        <span class="text-sm text-zinc-500">{{ $counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection' }}</span>
                     </button>
                     <button type="button" wire:click="$set('actionFilter', 'SKIP')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'SKIP' ? 'ring-2 ring-zinc-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['SKIP']) }}</span>
