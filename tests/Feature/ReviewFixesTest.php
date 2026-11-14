@@ -345,3 +345,14 @@ it('keeps counting a warning sent again on purpose, even stuck mid-send or parke
     $stuck->update(['status' => SmsMessage::PAUSED]);
     expect(app(CollectionsWorklist::class)->dueForDisconnection()->first()->warned_at)->not->toBeNull();
 });
+
+it('does not count a warning that failed and was then parked by the pause as one that reached the customer', function () {
+    $warning = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$this->customer->id.':2026-09-16',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::PAUSED, 'attempts' => 1, 'sent_at' => null, 'error' => 'Held: sending is paused']);
+
+    expect(app(CollectionsWorklist::class)->dueForDisconnection()->first()->warned_at)->toBeNull();
+
+    // One the gateway took (sent_at), sent again on purpose and then parked: it still counts.
+    $warning->update(['sent_at' => now()->subHour()]);
+    expect(app(CollectionsWorklist::class)->dueForDisconnection()->first()->warned_at)->not->toBeNull();
+});

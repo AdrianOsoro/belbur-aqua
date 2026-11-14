@@ -83,7 +83,8 @@ final class CollectionsWorklist
      */
     public static function whereReached(Builder|\Illuminate\Database\Eloquent\Builder $query): void
     {
-        $query->where(fn ($q) => $q->whereIn('status', self::REACHED_STATUSES)->orWhere(fn ($q) => $q->where('status', SmsMessage::PAUSED)->where('attempts', '>', 0)));
+        // (A send the gateway took, sent_at set; not one that failed and was parked, which reached nobody.)
+        $query->where(fn ($q) => $q->whereIn('status', self::REACHED_STATUSES)->orWhere(fn ($q) => $q->where('status', SmsMessage::PAUSED)->whereNotNull('sent_at')));
     }
 
     /**

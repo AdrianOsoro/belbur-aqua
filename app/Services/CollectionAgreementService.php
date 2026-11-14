@@ -155,6 +155,12 @@ class CollectionAgreementService
             ->where(fn ($q) => $q->whereNotNull('reconnection_request_id')->orWhere(fn ($q) => $q->whereNotNull('service_fee_id')
                 ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', payment_allocations.service_fee_id))")))->sum('amount');
         $paid = Decimal::subtract(Decimal::normalize((string) (clone $payments)->sum('amount')), Decimal::normalize($toFees));
+        // ... less money from before the plan that came back as a new row since (moved away and back, reversed and
+        // recorded again): it was already in the balance the plan was set from, and a plan with nothing paid since
+        // was closed "Paid in full".
+        $paid = Decimal::subtract($paid, Decimal::normalize((string) DB::table('payments')->where('customer_id', $plan->customer_id)
+            ->where('created_at', '<', $start->format('Y-m-d H:i:s'))->where('paid_at', '<', BusinessDate::instant($start))
+            ->whereNotNull('reversed_at')->where('reversed_at', '>=', $start->format('Y-m-d H:i:s'))->sum('amount')));
         $newBills = DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->where('connections.customer_id', $plan->customer_id)->where('bills.status', '<>', 'VOID')->where('bills.created_at', '>', $start);
         $newBillsTotal = (string) (clone $newBills)->sum('bills.total_charges');

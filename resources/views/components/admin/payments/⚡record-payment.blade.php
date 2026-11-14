@@ -252,6 +252,9 @@ new class extends Component
             'paidAt' => ['required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
                 if (BusinessDate::isFuture(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
                     $fail('The payment date cannot be in the future.');
+                } elseif (app(\App\Services\BillingPeriodService::class)->isClosed(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
+                    // Not into a month already with the accountant (its cash-up and journal changed afterwards).
+                    $fail(CarbonImmutable::parse((string) $value)->format('F Y').' is closed: date the payment in an open month (today, usually), or reopen the month.');
                 }
             }],
         ], [

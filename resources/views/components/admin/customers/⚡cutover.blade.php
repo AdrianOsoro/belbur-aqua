@@ -457,7 +457,7 @@ new class extends Component
                                         </div>
                                     @else
                                         <div class="flex flex-wrap items-start gap-2">
-                                            <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-36" aria-label="Opening reading" />
+                                            <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-44" aria-label="Opening reading" />
                                             <flux:button size="sm" wire:click="verifyReading({{ $installation->id }})">Verify</flux:button>
                                         </div>
                                         @if (($openingReadings[$installation->id] ?? (string) $installation->initial_reading) !== (string) $installation->initial_reading)
@@ -509,6 +509,7 @@ new class extends Component
     {{ $customers->links() }}
 
     @error('openingReading')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
-    @error('openingBalance')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+    {{-- (Only when no row shows it: it was printed twice, the second time off-screen.) --}}
+    @if ($refusedRow === null)@error('openingBalance')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror @endif
     @error('balanceSource')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
 </div>

@@ -26,8 +26,9 @@ class ConnectionStatusService
         ?string $notes = null,
         ?string $operationKey = null,
         ?int $expectedStatusEventId = null,
+        bool $historical = false,
     ): ConnectionStatusEvent {
-        return $this->lifecycle->withLockedConnection($connection, function (Connection $connection) use ($effectiveDate, $reason, $createdBy, $notes, $operationKey, $expectedStatusEventId) {
+        return $this->lifecycle->withLockedConnection($connection, function (Connection $connection) use ($effectiveDate, $reason, $createdBy, $notes, $operationKey, $expectedStatusEventId, $historical) {
             $createdBy = Staff::admin($createdBy);
 
             $reason = trim($reason);
@@ -71,11 +72,10 @@ class ConnectionStatusService
                 ]);
             }
             // Nor in or before a closed month: that month's missing list and the next bill's months changed after it
-            // went to the accountant (as for a reconnection). (Not for a connection never billed, such as one just
-            // imported with its past disconnection: the import then failed once any month was closed.)
-            $billedBefore = Bill::query()->where('connection_id', $connection->id)->exists()
-                || MeterReading::query()->whereIn('meter_installation_id', $connection->meterInstallations()->select('id'))->where('reading_purpose', 'BILLING')->exists();
-            if ($billedBefore && ($closed = app(BillingPeriodService::class)->closedFrom($effectiveDate)) !== null) {
+            // went to the accountant (as for a reconnection). (Not a past disconnection recorded by the import,
+            // $historical: the import failed once any month was closed. Any other never-billed connection is held
+            // to it too, or it slipped off closed months' missing lists.)
+            if (! $historical && ($closed = app(BillingPeriodService::class)->closedFrom($effectiveDate)) !== null) {
                 throw ValidationException::withMessages([
                     'effective_date' => $closed->format('F Y').' is closed: date the disconnection after it, in an open month.',
                 ]);

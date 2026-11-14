@@ -43,6 +43,10 @@ class CashDepositService
         if (BusinessDate::isFuture($date)) {
             throw ValidationException::withMessages(['depositDate' => 'The date cannot be in the future.']);
         }
+        // Not into a closed month: its cash-up and journal (cash banked) changed after it went to the accountant.
+        if (app(BillingPeriodService::class)->isClosed($date)) {
+            throw ValidationException::withMessages(['depositDate' => $date->format('F Y').' is closed: date the deposit in an open month, or reopen the month.']);
+        }
 
         return DB::transaction(function () use ($date, $amount, $reference, $actor, $notes, $moreThanOnHand) {
             $actor = Staff::admin($actor);

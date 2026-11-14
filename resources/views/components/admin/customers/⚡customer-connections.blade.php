@@ -337,11 +337,6 @@ new class extends Component
             </div>
 
 
-            @error('connectedAt')
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-            @enderror
 
             @error('meterNumber')
                 <div class="text-sm text-red-600">

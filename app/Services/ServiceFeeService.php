@@ -157,6 +157,9 @@ class ServiceFeeService
         if ($notes !== null && mb_strlen($notes) > 2000) {
             throw ValidationException::withMessages(['notes' => 'Payment notes must not exceed 2000 characters.']);
         }
+        if (app(BillingPeriodService::class)->isClosed($paymentDate)) {
+            throw ValidationException::withMessages(['paymentDate' => $paymentDate->format('F Y').' is closed: date the payment in an open month, or reopen the month.']);
+        }
         if ($serviceFee->isWaived()) {
             throw ValidationException::withMessages(['amount' => 'This new-service fee was waived: nothing more is owed on it. Record the payment against the account instead.']);
         }

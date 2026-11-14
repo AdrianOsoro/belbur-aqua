@@ -150,7 +150,7 @@ final class Messenger
                         ->orWhere('error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%'))))
                 // Dated now: the field countdown runs from when the warning really goes out, not from a logged
                 // or failed attempt weeks earlier.
-                ->update(['phone' => $phone, 'body' => self::plain($body), 'status' => SmsMessage::QUEUED, 'error' => null, 'customer_id' => $customer->id, 'created_at' => now(), 'updated_at' => now()]);
+                ->update(['phone' => $phone, 'body' => self::plain($body), 'status' => SmsMessage::QUEUED, 'error' => null, 'sent_at' => null, 'customer_id' => $customer->id, 'created_at' => now(), 'updated_at' => now()]);
             if ($retried !== 1) {
                 return null;
             }
@@ -303,7 +303,7 @@ final class Messenger
             $requeued = SmsMessage::query()->whereKey($message->id)->where('status', $message->status)
                 // (Marked as sent before, attempts at least 1, even when the worker died mid-send before counting it:
                 // a deliberate re-send is not skipped as out of date, and parked by a pause it still counts.)
-                ->update(['status' => SmsMessage::QUEUED, 'attempts' => DB::raw('GREATEST(attempts, 1)'), 'updated_at' => now()]) === 1;
+                ->update(['status' => SmsMessage::QUEUED, 'attempts' => DB::raw('GREATEST(attempts, 1)'), 'sent_at' => DB::raw('COALESCE(sent_at, updated_at)'), 'updated_at' => now()]) === 1;
             $requeued && ActivityLog::record('text re-sent', $message, [], 'Sent a text again that may already have reached the customer (checked by '.$evenIfMaybeSentBy->name.').');
 
             return $requeued;
@@ -488,6 +488,10 @@ final class Messenger
         if ($from === SmsMessage::FAILED && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)) {
             $changes['created_at'] ??= now();
         }
+        // A failed text sent again is a new send: it has not reached anyone yet.
+        if ($from === SmsMessage::FAILED) {
+            $changes['sent_at'] = null;
+        }
         $released = 0;
         if ($message->edited_at === null && ($bill = $this->billOf($message)) !== null) {
             $notifications = app(CustomerNotifications::class);
@@ -627,8 +631,11 @@ final class Messenger
         // rebuilt and re-dated. Refused as "out of date", it turned SKIPPED and the field countdown was lost.)
         // (Nor for one that may already have reached the customer, sent again on purpose: its countdown stands from
         // the first send, and skipped as out of date it stopped counting at all.)
+        // ("May have reached" is a send the gateway took, sent_at set: a failed send has none. And only while the
+        // warning still stands: a month-old one parked by a long pause went out beside the new one.)
         $failedCollections = in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)
-            && ($from === SmsMessage::FAILED || (in_array($from, [SmsMessage::QUEUED, SmsMessage::PAUSED], true) && $message->attempts > 0));
+            && ($from === SmsMessage::FAILED || (in_array($from, [SmsMessage::QUEUED, SmsMessage::PAUSED], true) && $message->sent_at !== null
+                && $message->created_at !== null && $message->created_at->greaterThanOrEqualTo(CollectionsWorklist::standingSince())));
         if ($from !== SmsMessage::HELD && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
             if (! $failedCollections && $message->created_at !== null && $message->created_at->lt(now()->subDays(2))) {
                 return 'Not sent: out of date, it waited more than 2 days.';

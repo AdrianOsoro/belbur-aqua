@@ -249,9 +249,9 @@ class ConnectionChangeService
         if (! in_array($connection->status, ['ACTIVE', 'DISCONNECTED', 'PENDING'], true)) {
             throw ValidationException::withMessages(['reason' => 'This connection is already closed.']);
         }
-        // Not dated before a closed month (a later month already with the accountant lost or gained the
-        // connection on its missing list). Its own month has its own refusals below.
-        if (($closed = app(BillingPeriodService::class)->closedFrom(CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth())) !== null) {
+        // Not dated in or before a closed month (a month already with the accountant lost or gained the
+        // connection on its missing list; dated on the 1st with nothing to bill, its own month's refusal never ran).
+        if (($closed = app(BillingPeriodService::class)->closedFrom($date)) !== null) {
             throw ValidationException::withMessages(['closedAt' => $closed->format('F Y').' is closed: date this after it, in an open month.']);
         }
         $latestEvent = $connection->statusEvents()->max('effective_date');
@@ -341,7 +341,7 @@ class ConnectionChangeService
             // The month to bill is closed: reopening it is the way (an adjustment or a billing-run bill cannot be).
             if ($unbilled && app(BillingPeriodService::class)->isClosed($month)) {
                 throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' had water before the disconnection but no bill, and it is closed. '
-                    .'Reopen '.$month->format('F Y').' on Billing, close the connection, then close the month again.']);
+                    .'Reopen '.$month->format('F Y').' on Billing, record this (the close or change of owner), then close the month again.']);
             }
             if (Decimal::compare($value, $baseline, 4) > 0 || $unbilled) {
                 if (! $billable) {
@@ -360,7 +360,7 @@ class ConnectionChangeService
                 }
                 if ($readingFor !== null && app(BillingPeriodService::class)->isClosed($readingFor->billing_period)) {
                     throw ValidationException::withMessages(['finalReading' => $readingFor->billing_period->format('F Y').' is closed, so its estimated bill cannot be replaced with this reading. '
-                        .'Reopen '.$readingFor->billing_period->format('F Y').' on Billing, close the connection, then close the month again.']);
+                        .'Reopen '.$readingFor->billing_period->format('F Y').' on Billing, record this (the close or change of owner), then close the month again.']);
                 }
                 try {
                     $this->readings->record($installation, $month, $date, $value, $actor, notes: 'Final reading on closing the connection (water used before the disconnection).',
@@ -411,7 +411,7 @@ class ConnectionChangeService
                 .$month->addMonth()->format('F Y').', or date it then: the new meter\'s water is billed with the final reading.']);
         }
         if (app(BillingPeriodService::class)->isClosed($month)) {
-            throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' is closed. Reopen it on Billing, close the connection, then close the month again (or date the close in an open month).']);
+            throw ValidationException::withMessages(['finalReading' => $month->format('F Y').' is closed. Reopen it on Billing, record this (the close or change of owner), then close the month again (or date it in an open month).']);
         }
         if (Decimal::compare($value, $baseline, 4) < 0) {
             // Below an estimate, not below a real reading: the estimate is lowered to the real reading first, as an

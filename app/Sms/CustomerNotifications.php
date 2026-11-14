@@ -182,7 +182,9 @@ final class CustomerNotifications
         $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
             // (Only while the phone is the one that attempt was for: a number added or corrected since got no warning
             // for a month.)
-            ->where(fn ($q) => $q->where(fn ($q) => CollectionsWorklist::whereReached($q))->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)
+            // (... or one waiting under the pause or daily limit: it goes when sending resumes, and a new one was
+            // added every morning beside it.)
+            ->where(fn ($q) => $q->where(fn ($q) => CollectionsWorklist::whereReached($q))->orWhere('status', SmsMessage::PAUSED)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)
                 ->when(PhoneNumber::kenyan($customer->phone), fn ($q, string $phone) => $q->where('phone', $phone), fn ($q) => $q->whereNull('phone'))))
             ->where('created_at', '>=', CollectionsWorklist::standingSince())
             // ... a warning about this debt: one sent before it was itself due for disconnection was about an

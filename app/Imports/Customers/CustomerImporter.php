@@ -593,6 +593,7 @@ final class CustomerImporter
                 $service['disconnectedReason'] ?? 'Disconnected before import',
                 $actor,
                 $service['disconnectedNotes'],
+                historical: true,
             );
             $connection->refresh();
         }

@@ -23,6 +23,7 @@ use App\Services\AccountAdjustmentService;
 use App\Services\AccountService;
 use App\Services\AccountSettlementService;
 use App\Services\BillingPeriodService;
+use App\Services\CashDepositService;
 use App\Services\CollectionAgreementService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
@@ -1206,8 +1207,10 @@ it('still imports a past disconnection, and a historical connection, once a mont
     expect(fn () => $lifecycle->createConnectionWithMeter($customer->id, $attributes, $this->admin))->toThrow(ValidationException::class, 'October 2026 is closed');
     $connection = $lifecycle->createConnectionWithMeter($customer->id, $attributes, $this->admin, historical: true);
 
-    // Never billed: its past disconnection is recorded.
-    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2025-06-15'), 'Disconnected before import', $this->admin);
+    // By hand, even never billed: refused (it slipped off closed months' missing lists). From the import: recorded.
+    expect(fn () => app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2025-06-15'), 'By hand', $this->admin))
+        ->toThrow(ValidationException::class, 'October 2026 is closed');
+    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2025-06-15'), 'Disconnected before import', $this->admin, historical: true);
     expect($connection->fresh()->status)->toBe('DISCONNECTED');
 });
 
@@ -1219,4 +1222,40 @@ it('refuses closing a connection dated before a closed month', function () {
 
     expect(fn () => app(ConnectionChangeService::class)->close($installation->connection, '6', Carbon::parse('2026-09-20'), 'Moving out', $this->admin))
         ->toThrow(ValidationException::class, 'October 2026 is closed');
+});
+
+it('does not count money from before a plan, moved away and back, as paid on the plan', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $payment = app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', now(), $this->admin, 'R27-P');
+    $this->travel(1)->hours();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1200', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->hours();
+    $reversals = app(PaymentReversalService::class);
+    $reversals->transfer($reversals->transfer($payment, Customer::create(['customer_number' => 'R27-O', 'name' => 'Other', 'status' => 'ACTIVE']), $this->admin, 'Wrong account'),
+        $customer, $this->admin, 'Moved back');
+
+    expect($agreements->progress($plan->fresh())['paid'])->toBe('0.00');
+});
+
+it('refuses a cash payment or deposit dated in a closed month', function () {
+    $customer = ($this->installation)()->connection->customer;
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+
+    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $customer->id)->set('amount', '500')->set('method', 'CASH')
+        ->set('paidAt', '2026-10-15T10:00')->call('review')->assertHasErrors('paidAt');
+    expect(fn () => app(CashDepositService::class)->record(Carbon::parse('2026-10-20'), '100', 'SLIP-1', $this->admin))
+        ->toThrow(ValidationException::class, 'October 2026 is closed');
+});
+
+it('refuses a close dated on the 1st of a closed month with nothing to bill', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-26');
+    $this->travelTo(Carbon::parse('2026-12-03 09:00:00', 'Africa/Nairobi'));
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-11-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+
+    expect(fn () => app(ConnectionChangeService::class)->close($installation->connection, '5', Carbon::parse('2026-11-01'), 'Moving out', $this->admin))
+        ->toThrow(ValidationException::class, 'November 2026 is closed');
 });
