@@ -2,6 +2,31 @@
 
 Review date: 13 November 2026. Base commit: `c905167`. Scope: the working tree, including existing uncommitted changes. Additional source/test edits appeared during the review; isolated test runs exercise their copied source snapshot, not edits made after that copy. This is an architecture and source review with local verification, not a production penetration test or a measured production capacity assessment. No application behavior was changed for this review.
 
+## Status of the findings (updated 15 November 2026)
+
+Checked against the code on branch `launch-blockers` at `af50f17`. The findings below are kept as written on 13 November.
+
+| # | Finding | Status |
+|---|---|---|
+| 1 | MFA enrolment enforced only on GET | Fixed: two-factor sign-in is required on writes too. |
+| 2 | Cash banking balance check and retry | Fixed: deposits are locked and a retry replays the original. |
+| 3 | Queued warnings counted as sent | Fixed in `370dac4`: the field-list countdown counts only warnings that went out. |
+| 4 | Issued-billing reports use mutable bill totals | **Open, deferred by the owner until after go-live** (see journal corrections). |
+| 5 | Tariff row lock serialises billing | Fixed: shared lock. |
+| 6 | Refund/write-off checks before idempotency replay | Fixed. |
+| 7 | One payment triggers system-wide collections work | Fixed: `cancelStaleDisconnectionJobs` is scoped to the paying customer. |
+| 8 | Bulk estimates and month printing inside one request | **Open, partly mitigated.** Month-end estimating now runs from the scheduler (`billing:month-end`). The Estimate all button and whole-month printing still run inside the page request. |
+| 9 | Customer CSV export loads everything first | Fixed in `af50f17`: 500 rows at a time. |
+| 10 | SMS rules not rechecked at send | Fixed: `checkBeforeSend` runs in `SendSms`, and the daily limit and claim are serialised. |
+| 11 | After-commit dispatch is not durable | **Fixed for texts** in `af50f17` (`sms:recover` requeues stuck texts every 15 minutes). **Open** for interruption notices, imports and data-health scans. |
+| 12 | M-Pesa resolution not atomic with recording | Fixed: every path takes the reference lock and the row lock. |
+| 13 | Water balance mixes billing periods with measurement intervals | **Open.** |
+| 14 | Backup restore check does not cover files | **Open.** |
+| 15 | Background activity has no actor | **Fixed for automation** in `af50f17` (logged as Automatic (system)). **Open** for customer imports. |
+| 16 | Additional gaps | Reminder retry and selection are aligned (fixed). The other items are **not rechecked**. |
+
+Workflow automation added since this review is described in `AUTOMATION.md`.
+
 ## Overall assessment
 
 The modular monolith is an appropriate architecture for this business. Keep Laravel, Livewire and PostgreSQL. Splitting the system into microservices would make its most difficult problems—atomic financial operations, ownership, authorization and audit—harder without addressing the current bottlenecks.
