@@ -39,6 +39,25 @@ class WorkOrderService
     }
 
     /**
+     * A meter fault job for a connection: raised, and for an inactive customer cancelled at once as for a deactivated
+     * customer (no crew to a customer whose water is off; reactivating reopens it, and closing the connection still
+     * returns the meter as faulty). Used by every way of reporting a fault.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function raiseMeterFault(int $connectionId, array $data, User $actor): WorkOrder
+    {
+        $job = $this->raise('meter-fault:'.$connectionId, ['type' => 'METER_FAULT', 'connection_id' => $connectionId] + $data, $actor);
+        $customerId = Connection::query()->whereKey($connectionId)->value('customer_id');
+        if ($job->isOpen() && Customer::query()->whereKey($customerId)->value('status') !== 'ACTIVE') {
+            $job->update(['status' => 'CANCELLED', 'outcome' => self::CUSTOMER_DEACTIVATED, 'completed_at' => now(), 'completed_by' => $actor->id]);
+            ActivityLog::record('cancelled', $job, [], $job->number().' cancelled: '.self::CUSTOMER_DEACTIVATED);
+        }
+
+        return $job;
+    }
+
+    /**
      * Raise a job on the app's behalf, once while it is open: a second call with the same source returns
      * the open job. The actor is whoever's action caused it (it may be a meter agent's report).
      *

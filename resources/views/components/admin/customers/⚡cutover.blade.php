@@ -100,7 +100,7 @@ new class extends Component
         $this->resetValidation();
         $this->validate([
             'balanceSource' => ['required', 'string', 'max:500'],
-            'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
+            'balanceAsOf' => ['bail', 'required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
                 // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
                 if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
                     $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
@@ -165,7 +165,7 @@ new class extends Component
         if ($review['balances'] !== []) {
             $this->validate([
                 'balanceSource' => ['required', 'string', 'max:500'],
-                'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
+                'balanceAsOf' => ['bail', 'required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
                 // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
                 if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
                     $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');

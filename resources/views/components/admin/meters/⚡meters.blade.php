@@ -78,13 +78,14 @@ new #[Title('Meters')] class extends Component
 
             return;
         }
-        $job = $jobs->raise('meter-fault:'.$installation->connection_id, [
-            'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
+        $job = $jobs->raiseMeterFault($installation->connection_id, [
             'title' => 'Meter '.$installation->meter->meter_number.' faulty – replace or repair',
         ], Auth::user());
-        $this->dispatch('toast', message: $job->wasRecentlyCreated
-            ? $job->number().' raised to replace the meter.'
-            : $job->number().' is already open for this meter: no second job raised.', type: $job->wasRecentlyCreated ? 'success' : 'info');
+        $this->dispatch('toast', message: match (true) {
+            ! $job->isOpen() => 'Fault recorded as '.$job->number().', but no crew is sent: the customer is inactive. It reopens if they are reactivated.',
+            $job->wasRecentlyCreated => $job->number().' raised to replace the meter.',
+            default => $job->number().' is already open for this meter: no second job raised.',
+        }, type: $job->wasRecentlyCreated || ! $job->isOpen() ? 'success' : 'info');
     }
 
     public function with(): array

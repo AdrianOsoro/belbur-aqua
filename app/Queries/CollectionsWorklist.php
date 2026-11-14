@@ -84,10 +84,11 @@ final class CollectionsWorklist
     public static function whereReached(Builder|\Illuminate\Database\Eloquent\Builder $query): void
     {
         // (A send the gateway took, sent_at set; not one that failed and was parked, which reached nobody.)
-        // (Nor a failed re-send of one the gateway had taken; a delivery report saying it was not delivered, such as a
-        // phone that was off, still counts as unreachable instead.)
+        // (Nor a failed re-send of one the gateway had taken, when the failure is worth retrying, such as no credit; a
+        // delivery report saying it was not delivered, such as a phone that was off, or a number refused for good,
+        // counts as unreachable instead: the crew is told to say it in person, and a corrected phone is warned.)
         $query->where(fn ($q) => $q->whereIn('status', self::REACHED_STATUSES)->orWhere(fn ($q) => $q->where('status', SmsMessage::PAUSED)->whereNotNull('sent_at'))
-            ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->whereNotNull('sent_at')->where(fn ($q) => $q->whereNull('error')->orWhere('error', 'not like', Messenger::DELIVERY_FAILED_PREFIX.'%'))));
+            ->orWhere(fn ($q) => $q->whereNotNull('sent_at')->where(fn ($q) => Messenger::whereRetryableFailure($q))));
     }
 
     /**

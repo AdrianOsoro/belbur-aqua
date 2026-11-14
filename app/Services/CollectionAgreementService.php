@@ -157,8 +157,13 @@ class CollectionAgreementService
         // count (a 3,000 new-service fee once "completed" a 3,000 water plan).
         $toFees = (string) DB::table('payment_allocations')->whereIn('payment_id', (clone $payments)->select('id'))
             // (Not a waived fee: that money is the customer's again, credit for water.)
-            ->where(fn ($q) => $q->whereNotNull('reconnection_request_id')->orWhere(fn ($q) => $q->whereNotNull('service_fee_id')
-                ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', payment_allocations.service_fee_id))")))->sum('amount');
+            // (Only a fee charged since the plan: one owed when it was agreed is in the plan's total, and money paid on
+            // it broke a plan the customer was keeping.)
+            ->where(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('reconnection_requests as rr')->whereColumn('rr.id', 'payment_allocations.reconnection_request_id')
+                ->where('rr.created_at', '>=', $start->format('Y-m-d H:i:s')))
+                ->orWhere(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'payment_allocations.service_fee_id')
+                    ->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s')))
+                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', payment_allocations.service_fee_id))")))->sum('amount');
         $paid = Decimal::subtract(Decimal::normalize((string) (clone $payments)->sum('amount')), Decimal::normalize($toFees));
         // Money from before the plan reversed since (a cheque that bounced, moved to its real owner, or moved away to
         // come back as a new row) is new debt the plan must cover, due after the grace days like a new bill: the
@@ -179,7 +184,8 @@ class CollectionAgreementService
             $feePart = (string) DB::table('payment_allocation_adjustments as adj')->join('payment_allocations as pa', 'pa.id', '=', 'adj.payment_allocation_id')
                 ->where('pa.payment_id', $reversed->id)->where('adj.created_at', '>=', $start->format('Y-m-d H:i:s'))
                 ->where(fn ($q) => $q->whereNotNull('pa.reconnection_request_id')->orWhere(fn ($q) => $q->whereNotNull('pa.service_fee_id')
-                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', pa.service_fee_id))")))
+                    // (Waived before the plan only: a waiver since was never in the balance the plan was set from.)
+                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', pa.service_fee_id) AND w.created_at < ?)", [$start->format('Y-m-d H:i:s')])))
                 ->sum(DB::raw('adj.previous_amount - adj.new_amount'));
             $water = Decimal::subtract((string) $reversed->amount, Decimal::normalize($feePart));
             $water = Decimal::compare($water, '0') > 0 ? $water : '0.00';

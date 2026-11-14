@@ -62,17 +62,10 @@ class MissedReadingService
                     + ($photoPath !== null ? ['photo_path' => $photoPath] : []),
             );
             if ($missed->isMeterFault()) {
-                $job = app(WorkOrderService::class)->raise('meter-fault:'.$installation->connection_id, [
-                    'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
+                app(WorkOrderService::class)->raiseMeterFault($installation->connection_id, [
                     'title' => MissedReading::label($reason).' – replace or repair',
                     'description' => 'Reported from the walk list for '.$period->format('F Y').($notes ? ': '.$notes : '.').' Bills are estimated until the meter is replaced.',
                 ], $actor);
-                // An inactive customer: recorded, but no crew sent (their water is off); cancelled as by the
-                // deactivation, so reactivating reopens it and closing the connection still marks the meter faulty.
-                // (Not raised at all, a meter reported broken went back into stock.)
-                if ($job->isOpen() && Customer::query()->whereKey($installation->connection?->customer_id)->value('status') !== 'ACTIVE') {
-                    $job->update(['status' => 'CANCELLED', 'outcome' => WorkOrderService::CUSTOMER_DEACTIVATED, 'completed_at' => now(), 'completed_by' => $actor->id]);
-                }
             }
             ActivityLog::record('reported', $installation->connection, [], 'Meter not read for '.$period->format('F Y').': '.MissedReading::label($reason).($notes ? ' ('.$notes.')' : ''));
 

@@ -2,6 +2,7 @@
 
 use App\Health\Checks\Issues\IgnoredReceiptRecorded;
 use App\Models\AccountAdjustment;
+use App\Models\Activity;
 use App\Models\Bill;
 use App\Models\BillingPeriod;
 use App\Models\Connection;
@@ -1325,4 +1326,66 @@ it('does not count a payment recorded before the plan with a later time that day
     $plan = app(CollectionAgreementService::class)->createPlan($customer, '1200', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
 
     expect(app(CollectionAgreementService::class)->progress($plan->fresh())['paid'])->toBe('0.00');
+});
+
+it('counts money paid on a fee that was part of the plan as paid on the plan', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 8', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '2000', '0', now(), $this->admin);
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    // The whole balance, fee included, as the form fills it in.
+    $plan = $agreements->createPlan($customer, '3700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '2000.00', 'CASH', now(), $this->admin, 'R30-F', serviceFee: $fee);
+
+    expect($agreements->progress($plan->fresh())['paid'])->toBe('2000.00');
+});
+
+it('sends no crew for a fault reported from the meters page for an inactive customer, and logs why', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-26');
+    app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2026-11-02'), 'Leaving', $this->admin);
+    $installation->connection->customer->update(['status' => 'INACTIVE']);
+    $this->travel(1)->hours();
+
+    Livewire::test('admin.meters.meters')->call('reportFault', $installation->id)->assertDispatched('toast', type: 'success');
+    $job = WorkOrder::query()->where('type', 'METER_FAULT')->sole();
+    expect($job->isOpen())->toBeFalse()->and($job->outcome)->toBe(WorkOrderService::CUSTOMER_DEACTIVATED)
+        ->and(Activity::query()->where('subject_type', 'WorkOrder')->where('subject_id', (string) $job->id)->where('action', 'cancelled')->exists())->toBeTrue();
+
+    $this->travel(1)->hours();
+    app(ConnectionChangeService::class)->close($installation->connection->fresh(), null, now(), 'Moved away', $this->admin);
+    expect($installation->meter->fresh()->status)->toBe('FAULTY');
+});
+
+it('does not count a re-sent warning refused for good as reaching the customer, but does one held up by credit', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $make = fn (string $error) => SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'disconnection_warning', 'phone' => '+254712345678',
+        'body' => 'Warning', 'status' => SmsMessage::FAILED, 'error' => $error, 'sent_at' => now()->subDays(2)]);
+    $refused = $make('Refused by the network: invalid number (InvalidPhoneNumber)');
+    $credit = $make('Not enough SMS credit (InsufficientBalance)');
+
+    $reached = SmsMessage::query()->where(fn ($q) => CollectionsWorklist::whereReached($q))->pluck('id')->all();
+    expect($reached)->toBe([$credit->id])
+        ->and(SmsMessage::query()->whereKey($refused->id)->where(fn ($q) => CollectionsWorklist::whereUnreachable($q))->exists())->toBeTrue();
+});
+
+it('leaves a failed re-send that may have reached the customer out of "try again failed", and keeps its first send', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k']);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $first = now()->subHours(5)->startOfSecond();
+    $maybe = SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'manual', 'phone' => '+254712345678', 'body' => 'Hello',
+        'status' => SmsMessage::FAILED, 'error' => 'Not enough SMS credit (InsufficientBalance)', 'sent_at' => $first, 'created_at' => $first]);
+
+    expect(app(Messenger::class)->retryFailed())->toBe(0)->and($maybe->fresh()->status)->toBe(SmsMessage::FAILED);
+
+    // Sent again on purpose, row by row: it keeps its first send, so it still counts while it waits.
+    expect(app(Messenger::class)->retry($maybe->fresh()))->toBeTrue();
+    expect($maybe->fresh()->status)->toBe(SmsMessage::QUEUED)
+        ->and($maybe->fresh()->sent_at?->toDateTimeString())->toBe($first->toDateTimeString())
+        ->and($maybe->fresh()->created_at->toDateTimeString())->toBe($first->toDateTimeString());
 });
