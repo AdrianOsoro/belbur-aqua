@@ -20,6 +20,29 @@ final class AccountMatcher
         return (string) preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $reference));
     }
 
+    /**
+     * The part of the payer details that stays the same from one payment to the next: the phone (as shown,
+     * masked or not) and the name, without the receipt code, "MPS" or the bank account typed. Null unless both
+     * a phone with at least six digits showing and a name are there, so it cannot be one common name alone.
+     * "MPS 2547****678 UGC11BX7C2 JANE W MWANGI 8104670" gives "2547****678|JANE W MWANGI".
+     */
+    public static function payerKey(?string $payer): ?string
+    {
+        $text = strtoupper(trim((string) $payer));
+        if (preg_match('/(?<![\d*])((?:254|0)[17][\d*]{7,8})(?![\d*])/', (string) preg_replace('/(?<=[\d*])[\s-]+(?=[\d*])/', '', $text), $match) !== 1
+            || preg_match_all('/\d/', $match[1]) < 6) {
+            return null;
+        }
+        $words = array_filter(preg_split('/\s+/', (string) preg_replace('/[^A-Z\s]+/', ' ', (string) preg_replace('/\S*\d\S*/', ' ', $text))) ?: [],
+            fn (string $word) => $word !== '' && $word !== 'MPS');
+        $name = implode(' ', $words);
+        if (strlen(str_replace(' ', '', $name)) < 3) {
+            return null;
+        }
+
+        return mb_substr($match[1].'|'.$name, 0, 160);
+    }
+
     public function customerId(?string $reference): ?int
     {
         // "8104670#CUS-0042": the bank account, then the customer's own reference.

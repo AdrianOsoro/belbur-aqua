@@ -85,7 +85,8 @@ final class SystemHealth
             }
         }
 
-        return $problems;
+        // Automations that failed, or stopped running (Settings → Automation).
+        return $problems + Automation::problems();
     }
 
     /**

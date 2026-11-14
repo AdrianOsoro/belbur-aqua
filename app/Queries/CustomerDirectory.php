@@ -3,8 +3,10 @@
 namespace App\Queries;
 
 use App\Health\Checks\Issues\EstimatedReading;
+use App\Models\SmsMessage;
 use App\Models\Zone;
 use App\Services\AccountService;
+use App\Sms\Messenger;
 use App\Sms\PhoneNumber;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -166,13 +168,28 @@ final class CustomerDirectory
             ->where('status', 'ACTIVE')->whereIn('id', $this->flagged($flag))->count()])->all();
     }
 
+    /**
+     * Customers whose number is on file but does not work: the latest text to that same number failed for good
+     * (not a mobile number, blacklisted, unknown to the network). Correcting the number takes them off at once.
+     */
+    public static function failedPhones(): Builder
+    {
+        return DB::table('sms_messages as m')->select('m.customer_id')
+            ->join('customers as c', 'c.id', '=', 'm.customer_id')
+            ->whereRaw('m.id = (SELECT MAX(x.id) FROM sms_messages x WHERE x.customer_id = m.customer_id AND x.phone IS NOT NULL)')
+            ->whereRaw("RIGHT(REGEXP_REPLACE(m.phone, '[^0-9]', '', 'g'), 9) = RIGHT(REGEXP_REPLACE(COALESCE(c.phone, ''), '[^0-9]', '', 'g'), 9)")
+            ->where('m.status', SmsMessage::FAILED)
+            ->whereNot(fn ($q) => Messenger::whereRetryableFailure($q, 'm.error', 'm.status'));
+    }
+
     /** Customer ids for a needs-attention shortcut. */
     public function flagged(string $flag): Builder
     {
         return match ($flag) {
             'due_disconnection' => DB::query()->fromSub(app(CollectionsWorklist::class)->dueForDisconnection(), 'due')->select('due.id'),
             'no_phone' => DB::table('customers')->select('id')
-                ->whereRaw("LENGTH(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g')) < 9"),
+                ->where(fn ($q) => $q->whereRaw("LENGTH(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g')) < 9")
+                    ->orWhereIn('id', self::failedPhones())),
             'estimated' => DB::query()->fromSub(app(EstimatedReading::class)->query(), 'estimated')->select('estimated.customer_id'),
             'broken_plan' => DB::table('payment_arrangements')->select('customer_id')->where('status', 'BROKEN')->where('ended_at', '>=', now()->subDays(7)),
             default => DB::table('customers')->select('id')->whereRaw('1 = 0'),

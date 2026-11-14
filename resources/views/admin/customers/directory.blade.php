@@ -5,7 +5,7 @@
     $selectedIds = array_map('intval', $selected);
     $allOnPage = $pageIds !== [] && array_diff($pageIds, $selectedIds) === [];
     $tz = \App\Support\BusinessDate::timezone();
-    $flagLabels = ['due_disconnection' => 'Due for disconnection', 'no_phone' => 'No phone number', 'estimated' => 'Last bill estimated', 'broken_plan' => 'Payment plan broke this week'];
+    $flagLabels = ['due_disconnection' => 'Due for disconnection', 'no_phone' => 'No working phone number', 'estimated' => 'Last bill estimated', 'broken_plan' => 'Payment plan broke this week'];
 @endphp
 
 <section class="ba-card" aria-labelledby="customer-list-heading">

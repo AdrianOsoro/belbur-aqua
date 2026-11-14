@@ -168,7 +168,7 @@ it('refuses to complete a disconnection job that has not been recorded as a disc
     $job = app(WorkOrderService::class)->create(['type' => 'DISCONNECTION', 'connection_id' => $installation->connection_id, 'title' => 'Cut off'], $this->admin);
 
     expect(fn () => app(WorkOrderService::class)->complete($job, 'Water off', $this->admin))
-        ->toThrow(ValidationException::class, 'Record the disconnection on the Disconnections page');
+        ->toThrow(ValidationException::class, 'Use Record disconnection on this job');
 });
 
 it('only counts a disconnection warning that could have reached the customer', function () {

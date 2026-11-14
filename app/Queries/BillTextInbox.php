@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Models\Bill;
 use App\Models\SmsMessage;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -115,6 +116,30 @@ final class BillTextInbox
             || DB::table('reconnection_requests')->where('customer_id', $customerId)->where(fn ($q) => $q->where('created_at', '>', $since)->orWhere('cancelled_at', '>', $since))->exists()
             || DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
                 ->where('connections.customer_id', $customerId)->where('bills.created_at', '>', $since)->exists();
+    }
+
+    /**
+     * Whether a new bill's text should wait for review, by the same rules the inbox flags with (estimated,
+     * unusually high or zero use, a meter's first bill). A normal bill's text goes straight out when only
+     * flagged texts are held (sms.bill_review_flagged_only).
+     */
+    public function needsReview(Bill $bill): bool
+    {
+        $reading = DB::table('meter_readings')->where('id', $bill->meter_reading_id)->first(['meter_installation_id', 'is_estimated']);
+        if ($reading === null) {
+            return true;
+        }
+        $usual = DB::query()->fromSub(DB::table('bills as pb')
+            ->join('meter_readings as pr', 'pr.id', '=', 'pb.meter_reading_id')
+            ->where('pr.meter_installation_id', $reading->meter_installation_id)
+            ->where('pb.billing_period', '<', $bill->billing_period)
+            ->where('pr.is_estimated', false)
+            ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption'), 'avg_bills')->value(DB::raw('AVG(consumption)'));
+
+        return $this->warning((object) [
+            'consumption' => $bill->consumption, 'usual' => $usual, 'is_estimated' => $reading->is_estimated,
+            'edited_at' => null, 'customer_id' => null,
+        ]) !== null;
     }
 
     /** Why a reading should be checked before its bill is texted, or null when it looks normal. */

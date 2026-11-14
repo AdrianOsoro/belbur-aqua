@@ -439,13 +439,33 @@ final class MpesaPayments
         if ($payer === '') {
             return collect();
         }
+        // Whoever this payer (phone and name) paid for before, most often first: a landlord paying for two tenants
+        // gets both offered.
+        $key = $transaction->payer_key ?? AccountMatcher::payerKey($payer);
+        $byHistory = $key === null ? collect() : Customer::query()->where('status', 'ACTIVE')->whereIn('id', DB::table('mpesa_transactions as t')
+            ->join('payments as p', fn ($join) => $join->whereRaw('UPPER(TRIM(p.transaction_reference)) = t.trans_id'))
+            ->where('t.payer_key', $key)->where('p.method', 'MPESA')->whereNull('p.reversed_at')->select('p.customer_id'))->limit($limit)->get();
         $byPhone = ($id = $this->customerByPhone($payer)) !== null ? Customer::query()->whereKey($id)->get() : collect();
         $words = trim((string) preg_replace('/[^A-Za-z ]+/', ' ', $payer));
         $byName = $words === '' ? collect() : Customer::query()->where('status', 'ACTIVE')
             ->whereRaw('word_similarity(LOWER(name), LOWER(?)) >= 0.5', [$words])
             ->orderByRaw('word_similarity(LOWER(name), LOWER(?)) DESC', [$words])->limit($limit)->get();
 
-        return $byPhone->concat($byName)->unique('id')->take($limit)->values();
+        return $byHistory->concat($byPhone)->concat($byName)->unique('id')->take($limit)->values();
+    }
+
+    /** The one active customer every live M-Pesa payment from this payer (phone and name) was recorded for, if any. */
+    private function customerByPayerHistory(string $payerKey): ?int
+    {
+        $ids = DB::table('mpesa_transactions as t')
+            ->join('payments as p', fn ($join) => $join->whereRaw('UPPER(TRIM(p.transaction_reference)) = t.trans_id'))
+            ->where('t.payer_key', $payerKey)->where('p.method', 'MPESA')->whereNull('p.reversed_at')
+            ->distinct()->limit(2)->pluck('p.customer_id');
+        if ($ids->count() !== 1) {
+            return null;
+        }
+
+        return Customer::query()->whereKey($ids->first())->where('status', 'ACTIVE')->exists() ? (int) $ids->first() : null;
     }
 
     /** The one active customer whose phone number appears in full in the payer details, if any. */
@@ -472,10 +492,12 @@ final class MpesaPayments
         return $reversed === 0 ? $base : $base.':again-'.$reversed;
     }
 
-    /** The account automatic payments are recorded as (php artisan mpesa:system-user), when set up. */
+    /** The automatic account, created on first use; null when an administrator has deactivated it. */
     public function systemUser(): ?User
     {
-        return User::query()->where('email', config('mpesa.c2b.system_user_email'))->where('active', true)->first();
+        $user = Staff::automatic();
+
+        return $user->active ? $user : null;
     }
 
     /** @param  array<string, mixed>|null  $raw */
@@ -506,10 +528,17 @@ final class MpesaPayments
         if ($recorded === null && $customerId === null && ! $inactiveAccount && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
             [$customerId, $byPhone] = [$phoneMatch, true];
         }
+        // A payer seen before (same phone and name) whose every live M-Pesa payment went to one customer: paid to
+        // the shared account again, it is theirs. Two customers ever (a landlord paying for tenants) and it is not.
+        $payerKey = AccountMatcher::payerKey($payer);
+        $byHistory = false;
+        if ($recorded === null && $customerId === null && ! $inactiveAccount && $payerKey !== null && ($known = $this->customerByPayerHistory($payerKey)) !== null) {
+            [$customerId, $byHistory] = [$known, true];
+        }
 
         return MpesaTransaction::query()->create([
             'source' => $source, 'import_id' => $importId, 'source_row' => $row, 'trans_id' => $receipt,
-            'amount' => $amount, 'paid_at' => $paidAt->utc(), 'account_reference' => $account, 'payer' => $payer, 'raw' => $raw,
+            'amount' => $amount, 'paid_at' => $paidAt->utc(), 'account_reference' => $account, 'payer' => $payer, 'payer_key' => $payerKey, 'raw' => $raw,
             'status' => match (true) {
                 $mismatch, $wrongHolder, $otherMethod !== null => MpesaTransaction::NEEDS_REVIEW,
                 $recorded !== null => MpesaTransaction::ALREADY_RECORDED,
@@ -527,6 +556,7 @@ final class MpesaPayments
                 $mismatch => 'This receipt is recorded in the app as KES '.Decimal::format($recordedTotal).', but the statement says KES '.Decimal::format($amount).'. Check which is right and correct the payment.',
                 $recorded !== null => 'This receipt was already recorded as a payment.',
                 $byPhone => 'Matched by the payer\'s phone number.',
+                $byHistory => 'Matched by the payer: every earlier payment from this phone and name was for '.Customer::query()->whereKey($customerId)->value('customer_number').'.',
                 $customerId === null => filled($account) && AccountMatcher::key($account) !== AccountMatcher::key((string) config('billing.business.mpesa_account', ''))
                     ? 'No customer has the account number "'.$account.'".'
                     : 'Paid to the shared account, so the customer must be chosen.',

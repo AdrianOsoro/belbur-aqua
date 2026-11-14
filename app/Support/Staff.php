@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Str;
 
 /**
  * The single definition of who may do what.
@@ -27,6 +28,22 @@ final class Staff
         'manage' => [self::ADMIN],
         'record-readings' => [self::ADMIN, self::METER_AGENT],
     ];
+
+    /**
+     * The account automatic work is recorded as (M-Pesa payments, reconnections the system runs). Created on
+     * first use: it cannot be signed in to (random password, undeliverable address).
+     */
+    public static function automatic(): User
+    {
+        $user = User::query()->firstOrCreate(['email' => config('mpesa.c2b.system_user_email')], [
+            'name' => 'Automatic (system)', 'role' => self::ADMIN, 'active' => true, 'password' => Str::random(64),
+        ]);
+        if ($user->email_verified_at === null) {
+            $user->forceFill(['email_verified_at' => now()])->saveQuietly();
+        }
+
+        return $user;
+    }
 
     /** Whether this (already loaded) user may use an ability. Inactive users may do nothing. */
     public static function permits(?User $user, string $ability): bool

@@ -11,4 +11,6 @@ return [
 
     // Staff phones that get a text when something needs attention (Settings → Text messages).
     'alert_phones' => (string) env('MONITORING_ALERT_PHONES', ''),
+    // Staff phones texted a short summary of the Today list every morning (admin:digest). Empty: no summary.
+    'digest_phones' => (string) env('MONITORING_DIGEST_PHONES', ''),
 ];

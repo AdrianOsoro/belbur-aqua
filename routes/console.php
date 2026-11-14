@@ -5,21 +5,29 @@ use App\Health\DataHealthScanner;
 use App\Jobs\QueueHeartbeat;
 use App\Jobs\SendSms;
 use App\Models\Bill;
+use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
+use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
+use App\Queries\TodayChecklist;
+use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
+use App\Services\EstimationService;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
+use App\Services\RecurringJobService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use App\Sms\PhoneNumber;
 use App\Support\ActivityLog;
+use App\Support\Automation;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\Staff;
 use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
@@ -36,8 +44,12 @@ Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
 
         return 1;
     }
-    $scanner->run($run);
-    $this->info('Data health scan finished: '.$run->results()->sum('finding_count').' findings.');
+    Automation::run('data-health:scan', function () use ($scanner, $run) {
+        $scanner->run($run);
+        $this->info($summary = 'Data health scan finished: '.$run->results()->sum('finding_count').' findings.');
+
+        return $summary;
+    });
 
     return 0;
 })->purpose('Run every data health check and store the results for the report');
@@ -70,30 +82,34 @@ Artisan::command('payments:apply-credit {--apply : Apply the credit; without it,
 // meet the disconnection rule (config/billing.php → collections). Messages are only logged until an
 // SMS provider is configured (config/sms.php).
 Artisan::command('sms:collections', function (CollectionsWorklist $worklist, CustomerNotifications $notify) {
-    $warnings = 0;
-    $warned = [];
-    foreach ($worklist->dueForDisconnection()->get() as $row) {
-        $notify->disconnectionWarning(Customer::query()->whereKey($row->id)->firstOrFail(), (string) $row->overdue, CarbonImmutable::parse($row->since)->format('j M Y'));
-        // (Only when warnings are on: switched off, these customers had no text at all before the field visit.)
-        if (config('sms.send.disconnection_warning', true)) {
-            $warned[(int) $row->id] = true;
-            $warnings++;
+    Automation::run('sms:collections', function () use ($worklist, $notify) {
+        $warnings = 0;
+        $warned = [];
+        foreach ($worklist->dueForDisconnection()->get() as $row) {
+            $notify->disconnectionWarning(Customer::query()->whereKey($row->id)->firstOrFail(), (string) $row->overdue, CarbonImmutable::parse($row->since)->format('j M Y'));
+            // (Only when warnings are on: switched off, these customers had no text at all before the field visit.)
+            if (config('sms.send.disconnection_warning', true)) {
+                $warned[(int) $row->id] = true;
+                $warnings++;
+            }
         }
-    }
-    // A customer due for disconnection gets the warning only: a reminder the same morning for a different
-    // amount ("KES 1,480.97 unpaid" beside "KES 1,248.00 overdue") contradicted it.
-    $reminders = 0;
-    foreach ($worklist->dueForReminder() as $row) {
-        $bill = Bill::query()->with('connection:id,customer_id')->whereKey(data_get($row, 'id'))->firstOrFail();
-        if (isset($warned[(int) $bill->connection->customer_id])) {
-            continue;
+        // A customer due for disconnection gets the warning only: a reminder the same morning for a different
+        // amount ("KES 1,480.97 unpaid" beside "KES 1,248.00 overdue") contradicted it.
+        $reminders = 0;
+        foreach ($worklist->dueForReminder() as $row) {
+            $bill = Bill::query()->with('connection:id,customer_id')->whereKey(data_get($row, 'id'))->firstOrFail();
+            if (isset($warned[(int) $bill->connection->customer_id])) {
+                continue;
+            }
+            if (config('sms.send.overdue_reminder', true)) {
+                $notify->overdueReminder($bill, (string) data_get($row, 'outstanding'));
+                $reminders++;
+            }
         }
-        if (config('sms.send.overdue_reminder', true)) {
-            $notify->overdueReminder($bill, (string) data_get($row, 'outstanding'));
-            $reminders++;
-        }
-    }
-    $this->info("Queued {$reminders} overdue reminders and checked {$warnings} customers due for disconnection.");
+        $this->info($summary = "Queued {$reminders} overdue reminders and checked {$warnings} customers due for disconnection.");
+
+        return $summary;
+    });
 
     return 0;
 })->purpose('Queue overdue reminders and disconnection warnings');
@@ -101,59 +117,190 @@ Artisan::command('sms:collections', function (CollectionsWorklist $worklist, Cus
 // Payment plans: mark completed or broken plans, and remind customers of instalments due in two days.
 // Runs before the collection texts so a broken plan's customer is reminded the same morning.
 Artisan::command('collections:review-plans', function (CollectionAgreementService $agreements, CollectionsWorklist $worklist) {
-    $result = $agreements->reviewAll();
-    $reminded = $agreements->remindUpcoming();
-    $this->info("Plans completed: {$result['completed']}, broken: {$result['broken']}. Instalment reminders: {$reminded}.");
+    Automation::run('collections:review-plans', function () use ($agreements, $worklist) {
+        $result = $agreements->reviewAll();
+        $reminded = $agreements->remindUpcoming();
+        $this->info("Plans completed: {$result['completed']}, broken: {$result['broken']}. Instalment reminders: {$reminded}.");
 
-    // Jobs for customers who paid or agreed a plan since being sent to the field are closed every morning too.
-    $stale = $worklist->cancelStaleDisconnectionJobs();
-    $this->info("Field-list disconnections no longer due: {$stale}.");
+        // Jobs for customers who paid or agreed a plan since being sent to the field are closed every morning too.
+        $stale = $worklist->cancelStaleDisconnectionJobs();
+        $this->info("Field-list disconnections no longer due: {$stale}.");
 
-    // An approved reconnection can stop qualifying (a bill falls due, a charge is added): withdraw it
-    // before a crew turns the water on for something the app will then refuse to record.
-    if (($reviewer = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first()) !== null) {
-        $this->info('Reconnection approvals withdrawn: '.app(ReconnectionService::class)->withdrawAllIneligible($reviewer).'.');
-    }
+        // An approved reconnection can stop qualifying (a bill falls due, a charge is added): withdraw it
+        // before a crew turns the water on for something the app will then refuse to record.
+        $withdrawn = app(ReconnectionService::class)->withdrawAllIneligible(Staff::automatic());
+        $this->info('Reconnection approvals withdrawn: '.$withdrawn.'.');
+
+        return "Plans completed {$result['completed']}, broken {$result['broken']}; instalment reminders {$reminded}; field jobs closed {$stale}; approvals withdrawn {$withdrawn}.";
+    });
 
     return 0;
 })->purpose('Review payment plans, remind instalments and tidy disconnection jobs and approvals');
+
+// Month-end on its own (Settings → Automation): estimate the meters still unread, then close the month once it is
+// complete. Each step waits its own number of days after the reading day; 0 leaves it to the administrator.
+Artisan::command('billing:month-end', function (EstimationService $estimates, BillingPeriodService $periods, BillingRun $run) {
+    if (! Automation::enabled('billing:month-end')) {
+        return 0;
+    }
+    Automation::run('billing:month-end', function () use ($estimates, $periods, $run) {
+        $done = [];
+        // The latest month whose reading round is done (from the reading day of the month after it).
+        $month = BusinessDate::today()->startOfMonth()->subMonth();
+        if (! ReadingRound::isDone($month)) {
+            $month = $month->subMonth();
+        }
+        if ($periods->isClosed($month)) {
+            $this->info($month->format('F Y').' is closed.');
+
+            return $month->format('F Y').' is already closed.';
+        }
+        $since = (int) ReadingRound::doneFrom($month)->diffInDays(BusinessDate::today());
+        $system = Staff::automatic();
+        $estimateAfter = (int) config('billing.estimation.auto_after_days', 0);
+        if ($estimateAfter > 0 && $since >= $estimateAfter && $run->summary($month, includeDisconnected: false)['missing_readings'] > 0) {
+            $result = $estimates->estimateMissing($month, $system);
+            $count = count($result['estimated']);
+            // A meter that could not be estimated (the estimate limit, no history) must be read: a job each, so it is not
+            // forgotten until the next month-end. One per meter and month.
+            foreach ($result['skipped'] as $number => $why) {
+                if (($connection = Connection::query()->where('connection_number', $number)->first()) !== null) {
+                    app(WorkOrderService::class)->raise('read-required:'.$connection->id.':'.$month->format('Y-m'), [
+                        'type' => 'METER_CHECK', 'connection_id' => $connection->id, 'title' => 'Read this meter for '.$month->format('F'),
+                        'description' => 'It could not be billed on an estimate: '.$why.' Record a reading on the reading page.',
+                    ], $system);
+                }
+            }
+            ActivityLog::record('estimated automatically', null, [], $month->format('F Y').': '.$count.' '.Str::plural('meter', $count).' billed on estimates automatically'
+                .($result['skipped'] ? '; '.count($result['skipped']).' left for a real reading' : '').'.');
+            $this->info($done[] = "Estimated {$count}; skipped ".count($result['skipped']).'.');
+        }
+        $closeAfter = (int) config('billing.auto_close_after_days', 0);
+        if ($closeAfter > 0 && $since >= $closeAfter) {
+            $missing = $run->summary($month)['missing_readings'];
+            $heldTexts = SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
+                ->whereIn('subject', DB::table('bills')->whereDate('billing_period', $month->toDateString())->selectRaw("CONCAT('bill:', id)"))->count();
+            if ($missing === 0 && $heldTexts === 0) {
+                $periods->close($month, $system);
+                ActivityLog::record('closed automatically', null, [], $month->format('F Y').' closed automatically: every meter billed and every bill text sent.');
+                $this->info($done[] = $month->format('F Y').' closed.');
+            } else {
+                $this->info($done[] = $month->format('F Y')." not closed: {$missing} unbilled, {$heldTexts} bill texts waiting.");
+            }
+        }
+
+        return $done === [] ? 'Nothing due yet for '.$month->format('F Y').'.' : implode(' ', $done);
+    });
+
+    return 0;
+})->purpose('Estimate unread meters and close the finished month, when switched on in Settings');
+
+// Repeating maintenance (Jobs → Repeating jobs): each is raised as a job on its due date.
+Artisan::command('jobs:recurring', function (RecurringJobService $recurring) {
+    Automation::run('jobs:recurring', function () use ($recurring) {
+        $this->info($summary = 'Repeating jobs raised: '.$recurring->raiseDue().'.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Raise repeating maintenance jobs that are due');
+
+// The morning summary: what the Today list holds, texted to the staff phones set in Settings → Automation, so the
+// admin knows what is waiting without opening every page. Once a day per phone (the subject is unique).
+Artisan::command('admin:digest', function (TodayChecklist $today) {
+    $phones = PhoneNumber::list((string) config('monitoring.digest_phones', ''));
+    if ($phones === []) {
+        return 0;
+    }
+    Automation::run('admin:digest', function () use ($today, $phones) {
+        $items = $today->items();
+        $lines = array_map(fn (array $item) => '- '.Str::limit(rtrim(Str::before($item['text'], '. '), '.:'), 90), array_slice($items, 0, 8));
+        $body = Messenger::plain($items === []
+            ? 'Belbur Aqua, '.BusinessDate::today()->format('j M').': nothing needs your attention today.'
+            // The link first: a long summary is cut from the end.
+            : 'Belbur Aqua, '.BusinessDate::today()->format('j M').', needs attention ('.route('dashboard').'):'."\n".implode("\n", $lines)
+                .(count($items) > 8 ? "\n".'and '.(count($items) - 8).' more' : ''));
+        $queued = 0;
+        foreach ($phones as $phone) {
+            try {
+                // (In its own savepoint: a duplicate aborts only that, not the work around it.)
+                $message = DB::transaction(fn () => SmsMessage::query()->create(['kind' => 'system_alert', 'subject' => 'digest:'.BusinessDate::today()->toDateString().':'.$phone,
+                    'phone' => $phone, 'body' => $body, 'status' => SmsMessage::QUEUED]));
+            } catch (UniqueConstraintViolationException) {
+                continue; // already sent today
+            }
+            SendSms::dispatch($message->id);
+            $queued++;
+        }
+        $this->info($summary = 'Summary of '.count($items).' '.Str::plural('item', count($items)).' texted to '.$queued.' '.Str::plural('phone', $queued).'.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Text staff a morning summary of what needs attention');
+
+// Reconnections the system runs (billing.reconnection_automatic): catches any a payment's own run missed
+// (a queue hiccup, a credit applied later, a fee paid off by an adjustment).
+Artisan::command('reconnections:advance', function (ReconnectionService $reconnections) {
+    if (! Automation::enabled('reconnections:advance')) {
+        return 0;
+    }
+    Automation::run('reconnections:advance', function () use ($reconnections) {
+        $requested = $approved = 0;
+        foreach ($reconnections->automaticCandidates() as $customerId) {
+            if (($customer = Customer::query()->find($customerId)) !== null) {
+                $done = $reconnections->advanceAutomatically($customer);
+                $requested += $done['requested'];
+                $approved += $done['approved'];
+            }
+        }
+        $this->info($summary = "Reconnections requested: {$requested}, approved: {$approved}.");
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Move paid-up reconnections on: request, approve and raise the field job');
 
 // Customers still due for disconnection some days after their warning go onto the field list. A command of
 // its own, after the 09:00 warnings: run before them, a "7 days after the warning" job came on day 8; and the
 // plan review must run before the warnings, or a broken plan's customer was warned a day late.
 Artisan::command('collections:field-list', function (CollectionsWorklist $worklist) {
     $days = (int) config('billing.collections.auto_field_after_days', 0);
-    $system = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first();
-    if ($days > 0 && $system !== null) {
-        $sent = 0;
-        foreach ($worklist->dueForDisconnection()->get() as $row) {
-            // Counted from the warning text; with warning texts switched off, from when the debt became due.
-            $from = config('sms.send.disconnection_warning', true) ? ($row->warned_at ?? $row->unreachable_at) : $row->since;
-            // By business day, like the warning itself (to the minute, one sent in the evening came a day late).
-            $fromDay = $from ? CarbonImmutable::parse((string) $from, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->toDateString() : null;
-            if ($row->connection_id && $fromDay !== null && $fromDay <= BusinessDate::today()->subDays($days)->toDateString()) {
-                $job = app(WorkOrderService::class)->raise('disconnection:'.$row->connection_id, [
-                    'type' => 'DISCONNECTION', 'connection_id' => (int) $row->connection_id,
-                    'title' => 'Disconnect for arrears ('.($row->warned_at ? 'warned '.CarbonImmutable::parse((string) $row->warned_at, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->format('j M') : ($row->unreachable_at ? 'could not be texted a warning: tell them in person' : 'overdue since '.CarbonImmutable::parse($row->since)->format('j M'))).')',
-                    'description' => 'Added automatically: KES '.Decimal::format((string) $row->overdue).' overdue since '.CarbonImmutable::parse($row->since)->format('j M Y').'. Record the disconnection once the water is off.',
-                ], $system);
-                $job->wasRecentlyCreated && $sent++;
+    if ($days > 0) {
+        Automation::run('collections:field-list', function () use ($worklist, $days) {
+            $system = Staff::automatic();
+            $sent = 0;
+            foreach ($worklist->dueForDisconnection()->get() as $row) {
+                // Counted from the warning text; with warning texts switched off, from when the debt became due.
+                $from = config('sms.send.disconnection_warning', true) ? ($row->warned_at ?? $row->unreachable_at) : $row->since;
+                // By business day, like the warning itself (to the minute, one sent in the evening came a day late).
+                $fromDay = $from ? CarbonImmutable::parse((string) $from, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->toDateString() : null;
+                if ($row->connection_id && $fromDay !== null && $fromDay <= BusinessDate::today()->subDays($days)->toDateString()) {
+                    $job = app(WorkOrderService::class)->raise('disconnection:'.$row->connection_id, [
+                        'type' => 'DISCONNECTION', 'connection_id' => (int) $row->connection_id,
+                        'title' => 'Disconnect for arrears ('.($row->warned_at ? 'warned '.CarbonImmutable::parse((string) $row->warned_at, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->format('j M') : ($row->unreachable_at ? 'could not be texted a warning: tell them in person' : 'overdue since '.CarbonImmutable::parse($row->since)->format('j M'))).')',
+                        'description' => 'Added automatically: KES '.Decimal::format((string) $row->overdue).' overdue since '.CarbonImmutable::parse($row->since)->format('j M Y').'. Record the disconnection once the water is off.',
+                    ], $system);
+                    $job->wasRecentlyCreated && $sent++;
+                }
             }
-        }
-        $this->info("Sent to the field list: {$sent}.");
+            $this->info($summary = "Sent to the field list: {$sent}.");
+
+            return $summary;
+        });
     }
 
     return 0;
 })->purpose('Put customers still due some days after their warning on the field list');
 
 // The account automatic M-Pesa payments are recorded as. It cannot be signed in to (unknown password,
-// undeliverable address) and is shown as "M-Pesa (automatic)" on payments and in the activity log.
+// undeliverable address) and is shown as "Automatic (system)" on payments and in the activity log.
 Artisan::command('mpesa:system-user', function () {
-    $user = User::query()->firstOrCreate(['email' => config('mpesa.c2b.system_user_email')], [
-        'name' => 'M-Pesa (automatic)', 'role' => Staff::ADMIN, 'active' => true, 'password' => Str::random(64),
-    ]);
-    $user->forceFill(['email_verified_at' => now()])->saveQuietly();
-    $this->info('Automatic payments will be recorded as "'.$user->name.'" ('.$user->email.'). Set MPESA_C2B_AUTO_RECORD=true to turn this on.');
+    $user = Staff::automatic();
+    $this->info('Automatic work is recorded as "'.$user->name.'" ('.$user->email.'). It is created on first use, so this command is optional.');
 
     return 0;
 })->purpose('Create the account automatic M-Pesa payments are recorded as');
@@ -246,6 +393,10 @@ Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
 Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('billing:month-end')->dailyAt('06:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('reconnections:advance')->everyTenMinutes()->withoutOverlapping();
 Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue

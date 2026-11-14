@@ -34,6 +34,9 @@ new class extends Component
 
     public bool $planNotify = true;
 
+    /** A promise to pay by one date: a one-instalment plan, with its own wording. */
+    public bool $promise = false;
+
     public string $holdUntil = '';
 
     public string $holdReason = '';
@@ -60,6 +63,11 @@ new class extends Component
         $this->planTotal = Decimal::compare($balance, '0') > 0 ? $balance : '';
         $this->planFirstDue = BusinessDate::today()->addDays(7)->toDateString();
         $this->planNotes = '';
+        // A promise to pay is a plan of one instalment: reminders and the disconnection list wait until its date
+        // (and the grace days), it closes by itself once the money comes in, and a missed one comes back to the
+        // admin as a broken plan on the Today list.
+        $this->promise = $what === 'promise';
+        $this->planCount = $this->promise ? '1' : '3';
         Flux::modal('collections-plan')->show();
     }
 
@@ -75,7 +83,9 @@ new class extends Component
         $service->createPlan(Customer::query()->findOrFail($this->customerId), (string) $this->planTotal, (int) $this->planCount,
             Carbon::parse($this->planFirstDue), $this->planFrequency, Auth::user(), $this->planNotes, $this->planNotify);
         Flux::modal('collections-plan')->close();
-        $this->dispatch('toast', message: 'Payment plan agreed. Reminders and disconnection are paused while it is kept.', type: 'success');
+        $this->dispatch('toast', message: $this->promise
+            ? 'Promise recorded. Reminders and disconnection wait until '.Carbon::parse($this->planFirstDue)->format('j M').'; it closes by itself when they pay, and comes back to you if they do not.'
+            : 'Payment plan agreed. Reminders and disconnection are paused while it is kept.', type: 'success');
         $this->dispatch('account-adjustment-recorded');
     }
 
@@ -218,6 +228,14 @@ new class extends Component
 
     <flux:modal name="collections-plan" class="w-full max-w-lg">
         <form wire:submit="createPlan" class="space-y-4">
+            @if ($promise)
+                <flux:heading size="lg">Promise to pay</flux:heading>
+                <flux:text>Until the date (and {{ CollectionAgreementService::GRACE_DAYS }} grace days) they get no overdue reminders and are not listed for disconnection. When the money comes in the promise closes by itself; if it does not, it shows on the Today list for a call and collections resume.</flux:text>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <flux:input wire:model.live.debounce.400ms="planTotal" type="number" step="0.01" label="Amount promised (KES)" />
+                    <flux:input wire:model.live="planFirstDue" type="date" label="Pay by" />
+                </div>
+            @else
             <flux:heading size="lg">Agree a payment plan</flux:heading>
             <flux:text>While the customer keeps to the plan they get no overdue reminders and are not listed for disconnection. New bills must still be paid on top. A missed instalment ends the plan.</flux:text>
             <div class="grid gap-3 sm:grid-cols-2">
@@ -230,6 +248,7 @@ new class extends Component
                 </flux:select>
                 <flux:input wire:model.live="planFirstDue" type="date" label="First instalment due" />
             </div>
+            @endif
             @if ($preview !== [])
                 <div class="max-h-40 overflow-y-auto rounded-lg border text-sm">
                     @foreach ($preview as $row)

@@ -156,10 +156,10 @@ class WorkOrderService
         // it as active. These jobs close themselves when the change is recorded on its own page.
         $connection = $order->connection_id !== null ? Connection::query()->find($order->connection_id) : null;
         if ($order->type === 'DISCONNECTION' && $connection !== null && $connection->status === 'ACTIVE') {
-            throw ValidationException::withMessages(['outcome' => 'Record the disconnection on the Disconnections page: that closes this job.']);
+            throw ValidationException::withMessages(['outcome' => 'Use Record disconnection on this job once the water is off: that closes it.']);
         }
         if ($order->type === 'RECONNECTION' && $connection !== null && $connection->status === 'DISCONNECTED') {
-            throw ValidationException::withMessages(['outcome' => 'Confirm the reconnection on the Reconnections page: that closes this job.']);
+            throw ValidationException::withMessages(['outcome' => 'Use Record reconnection on this job once the water is back on: that closes it.']);
         }
         if ($order->type === 'INSTALLATION' && $connection !== null && $connection->status === 'CLOSED') {
             throw ValidationException::withMessages(['outcome' => 'This application was closed: there is nothing to install.']);
