@@ -106,7 +106,9 @@ class SendSms implements ShouldQueue
             'error' => $result['error'] ?? null,
             'attempts' => $attempts,
             // When it was handed over: also for UNCONFIRMED, which may have gone out and counts toward the daily limit.
-            'sent_at' => in_array($result['status'], [SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::LOGGED], true) ? now() : null,
+            // (A failed re-send keeps the time an earlier send was handed over: wiped, a warning that may have reached
+            // the customer stopped counting and they were warned again the next morning.)
+            'sent_at' => in_array($result['status'], [SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::LOGGED], true) ? now() : $message->sent_at,
         ]);
         // A delivery report that beat the send's reply here.
         if (filled($result['provider_message_id'] ?? null) && ($early = Cache::pull(SmsDeliveryReportController::EARLY.$result['provider_message_id'])) !== null) {

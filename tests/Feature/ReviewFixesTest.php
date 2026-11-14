@@ -368,3 +368,14 @@ it('dates a held warning that never went out by when it really goes', function (
 
     expect($warning->fresh()->created_at->greaterThanOrEqualTo(now()->subMinute()))->toBeTrue();
 });
+
+it('keeps counting a warning whose re-send failed, but not one the network reported undelivered', function () {
+    $warning = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$this->customer->id.':2026-09-16',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::FAILED, 'attempts' => 2, 'sent_at' => now()->subDays(2),
+        'error' => 'Not enough SMS credit (InsufficientBalance)', 'created_at' => now()->subDays(2)]);
+    expect(app(CollectionsWorklist::class)->dueForDisconnection()->first()->warned_at)->not->toBeNull();
+
+    $warning->update(['error' => 'Not delivered: the phone was off or out of coverage (AbsentSubscriber)']);
+    $row = app(CollectionsWorklist::class)->dueForDisconnection()->first();
+    expect($row->warned_at)->toBeNull()->and($row->unreachable_at)->not->toBeNull();
+});

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\AccountAdjustment;
+use App\Models\BillingPeriod;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
@@ -98,6 +99,11 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
         ->assertSet('openingBalances.'.$this->customer->id, '2377.42')
         ->call('confirmBalance', $this->customer->id)
         ->assertHasErrors('balanceSource')
+        // An opening balance date in a closed month is refused where the date is (nothing showed before).
+        ->tap(fn () => BillingPeriod::query()->updateOrCreate(['period' => '2026-09-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]))
+        ->set('balanceSource', 'LIVE workbook')->set('balanceAsOf', '2026-09-30')->call('confirmBalance', $this->customer->id)->assertHasErrors('balanceAsOf')
+        ->tap(fn () => BillingPeriod::query()->where('period', '2026-09-01')->delete())
+        ->set('balanceAsOf', now()->toDateString())
         // A balance other than the sheet's (here the sign typed the wrong way) needs a reason on the row.
         ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')->set('openingBalances.'.$this->customer->id, '-2377.42')
         ->call('confirmBalance', $this->customer->id)

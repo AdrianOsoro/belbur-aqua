@@ -131,6 +131,9 @@ class CollectionAgreementService
         });
     }
 
+    /** Days a payment reversed during a plan has to be made good, like a new bill's due days. */
+    private const REVERSED_DUE_DAYS = 15;
+
     /**
      * Where a plan stands today.
      *
@@ -146,7 +149,9 @@ class CollectionAgreementService
         // entered a few seconds after agreeing was dated 10:00:00 and did not count). And not after the day
         // asked about (a review "as at 22 Nov" counted a payment of 25 Nov).
         $payments = DB::table('payments')->where('customer_id', $plan->customer_id)->whereNull('reversed_at')
-            ->where(fn ($q) => $q->where('paid_at', '>=', BusinessDate::instant($start))->orWhere('created_at', '>=', $start->format('Y-m-d H:i:s')))
+            // (Recorded since: one recorded before the plan with a later time that day was in the balance the plan was
+            // set from, and counted again it closed the plan "Paid in full" with money still owed.)
+            ->where('created_at', '>=', $start->format('Y-m-d H:i:s'))
             ->where('paid_at', '<', BusinessDate::instant(CarbonImmutable::parse($on->toDateString(), BusinessDate::timezone())->addDay()));
         // A water plan is kept with money for water: what went to a reconnection or new-service fee does not
         // count (a 3,000 new-service fee once "completed" a 3,000 water plan).
@@ -160,10 +165,29 @@ class CollectionAgreementService
         // plan was set from a balance that counted it. (Taken off what was paid instead, a bounced cheque broke the
         // plan the next morning; not counted at all, money moved away and back closed a plan "Paid in full".)
         $reversedSince = DB::table('payments')->where('customer_id', $plan->customer_id)
-            ->where('created_at', '<', $start->format('Y-m-d H:i:s'))->where('paid_at', '<', BusinessDate::instant($start))
+            ->where('created_at', '<', $start->format('Y-m-d H:i:s'))
             ->whereNotNull('reversed_at')->where('reversed_at', '>=', $start->format('Y-m-d H:i:s'));
-        $reversedTotal = Decimal::normalize((string) (clone $reversedSince)->sum('amount'));
-        $reversedDue = Decimal::normalize((string) (clone $reversedSince)->where('reversed_at', '<', BusinessDate::instant(CarbonImmutable::parse($graceCutoff, BusinessDate::timezone())->addDay()))->sum('amount'));
+        // (Only its water part: what it had paid on a reconnection or new-service fee is fee debt, and money that
+        // replaces it on the fee does not count as paid on the plan either, so a cheque made good on its own fee
+        // broke the plan.)
+        // (Due as a new bill would be, 15 days after the reversal, then the grace days: due after the grace days alone,
+        // it broke the plan days before the first instalment the customer was told about.)
+        $dueBefore = BusinessDate::instant(CarbonImmutable::parse($graceCutoff, BusinessDate::timezone())->subDays(self::REVERSED_DUE_DAYS)->addDay());
+        $reversedTotal = '0.00';
+        $reversedDue = '0.00';
+        foreach ((clone $reversedSince)->get(['id', 'amount', 'reversed_at']) as $reversed) {
+            $feePart = (string) DB::table('payment_allocation_adjustments as adj')->join('payment_allocations as pa', 'pa.id', '=', 'adj.payment_allocation_id')
+                ->where('pa.payment_id', $reversed->id)->where('adj.created_at', '>=', $start->format('Y-m-d H:i:s'))
+                ->where(fn ($q) => $q->whereNotNull('pa.reconnection_request_id')->orWhere(fn ($q) => $q->whereNotNull('pa.service_fee_id')
+                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', pa.service_fee_id))")))
+                ->sum(DB::raw('adj.previous_amount - adj.new_amount'));
+            $water = Decimal::subtract((string) $reversed->amount, Decimal::normalize($feePart));
+            $water = Decimal::compare($water, '0') > 0 ? $water : '0.00';
+            $reversedTotal = Decimal::add($reversedTotal, $water);
+            if ((string) $reversed->reversed_at < $dueBefore) {
+                $reversedDue = Decimal::add($reversedDue, $water);
+            }
+        }
         $newBills = DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->where('connections.customer_id', $plan->customer_id)->where('bills.status', '<>', 'VOID')->where('bills.created_at', '>', $start);
         $newBillsTotal = (string) (clone $newBills)->sum('bills.total_charges');

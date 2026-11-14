@@ -100,7 +100,12 @@ new class extends Component
         $this->resetValidation();
         $this->validate([
             'balanceSource' => ['required', 'string', 'max:500'],
-            'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
+            'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
+                // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
+                if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
+                    $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
+                }
+            }],
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         // A balance other than the spreadsheet's needs a reason on the row, as a changed reading does: a sign typed
@@ -160,7 +165,12 @@ new class extends Component
         if ($review['balances'] !== []) {
             $this->validate([
                 'balanceSource' => ['required', 'string', 'max:500'],
-                'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
+                'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
+                // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
+                if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
+                    $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
+                }
+            }],
             ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
             if (! $this->totalAgrees($review['importedTotal'])) {
                 throw ValidationException::withMessages(['expectedTotal' => 'Enter the spreadsheet\'s arrears total; it must equal the imported total before balances can be confirmed in bulk.']);
@@ -463,6 +473,10 @@ new class extends Component
                                         @if (($openingReadings[$installation->id] ?? (string) $installation->initial_reading) !== (string) $installation->initial_reading)
                                             <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the change" class="w-72" />
                                         @endif
+                                        {{-- (On the row: it was printed only below the table, off-screen.) --}}
+                                        @if ($errorInstallationId === $installation->id)
+                                            @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                        @endif
                                     @endif
                                 </div>
                             @empty
@@ -508,7 +522,7 @@ new class extends Component
     </div>
     {{ $customers->links() }}
 
-    @error('openingReading')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+    @if ($errorInstallationId === null)@error('openingReading')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror @endif
     {{-- (Only when no row shows it: it was printed twice, the second time off-screen.) --}}
     @if ($refusedRow === null)@error('openingBalance')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror @endif
     @error('balanceSource')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror

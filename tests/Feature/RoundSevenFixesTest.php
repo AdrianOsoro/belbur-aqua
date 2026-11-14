@@ -1258,6 +1258,9 @@ it('does not break a plan the morning after a cheque from before it bounced', fu
     $this->travel(1)->days();
 
     expect($agreements->progress($plan->fresh())['onTrack'])->toBeTrue();
+    // Due like a new bill: still on track a week later, before the first instalment's grace runs out.
+    $this->travel(6)->days();
+    expect($agreements->progress($plan->fresh())['onTrack'])->toBeTrue();
 });
 
 it('refuses a cash payment or deposit dated in a closed month', function () {
@@ -1280,13 +1283,20 @@ it('refuses a close dated on the 1st of a closed month with nothing to bill', fu
         ->toThrow(ValidationException::class, 'November 2026 is closed');
 });
 
-it('raises no meter-fault job from a not-read report for an inactive customer', function () {
+it('sends no crew for a meter reported broken for an inactive customer, but still returns it as faulty', function () {
     $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-26');
+    app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2026-11-02'), 'Leaving', $this->admin);
     $installation->connection->customer->update(['status' => 'INACTIVE']);
+    $this->travel(1)->hours();
 
     app(MissedReadingService::class)->report($installation, Carbon::parse('2026-11-01'), 'METER_BROKEN', $this->admin);
+    expect(WorkOrder::query()->where('type', 'METER_FAULT')->open()->count())->toBe(0)
+        ->and(WorkOrder::query()->where('type', 'METER_FAULT')->value('outcome'))->toBe(WorkOrderService::CUSTOMER_DEACTIVATED);
 
-    expect(WorkOrder::query()->where('type', 'METER_FAULT')->count())->toBe(0);
+    $this->travel(1)->hours();
+    app(ConnectionChangeService::class)->close($installation->connection->fresh(), null, now(), 'Moved away', $this->admin);
+    expect($installation->meter->fresh()->status)->toBe('FAULTY');
 });
 
 it('refuses removing a deposit in a closed month, and names where a payment was already moved', function () {
@@ -1303,4 +1313,16 @@ it('refuses removing a deposit in a closed month, and names where a payment was 
     app(PaymentReversalService::class)->transfer($payment, $other, $this->admin, 'Wrong account');
     expect(fn () => app(PaymentReversalService::class)->transfer($payment, $other, $this->admin, 'Wrong account'))
         ->toThrow(ValidationException::class, 'already moved to R28-TO');
+});
+
+it('does not count a payment recorded before the plan with a later time that day as paid on the plan', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    // Recorded at 09:00 with 17:00 as the time received (a typo), before the plan agreed at 10:00.
+    app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', now()->setTime(17, 0), $this->admin, 'R29-T');
+    $this->travel(1)->hours();
+    $plan = app(CollectionAgreementService::class)->createPlan($customer, '1200', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+
+    expect(app(CollectionAgreementService::class)->progress($plan->fresh())['paid'])->toBe('0.00');
 });
