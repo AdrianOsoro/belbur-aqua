@@ -97,7 +97,7 @@ new class extends Component
             $limit = $typical !== null && (float) $typical > 0 ? 3 * (float) $typical * $months : 30.0 * $months;
             if ($used >= 5 && $used > $limit) {
                 $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ since the last reading ('.\App\Support\Decimal::format($last, 2)
-                    .'), more than '.($typical !== null && (float) $typical > 0 ? 'three times the usual '.\App\Support\Decimal::format((string) round((float) $typical * $months, 2), 2) : 'the '.\App\Support\Decimal::format((string) $limit, 0).' expected of a new meter').' m³. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+                    .'), more than '.($typical !== null && (float) $typical > 0 ? 'three times the usual '.\App\Support\Decimal::format((string) round((float) $typical * $months, 2), 2).' m³' : 'the '.\App\Support\Decimal::format((string) $limit, 0).' m³ expected of a new meter').'. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
 
                 return;
             }

@@ -115,6 +115,15 @@ new class extends Component
     {
         abort_unless(Gate::allows('manage'), 403);
         $this->validateFee();
+        // (Refused here, before the summary: "Charge KES 0.00", or a charge to an inactive customer, was offered and
+        // refused only on Charge.)
+        if (\App\Support\Decimal::compare($this->feeTotal(), '0') <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['standardFee' => 'The total New Service Fee must be greater than zero.']);
+        }
+        $customer = Connection::query()->with('customer')->find($this->selectedConnectionId)?->customer;
+        if ($customer !== null && $customer->status !== 'ACTIVE') {
+            throw \Illuminate\Validation\ValidationException::withMessages(['connection' => $customer->name.' is inactive: reactivate the customer before charging a fee.']);
+        }
         Flux::modal('confirm-service-fee')->show();
     }
 

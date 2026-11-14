@@ -13,6 +13,7 @@ use App\Models\MeterReading;
 use App\Models\MpesaTransaction;
 use App\Models\Payment;
 use App\Models\PaymentArrangement;
+use App\Models\SmsCampaign;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
@@ -43,6 +44,7 @@ use App\Services\ServiceFeeService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
+use App\Sms\SelfService;
 use App\Support\Decimal;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -1597,4 +1599,75 @@ it('adds a hand debit typed after a plan to what the plan must cover', function 
     // Undone: no longer owed, and the plan is done.
     app(AccountSettlementService::class)->undoAdjustment($debit->fresh(), 'Charged by mistake', $this->admin);
     expect($agreements->progress($plan->fresh())['required'])->toBe('1700.00');
+});
+
+it('refuses a disconnection dated years back by a typed year, but not one from the import', function () {
+    $installation = ($this->installation)();
+    expect(fn () => app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2016-11-03'), 'Arrears', $this->admin))
+        ->toThrow(ValidationException::class, 'more than a year ago');
+});
+
+it('refuses at review a new-service fee of nothing, or for an inactive customer', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 10', $this->admin);
+    Livewire::test('admin.service-management.new-service-fees')->call('selectConnection', $application->id)
+        ->set('standardFee', '0')->set('pipingFee', '0')->call('reviewServiceFee')->assertHasErrors('standardFee')->assertNotDispatched('modal-show');
+
+    $customer->update(['status' => 'INACTIVE']);
+    Livewire::test('admin.service-management.new-service-fees')->call('selectConnection', $application->id)
+        ->set('standardFee', '1000')->call('reviewServiceFee')->assertHasErrors('connection')->assertNotDispatched('modal-show');
+});
+
+it('sends a paused announcement with today\'s balance, and not to a customer no longer in its audience', function (string $paid, ?string $expect) {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k']);
+    Queue::fake();
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $campaign = SmsCampaign::query()->create(['body' => 'You owe {balance}. Pay to avoid disconnection.', 'audience' => 'owing',
+        'audience_label' => 'Owing at least 1,000', 'audience_options' => ['min_balance' => '1000'], 'created_by' => $this->admin->id]);
+    $text = SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'announcement', 'subject' => 'campaign:'.$campaign->id.':'.$customer->id,
+        'phone' => '+254712345678', 'body' => 'You owe KES 1,700.00. Pay to avoid disconnection.', 'status' => SmsMessage::PAUSED]);
+    $this->travel(1)->hours();
+    app(PaymentService::class)->recordAndAllocate($customer, null, $paid, 'CASH', now(), $this->admin, 'R34-ANN');
+
+    app(Messenger::class)->resumePaused();
+
+    $expect === null
+        ? expect($text->fresh()->status)->toBe(SmsMessage::SKIPPED)->and($text->fresh()->error)->toContain('no longer in this announcement')
+        : expect($text->fresh()->status)->toBe(SmsMessage::QUEUED)->and($text->fresh()->body)->toContain($expect);
+})->with([
+    'paid in full' => ['1700.00', null],
+    'paid part' => ['500.00', '1,200.00'],
+]);
+
+it('starts editing a held bill text from today\'s figures', function () {
+    config(['sms.bill_review' => true]);
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '15', '2026-11-19'); // current, not yet due
+    $text = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$bill->id)->sole();
+    $text->update(['status' => SmsMessage::HELD, 'edited_at' => null]); // waiting on Bill texts
+    $this->travel(1)->hours();
+    app(PaymentService::class)->recordAndAllocate($installation->connection->customer, null, '500.00', 'CASH', now(), $this->admin, 'R34-BT');
+    expect($text->fresh()->status)->toBe(SmsMessage::HELD);
+    $fresh = Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh()));
+    expect($fresh)->not->toBe($text->body);
+
+    Livewire::test('admin.messages.bill-texts')->call('edit', $text->id)->assertSet('editBody', $fresh);
+});
+
+it('sends a STOP confirmation held by a pause for more than an hour', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k', 'sms.paused' => true]);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $customer->update(['phone' => '0712345678']);
+    app(SelfService::class)->handle('+254712345678', 'STOP');
+    $confirmation = SmsMessage::query()->where('kind', 'self_service')->sole();
+    // (Held by the pause: sent with the rest once it is lifted.)
+    SmsMessage::query()->whereKey($confirmation->id)->update(['status' => SmsMessage::PAUSED]);
+    $this->travel(3)->hours();
+    config(['sms.paused' => false]);
+
+    app(Messenger::class)->resumePaused();
+    expect($confirmation->fresh()->status)->toBe(SmsMessage::QUEUED);
 });

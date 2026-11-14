@@ -83,7 +83,9 @@ final class SelfService
                 $isBalance => $this->balanceText($customer).$phoneLine,
                 default => 'Belbur Aqua: text BAL to get your water balance, or STOP to stop announcements.'.$phoneLine,
             };
-            $this->messenger->queue($customer, 'self_service', $body, toPhone: $phone);
+            // (A STOP or START confirmation is marked: it is still news after a pause, unlike a balance an hour old.
+            // Dropped as out of date, the customer never learnt the opt-out took, and a second STOP got no reply.)
+            $this->messenger->queue($customer, 'self_service', $body, $optOut !== null ? 'opt:'.($optOut ? 'stop' : 'start').':'.$phone.':'.now()->format('YmdHisv') : null, toPhone: $phone);
         }
     }
 

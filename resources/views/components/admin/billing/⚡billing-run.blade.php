@@ -93,8 +93,8 @@ new class extends Component
             return;
         }
         $this->editingTextId = $message->id;
-        $this->textBody = $message->body;
-        $this->textOriginal = $message->body;
+        $this->textBody = app(\App\Sms\Messenger::class)->refreshHeldBillText($message);
+        $this->textOriginal = $this->textBody;
     }
 
     public function saveText(): void

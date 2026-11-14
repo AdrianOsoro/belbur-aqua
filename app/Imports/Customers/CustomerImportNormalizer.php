@@ -287,7 +287,7 @@ final class CustomerImportNormalizer
         if (! $reading && $type === 'text') {
             // (Said on the review: a sheet misread this way became a refundable credit with nothing to show for it.)
             if (preg_match('/\A\(.*\)\z/u', $value) === 1) {
-                $issues[] = $this->issue('BRACKETED_CREDIT', $field, 'Brackets are read as minus: these arrears are imported as a credit. Check the sheet meant a credit.', 'warning');
+                $issues[] = $this->issue('BRACKETED_CREDIT', $field, 'Brackets are read as minus: the go-live checklist will show these arrears as a credit. Check the sheet meant a credit.', 'warning');
             }
             $value = $this->plainMoney($value);
         }

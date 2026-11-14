@@ -227,7 +227,7 @@ it('accepts connection-date equality and same-day transitions', function () {
 
 it('preserves support for legacy null connection dates', function () {
     $this->connection->update(['connected_at' => null]);
-    $this->service->disconnect($this->connection, Carbon::parse('2025-01-01'), 'Reason', $this->admin);
+    $this->service->disconnect($this->connection, Carbon::parse('2026-01-01'), 'Reason', $this->admin);
     expect($this->connection->fresh()->status)->toBe('DISCONNECTED');
 });
 

@@ -145,7 +145,7 @@ new class extends Component
         $this->bulkResult = null;
         $this->validate([
             'selected' => ['required', 'array', 'min:1'],
-            'bulkDate' => ['required', 'date', 'before_or_equal:'.\App\Support\BusinessDate::today()->toDateString()],
+            'bulkDate' => ['bail', 'required', 'date', 'before_or_equal:'.\App\Support\BusinessDate::today()->toDateString(), fn (string $attribute, mixed $value, \Closure $fail) => \App\Support\BusinessDate::isLongAgo(Carbon::parse((string) $value)) ? $fail('The disconnection date '.\App\Support\BusinessDate::LONG_AGO_MESSAGE) : null],
             'bulkReason' => ['required', 'string', 'max:255'],
             'bulkNotes' => ['nullable', 'string', 'max:2000'],
         ], ['selected.required' => 'Tick the customers to disconnect first.', 'bulkDate.before_or_equal' => 'The disconnection date cannot be in the future.']);
@@ -348,10 +348,13 @@ new class extends Component
             ],
 
             'effectiveDate' => [
+                'bail',
                 'required',
                 'date',
                 // Caught on review, not only on the final confirm.
                 'before_or_equal:'.\App\Support\BusinessDate::today()->toDateString(),
+                // (Nor a year typed wrong: dated 2016 for 2026, the months before it could no longer be billed.)
+                fn (string $attribute, mixed $value, \Closure $fail) => \App\Support\BusinessDate::isLongAgo(Carbon::parse((string) $value)) ? $fail('The disconnection date '.\App\Support\BusinessDate::LONG_AGO_MESSAGE) : null,
             ],
 
             'reason' => [

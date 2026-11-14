@@ -124,8 +124,8 @@ new #[Title('Bill texts to approve')] class extends Component
             return;
         }
         $this->editingId = $message->id;
-        $this->editBody = $message->body;
-        $this->editingOriginal = $message->body;
+        $this->editBody = app(Messenger::class)->refreshHeldBillText($message);
+        $this->editingOriginal = $this->editBody;
         Flux::modal('edit-bill-text')->show();
     }
 

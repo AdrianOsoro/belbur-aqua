@@ -60,7 +60,7 @@ class ConnectionStatusService
                 ]);
             }
 
-            $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
+            $this->lifecycle->validateEffectiveDate($connection, $effectiveDate, $historical);
             // Backdated over a month already billed: that month would have been without water from its 1st, yet
             // keep its water charge and standing fee.
             $billed = Bill::query()->where('connection_id', $connection->id)->where('status', '<>', 'VOID')

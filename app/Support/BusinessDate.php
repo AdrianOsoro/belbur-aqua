@@ -28,7 +28,7 @@ final class BusinessDate
 
     public static function isLongAgo(CarbonInterface $date): bool
     {
-        return $date->toDateString() < self::today()->subYear()->toDateString();
+        return $date->toDateString() < self::today()->subYearNoOverflow()->toDateString();
     }
 
     public static function isFuture(CarbonInterface $date): bool

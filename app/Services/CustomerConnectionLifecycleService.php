@@ -161,10 +161,16 @@ class CustomerConnectionLifecycleService
         });
     }
 
-    public function validateEffectiveDate(Connection $connection, CarbonInterface $effectiveDate): void
+    /** @param  bool  $historical  recorded from before go-live (the import), whose past dates are real */
+    public function validateEffectiveDate(Connection $connection, CarbonInterface $effectiveDate, bool $historical = false): void
     {
         $date = CarbonImmutable::instance($effectiveDate)->startOfDay();
         $this->validateNotFuture($date, 'effective_date');
+        // (Nor a year typed wrong: a disconnection dated 2016 for 2026 took the months before it off the reading
+        // lists, and their water could no longer be billed.)
+        if (! $historical && BusinessDate::isLongAgo($date)) {
+            throw ValidationException::withMessages(['effective_date' => 'The date '.BusinessDate::LONG_AGO_MESSAGE]);
+        }
 
         if ($connection->connected_at !== null
             && $date->lt(CarbonImmutable::parse($connection->connected_at)->startOfDay())) {

@@ -10,6 +10,7 @@ use App\Models\Payment;
 use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
 use App\Models\ServiceInterruption;
+use App\Models\SmsCampaign;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Queries\BillTextInbox;
@@ -552,6 +553,10 @@ final class Messenger
         } elseif ($message->edited_at === null && ($payment = $this->paymentOf($message)) !== null) {
             // A paused receipt's "New balance" was the balance when it was written.
             $released = $waiting()->whereNull('edited_at')->update($changes + ['body' => self::plain(app(CustomerNotifications::class)->receiptBody($payment))]);
+        } elseif ($message->customer !== null && ($campaign = $this->campaignOf($message)) !== null) {
+            // So is a paused announcement's {balance}: written again with today's.
+            $balance = app(AccountService::class)->accountBalances([$message->customer->id])->get($message->customer->id);
+            $released = $waiting()->update($changes + ['body' => self::plain(MessageTemplate::render($campaign->body, $message->customer, $balance))]);
         }
         if ($released === 0) {
             $released = $waiting()->update($changes);
@@ -572,6 +577,12 @@ final class Messenger
         }
         if ($customer !== null && $message->kind === 'announcement' && $customer->sms_opt_out) {
             return 'Not sent: the customer texted STOP for announcements.';
+        }
+        // An announcement that waited (paused, failed) and whose audience the customer has left since, such as
+        // "owing at least 1,000" after paying in full: it told a customer who had paid to pay or be disconnected.
+        if ($customer !== null && $from !== SmsMessage::QUEUED && ($campaign = $this->campaignOf($message)) !== null
+            && ! Customer::query()->whereKey($customer->id)->whereIn('id', app(MessageAudience::class)->query($campaign->audience, $campaign->audience_options ?? []))->exists()) {
+            return 'Not sent: the customer is no longer in this announcement\'s audience.';
         }
         if ($message->kind === 'bill_issued') {
             $bill = $this->billOf($message);
@@ -668,7 +679,7 @@ final class Messenger
             return 'Not sent: the meter was read after all.';
         }
         // A text that waited (paused, or failed and sent again) is only worth sending while it is still news.
-        $maxAgeHours = ['self_service' => 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
+        $maxAgeHours = ['self_service' => str_starts_with((string) $message->subject, 'opt:') ? null : 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
         if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
             return 'Not sent: out of date, it waited more than '.($maxAgeHours < 24 ? $maxAgeHours.' '.($maxAgeHours === 1 ? 'hour' : 'hours') : ($maxAgeHours / 24).' days').'.';
         }
@@ -751,6 +762,31 @@ final class Messenger
     {
         return $message->kind === 'payment_received' && preg_match('/\Apayment:(\d+)\z/', (string) $message->subject, $match) === 1
             ? Payment::query()->find((int) $match[1]) : null;
+    }
+
+    /**
+     * A held bill text not edited yet, rebuilt with today's figures and stored, as it would be when sent: an edit starts
+     * from it (started from the figures of the day the bill was issued, a customer who had paid in full was told to
+     * pay the whole bill, and the "account changed since the edit" check could not see it). Returns the body.
+     */
+    public function refreshHeldBillText(SmsMessage $message): string
+    {
+        if ($message->edited_at !== null || ($bill = $this->billOf($message)) === null) {
+            return (string) $message->body;
+        }
+        $notifications = app(CustomerNotifications::class);
+        $fresh = self::plain(str_contains((string) $message->subject, ':corrected:') ? $notifications->correctedBillBody($bill) : $notifications->billBody($bill));
+        if ($fresh !== $message->body) {
+            SmsMessage::query()->whereKey($message->id)->whereNull('edited_at')->where('body', (string) $message->body)->update(['body' => $fresh, 'updated_at' => now()]);
+        }
+
+        return (string) SmsMessage::query()->whereKey($message->id)->value('body');
+    }
+
+    private function campaignOf(SmsMessage $message): ?SmsCampaign
+    {
+        return $message->kind === 'announcement' && preg_match('/\Acampaign:(\d+):\d+\z/', (string) $message->subject, $match) === 1
+            ? SmsCampaign::query()->find((int) $match[1]) : null;
     }
 
     private function billOf(SmsMessage $message): ?Bill
