@@ -83,9 +83,24 @@ new #[Title('Bill texts to approve')] class extends Component
         return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD);
     }
 
+    /** @var array<int, true> edited texts the admin was told are out of date and chose to send as they are */
+    #[\Livewire\Attributes\Locked]
+    public array $sendAsItIs = [];
+
     public function sendOne(int $id, Messenger $messenger): void
     {
         Staff::admin(Auth::user());
+        // (An edited text the account has moved on from still shows the old figures: sent on its own without a word,
+        // a customer who had paid was told to pay the whole bill. Said first; a second Send sends it as it is.)
+        $held = $this->held()->find($id);
+        if ($held !== null && $held->edited_at !== null && $held->customer_id !== null && ! isset($this->sendAsItIs[$id])
+            && \App\Queries\BillTextInbox::accountChangedSince((int) $held->customer_id, $held->edited_at)) {
+            $this->sendAsItIs[$id] = true;
+            $this->dispatch('toast', type: 'warning', message: 'The customer paid or the account changed since this text was edited: it still shows the old figures. Edit it to see today\'s, or press Send again to send it as it is.');
+
+            return;
+        }
+        unset($this->sendAsItIs[$id]);
         $sent = $messenger->release($this->held()->whereKey($id)->get(), oneByOne: true);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
         // What happens next is known now, not from the text's status (the send job has not run yet).
@@ -128,6 +143,12 @@ new #[Title('Bill texts to approve')] class extends Component
             return;
         }
         $this->editingId = $message->id;
+        // (Edited before the account changed: reopened with today's figures, the old ones were what went out.)
+        if ($message->edited_at !== null && $message->customer_id !== null && \App\Queries\BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
+            SmsMessage::query()->whereKey($message->id)->where('body', (string) $message->body)->update(['edited_at' => null]);
+            $message->refresh();
+            $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
+        }
         $this->editBody = app(Messenger::class)->refreshHeldBillText($message);
         $this->editingOriginal = $this->editBody;
         $this->editingOpenedAt = now()->toIso8601String();
@@ -342,7 +363,8 @@ new #[Title('Bill texts to approve')] class extends Component
                                 <span class="block text-xs text-zinc-500">{{ $text->usual !== null ? 'usually '.Decimal::format((string) $text->usual, 1) : 'no history' }}</span>
                             </td>
                             <td data-label="Bill" class="whitespace-nowrap text-right"><x-ui.money :amount="(string) $text->total_charges" /><span class="block text-xs text-zinc-500">{{ \Carbon\Carbon::parse($text->billing_period)->format('M Y') }}</span></td>
-                            <td data-label="Check">
+                            {{-- (Wraps: one long check kept the row's Send and menu off-screen at desktop width.) --}}
+                            <td data-label="Check" class="min-w-56 max-w-80 !whitespace-normal">
                                 @if ($text->warning)
                                     <span class="text-xs font-medium text-amber-800">{{ $text->warning }}</span>
                                 @else

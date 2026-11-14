@@ -361,7 +361,7 @@ new class extends Component
                     </button>
                     <button type="button" wire:click="$set('actionFilter', 'SKIP')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'SKIP' ? 'ring-2 ring-zinc-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['SKIP']) }}</span>
-                        <span class="text-sm text-zinc-500">rows will be skipped (see notes)</span>
+                        <span class="text-sm text-zinc-500">{{ $counts['SKIP'] === 1 ? 'row' : 'rows' }} will be skipped (see notes)</span>
                     </button>
                 </div>
 

@@ -1748,3 +1748,34 @@ it('dates an edited bill text when its editor opened, so a payment while it was 
     expect($text->fresh()->edited_at->lte($opened->addSecond()))->toBeTrue()
         ->and(BillTextInbox::accountChangedSince($installation->connection->customer_id, $text->fresh()->edited_at))->toBeTrue();
 });
+
+it('warns before sending on its own an edited bill text the account has moved on from, and reopens it with today\'s figures', function () {
+    config(['sms.bill_review' => true]);
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '15', '2026-11-19');
+    $text = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$bill->id)->sole();
+    $text->update(['status' => SmsMessage::HELD, 'body' => $text->body.' Thank you.', 'edited_at' => now()]);
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($installation->connection->customer, null, '500.00', 'CASH', now(), $this->admin, 'R35-ED');
+
+    $page = Livewire::test('admin.messages.bill-texts')->call('sendOne', $text->id)->assertDispatched('toast', type: 'warning');
+    expect($text->fresh()->status)->toBe(SmsMessage::HELD);
+
+    $fresh = Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh()));
+    Livewire::test('admin.messages.bill-texts')->call('edit', $text->id)->assertSet('editBody', $fresh);
+
+    // Told, and sent anyway as it is: the second Send goes.
+    $text->update(['body' => 'Edited: KES 1,700.00', 'edited_at' => now()->subMinute()]);
+    $page->call('sendOne', $text->id);
+    $page->call('sendOne', $text->id);
+    expect($text->fresh()->status)->not->toBe(SmsMessage::HELD);
+});
+
+it('checks the bulk disconnection date again when confirming, keeping the ticks', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02');
+    Livewire::test('admin.service-management.disconnections')->set('selected', [(string) $installation->connection_id])
+        ->set('bulkDate', '2016-11-10')->set('bulkReason', 'Arrears')->call('disconnectSelected')->assertHasErrors('bulkDate')
+        ->assertSet('selected', [(string) $installation->connection_id]);
+    expect($installation->connection->fresh()->status)->toBe('ACTIVE');
+});

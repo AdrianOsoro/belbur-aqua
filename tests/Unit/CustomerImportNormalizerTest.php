@@ -613,4 +613,12 @@ final class CustomerImportNormalizerTest extends TestCase
         self::assertSame('-500.00', $result['normalized']['OpeningArrears']);
         self::assertContains('BRACKETED_CREDIT', array_column($result['issues'], 'code'));
     }
+
+    public function test_a_currency_before_the_brackets_is_read_as_a_credit_too(): void
+    {
+        $result = $this->normalize(['OpeningArrears' => 'KES (300)'], ['OpeningArrears' => 'text']);
+
+        self::assertSame('-300.00', $result['normalized']['OpeningArrears']);
+        self::assertContains('BRACKETED_CREDIT', array_column($result['issues'], 'code'));
+    }
 }

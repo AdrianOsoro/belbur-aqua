@@ -286,7 +286,7 @@ final class CustomerImportNormalizer
         // and only when what is left is still an exact decimal (parsed below as usual).
         if (! $reading && $type === 'text') {
             // (Said on the review: a sheet misread this way became a refundable credit with nothing to show for it.)
-            if (preg_match('/\A\(.*\)\z/u', $value) === 1) {
+            if (preg_match('/\A(?:(?:KES|KSHS?|SH)\.?\s*)?\(.*\)\z/iu', $value) === 1) {
                 $issues[] = $this->issue('BRACKETED_CREDIT', $field, 'Brackets are read as minus: the go-live checklist will show these arrears as a credit. Check the sheet meant a credit.', 'warning');
             }
             $value = $this->plainMoney($value);
@@ -330,6 +330,8 @@ final class CustomerImportNormalizer
     {
         $text = $value; // not trimmed: stray spaces stay an error, as for every other decimal
         $negative = false;
+        // The currency first, then the brackets: "KES (300)" as well as "(KES 300)".
+        $text = (string) preg_replace('/\A(?:KES|KSHS?|SH)\.?\s*(?=\()/i', '', $text);
         if (preg_match('/\A\((.*)\)\z/u', $text, $match) === 1) {
             [$negative, $text] = [true, trim($match[1])];
         }

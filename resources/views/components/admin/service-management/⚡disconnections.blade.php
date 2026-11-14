@@ -143,19 +143,27 @@ new class extends Component
     public function reviewBulk(): void
     {
         $this->bulkResult = null;
-        $this->validate([
+        $this->validate(...$this->bulkRules());
+        Flux::modal('confirm-bulk-disconnect')->show();
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, string>} the bulk form's rules and messages */
+    private function bulkRules(): array
+    {
+        return [[
             'selected' => ['required', 'array', 'min:1'],
             'bulkDate' => ['bail', 'required', 'date', 'before_or_equal:'.\App\Support\BusinessDate::today()->toDateString(), fn (string $attribute, mixed $value, \Closure $fail) => \App\Support\BusinessDate::isLongAgo(Carbon::parse((string) $value)) ? $fail('The disconnection date '.\App\Support\BusinessDate::LONG_AGO_MESSAGE) : null],
             'bulkReason' => ['required', 'string', 'max:255'],
             'bulkNotes' => ['nullable', 'string', 'max:2000'],
-        ], ['selected.required' => 'Tick the customers to disconnect first.', 'bulkDate.before_or_equal' => 'The disconnection date cannot be in the future.']);
-        Flux::modal('confirm-bulk-disconnect')->show();
+        ], ['selected.required' => 'Tick the customers to disconnect first.', 'bulkDate.before_or_equal' => 'The disconnection date cannot be in the future.']];
     }
 
     /** Record the disconnection of every ticked connection, each on its own; one failing does not stop the rest. */
     public function disconnectSelected(ConnectionStatusService $service): void
     {
-        $this->validate(['bulkDate' => ['required', 'date'], 'bulkReason' => ['required', 'string', 'max:255'], 'bulkNotes' => ['nullable', 'string', 'max:2000']]);
+        // (The same checks as before the dialog opened: its date can be changed inside it, and 2016 typed there failed
+        // every ticked row instead of the field.)
+        $this->validate(...$this->bulkRules());
         $result = ['done' => [], 'failed' => []];
         foreach ($this->selectedIds() as $connectionId) {
             $connection = Connection::query()->with('customer:id,name')->find($connectionId);
