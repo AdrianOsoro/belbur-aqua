@@ -121,7 +121,7 @@ final class BillingDocuments
         ];
     }
 
-    /** @return array{customer: Customer, ledger: LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string}>, accountBalance: string} */
+    /** @return array{customer: Customer, ledger: LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}>, accountBalance: string} */
     public function statement(Customer $customer): array
     {
         return [

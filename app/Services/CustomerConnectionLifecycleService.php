@@ -111,7 +111,7 @@ class CustomerConnectionLifecycleService
                     }
                 }
             }
-            $reactivated = ($attributes['status'] ?? null) === 'ACTIVE' && $customer->exists && $customer->status === 'INACTIVE';
+            $reactivated = $attributes['status'] === 'ACTIVE' && $customer->exists && $customer->status === 'INACTIVE';
             $customer->fill($attributes)->save();
             // Back again: a meter fault cancelled only because they were deactivated is open again (the meter was never
             // fixed; a later change of owner left it behind and the broken meter went back into stock).

@@ -421,7 +421,7 @@ class AccountService
             );
     }
 
-    /** @return LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string}> */
+    /** @return LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}> */
     public function paginatedLedger(
         Customer $customer,
         int $perPage = 50,
@@ -459,7 +459,7 @@ class AccountService
             ->get();
         $total = (int) $snapshot->first()?->total;
 
-        /** @var Collection<int, object{entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}> $ledgerRows */
+        /** @var Collection<int, object{entry_id: int, entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}> $ledgerRows */
         $ledgerRows = $snapshot->whereNotNull('entry_id')->values();
         $rows = $ledgerRows->map(fn ($entry) => ($withIds ? ['id' => (int) $entry->entry_id] : []) + [
             'date' => $entry->entry_date,

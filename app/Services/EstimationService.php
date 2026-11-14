@@ -67,7 +67,7 @@ class EstimationService
             ->where('bills.billing_period', '<', $month->toDateString())
             ->orderByDesc('bills.billing_period')->limit($history * 4)
             ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'r.reading_date', 'r.meter_installation_id'])
-            ->filter(fn ($bill) => (int) ($bill->months_covered ?? 1) > 1 || $this->daysRead($bill, $meterHistory) >= self::MIN_DAYS)
+            ->filter(fn (Bill $bill) => (int) ($bill->months_covered ?? 1) > 1 || $this->daysRead($bill, $meterHistory) >= self::MIN_DAYS)
             ->take($history)->values();
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
@@ -106,13 +106,14 @@ class EstimationService
      *
      * @param  list<int>  $meterHistory
      */
-    private function daysRead(object $bill, array $meterHistory): int
+    private function daysRead(Bill $bill, array $meterHistory): int
     {
+        // (reading_date and meter_installation_id come from the joined reading.)
         $previous = MeterReading::query()->whereIn('meter_installation_id', $meterHistory)->where('reading_purpose', 'BILLING')
             ->where('billing_period', '<', $bill->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->value('reading_date')
-            ?? MeterInstallation::query()->whereKey($bill->meter_installation_id)->value('installed_at');
+            ?? MeterInstallation::query()->whereKey($bill->getAttribute('meter_installation_id'))->value('installed_at');
 
-        return $previous === null ? self::MIN_DAYS : (int) CarbonImmutable::parse((string) $previous)->diffInDays(CarbonImmutable::parse((string) $bill->reading_date));
+        return $previous === null ? self::MIN_DAYS : (int) CarbonImmutable::parse((string) $previous)->diffInDays(CarbonImmutable::parse((string) $bill->getAttribute('reading_date')));
     }
 
     /**
