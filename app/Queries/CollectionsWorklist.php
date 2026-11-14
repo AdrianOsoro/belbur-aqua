@@ -131,7 +131,10 @@ final class CollectionsWorklist
      * late, and a warning sent in between never counted), and today's date on the app clock, not the database's.
      */
     public const RESUMED_SQL = "(SELECT MAX(r) FROM (SELECT pa.ended_at AS r FROM payment_arrangements pa WHERE pa.customer_id = customers.id AND pa.status IN ('BROKEN', 'CANCELLED', 'COMPLETED') "
-        ."UNION ALL SELECT COALESCE(ch.released_at, ((ch.until + 1)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')) FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < ?::date)) resumed)";
+        ."UNION ALL SELECT COALESCE(ch.released_at, ((ch.until + 1)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')) FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < ?::date) "
+        // (A confirmed reconnection too: reconnected with water still owed, the customer went back on the field list the
+        // next morning on a warning from before the disconnection, with no new text or countdown.)
+        ."UNION ALL SELECT rr.confirmed_at FROM reconnection_requests rr WHERE rr.customer_id = customers.id AND rr.status = 'CONFIRMED' AND rr.confirmed_at IS NOT NULL) resumed)";
 
     /**
      * Bindings for RESUMED_SQL: the business time zone (hold ends) and today's business date.

@@ -1977,3 +1977,18 @@ it('does not offer "tick and save again" for an M-Pesa code already recorded for
     expect(fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '89.00', 'MPESA', now(), $this->admin, 'TK38RACE02', askIfRepeated: true))
         ->toThrow(ValidationException::class, 'already recorded');
 });
+
+it('counts a reconnection with water still owed as collections starting again', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02');
+    $event = app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2026-11-12'), 'Arrears', $this->admin);
+    $service = app(ReconnectionService::class);
+    $request = $service->request($installation->connection->fresh(), $this->admin, expectedDisconnectionId: $event->id, operationKey: (string) Str::uuid());
+    $service->approve($request->fresh(), $this->admin, allowWaterArrears: true, allowUnpaidFee: true, reason: 'Promised to pay at month end');
+    $this->travel(1)->hours();
+    $service->confirm($request->fresh(), now(), $this->admin);
+
+    $resumed = DB::table('customers')->where('customers.id', $installation->connection->customer_id)
+        ->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r');
+    expect($resumed)->not->toBeNull();
+});
