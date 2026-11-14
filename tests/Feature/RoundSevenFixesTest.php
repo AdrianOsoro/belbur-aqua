@@ -1671,3 +1671,45 @@ it('sends a STOP confirmation held by a pause for more than an hour', function (
     app(Messenger::class)->resumePaused();
     expect($confirmation->fresh()->status)->toBe(SmsMessage::QUEUED);
 });
+
+it('keeps a plan on track when debt raised during it is forgiven, or a mistaken credit is corrected', function (string $case) {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    $adjustments = app(AccountAdjustmentService::class);
+    if ($case === 'forgiven') {
+        $adjustments->record($customer, 'DEBIT_ADJUSTMENT', '1000', now(), $this->admin, 'Meter box charge');
+        app(AccountSettlementService::class)->writeOff($customer, '1000', 'Board forgave the meter charge', $this->admin);
+    } else {
+        $adjustments->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed by mistake');
+        $adjustments->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Correcting the mistaken credit');
+    }
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('1700.00');
+
+    // The first instalment paid on time; three weeks on, past the second's due date, the second paid too.
+    app(PaymentService::class)->recordAndAllocate($customer, null, '850.00', 'CASH', now(), $this->admin, 'R35-1-'.$case);
+    $this->travel(8)->days();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '850.00', 'CASH', now(), $this->admin, 'R35-2-'.$case);
+    $this->travel(20)->days();
+
+    expect($agreements->progress($plan->fresh())['onTrack'])->toBeTrue();
+})->with(['forgiven', 'credit corrected']);
+
+it('reminds the first instalment when new debt during a plan is paid on the spot', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '1000', now(), $this->admin, 'Meter box charge');
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R35-SPOT', allocationReason: 'Pays the meter box', accountAdjustment: $debit);
+
+    $progress = $agreements->progress($plan->fresh());
+    expect($progress['nextDue']?->id)->toBe($plan->instalments()->orderBy('due_date')->first()->id);
+});

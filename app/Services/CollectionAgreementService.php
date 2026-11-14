@@ -233,12 +233,26 @@ class CollectionAgreementService
         $newBillsTotal = Decimal::add($newBillsTotal, $reversedTotal);
         $expected = Decimal::add($instalmentsDue, $newBillsDue);
         $required = Decimal::add((string) $plan->total_amount, $newBillsTotal);
-        $shortfall = Decimal::subtract($expected, $paid);
 
-        // The next instalment the customer still has to cover. Only new bills already due come off what was
-        // paid: subtracting bills not yet due made a paid instalment look unpaid, so the next one was never
-        // reminded and the plan broke.
-        $covered = Decimal::subtract($paid, $newBillsDue);
+        // What went to the plan's instalments: what was paid, less what new debt took. Not only the new debt already
+        // due (subtracting debt not yet due made a paid instalment look unpaid, so the next was never reminded), but
+        // also money already spent on new debt not yet due (a meter charge paid on the spot counted as instalment
+        // money until it fell due: the instalments went unreminded, then the plan broke with no warning).
+        $paidOnNew = Decimal::normalize((string) DB::table('payment_allocations as pa')->whereIn('pa.payment_id', (clone $payments)->select('id'))
+            ->where(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('bills as nb')->whereColumn('nb.id', 'pa.bill_id')->where('nb.created_at', '>', $start))
+                ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as nd')->whereColumn('nd.id', 'pa.account_adjustment_id')
+                    ->where('nd.type', 'DEBIT_ADJUSTMENT')->whereNull('nd.category')->where('nd.created_at', '>=', $start->format('Y-m-d H:i:s'))))
+            ->sum('pa.amount'));
+        $takenByNew = Decimal::compare($paidOnNew, $newBillsDue) > 0 ? $paidOnNew : $newBillsDue;
+        $covered = Decimal::subtract($paid, $takenByNew);
+        $shortfall = Decimal::subtract($instalmentsDue, $covered);
+        // And never behind by more than is owed beyond what is not due yet: debt written off or credited back since
+        // (a new bill or charge forgiven, a mistaken credit corrected with a debit) broke a plan kept to the shilling.
+        $notYetDue = Decimal::subtract($required, $expected);
+        $owedNow = Decimal::subtract(app(AccountService::class)->accountBalance($plan->customer), $notYetDue);
+        if (Decimal::compare($owedNow, $shortfall) < 0) {
+            $shortfall = $owedNow;
+        }
         $running = '0.00';
         $next = null;
         foreach ($instalments as $instalment) {
@@ -255,7 +269,7 @@ class CollectionAgreementService
             'required' => $required,
             'newBills' => Decimal::normalize($newBillsTotal),
             'nextDue' => $next,
-            'onTrack' => Decimal::compare($paid, $expected) >= 0,
+            'onTrack' => Decimal::compare($shortfall, '0') <= 0,
             'complete' => Decimal::compare($paid, $required) >= 0,
             'shortfall' => Decimal::compare($shortfall, '0') > 0 ? $shortfall : '0.00',
         ];

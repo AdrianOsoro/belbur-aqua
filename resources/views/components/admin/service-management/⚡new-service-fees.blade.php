@@ -168,10 +168,17 @@ new class extends Component
     /** Standard plus piping fee, as entered. */
     private function feeTotal(): string
     {
-        return \App\Support\Decimal::add(
-            \App\Support\Decimal::normalize(is_numeric($this->standardFee) ? (string) $this->standardFee : '0'),
-            \App\Support\Decimal::normalize(is_numeric($this->pipingFee) ? (string) $this->pipingFee : '0'),
-        );
+        // (A number the browser takes but is not a plain amount, "1e3" or " 500", counts as nothing here, and the
+        // fee is refused on its own field: it threw, an error page.)
+        $amount = function (mixed $value): string {
+            try {
+                return \App\Support\Decimal::normalize(is_numeric($value) ? (string) $value : '0');
+            } catch (\InvalidArgumentException) {
+                return '0.00';
+            }
+        };
+
+        return \App\Support\Decimal::add($amount($this->standardFee), $amount($this->pipingFee));
     }
 
     private function validateFee(): void
