@@ -226,6 +226,8 @@ class AccountService
         $adjustments = DB::table('account_adjustments as aa')
             ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('aa.customer_id', $customerIds))
             ->where('aa.type', 'DEBIT_ADJUSTMENT')
+            // (Not an undone debit: counted "not yet due" for 15 days, it hid that much overdue water.)
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', aa.id))")
             ->whereRaw('CAST(aa.adjustment_date AS DATE) + '.self::ADJUSTMENT_DUE_DAYS.' >= ?', [$today])
             ->selectRaw('aa.customer_id, GREATEST(aa.amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.account_adjustment_id = aa.id), 0), 0) AS amount');
 

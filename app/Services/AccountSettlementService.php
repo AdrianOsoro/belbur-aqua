@@ -144,7 +144,7 @@ class AccountSettlementService
             return 'This debit is the customer\'s go-live opening balance: it cannot be undone here.';
         }
 
-        return self::alreadyCancelled($debit->customer_id, (string) $debit->amount, $debit->created_at, 'debit');
+        return self::alreadyCancelled($debit->customer_id, (string) $debit->amount, $debit->created_at, 'debit', 'account_adjustment_id', $debit->id);
     }
 
     /** Why this new-service fee cannot be waived (null: it can). */
@@ -158,13 +158,18 @@ class AccountSettlementService
             return 'This fee was already waived.';
         }
 
-        return self::alreadyCancelled($connection->customer_id, Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at, 'fee');
+        return self::alreadyCancelled($connection->customer_id, Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at, 'fee', 'service_fee_id', $fee->id);
     }
 
-    private static function alreadyCancelled(int $customerId, string $amount, mixed $since, string $what): ?string
+    private static function alreadyCancelled(int $customerId, string $amount, mixed $since, string $what, string $allocationColumn, int $chargeId): ?string
     {
         $credits = AccountAdjustment::query()->where('customer_id', $customerId)->where('type', 'CREDIT_ADJUSTMENT')->where('created_at', '>=', $since);
-        if ((clone $credits)->where('category', 'WRITE_OFF')->exists()) {
+        // (Not a write-off made after it was paid in full: that write-off cannot have covered it, and the customer's
+        // own money for it could otherwise never be given back.)
+        $firstWriteOff = (clone $credits)->where('category', 'WRITE_OFF')->min('created_at');
+        $paidBefore = $firstWriteOff === null ? '0' : (string) DB::table('payment_allocations')->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->where("payment_allocations.{$allocationColumn}", $chargeId)->whereNull('payments.reversed_at')->where('payments.created_at', '<', $firstWriteOff)->sum('payment_allocations.amount');
+        if ($firstWriteOff !== null && Decimal::compare(Decimal::normalize($paidBefore), $amount) < 0) {
             return 'Debt was written off since this '.$what.' was charged: it may already be cancelled. Correct it by hand if needed.';
         }
         if ((clone $credits)->whereNull('category')->where('amount', $amount)
@@ -257,16 +262,13 @@ class AccountSettlementService
         // was already counted before the write-off: without this the written-off debt became refundable.
         // (Reversed after any write-off that followed it: reversed between two write-offs, the second forgiving it,
         // and recorded again after, the forgiven debt was refundable.)
-        // Reversed after the last write-off: always (the money comes back as a new row). Reversed between two
-        // write-offs: only when recorded again since the last one (a live payment of the same amount, or moved back):
-        // a cheque that simply bounced between them was refused the customer's later, genuine money.
+        // (Reversed after any write-off that followed it. Whether it came back as a new row cannot be told: recorded
+        // again at another amount, or split, the forgiven debt was paid out as cash. On the safe side, a cheque that
+        // simply bounced between two write-offs holds back that much of the customer's later money.)
         $paidSince = Decimal::subtract($paidSince, Decimal::normalize((string) Payment::query()->where('customer_id', $customer->id)
             ->where('created_at', '<', $lastWriteOff)->whereNotNull('reversed_at')
             ->whereExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as w')->where('w.customer_id', $customer->id)->where('w.category', 'WRITE_OFF')
-                ->whereColumn('w.created_at', '>', 'payments.created_at')->whereColumn('payments.reversed_at', '>=', 'w.created_at'))
-            ->where(fn ($q) => $q->where('reversed_at', '>=', $lastWriteOff)
-                ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('payments as again')->where('again.customer_id', $customer->id)->whereNull('again.reversed_at')
-                    ->where('again.created_at', '>=', $lastWriteOff)->whereColumn('again.amount', 'payments.amount')))->sum('amount')));
+                ->whereColumn('w.created_at', '>', 'payments.created_at')->whereColumn('payments.reversed_at', '>=', 'w.created_at'))->sum('amount')));
         // ... less what has gone out of it since: refunds and other debits, new bills and fees. Without this a
         // payment refunded once counted again, and the written-off debt was paid out as cash.
         $chargedSince = Decimal::add(Decimal::add(
@@ -287,6 +289,16 @@ class AccountSettlementService
                 ->where('f.created_at', '>=', $lastWriteOff)->sum('w.amount')));
         $chargedSince = Decimal::subtract($chargedSince, $cancelledSince);
         $paidSince = Decimal::subtract($paidSince, $chargedSince);
+        // ... plus what the customer had paid on a charge from before the write-off that was waived or undone since:
+        // that money is given back to them (a fee paid in full, then waived after a write-off of water, was refused).
+        $returned = Decimal::add(
+            Decimal::normalize((string) DB::table('account_adjustments as w')->where('w.customer_id', $customer->id)->where('w.created_at', '>=', $lastWriteOff)
+                ->join('service_fees as f', DB::raw("CONCAT('".self::WAIVE_PREFIX."', f.id)"), '=', 'w.reference')->where('f.created_at', '<', $lastWriteOff)
+                ->sum(DB::raw('LEAST(w.amount, (SELECT COALESCE(SUM(pa.amount), 0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE p.reversed_at IS NULL AND pa.service_fee_id = f.id))'))),
+            Decimal::normalize((string) DB::table('account_adjustments as u')->where('u.customer_id', $customer->id)->where('u.created_at', '>=', $lastWriteOff)
+                ->join('account_adjustments as d', DB::raw("CONCAT('".self::UNDO_PREFIX."', d.id)"), '=', 'u.reference')->where('d.created_at', '<', $lastWriteOff)
+                ->sum(DB::raw('LEAST(u.amount, (SELECT COALESCE(SUM(pa.amount), 0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE p.reversed_at IS NULL AND pa.account_adjustment_id = d.id))'))));
+        $paidSince = Decimal::add($paidSince, $returned);
         $beyond = Decimal::subtract($credit, $writtenOff);
         $refundable = Decimal::compare($beyond, $paidSince) > 0 ? $beyond : $paidSince;
         if (Decimal::compare($refundable, '0') < 0) {

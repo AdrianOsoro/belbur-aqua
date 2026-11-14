@@ -42,7 +42,7 @@ final class CustomerSnapshot
             ->orderBy('connection_number')
             ->get();
 
-        $feeConnection = $connections->first(fn (Connection $connection) => $connection->serviceFee !== null
+        $feeConnection = $connections->first(fn (Connection $connection) => $connection->serviceFee !== null && ! $connection->serviceFee->isWaived()
             && Decimal::compare(
                 Decimal::add((string) $connection->serviceFee->standard_fee, (string) $connection->serviceFee->piping_fee),
                 Decimal::normalize((string) ($connection->serviceFee->allocations_sum_amount ?? '0')),

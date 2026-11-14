@@ -267,3 +267,23 @@ it('warns again on the thirtieth day, with no day in between when no warning sta
     $this->artisan('sms:collections')->assertSuccessful();
     expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(2);
 });
+
+it('treats a number the network cannot route to as unreachable, not to be sent again daily', function () {
+    expect(Messenger::PERMANENT_FAILURES)->toContain('CouldNotRoute')->toContain('RejectedByGateway');
+    $failed = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:x',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::FAILED, 'error' => 'CouldNotRoute']);
+
+    expect(Messenger::retryableFailed()->pluck('id')->all())->not->toContain($failed->id);
+});
+
+it('sends the field job a week after an evening warning, by business day', function () {
+    config(['billing.collections.auto_field_after_days' => 7, 'sms.send.disconnection_warning' => true]);
+    $this->travelTo(Carbon::parse('2026-11-15 23:59:00', 'Africa/Nairobi'));
+    $this->artisan('sms:collections')->assertSuccessful();
+    SmsMessage::query()->update(['status' => SmsMessage::SENT]);
+
+    $this->travelTo(Carbon::parse('2026-11-22 09:30:00', 'Africa/Nairobi'));
+    $this->artisan('collections:field-list')->assertSuccessful();
+
+    expect(WorkOrder::query()->where('type', 'DISCONNECTION')->value('title'))->toContain('warned 15 Nov');
+});

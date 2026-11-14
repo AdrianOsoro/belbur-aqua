@@ -70,6 +70,8 @@ class SmsDeliveryReportController extends Controller
             'InsufficientBalance', 'InsufficientCredit' => 'not enough SMS credit',
             'InvalidPhoneNumber', 'UnsupportedNumberType' => 'the phone number is not valid',
             'UserAccountSuspended' => 'the phone line is suspended',
+            'CouldNotRoute' => 'the network cannot route texts to this number',
+            'RejectedByGateway' => 'the phone network refused texts to this number',
             default => $reason,
         };
     }

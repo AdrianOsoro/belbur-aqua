@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Services\AccountService;
+use App\Services\AccountSettlementService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -37,8 +38,12 @@ final class FinancialReports
         $fees = DB::table('reconnection_requests as r')
             ->selectRaw('r.customer_id, r.assessed_at AS due_date, r.fee_amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.reconnection_request_id = r.id), 0) AS outstanding');
         $serviceFees = DB::table('service_fees as f')->join('connections as c', 'c.id', '=', 'f.connection_id')
-            ->selectRaw('c.customer_id, f.assessed_at AS due_date, f.standard_fee + f.piping_fee - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.service_fee_id = f.id), 0) AS outstanding');
+            ->selectRaw('c.customer_id, f.assessed_at AS due_date, f.standard_fee + f.piping_fee - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.service_fee_id = f.id), 0) AS outstanding')
+            // Not a waived fee, nor an undone debit (below): counted as owed, the waive credit came off the oldest
+            // band and a 61–90-day debtor showed as current.
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', f.id))");
         $adjustments = DB::table('account_adjustments as d')->whereIn('d.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', d.id))")
             // Due as everywhere else: an opening balance at once, a debit adjustment after its days to pay.
             ->selectRaw("d.customer_id, CASE WHEN d.type = 'OPENING_BALANCE' THEN CAST(d.adjustment_date AS DATE) ELSE CAST(d.adjustment_date AS DATE) + ".AccountService::ADJUSTMENT_DUE_DAYS.' END AS due_date, d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0) AS outstanding');
 

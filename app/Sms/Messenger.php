@@ -59,7 +59,10 @@ final class Messenger
      * (no credit, a wrong sender ID or API key on go-live morning) is retried once fixed.
      */
     public const PERMANENT_FAILURES = ['UserInBlacklist', 'UserInBlackList', 'InvalidPhoneNumber', 'UnsupportedNumberType',
-        'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber', 'NotNetworkSubcriber', 'UserAccountSuspended', 'UserNotSubscribedToProduct'];
+        'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber', 'NotNetworkSubcriber', 'UserAccountSuspended', 'UserNotSubscribedToProduct',
+        // (Refused at send for the number's route: sent again every morning for ever, and the customer never reached
+        // the field list.)
+        'CouldNotRoute', 'RejectedByGateway'];
 
     /** Failures on our side (credit, sender ID): fixed by the office, so worth sending again. */
     public const OWN_SIDE_FAILURES = ['InsufficientBalance', 'InsufficientCredit', 'InvalidSenderId'];

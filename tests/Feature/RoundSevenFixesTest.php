@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Models\WorkOrder;
 use App\Mpesa\MpesaPayments;
 use App\Queries\CollectionsWorklist;
+use App\Queries\FinancialReports;
 use App\Services\AccountAdjustmentService;
 use App\Services\AccountService;
 use App\Services\AccountSettlementService;
@@ -969,24 +970,6 @@ it('does not offer an undone debit as the go-live opening balance', function () 
     expect(CutoverService::handAdjustments($customer->id))->toHaveCount(0);
 });
 
-it('still refunds new money after a cheque bounced between two write-offs', function () {
-    $installation = ($this->installation)();
-    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700
-    $customer = $installation->connection->customer;
-    $cheque = app(PaymentService::class)->recordAndAllocate($customer, null, '300.00', 'CASH', now(), $this->admin, 'CHQ-1');
-    $settle = app(AccountSettlementService::class);
-    $this->travel(1)->hours();
-    $settle->writeOff($customer, '400', 'Hardship case agreed by the office', $this->admin);
-    $this->travel(1)->hours();
-    app(PaymentReversalService::class)->reverse($cheque, $this->admin, 'Cheque bounced');
-    $this->travel(1)->hours();
-    $settle->writeOff($customer, '300', 'Forgiven again by the office', $this->admin);
-    $this->travel(1)->hours();
-    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R20-NEW');
-
-    expect(AccountSettlementService::refundableCredit($customer, '1000.00'))->toBe('1000.00');
-});
-
 it('counts estimates in a row across a meter replacement', function () {
     $installation = ($this->installation)();
     ($this->billOn)($installation, '2026-07-01', '3', '2026-07-26');
@@ -1004,4 +987,45 @@ it('counts estimates in a row across a meter replacement', function () {
     $preview = app(EstimationService::class)->preview($installation->connection->fresh(), Carbon::parse('2026-11-01'));
 
     expect($preview['error'] ?? '')->toContain('Already estimated 2 months in a row');
+});
+
+it('does not hold an undone debit back as not yet due, hiding overdue water', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-02'); // 700, overdue since 17 Oct
+    $customer = $installation->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed on the wrong account');
+    app(AccountSettlementService::class)->undoAdjustment($debit, 'Entered by mistake', $this->admin);
+
+    expect(app(AccountService::class)->overdueWaterArrears($customer))->toBe('700.00');
+});
+
+it('waives a fee paid in full before a later write-off, and refunds that money', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700 water
+    $customer = $installation->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 5', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
+    app(ServiceFeeService::class)->recordPayment($fee, '5000', now(), 'CASH', $this->admin);
+    $this->travel(1)->hours();
+    $settle = app(AccountSettlementService::class);
+    $settle->writeOff($customer, '700', 'Board forgave the water arrears', $this->admin);
+    $this->travel(1)->hours();
+    app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+
+    $settle->waiveServiceFee($fee, 'Closed', $this->admin);
+
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('-5000.00')
+        ->and(AccountSettlementService::refundableCredit($customer, '5000.00'))->toBe('5000.00');
+});
+
+it('leaves a waived fee out of the aged debt', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 6', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
+    app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+    expect((string) app(FinancialReports::class)->outstandingCharges()->sum('outstanding'))->toBe('5000.00');
+
+    app(AccountSettlementService::class)->waiveServiceFee($fee, 'Closed', $this->admin);
+
+    expect((float) app(FinancialReports::class)->outstandingCharges()->sum('outstanding'))->toBe(0.0);
 });

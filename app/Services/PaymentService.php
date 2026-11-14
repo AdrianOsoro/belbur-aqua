@@ -89,7 +89,9 @@ class PaymentService
                 $query->where('customer_id', $customer->id);
             }
             if ($table === 'account_adjustments') {
-                $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT']);
+                $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+                    // Not an undone debit: payments went to it while the water bills stayed overdue.
+                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments undone WHERE undone.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id))");
             }
             $union = $union === null ? $query : $union->unionAll($query);
         }
