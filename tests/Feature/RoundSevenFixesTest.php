@@ -1205,16 +1205,16 @@ it('still imports a past disconnection, and a historical connection, once a mont
     BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
     $customer = Customer::create(['customer_number' => 'R26-IMP', 'name' => 'Imported', 'status' => 'ACTIVE']);
     $lifecycle = app(CustomerConnectionLifecycleService::class);
-    $attributes = ['connectedAt' => '2025-01-01', 'zone' => null, 'address' => null, 'meterNumber' => 'R26-IMP-M', 'initialReading' => '0'];
+    $attributes = ['connectedAt' => '2026-01-01', 'zone' => null, 'address' => null, 'meterNumber' => 'R26-IMP-M', 'initialReading' => '0'];
 
     // By hand: refused (it would join the closed month's missing list); from the import: allowed.
     expect(fn () => $lifecycle->createConnectionWithMeter($customer->id, $attributes, $this->admin))->toThrow(ValidationException::class, 'October 2026 is closed');
     $connection = $lifecycle->createConnectionWithMeter($customer->id, $attributes, $this->admin, historical: true);
 
     // By hand, even never billed: refused (it slipped off closed months' missing lists). From the import: recorded.
-    expect(fn () => app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2025-06-15'), 'By hand', $this->admin))
+    expect(fn () => app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-06-15'), 'By hand', $this->admin))
         ->toThrow(ValidationException::class, 'October 2026 is closed');
-    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2025-06-15'), 'Disconnected before import', $this->admin, historical: true);
+    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-06-15'), 'Disconnected before import', $this->admin, historical: true);
     expect($connection->fresh()->status)->toBe('DISCONNECTED');
 });
 
@@ -1567,4 +1567,14 @@ it('keeps a plan on track when a debit from before it is undone and the cheque t
 
     expect(app(AccountService::class)->accountBalance($customer))->toBe('1700.00')
         ->and($agreements->progress($plan->fresh())['required'])->toBe('1700.00');
+});
+
+it('refuses a connection added by staff dated years back, but not one from the import', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $lifecycle = app(CustomerConnectionLifecycleService::class);
+    $old = ['connectedAt' => '2016-11-10', 'zone' => null, 'address' => null, 'meterNumber' => 'R33-OLD', 'initialReading' => '0'];
+
+    expect(fn () => $lifecycle->createConnectionWithMeter($customer->id, $old, $this->admin))->toThrow(ValidationException::class, 'more than a year ago');
+    expect($lifecycle->createConnectionWithMeter($customer->id, ['meterNumber' => 'R33-IMP'] + $old, $this->admin, historical: true)->connected_at)
+        ->toStartWith('2016-11-10');
 });

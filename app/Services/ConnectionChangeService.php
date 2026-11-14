@@ -549,5 +549,9 @@ class ConnectionChangeService
         if (BusinessDate::isFuture($date)) {
             throw ValidationException::withMessages([$field => 'The date cannot be in the future.']);
         }
+        // (Nor a year typed wrong: 2016 for 2026 was saved as the connection's history.)
+        if (BusinessDate::isLongAgo($date)) {
+            throw ValidationException::withMessages([$field => 'The date '.BusinessDate::LONG_AGO_MESSAGE]);
+        }
     }
 }

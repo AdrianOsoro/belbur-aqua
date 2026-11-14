@@ -127,6 +127,9 @@ class MeterService
             if (BusinessDate::isFuture($replacementDate)) {
                 throw ValidationException::withMessages(['replacementDate' => 'Choose today or an earlier date.']);
             }
+            if (BusinessDate::isLongAgo($replacementDate)) {
+                throw ValidationException::withMessages(['replacementDate' => 'The replacement date '.BusinessDate::LONG_AGO_MESSAGE]);
+            }
 
             // Reconciliation is a prerequisite, never an implicit bill or correction.
             $bills = Bill::query()->whereIn('meter_reading_id', $billingReadings->modelKeys())

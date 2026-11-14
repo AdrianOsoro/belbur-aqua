@@ -193,6 +193,10 @@ class CustomerConnectionLifecycleService
             $actor = Staff::admin($actor);
             $this->assertActiveCustomer($customer);
             $this->validateNotFuture(CarbonImmutable::parse($attributes['connectedAt'])->startOfDay(), 'connectedAt');
+            // (Added by staff: not dated years back by a typed year. The import's connections are, rightly.)
+            if (! $historical && BusinessDate::isLongAgo(CarbonImmutable::parse($attributes['connectedAt']))) {
+                throw ValidationException::withMessages(['connectedAt' => 'The connection date '.BusinessDate::LONG_AGO_MESSAGE]);
+            }
             // Not added by hand in or before a closed month: it joined that month's missing-readings list afterwards.
             if (! $historical && ($closed = app(BillingPeriodService::class)->closedFrom(CarbonImmutable::parse($attributes['connectedAt']))) !== null) {
                 throw ValidationException::withMessages(['connectedAt' => $closed->format('F Y').' is closed: date the connection after it, in an open month.']);
