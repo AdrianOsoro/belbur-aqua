@@ -200,8 +200,10 @@ class CollectionAgreementService
                     ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'pa.service_fee_id')
                         ->where(fn ($q) => $q->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s'))
                             ->orWhereRaw("EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', sf.id) AND w.created_at >= ?)", [$start->format('Y-m-d H:i:s')])))
-                    // (Likewise a hand debit from before it undone since: the undo credit gave the money back.)
-                    ->orWhereRaw("pa.account_adjustment_id IS NOT NULL AND EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', pa.account_adjustment_id) AND u.created_at >= ?)", [$start->format('Y-m-d H:i:s')]))
+                    // (Likewise a hand debit from before it undone since: the undo credit gave the money back. Only one
+                    // from before it: a debit typed since is new plan debt, so its undo takes that debt away instead.)
+                    ->orWhereRaw("pa.account_adjustment_id IS NOT NULL AND EXISTS (SELECT 1 FROM account_adjustments d WHERE d.id = pa.account_adjustment_id AND d.created_at < ?)
+                        AND EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', pa.account_adjustment_id) AND u.created_at >= ?)", [$start->format('Y-m-d H:i:s'), $start->format('Y-m-d H:i:s')]))
                 ->sum(DB::raw('adj.previous_amount - adj.new_amount'));
             $water = Decimal::subtract((string) $reversed->amount, Decimal::normalize($feePart));
             $water = Decimal::compare($water, '0') > 0 ? $water : '0.00';
@@ -217,6 +219,15 @@ class CollectionAgreementService
         $instalments = $plan->instalments()->get();
         $instalmentsDue = $instalments->filter(fn (PaymentArrangementInstalment $i) => $i->due_date->toDateString() <= $graceCutoff)
             ->reduce(fn (string $sum, PaymentArrangementInstalment $i) => Decimal::add($sum, (string) $i->amount), '0.00');
+
+        // A hand debit typed since the plan is new debt as a bill is, due as a reversal is (not one undone since: the
+        // undo took it away). Left out, money paid on it counted as paid on the plan, and the plan closed "Paid in
+        // full" with water still owed.
+        $newDebits = DB::table('account_adjustments as d')->where('d.customer_id', $plan->customer_id)->where('d.type', 'DEBIT_ADJUSTMENT')->whereNull('d.category')
+            ->where('d.created_at', '>=', $start->format('Y-m-d H:i:s'))
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', d.id))");
+        $newBillsTotal = Decimal::add($newBillsTotal, Decimal::normalize((string) (clone $newDebits)->sum('d.amount')));
+        $newBillsDue = Decimal::add($newBillsDue, Decimal::normalize((string) (clone $newDebits)->where('d.created_at', '<', $dueBefore)->sum('d.amount')));
 
         $newBillsDue = Decimal::add($newBillsDue, $reversedDue);
         $newBillsTotal = Decimal::add($newBillsTotal, $reversedTotal);

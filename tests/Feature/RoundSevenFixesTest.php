@@ -1578,3 +1578,23 @@ it('refuses a connection added by staff dated years back, but not one from the i
     expect($lifecycle->createConnectionWithMeter($customer->id, ['meterNumber' => 'R33-IMP'] + $old, $this->admin, historical: true)->connected_at)
         ->toStartWith('2016-11-10');
 });
+
+it('adds a hand debit typed after a plan to what the plan must cover', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '1000', now(), $this->admin, 'Meter box charge');
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1700.00', 'CASH', now(), $this->admin, 'R34-PAY');
+
+    $progress = $agreements->progress($plan->fresh());
+    expect($progress['required'])->toBe('2700.00')->and($progress['complete'])->toBeFalse();
+
+    // Undone: no longer owed, and the plan is done.
+    app(AccountSettlementService::class)->undoAdjustment($debit->fresh(), 'Charged by mistake', $this->admin);
+    expect($agreements->progress($plan->fresh())['required'])->toBe('1700.00');
+});
