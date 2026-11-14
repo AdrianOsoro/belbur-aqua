@@ -11,6 +11,7 @@ use App\Models\ServiceFee;
 use App\Models\User;
 use App\Queries\CashUp;
 use App\Queries\CollectionsWorklist;
+use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -134,14 +135,15 @@ class AccountSettlementService
      */
     public static function cannotUndo(AccountAdjustment $debit): ?string
     {
+        // (Checked first: one adopted at go-live may have become an opening balance, "not typed by hand" misled.)
+        if (DB::table('cutover_events')->where('account_adjustment_id', $debit->id)->exists()) {
+            return 'This debit is the customer\'s go-live opening balance: it cannot be undone here.';
+        }
         if ($debit->type !== 'DEBIT_ADJUSTMENT' || $debit->category !== null) {
             return 'Only a debit typed by hand can be undone here.';
         }
         if (AccountAdjustment::query()->where('reference', self::UNDO_PREFIX.$debit->id)->exists()) {
             return 'This debit was already undone.';
-        }
-        if (DB::table('cutover_events')->where('account_adjustment_id', $debit->id)->exists()) {
-            return 'This debit is the customer\'s go-live opening balance: it cannot be undone here.';
         }
 
         return self::alreadyCancelled($debit->customer_id, (string) $debit->amount, $debit->created_at, 'debit', 'account_adjustment_id', $debit->id);
@@ -172,12 +174,24 @@ class AccountSettlementService
         if ($firstWriteOff !== null && Decimal::compare(Decimal::normalize($paidBefore), $amount) < 0) {
             return 'Debt was written off since this '.$what.' was charged: it may already be cancelled. Correct it by hand if needed.';
         }
-        if ((clone $credits)->whereNull('category')->where('amount', $amount)
-            ->where(fn ($q) => $q->whereNull('reference')->orWhere(fn ($q) => $q->where('reference', 'not like', self::UNDO_PREFIX.'%')->where('reference', 'not like', self::WAIVE_PREFIX.'%')))->exists()) {
-            return 'A credit of the same amount was added since this '.$what.' was charged: it looks already cancelled. Nothing was changed.';
-        }
 
         return null;
+    }
+
+    /**
+     * A credit typed by hand since the charge, for the same amount and not yet linked to anything: the charge was
+     * already cancelled with it. Undo / Waive fee then link that credit (one credit to one charge) instead of adding
+     * another, which created credit never paid in; refusing instead left the fee "unpaid" for ever, hiding that much
+     * overdue water.
+     */
+    private static function matchingHandCredit(int $customerId, string $amount, mixed $since): ?AccountAdjustment
+    {
+        return AccountAdjustment::query()->where('customer_id', $customerId)->where('type', 'CREDIT_ADJUSTMENT')->where('created_at', '>=', $since)
+            ->whereNull('category')->where('amount', $amount)
+            ->where(fn ($q) => $q->whereNull('reference')->orWhere(fn ($q) => $q->where('reference', 'not like', self::UNDO_PREFIX.'%')
+                ->where('reference', 'not like', self::WAIVE_PREFIX.'%')->where('reference', 'not like', 'CUTOVER-%')))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cutover_events')->whereColumn('cutover_events.account_adjustment_id', 'account_adjustments.id'))
+            ->orderBy('id')->lockForUpdate()->first();
     }
 
     /**
@@ -191,6 +205,12 @@ class AccountSettlementService
             $debit = AccountAdjustment::query()->lockForUpdate()->findOrFail($debit->id);
             if (($why = self::cannotUndo($debit)) !== null) {
                 throw ValidationException::withMessages(['undo' => $why]);
+            }
+            if (($credit = self::matchingHandCredit($customer->id, (string) $debit->amount, $debit->created_at)) !== null) {
+                $credit->update(['reference' => self::UNDO_PREFIX.$debit->id]);
+                ActivityLog::record('linked', $credit, [], 'Credit ADJ-'.$credit->id.' linked as the undoing of ADJ-'.$debit->id);
+
+                return $credit;
             }
 
             return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', (string) $debit->amount, BusinessDate::today(), $actor,
@@ -210,6 +230,12 @@ class AccountSettlementService
             $fee = ServiceFee::query()->lockForUpdate()->findOrFail($fee->id);
             if (($why = self::cannotWaive($fee)) !== null) {
                 throw ValidationException::withMessages(['waive' => $why]);
+            }
+            if (($credit = self::matchingHandCredit($customer->id, Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at)) !== null) {
+                $credit->update(['reference' => self::WAIVE_PREFIX.$fee->id]);
+                ActivityLog::record('linked', $credit, [], 'Credit ADJ-'.$credit->id.' linked as the waiver of SF-'.$fee->id);
+
+                return $credit;
             }
 
             return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), BusinessDate::today(), $actor,

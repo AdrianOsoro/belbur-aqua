@@ -38,6 +38,10 @@ new class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
+    /** The balance when the form opened: a refusal after another admin's refund or write-off says so. */
+    #[\Livewire\Attributes\Locked]
+    public string $openedBalance = '';
+
     #[On('open-settlement')]
     public function open(string $mode): void
     {
@@ -46,6 +50,7 @@ new class extends Component
         $this->mode = $mode === 'writeoff' ? 'writeoff' : 'refund';
         $this->operationKey = (string) Str::uuid();
         $balance = app(AccountService::class)->accountBalance(Customer::query()->findOrFail($this->customerId));
+        $this->openedBalance = $balance;
         $this->amount = $this->mode === 'refund'
             ? (Decimal::compare($balance, '0') < 0 ? Decimal::multiply($balance, '-1', 2) : '')
             : (Decimal::compare($balance, '0') > 0 ? $balance : '');
@@ -56,17 +61,29 @@ new class extends Component
     {
         $this->resetValidation();
         $customer = Customer::query()->findOrFail($this->customerId);
-        if ($this->mode === 'writeoff') {
-            if (! $this->confirmed) {
-                $this->addError('confirmed', 'Tick the box to confirm the write-off.');
+        if ($this->mode === 'writeoff' && ! $this->confirmed) {
+            $this->addError('confirmed', 'Tick the box to confirm the write-off.');
 
-                return;
+            return;
+        }
+        try {
+            if ($this->mode === 'writeoff') {
+                $service->writeOff($customer, $this->amount, $this->reason, Auth::user(), $this->operationKey);
+                $message = 'KES '.Decimal::format($this->amount).' written off.';
+            } else {
+                $service->refundCredit($customer, $this->amount, $this->method, $this->reference, $this->reason, Auth::user(), $this->operationKey);
+                $message = 'Refund of KES '.Decimal::format($this->amount).' recorded.';
             }
-            $service->writeOff($customer, $this->amount, $this->reason, Auth::user(), $this->operationKey);
-            $message = 'KES '.Decimal::format($this->amount).' written off.';
-        } else {
-            $service->refundCredit($customer, $this->amount, $this->method, $this->reference, $this->reason, Auth::user(), $this->operationKey);
-            $message = 'Refund of KES '.Decimal::format($this->amount).' recorded.';
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // Changed by another administrator meanwhile (a refund or write-off at the same moment): say so, and
+            // refresh the figures behind the dialog, which still showed the old credit.
+            $now = app(AccountService::class)->accountBalance($customer);
+            if ($this->openedBalance !== '' && Decimal::compare($now, $this->openedBalance) !== 0) {
+                $this->dispatch('account-adjustment-recorded');
+                throw \Illuminate\Validation\ValidationException::withMessages(['amount' => collect($e->errors())->flatten()->first()
+                    .' The account changed since you opened this (perhaps another administrator recorded a refund, write-off or payment): check the figures again.']);
+            }
+            throw $e;
         }
         Flux::modal('account-settlement')->close();
         $this->dispatch('toast', message: $message, type: 'success');

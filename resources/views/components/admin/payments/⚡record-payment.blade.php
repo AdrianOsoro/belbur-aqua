@@ -592,7 +592,7 @@ new class extends Component
                     @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
                     <span>
                         <span class="block font-medium text-zinc-900">Oldest charges first</span>
-                        <span class="block text-sm text-zinc-500">Recommended for ordinary payments</span>
+                        <span class="block text-sm text-zinc-500">Recommended for ordinary payments. A new-service fee is paid only when chosen below.</span>
                     </span>
                     @unless ($targeted)<flux:icon.check-circle class="size-5 text-teal-600" />@endunless
                 </button>

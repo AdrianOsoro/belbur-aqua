@@ -51,8 +51,10 @@ new class extends Component
     private function settle(callable $action, string $done): void
     {
         try {
-            $action();
-            $this->dispatch('toast', message: $done, type: 'success');
+            $credit = $action();
+            // (A credit of the same amount typed earlier was linked instead of adding another.)
+            $this->dispatch('toast', message: $credit instanceof \App\Models\AccountAdjustment && ! $credit->wasRecentlyCreated
+                ? 'Linked to the credit of KES '.Decimal::format((string) $credit->amount).' already added (ADJ-'.$credit->id.'): nothing more was credited.' : $done, type: 'success');
             $this->dispatch('account-adjustment-recorded');
         } catch (\Illuminate\Validation\ValidationException $e) {
             $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');

@@ -936,8 +936,11 @@ it('refuses Undo and Waive fee for a charge already cancelled another way', func
     $customer = $installation->connection->customer;
     $settle = app(AccountSettlementService::class);
     $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed on the wrong account');
-    app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Corrected by hand');
-    expect(fn () => $settle->undoAdjustment($debit, 'x', $this->admin))->toThrow(ValidationException::class, 'already cancelled');
+    $hand = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Corrected by hand');
+    // Already cancelled by a hand credit: Undo links that credit instead of adding another (no credit never paid in).
+    expect($settle->undoAdjustment($debit, 'x', $this->admin)->id)->toBe($hand->id)
+        ->and($hand->fresh()->reference)->toBe(AccountSettlementService::UNDO_PREFIX.$debit->id)
+        ->and(app(AccountService::class)->accountBalance($customer))->toBe('0.00');
 
     $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 3', $this->admin);
     $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
@@ -1028,4 +1031,29 @@ it('leaves a waived fee out of the aged debt', function () {
     app(AccountSettlementService::class)->waiveServiceFee($fee, 'Closed', $this->admin);
 
     expect((float) app(FinancialReports::class)->outstandingCharges()->sum('outstanding'))->toBe(0.0);
+});
+
+it('waives a closed application\'s fee already credited by hand by linking that credit', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-02'); // 700 overdue
+    $customer = $installation->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 7', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
+    app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+    $hand = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '5000', now(), $this->admin, 'Fee cancelled');
+    expect(app(AccountService::class)->overdueWaterArrears($customer))->toBe('0.00'); // hidden behind the "unpaid" fee
+
+    expect(app(AccountSettlementService::class)->waiveServiceFee($fee, 'Closed', $this->admin)->id)->toBe($hand->id)
+        ->and(app(AccountService::class)->overdueWaterArrears($customer))->toBe('700.00')
+        ->and(app(AccountService::class)->accountBalance($customer))->toBe('700.00');
+});
+
+it('tells the admin who loses a refund race that the account changed meanwhile', function () {
+    $customer = ($this->installation)()->connection->customer;
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R21-C');
+    $form = Livewire::test('admin.customers.account-settlement', ['customerId' => $customer->id])->call('open', 'refund')
+        ->set('method', 'cash')->set('reason', 'Moving away');
+    app(AccountSettlementService::class)->refundCredit($customer, '1000', 'cash', '', 'Moving away', $this->admin);
+
+    $form->call('save')->assertHasErrors('amount')->assertSee('changed since you opened this');
 });
