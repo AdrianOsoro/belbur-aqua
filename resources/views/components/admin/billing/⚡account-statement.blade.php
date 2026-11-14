@@ -76,7 +76,13 @@ new class extends Component
         $debitIds = $rows->where('type', 'DEBIT_ADJUSTMENT')->pluck('id')->all();
         $feeIds = $rows->where('type', 'SERVICE_FEE')->pluck('id')->all();
 
+        // Adjustments whose own reference was replaced by a link (UNDO-/WAIVE-/CUTOVER-): the typed one, from the reason.
+        $adjustmentIds = $rows->filter(fn ($row) => in_array($row['type'], ['CREDIT_ADJUSTMENT', 'DEBIT_ADJUSTMENT', 'OPENING_BALANCE'], true))->pluck('id')->all();
+        $typedRefs = \App\Models\AccountAdjustment::query()->whereKey($adjustmentIds)->where('reason', 'like', '%(ref %')->get(['id', 'type', 'reason'])
+            ->mapWithKeys(fn ($a) => [$a->id.$a->type => 'ref '.\Illuminate\Support\Str::of($a->reason)->afterLast('(ref ')->beforeLast(')')])->all();
+
         return [
+            'typedRefs' => $typedRefs,
             'ledger' => $ledger,
             'customer' => $customer,
             // Hand debits and closed applications' fees that can still be undone or waived (the same checks as the
@@ -123,7 +129,10 @@ new class extends Component
                         <td data-label="Date" class="whitespace-nowrap">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('d M Y') }}</td>
                         <td data-label="Entry" class="font-medium text-zinc-900">{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}</td>
                         <td data-label="Reference">
+                            <div class="flex flex-wrap items-center gap-1">
                             {{ $entry['reference'] ?? '—' }}
+                            {{-- A linked or go-live credit's own typed reference, kept in its reason. --}}
+                            @if (isset($typedRefs[$entry['id'].$entry['type']]))<span class="text-xs text-zinc-500">({{ $typedRefs[$entry['id'].$entry['type']] }})</span>@endif
                             @if ($entry['type'] === 'DEBIT_ADJUSTMENT' && array_key_exists($entry['id'], $undoable))
                                 @php($links = $undoable[$entry['id']])
                                 <flux:button size="xs" variant="ghost" wire:click="undo({{ $entry['id'] }})" wire:confirm="Undo this debit of KES {{ Decimal::format($entry['debit']) }}? A matching credit is added; use it only for a debit entered by mistake.{{ $links->isNotEmpty() ? ' If a credit of the same amount typed since ('.$links->map(fn ($l) => 'ADJ-'.$l->id)->implode(', ').') already cancelled it, use Link instead.' : '' }}">Undo</flux:button>
@@ -137,6 +146,7 @@ new class extends Component
                                     <flux:button size="xs" variant="ghost" wire:click="waiveFee({{ $entry['id'] }}, {{ $link->id }})" wire:confirm="Link the credit ADJ-{{ $link->id }} (KES {{ Decimal::format((string) $link->amount) }}, {{ $link->adjustment_date->format('j M Y') }}: {{ \Illuminate\Support\Str::limit($link->reason, 60) }}) as the one that cancelled this fee? No new credit is added. Only if that credit was for this fee.">Link ADJ-{{ $link->id }}</flux:button>
                                 @endforeach
                             @endif
+                            </div>
                         </td>
                         <td data-label="Connection">{{ $entry['connection'] ?? '—' }}</td>
                         <td data-label="Charged" class="text-right">@if (Decimal::compare($entry['debit'], '0') > 0)<x-ui.money :amount="$entry['debit']" />@else <span class="text-zinc-500">—</span> @endif</td>

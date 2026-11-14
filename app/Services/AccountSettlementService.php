@@ -208,7 +208,9 @@ class AccountSettlementService
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cutover_events')->whereColumn('cutover_events.account_adjustment_id', 'account_adjustments.id'))
             ->whereNotIn(DB::raw("TO_CHAR(adjustment_date, 'YYYY-MM-01')"), DB::table('billing_periods')->where('status', 'CLOSED')->selectRaw("TO_CHAR(period, 'YYYY-MM-01')"))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as w')->where('w.customer_id', $customerId)->where('w.category', 'WRITE_OFF')
-                ->where('w.created_at', '>', $since)->whereColumn('w.created_at', '<', 'account_adjustments.created_at'))
+                // (In the same second counts as after: timestamps are to the second, and a correction typed with the
+                // write-off was linked and its written-off debt refunded.)
+                ->where('w.created_at', '>', $since)->whereColumn('w.created_at', '<=', 'account_adjustments.created_at'))
             ->orderBy('id')->get();
     }
 

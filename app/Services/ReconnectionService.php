@@ -145,6 +145,12 @@ class ReconnectionService
             $approval = $request->approvals()->orderByDesc('id')->firstOrFail();
             $this->eligible($this->accounts->overdueWaterArrears($customer), $this->feeOutstanding($request), $approval->allow_water_arrears, $approval->allow_unpaid_fee);
             $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
+            // Not in a month already closed: dated back into months closed as off all month, those months were billed
+            // a standing fee each and came back on the missing-readings list. (Recording it after the crew restored the
+            // water, in an open month, is fine.)
+            if (app(BillingPeriodService::class)->isClosed($effectiveDate)) {
+                throw ValidationException::withMessages(['effective_date' => $effectiveDate->format('F Y').' is closed: date the reconnection in an open month.']);
+            }
             $connection->update(['status' => 'ACTIVE']);
             $event = ConnectionStatusEvent::create([
                 'connection_id' => $connection->id, 'event_type' => 'RECONNECTION',

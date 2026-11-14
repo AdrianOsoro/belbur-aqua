@@ -309,3 +309,13 @@ it('sends a failed warning again by hand days later instead of calling it out of
     expect(app(Messenger::class)->retry($sent->fresh()))->toBeFalse()
         ->and($sent->fresh()->status)->toBe(SmsMessage::SKIPPED);
 });
+
+it('does not send a failed warning again by hand while sending is paused', function () {
+    $warning = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:p',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::FAILED, 'error' => 'CouldNotRoute']);
+    config(['sms.paused' => true]);
+
+    Livewire::test('admin.messages.sms-messages')->call('retry', $warning->id)->assertDispatched('toast', type: 'warning');
+
+    expect($warning->fresh()->status)->toBe(SmsMessage::FAILED);
+});

@@ -39,6 +39,18 @@ new #[Title('Messages')] class extends Component
     {
         Staff::admin(Auth::user());
         $message = SmsMessage::query()->findOrFail($messageId);
+        // Not while sending is paused (it was parked, said "queued", and a failed warning stopped counting for the
+        // field list), and not one already sent again from another page or by the morning run.
+        if ($message->status === SmsMessage::FAILED && SendingControls::holdReason() !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
+
+            return;
+        }
+        if (in_array($message->status, [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED], true)) {
+            $this->dispatch('toast', type: 'warning', message: 'Already sent again (by another administrator, or by the morning run).');
+
+            return;
+        }
         $queued = $messenger->retry($message);
         // Skipped as out of date on the way: say why, not just "cannot be sent".
         $skipped = $message->fresh()?->status === SmsMessage::SKIPPED ? $message->fresh()?->error : null;

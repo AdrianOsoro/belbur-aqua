@@ -3,6 +3,7 @@
 use App\Health\Checks\Issues\IgnoredReceiptRecorded;
 use App\Models\AccountAdjustment;
 use App\Models\Bill;
+use App\Models\BillingPeriod;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
@@ -1142,4 +1143,41 @@ it('estimates the true rate after a reconnection, counting only the days the wat
     $preview = app(EstimationService::class)->preview($connection->fresh(), Carbon::parse('2026-12-01'));
 
     expect((float) str($preview['basis'])->after(': ')->before(' m³')->toString())->toBeGreaterThan(9.0)->toBeLessThan(11.0);
+});
+
+it('does not offer a credit typed in the same second as a write-off', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $customer = $installation->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '200', now(), $this->admin, 'Typed by mistake');
+    $this->travel(1)->minutes();
+    app(AccountSettlementService::class)->writeOff($customer, app(AccountService::class)->accountBalance($customer), 'Board forgave the arrears', $this->admin);
+    app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '200', now(), $this->admin, 'Bill over-read');
+
+    expect(AccountSettlementService::linkableCredits($customer->id, '200.00', $debit->created_at))->toHaveCount(0);
+});
+
+it('refuses a reconnection dated in a closed month', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-09-01', '5', '2026-09-26');
+    $connection = $installation->connection;
+    $this->travelTo(Carbon::parse('2026-10-01 09:00:00', 'Africa/Nairobi'));
+    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-10-01'), 'Arrears', $this->admin);
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+    $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
+    $reconnection = app(ReconnectionService::class);
+    $request = $reconnection->approve($reconnection->request($connection->fresh(), $this->admin, null, $connection->statusEvents()->orderByDesc('id')->value('id'), (string) Str::uuid()),
+        $this->admin, allowWaterArrears: true, allowUnpaidFee: true, reason: 'Agreed');
+
+    expect(fn () => $reconnection->confirm($request, Carbon::parse('2026-10-15'), $this->admin))->toThrow(ValidationException::class, 'October 2026 is closed');
+});
+
+it('shows a linked credit\'s own typed reference on the statement', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '300', now(), $this->admin, 'Typed by mistake');
+    $this->travel(1)->minutes();
+    $hand = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '300', now(), $this->admin, 'Corrected', reference: 'RCPT-24');
+    app(AccountSettlementService::class)->undoAdjustment($debit, 'x', $this->admin, $hand->id);
+
+    Livewire::test('admin.billing.account-statement', ['customerId' => $customer->id])->assertSee('ref RCPT-24');
 });

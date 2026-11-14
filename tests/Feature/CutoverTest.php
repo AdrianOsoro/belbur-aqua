@@ -98,6 +98,11 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
         ->assertSet('openingBalances.'.$this->customer->id, '2377.42')
         ->call('confirmBalance', $this->customer->id)
         ->assertHasErrors('balanceSource')
+        // A balance other than the sheet's (here the sign typed the wrong way) needs a reason on the row.
+        ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')->set('openingBalances.'.$this->customer->id, '-2377.42')
+        ->call('confirmBalance', $this->customer->id)
+        ->assertHasErrors('openingBalance')
+        ->set('openingBalances.'.$this->customer->id, '2377.42')
         ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')
         ->call('confirmBalance', $this->customer->id)
         ->assertHasNoErrors()

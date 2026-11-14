@@ -285,6 +285,16 @@ final class CutoverChecklist
     /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */
     private array $rawArrears = [];
 
+    /** The spreadsheet's arrears for one customer, as an amount (null when not given or not an amount). */
+    public function sheetArrears(Customer $customer): ?string
+    {
+        if ($customer->legacy_customer_id === null) {
+            return null;
+        }
+
+        return $this->decimal($this->sourceArrears([(string) $customer->legacy_customer_id])[(string) $customer->legacy_customer_id] ?? null, 2);
+    }
+
     /**
      * The spreadsheet OpeningArrears for each legacy ID, from the upload that actually created the customer.
      * A file only previewed later (never imported) must not change the balance the go-live confirm posts.
