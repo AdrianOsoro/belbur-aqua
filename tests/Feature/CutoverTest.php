@@ -217,3 +217,27 @@ it('does not take a first reading for an imported connection for a month before 
         ->and(app(BillingRun::class)->missingConnectionIds(Carbon::parse('2026-07-01')))->not->toContain($this->installation->connection_id)
         ->and(app(BillingRun::class)->missingConnectionIds(Carbon::parse('2026-10-01')))->toContain($this->installation->connection_id);
 });
+
+it('counts an imported connection\'s first round from its first meter, and not from a later close', function () {
+    $this->travelTo(Carbon::parse('2026-11-14 10:00:00', 'Africa/Nairobi'));
+    $this->installation->forceFill(['created_at' => now()])->save();
+    $batch = CustomerImportBatch::query()->create([
+        'id' => (string) Str::uuid(), 'created_by' => $this->admin->id, 'source_name' => 'live.xlsx', 'source_type' => 'xlsx',
+        'storage_path' => 'cutover/source.xlsx', 'source_checksum' => str_repeat('a', 64), 'policy_version' => 'customer-preview-v1',
+        'status' => 'PREVIEWED', 'manifest_hash' => str_repeat('b', 64), 'summary' => ['total' => 1],
+    ]);
+    CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $batch->id, 'source_row' => 4,
+        'legacy_customer_id' => '9100000000099', 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $this->customer->id,
+        'connection_id' => $this->installation->connection_id, 'messages' => [], 'imported_by' => $this->admin->id]);
+    $this->travelTo(Carbon::parse('2026-11-26 10:00:00', 'Africa/Nairobi'));
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+
+    // October is closed: refused as closed, not as before the import (the import was in October's round).
+    expect(fn () => app(ReadingService::class)->record($this->installation, Carbon::parse('2026-10-01'), now(), '60', $this->admin))
+        ->toThrow(ValidationException::class, 'October 2026');
+    try {
+        app(ReadingService::class)->record($this->installation, Carbon::parse('2026-10-01'), now(), '60', $this->admin);
+    } catch (ValidationException $e) {
+        expect(collect($e->errors())->flatten()->implode(' '))->not->toContain('starting reading');
+    }
+});

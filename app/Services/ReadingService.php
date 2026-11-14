@@ -116,7 +116,11 @@ class ReadingService
             if ($readingPurpose === 'BILLING' && $installation->created_at !== null
                 && DB::table('customer_import_results')->where('connection_id', $connection->id)->exists()
                 && ! MeterReading::query()->where('reading_purpose', 'BILLING')->whereIn('meter_installation_id', MeterInstallation::query()->where('connection_id', $connection->id)->select('id'))->exists()) {
-                $firstRound = ReadingRound::monthFor($installation->created_at->timezone(BusinessDate::timezone()));
+                // (From the connection's first meter, as the missing list counts it: a replacement's own date said November
+                // for a connection imported in October's round. And by the reading day only, not whether a month was
+                // closed since, which changed the answer and put this refusal in place of the closed-month one.)
+                $imported = CarbonImmutable::parse((string) MeterInstallation::query()->where('connection_id', $connection->id)->min('created_at'))->timezone(BusinessDate::timezone());
+                $firstRound = $imported->day < ReadingRound::cutoffDay() ? $imported->startOfMonth()->subMonth() : $imported->startOfMonth();
                 if ($billingPeriod->format('Y-m') < $firstRound->format('Y-m')) {
                     throw ValidationException::withMessages(['billingPeriod' => 'This meter\'s starting reading was entered for '.$firstRound->format('F Y').': its first bill is for that month or later, not '.$billingPeriod->format('F Y').'.']);
                 }
