@@ -249,6 +249,11 @@ class ConnectionChangeService
         if (! in_array($connection->status, ['ACTIVE', 'DISCONNECTED', 'PENDING'], true)) {
             throw ValidationException::withMessages(['reason' => 'This connection is already closed.']);
         }
+        // Not dated before a closed month (a later month already with the accountant lost or gained the
+        // connection on its missing list). Its own month has its own refusals below.
+        if (($closed = app(BillingPeriodService::class)->closedFrom(CarbonImmutable::parse($date->toDateString())->startOfMonth()->addMonth())) !== null) {
+            throw ValidationException::withMessages(['closedAt' => $closed->format('F Y').' is closed: date this after it, in an open month.']);
+        }
         $latestEvent = $connection->statusEvents()->max('effective_date');
         if ($latestEvent !== null && $date->toDateString() < CarbonImmutable::parse($latestEvent)->toDateString()) {
             throw ValidationException::withMessages(['closedAt' => 'The closing date cannot be before the last disconnection or reconnection.']);

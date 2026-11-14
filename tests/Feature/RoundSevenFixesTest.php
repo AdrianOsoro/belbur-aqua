@@ -1210,3 +1210,13 @@ it('still imports a past disconnection, and a historical connection, once a mont
     app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2025-06-15'), 'Disconnected before import', $this->admin);
     expect($connection->fresh()->status)->toBe('DISCONNECTED');
 });
+
+it('refuses closing a connection dated before a closed month', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '5', '2026-08-26');
+    $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+
+    expect(fn () => app(ConnectionChangeService::class)->close($installation->connection, '6', Carbon::parse('2026-09-20'), 'Moving out', $this->admin))
+        ->toThrow(ValidationException::class, 'October 2026 is closed');
+});
