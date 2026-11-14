@@ -1181,3 +1181,16 @@ it('shows a linked credit\'s own typed reference on the statement', function () 
 
     Livewire::test('admin.billing.account-statement', ['customerId' => $customer->id])->assertSee('ref RCPT-24');
 });
+
+it('refuses a reconnection or disconnection dated before a closed month', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '5', '2026-08-26');
+    $connection = $installation->connection;
+    $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
+    // October closed, September still open: a disconnection dated in September would change October.
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+
+    expect(fn () => app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-09-05'), 'Arrears', $this->admin))
+        ->toThrow(ValidationException::class, 'October 2026 is closed');
+    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-11-02'), 'Arrears', $this->admin);
+});

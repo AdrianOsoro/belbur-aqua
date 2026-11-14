@@ -194,7 +194,7 @@ class CutoverService
                     }
                     // (Its own typed reference is kept in the reason, where the statement still shows it.)
                     $adjustment->update(['reference' => 'CUTOVER-'.$customer->customer_number] + ($adjustment->type === 'DEBIT_ADJUSTMENT' ? ['type' => 'OPENING_BALANCE'] : [])
-                        + (filled($adjustment->reference) && ! str_starts_with((string) $adjustment->reference, 'CUTOVER-') ? ['reason' => mb_substr($adjustment->reason.' (ref '.$adjustment->reference.')', 0, 1000)] : []));
+                        + (filled($adjustment->reference) && ! str_starts_with((string) $adjustment->reference, 'CUTOVER-') ? ['reason' => mb_substr($adjustment->reason, 0, 1000 - mb_strlen(' (ref '.$adjustment->reference.')')).' (ref '.$adjustment->reference.')'] : []));
                 }
 
                 return CutoverEvent::query()->create([

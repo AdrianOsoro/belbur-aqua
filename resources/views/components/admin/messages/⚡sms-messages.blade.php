@@ -41,13 +41,15 @@ new #[Title('Messages')] class extends Component
         $message = SmsMessage::query()->findOrFail($messageId);
         // Not while sending is paused (it was parked, said "queued", and a failed warning stopped counting for the
         // field list), and not one already sent again from another page or by the morning run.
-        if ($message->status === SmsMessage::FAILED && SendingControls::holdReason() !== null) {
+        // (A staff alert goes even then: it may be about why texts are held.)
+        if ($message->kind !== 'system_alert' && SendingControls::holdReason() !== null) {
             $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
 
             return;
         }
-        if (in_array($message->status, [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED], true)) {
-            $this->dispatch('toast', type: 'warning', message: 'Already sent again (by another administrator, or by the morning run).');
+        if (in_array($message->status, [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED, SmsMessage::PAUSED], true)) {
+            $this->dispatch('toast', type: 'warning', message: $message->status === SmsMessage::PAUSED ? 'Already waiting to go (held by the pause or daily limit): it goes with "Send paused texts".'
+                : 'Already sent again (by another administrator, or by the morning run).');
 
             return;
         }
@@ -68,7 +70,15 @@ new #[Title('Messages')] class extends Component
     public function sendAnyway(int $messageId, Messenger $messenger): void
     {
         $user = Staff::admin(Auth::user());
-        $queued = $messenger->retry(SmsMessage::query()->findOrFail($messageId), $user);
+        $message = SmsMessage::query()->findOrFail($messageId);
+        // Not while sending is paused or the daily limit is reached (it was parked and said "queued", and a warning
+        // that may have reached the customer stopped counting for the field list).
+        if ($message->kind !== 'system_alert' && SendingControls::holdReason() !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
+
+            return;
+        }
+        $queued = $messenger->retry($message, $user);
         $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
     }
 

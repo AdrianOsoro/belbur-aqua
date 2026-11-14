@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Bill;
+use App\Models\BillingPeriod;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\MeterReading;
@@ -68,6 +69,13 @@ class ConnectionStatusService
                 throw ValidationException::withMessages([
                     'effective_date' => CarbonImmutable::parse((string) $billed)->format('F Y').' is already billed for this connection. Choose a date after '
                         .CarbonImmutable::parse((string) $billed)->format('j F Y').', or correct that bill first.',
+                ]);
+            }
+            // Nor in or before a closed month: that month's missing list and the next bill's months changed after it
+            // went to the accountant (as for a reconnection).
+            if (($closed = BillingPeriod::query()->where('status', 'CLOSED')->whereDate('period', '>=', $effectiveDate->copy()->startOfMonth()->toDateString())->max('period')) !== null) {
+                throw ValidationException::withMessages([
+                    'effective_date' => CarbonImmutable::parse((string) $closed)->format('F Y').' is closed: date the disconnection after it, in an open month.',
                 ]);
             }
             // Nor before the meter was last read: water was flowing then (a reading dated 1 Oct showed use while

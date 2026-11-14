@@ -625,7 +625,8 @@
     letter-spacing: -0.01em;
 }
 
-.ba-admin [data-flux-text] {
+/* (Not text given its own colour: refusals written as red text showed grey, like help text.) */
+.ba-admin [data-flux-text]:not([class*="text-red-"]):not([class*="text-amber-"]):not([class*="text-green-"]):not([class*="text-teal-"]) {
     color:
         var(--ba-muted);
 }

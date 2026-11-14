@@ -227,7 +227,7 @@ class AccountSettlementService
         $credit = AccountAdjustment::query()->lockForUpdate()->findOrFail($credit->id);
         $old = $credit->reference;
         // (Its own typed reference, a receipt or M-Pesa code, is kept in the reason, where the statement still shows it.)
-        $credit->update(['reference' => $reference] + (filled($old) ? ['reason' => mb_substr($credit->reason.' (ref '.$old.')', 0, 1000)] : []));
+        $credit->update(['reference' => $reference] + (filled($old) ? ['reason' => mb_substr($credit->reason, 0, 1000 - mb_strlen(' (ref '.$old.')')).' (ref '.$old.')'] : []));
         ActivityLog::record('linked', $credit, ['reference' => [$old, $reference]], 'Credit ADJ-'.$credit->id.' linked as cancelling '.$what);
 
         return $credit;

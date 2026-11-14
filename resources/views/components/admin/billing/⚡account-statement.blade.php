@@ -78,7 +78,9 @@ new class extends Component
 
         // Adjustments whose own reference was replaced by a link (UNDO-/WAIVE-/CUTOVER-): the typed one, from the reason.
         $adjustmentIds = $rows->filter(fn ($row) => in_array($row['type'], ['CREDIT_ADJUSTMENT', 'DEBIT_ADJUSTMENT', 'OPENING_BALANCE'], true))->pluck('id')->all();
-        $typedRefs = \App\Models\AccountAdjustment::query()->whereKey($adjustmentIds)->where('reason', 'like', '%(ref %')->get(['id', 'type', 'reason'])
+        $typedRefs = \App\Models\AccountAdjustment::query()->whereKey($adjustmentIds)->where('reason', 'like', '%(ref %')
+            ->where(fn ($q) => $q->where('reference', 'like', AccountSettlementService::UNDO_PREFIX.'%')->orWhere('reference', 'like', AccountSettlementService::WAIVE_PREFIX.'%')->orWhere('reference', 'like', 'CUTOVER-%'))
+            ->get(['id', 'type', 'reason'])
             ->mapWithKeys(fn ($a) => [$a->id.$a->type => 'ref '.\Illuminate\Support\Str::of($a->reason)->afterLast('(ref ')->beforeLast(')')])->all();
 
         return [

@@ -621,7 +621,10 @@ final class Messenger
         // A paused receipt or reminder is only worth sending soon after it was written.
         // (Not the age rule for a failed collections text sent again: the still-due checks below decide, and it is
         // rebuilt and re-dated. Refused as "out of date", it turned SKIPPED and the field countdown was lost.)
-        $failedCollections = $from === SmsMessage::FAILED && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true);
+        // (Nor for one that may already have reached the customer, sent again on purpose: its countdown stands from
+        // the first send, and skipped as out of date it stopped counting at all.)
+        $failedCollections = in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)
+            && ($from === SmsMessage::FAILED || ($from === SmsMessage::QUEUED && $message->attempts > 0));
         if ($from !== SmsMessage::HELD && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
             if (! $failedCollections && $message->created_at !== null && $message->created_at->lt(now()->subDays(2))) {
                 return 'Not sent: out of date, it waited more than 2 days.';

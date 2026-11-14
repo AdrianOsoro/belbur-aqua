@@ -105,9 +105,11 @@ new class extends Component
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         // A balance other than the spreadsheet's needs a reason on the row, as a changed reading does: a sign typed
         // the wrong way turned an 800 debt into an 800 refundable credit with nothing to show for it.
-        $typedBalance = trim((string) ($this->openingBalances[$customerId] ?? ''));
+        // (Thousands commas are dropped once, for the check and the confirmation alike; anything that is not a plain
+        // amount, such as "8e2", is left for the service to refuse with its own message.)
+        $typedBalance = str_replace(',', '', trim((string) ($this->openingBalances[$customerId] ?? '')));
         $sheet = app(CutoverChecklist::class)->sheetArrears($customer);
-        $differs = $sheet !== null && is_numeric(str_replace(',', '', $typedBalance)) && Decimal::compare(Decimal::normalize(str_replace(',', '', $typedBalance), 2), $sheet) !== 0;
+        $differs = $sheet !== null && preg_match('/\A-?\d+(\.\d{1,2})?\z/', $typedBalance) === 1 && Decimal::compare(Decimal::normalize($typedBalance, 2), $sheet) !== 0;
         if ($differs && mb_strlen(trim((string) ($this->balanceReasons[$customerId] ?? ''))) < 5) {
             $this->refusedRow = $customerId;
             throw \Illuminate\Validation\ValidationException::withMessages(['openingBalance' => 'This differs from the spreadsheet (KES '.Decimal::format($sheet).'): say why in the box below, then confirm.']);
@@ -117,7 +119,7 @@ new class extends Component
             $shown = $this->askNotOpening === $customerId || str_contains(implode(' ', (array) ($this->batchFailures[$customerId] ?? [])), CutoverService::HAND_QUESTION)
                 || $this->asksWhichAdjustment($customerId);
             $choice = $shown ? (string) ($this->handChoice[$customerId] ?? '') : '';
-            $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(),
+            $cutover->confirmOpeningBalance($customer, $typedBalance, Carbon::parse($this->balanceAsOf), Auth::user(),
                 $differs ? $this->balanceSource.' — differs from the spreadsheet (KES '.Decimal::format((string) $sheet).'): '.trim((string) $this->balanceReasons[$customerId]) : $this->balanceSource,
                 postOverHandAdjustments: $choice === 'none', linkAdjustmentId: ctype_digit($choice) ? (int) $choice : null);
         } catch (\Illuminate\Validation\ValidationException $exception) {
@@ -435,7 +437,7 @@ new class extends Component
                             @if ($customer->opening_balance_event)
                                 <flux:badge color="green" size="sm">Confirmed · {{ number_format((float) $customer->opening_balance_event->confirmed_value, 2) }}</flux:badge>
                                 @if ($customer->source_arrears !== null && (float) $customer->opening_balance_event->confirmed_value !== (float) $customer->source_arrears)
-                                    <div class="text-xs text-amber-700">Spreadsheet: {{ number_format((float) $customer->source_arrears, 2) }} · {{ \Illuminate\Support\Str::after((string) $customer->opening_balance_event->reason, '— ') }}</div>
+                                    <div class="text-xs text-amber-700">Spreadsheet: {{ number_format((float) $customer->source_arrears, 2) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet') ? \Illuminate\Support\Str::afterLast((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') : '' }}</div>
                                 @endif
                             @else
                                 <div class="flex flex-wrap items-start gap-2">
@@ -454,7 +456,7 @@ new class extends Component
                                         </flux:select>
                                     @endif
                                 </div>
-                                @if ($customer->source_arrears !== null && is_numeric(str_replace(',', '', (string) ($openingBalances[$customer->id] ?? ''))) && (float) str_replace(',', '', (string) $openingBalances[$customer->id]) !== (float) $customer->source_arrears)
+                                @if ($customer->source_arrears !== null && preg_match('/\A-?\d+(\.\d{1,2})?\z/', str_replace(',', '', trim((string) ($openingBalances[$customer->id] ?? '')))) === 1 && (float) str_replace(',', '', (string) $openingBalances[$customer->id]) !== (float) $customer->source_arrears)
                                     <flux:input wire:model="balanceReasons.{{ $customer->id }}" placeholder="Why it differs from the spreadsheet" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" />
                                 @endif
                                 <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>

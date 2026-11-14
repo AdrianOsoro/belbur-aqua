@@ -102,7 +102,9 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
         ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')->set('openingBalances.'.$this->customer->id, '-2377.42')
         ->call('confirmBalance', $this->customer->id)
         ->assertHasErrors('openingBalance')
-        ->set('openingBalances.'.$this->customer->id, '2377.42')
+        // An amount the confirmation cannot read is refused with a message, not an error page.
+        ->set('openingBalances.'.$this->customer->id, '8e2')->call('confirmBalance', $this->customer->id)->assertHasErrors('openingBalance')
+        ->set('openingBalances.'.$this->customer->id, '2,377.42')
         ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')
         ->call('confirmBalance', $this->customer->id)
         ->assertHasNoErrors()

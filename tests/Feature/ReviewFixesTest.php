@@ -319,3 +319,13 @@ it('does not send a failed warning again by hand while sending is paused', funct
 
     expect($warning->fresh()->status)->toBe(SmsMessage::FAILED);
 });
+
+it('refuses Send again anyway while sending is paused, but lets a staff alert go', function () {
+    $maybe = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:u',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::UNCONFIRMED, 'attempts' => 1]);
+    config(['sms.paused' => true]);
+
+    Livewire::test('admin.messages.sms-messages')->call('sendAnyway', $maybe->id)->assertDispatched('toast', type: 'warning');
+
+    expect($maybe->fresh()->status)->toBe(SmsMessage::UNCONFIRMED);
+});
