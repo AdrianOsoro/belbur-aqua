@@ -299,7 +299,7 @@ final class CollectionsWorklist
                 ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)")
                 // Same as Messenger::queue's retry: also skipped for no phone, or as out of date while paused.
                 // (A failure worth retrying only: not a phone that was off, which got the reminder every day.)
-                ->where('m.status', '!=', SmsMessage::LOGGED)->whereNot(fn (Builder $q) => Messenger::whereRetryableFailure($q, 'm.error', 'm.status'))
+                ->where('m.status', '!=', SmsMessage::LOGGED)->whereNot(fn (Builder $q) => Messenger::whereRetryableUnreached($q, 'm.'))
                 // (... nor a failure on a number corrected since: the reminder goes to the new one)
                 ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::FAILED)
                     ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(m.phone, ''), '[^0-9]', '', 'g'), 9) <> RIGHT(REGEXP_REPLACE(COALESCE(customers.phone, ''), '[^0-9]', '', 'g'), 9)"))

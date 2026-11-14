@@ -104,6 +104,19 @@ final class Messenger
             ->where(fn ($q) => $q->whereNull('error')->orWhere('error', 'not like', self::DELIVERY_FAILED_PREFIX.'%'));
     }
 
+    /**
+     * Failed texts the app sends again by itself (the morning run, "Try failed texts again"): worth retrying, and not
+     * one that may already have reached the customer (whereMaybeReachedFailure), which is sent again only on purpose,
+     * on its own row. (The morning run re-sent such a reminder: the customer could get it twice.)
+     *
+     * @param  \Illuminate\Database\Query\Builder|Builder<SmsMessage>  $query
+     */
+    public static function whereRetryableUnreached(\Illuminate\Database\Query\Builder|Builder $query, string $prefix = ''): void
+    {
+        $query->where(fn ($q) => self::whereRetryableFailure($q, $prefix.'error', $prefix.'status'))
+            ->where(fn ($q) => $q->whereNull($prefix.'sent_at')->orWhere($prefix.'error', 'like', self::DELIVERY_FAILED_PREFIX.'%'));
+    }
+
     /** The same test as whereMaybeReachedFailure, for one text. */
     public static function isMaybeReachedFailure(SmsMessage $message): bool
     {
@@ -167,7 +180,7 @@ final class Messenger
                 ->where(fn ($q) => $q->where('status', SmsMessage::LOGGED)
                     // Not a number the network refuses for good (blacklisted, invalid): that failed again every day.
                     // Nor one taken and then not delivered (phone off): see whereRetryableFailure.
-                    ->orWhere(fn ($q) => self::whereRetryableFailure($q))
+                    ->orWhere(fn ($q) => self::whereRetryableUnreached($q))
                     // ... or one that failed on a number corrected since (sent now to the new one)
                     ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where('phone', '!=', $phone))
                     // Skipped for no phone, or as out of date while sending was paused (it was lost for good).
@@ -378,7 +391,7 @@ final class Messenger
         // (Nor a failed re-send of one the gateway had already taken: it may have reached the customer, so sending it
         // again is the deliberate per-row choice, not the bulk button's.)
         return SmsMessage::query()->where('kind', '!=', 'system_alert')->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
-            ->where(fn ($q) => self::whereRetryableFailure($q))->whereNot(fn ($q) => self::whereMaybeReachedFailure($q));
+            ->where(fn ($q) => self::whereRetryableUnreached($q));
     }
 
     /** Send every paused text (after the pause switch is turned off, or the next day under the daily limit). */

@@ -205,3 +205,12 @@ it('keeps an inactive customer with a sheet balance under Needs attention, out o
     expect($review['balances'])->not->toHaveKey($this->owes->id)
         ->and(implode(' ', $review['attention'][$this->owes->id]))->toContain('is inactive');
 });
+
+it('refuses a bulk confirm dated over a year back on the date field, confirming nothing', function () {
+    $fingerprint = app(CutoverChecklist::class)->review()['fingerprint'];
+
+    Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook')->set('expectedTotal', '1340.25')
+        ->set('balanceAsOf', now()->subYears(10)->toDateString())
+        ->call('confirmMatching', $fingerprint)->assertHasErrors('balanceAsOf');
+    expect(CutoverEvent::count())->toBe(0);
+});

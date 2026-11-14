@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\ServiceFee;
 use App\Models\User;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
@@ -36,6 +37,18 @@ class ServiceFeeService
         User $createdBy,
         ?string $notes = null,
     ): ServiceFee {
+        // Dated as a payment would be: the assessment date is the fee's day in the journal, aged debt and statement
+        // (one dated next year or in 1926 fell out of every month, one in a closed month changed its journal).
+        if (BusinessDate::isFuture($assessedAt)) {
+            throw ValidationException::withMessages(['assessedAt' => 'The assessment date cannot be in the future.']);
+        }
+        if (BusinessDate::isLongAgo($assessedAt)) {
+            throw ValidationException::withMessages(['assessedAt' => 'The assessment date '.BusinessDate::LONG_AGO_MESSAGE]);
+        }
+        if (app(BillingPeriodService::class)->isClosed($assessedAt)) {
+            throw ValidationException::withMessages(['assessedAt' => $assessedAt->format('F Y').' is closed: date the fee in an open month (today, usually).']);
+        }
+
         return DB::transaction(function () use (
             $connection,
             $standardFee,

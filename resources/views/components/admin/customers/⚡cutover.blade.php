@@ -182,15 +182,8 @@ new class extends Component
             throw ValidationException::withMessages(['bulk' => 'The checklist changed since you reviewed it. Check the summary again, then confirm.']);
         }
         if ($review['balances'] !== []) {
-            $this->validate([
-                'balanceSource' => ['required', 'string', 'max:500'],
-                'balanceAsOf' => ['bail', 'required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
-                    // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
-                    if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
-                        $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
-                    }
-                }],
-            ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
+            // (The same checks as one row's: a date over a year back failed every balance row instead of the field.)
+            $this->validateBalanceDate();
             if (! $this->totalAgrees($review['importedTotal'])) {
                 throw ValidationException::withMessages(['expectedTotal' => 'Enter the spreadsheet\'s arrears total; it must equal the imported total before balances can be confirmed in bulk.']);
             }

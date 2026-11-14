@@ -1495,3 +1495,56 @@ it('refuses job details saved from a panel opened before another administrator c
         ->assertDispatched('toast', type: 'error');
     expect($job->fresh()->assignee)->toBe('Plumber Kamau');
 });
+
+it('keeps a plan on track when a fee from before it is waived and the cheque that paid it bounces', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 8', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '2000', '0', now(), $this->admin);
+    $cheque = app(PaymentService::class)->recordAndAllocate($customer, null, '2000.00', 'CASH', now(), $this->admin, 'R32-CHQ', serviceFee: $fee);
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    // Waived: the 2000 is the customer's again, as water credit. Then the cheque bounces: only the credit goes.
+    app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+    app(AccountSettlementService::class)->waiveServiceFee($fee->fresh(), 'Waived by the manager', $this->admin);
+    $this->travel(1)->minutes();
+    app(PaymentReversalService::class)->reverse($cheque->fresh(), $this->admin, 'Cheque bounced');
+
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('1700.00')
+        ->and($agreements->progress($plan->fresh())['required'])->toBe('1700.00');
+});
+
+it('checks a fee\'s assessment date and a typed-in M-Pesa date as it does other money', function () {
+    $installation = ($this->installation)();
+    $customer = $installation->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 9', $this->admin);
+    foreach (['next year' => now()->addYear(), 'long ago' => Carbon::parse('1926-11-20')] as $date) {
+        expect(fn () => app(ServiceFeeService::class)->create($application, '2000', '0', $date, $this->admin))->toThrow(ValidationException::class);
+    }
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+    expect(fn () => app(ServiceFeeService::class)->create($application, '2000', '0', Carbon::parse('2026-10-15'), $this->admin))
+        ->toThrow(ValidationException::class, 'October 2026 is closed');
+
+    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $customer->id)->set('amount', '500')->set('method', 'MPESA')
+        ->set('transactionReference', 'TZA1926XYZ')->set('paidAt', '1926-11-20T09:55')->call('review')->assertHasErrors('paidAt');
+});
+
+it('does not send again by itself a reminder whose re-send failed after the first may have reached the customer', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k']);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $customer->update(['phone' => '0712345678']);
+    $maybe = SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'overdue_reminder', 'subject' => 'bill:999', 'phone' => '+254712345678',
+        'body' => 'Reminder', 'status' => SmsMessage::FAILED, 'error' => 'Not enough SMS credit (InsufficientBalance)', 'sent_at' => now()->subDay()]);
+
+    // The morning run asks again for the same reminder: it is left as it is.
+    expect(app(Messenger::class)->queue($customer, 'overdue_reminder', 'Reminder', 'bill:999'))->toBeNull()
+        ->and($maybe->fresh()->status)->toBe(SmsMessage::FAILED)->and($maybe->fresh()->sent_at)->not->toBeNull();
+
+    // One that reached nobody (no send taken before) is still tried again.
+    $maybe->update(['sent_at' => null]);
+    expect(app(Messenger::class)->queue($customer, 'overdue_reminder', 'Reminder', 'bill:999'))->not->toBeNull();
+});

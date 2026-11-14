@@ -193,12 +193,13 @@ class CollectionAgreementService
                 // (Only a fee raised since the plan, as for money paid: money paid again on a fee from before the plan
                 // counts as paid on the plan, so the reversed payment's part on it is new debt too; left out, the plan
                 // closed "Paid in full" with water still owed.)
+                // (Or a fee from before it waived or cancelled since: that handed the money back as water credit, and
+                // the bounce only takes the credit away; counted as new debt too, a plan kept to the shilling broke.)
                 ->where(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('reconnection_requests as rr')->whereColumn('rr.id', 'pa.reconnection_request_id')
-                    ->where('rr.created_at', '>=', $start->format('Y-m-d H:i:s')))
-                    ->orWhere(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'pa.service_fee_id')
-                        ->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s')))
-                        // (Waived before the plan only: a waiver since was never in the balance the plan was set from.)
-                        ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', pa.service_fee_id) AND w.created_at < ?)", [$start->format('Y-m-d H:i:s')])))
+                    ->where(fn ($q) => $q->where('rr.created_at', '>=', $start->format('Y-m-d H:i:s'))->orWhere('rr.cancelled_at', '>=', $start->format('Y-m-d H:i:s'))))
+                    ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'pa.service_fee_id')
+                        ->where(fn ($q) => $q->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s'))
+                            ->orWhereRaw("EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', sf.id) AND w.created_at >= ?)", [$start->format('Y-m-d H:i:s')]))))
                 ->sum(DB::raw('adj.previous_amount - adj.new_amount'));
             $water = Decimal::subtract((string) $reversed->amount, Decimal::normalize($feePart));
             $water = Decimal::compare($water, '0') > 0 ? $water : '0.00';
@@ -310,7 +311,7 @@ class CollectionAgreementService
                 // then it is tried again (Messenger::queue re-sends it), as other collections texts are.
                 // (Logged ones only once texts are live: in test week it was logged again every day.)
                 if ($next !== null && $next->reminded_at !== null && SmsMessage::query()->where('kind', 'instalment_reminder')->where('subject', 'instalment:'.$next->id)
-                    ->where(fn ($q) => $q->where(fn ($q) => Messenger::whereRetryableFailure($q))->when(Messenger::isLive(), fn ($q) => $q->orWhere('status', SmsMessage::LOGGED))
+                    ->where(fn ($q) => $q->where(fn ($q) => Messenger::whereRetryableUnreached($q))->when(Messenger::isLive(), fn ($q) => $q->orWhere('status', SmsMessage::LOGGED))
                         // (or failed on a number corrected since)
                         ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where('phone', '!=', (string) PhoneNumber::kenyan($plan->customer->phone)))
                         // (or skipped while instalment reminders were switched off, now on again)

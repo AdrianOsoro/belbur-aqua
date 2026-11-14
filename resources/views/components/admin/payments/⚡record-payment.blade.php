@@ -256,6 +256,9 @@ new class extends Component
                     // (Not an M-Pesa receipt typed in for a missed callback: it keeps its real date, as callbacks do.)
                     // Not into a month already with the accountant (its cash-up and journal changed afterwards).
                     $fail(CarbonImmutable::parse((string) $value)->format('F Y').' is closed: date the payment in an open month (today, usually), or reopen the month.');
+                } elseif (BusinessDate::isLongAgo(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
+                    // (M-Pesa too when typed in: 1926 for 2026 put a receipt received today into 1926's journal.)
+                    $fail('The payment date '.BusinessDate::LONG_AGO_MESSAGE);
                 }
             }],
         ], [

@@ -179,8 +179,8 @@ it('refuses to verify an opening reading another administrator verified meanwhil
     expect($this->installation->fresh()->initial_reading)->toBe('110.0000');
 });
 
-it('names the field as the screen does when a date is refused', function () {
+it('says what is wrong with a refused date, without a code name', function () {
     $errors = Validator::make(['balanceAsOf' => '20266-05-20'], ['balanceAsOf' => 'date'])->errors();
 
-    expect($errors->first('balanceAsOf'))->toBe('Enter a real date for the opening balance date, with a four-figure year.');
+    expect($errors->first('balanceAsOf'))->toBe('Enter a real date, with a four-figure year.');
 });
