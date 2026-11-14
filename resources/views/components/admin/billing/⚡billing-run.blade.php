@@ -97,7 +97,11 @@ new class extends Component
             return;
         }
         $this->editingTextId = $message->id;
-        $this->textBody = app(\App\Sms\Messenger::class)->refreshHeldBillText($message);
+        $messenger = app(\App\Sms\Messenger::class);
+        $this->textBody = $messenger->refreshHeldBillText($message);
+        if ($messenger->editReset) {
+            $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
+        }
         $this->textOriginal = $this->textBody;
         $this->textOpenedAt = now()->toIso8601String();
     }

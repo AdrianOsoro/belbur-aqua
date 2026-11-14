@@ -583,6 +583,12 @@ final class Messenger
         if ($customer !== null && preg_match('/\Aopt:(stop|start):/', (string) $message->subject, $opt) === 1 && (bool) $customer->sms_opt_out !== ($opt[1] === 'stop')) {
             return 'Not sent: the customer changed this since.';
         }
+        // (Nor one a newer confirmation to the same phone replaces: STOP, START, STOP across a pause sent "no longer
+        // get announcements" twice.)
+        if ($message->kind === 'self_service' && str_starts_with((string) $message->subject, 'opt:')
+            && SmsMessage::query()->where('kind', 'self_service')->where('phone', $message->phone)->where('subject', 'like', 'opt:%')->where('id', '>', $message->id)->exists()) {
+            return 'Not sent: a newer confirmation replaces it.';
+        }
         // An announcement that waited (paused, failed) and whose audience the customer has left since, such as
         // "owing at least 1,000" after paying in full: it told a customer who had paid to pay or be disconnected.
         if ($customer !== null && $from !== SmsMessage::QUEUED && ($campaign = $this->campaignOf($message)) !== null
@@ -769,6 +775,9 @@ final class Messenger
             ? Payment::query()->find((int) $match[1]) : null;
     }
 
+    /** Whether the last refreshHeldBillText dropped an edit the account had moved on from (say so on screen). */
+    public bool $editReset = false;
+
     /**
      * A held bill text not edited yet, rebuilt with today's figures and stored, as it would be when sent: an edit starts
      * from it (started from the figures of the day the bill was issued, a customer who had paid in full was told to
@@ -776,6 +785,13 @@ final class Messenger
      */
     public function refreshHeldBillText(SmsMessage $message): string
     {
+        $this->editReset = false;
+        // Edited before the account changed: reopened with today's figures (the old ones were what went out, from
+        // either screen: re-edited on the billing run after a payment, a customer who had paid was told to pay).
+        if ($message->edited_at !== null && $message->customer_id !== null && BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
+            $this->editReset = SmsMessage::query()->whereKey($message->id)->where('body', (string) $message->body)->update(['edited_at' => null]) === 1;
+            $message->refresh();
+        }
         if ($message->edited_at !== null || ($bill = $this->billOf($message)) === null) {
             return (string) $message->body;
         }

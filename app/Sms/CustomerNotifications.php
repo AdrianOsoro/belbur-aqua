@@ -274,8 +274,11 @@ final class CustomerNotifications
     {
         $message = null;
         $this->safely('instalment_reminder', function () use ($customer, $instalment, &$message) {
+            // (At most what is owed: a credit since the plan left less than an instalment, and the text asked for it all.)
+            $owed = app(AccountService::class)->accountBalance($customer);
+            $amount = Decimal::compare($owed, (string) $instalment->amount) < 0 && Decimal::compare($owed, '0') > 0 ? $owed : (string) $instalment->amount;
             $body = $this->render('instalment_reminder', $customer, [
-                '{amount}' => Decimal::format((string) $instalment->amount), '{due}' => $instalment->due_date->format('j M Y'),
+                '{amount}' => Decimal::format($amount), '{due}' => $instalment->due_date->format('j M Y'),
             ]);
             $message = $this->messenger->queue($customer, 'instalment_reminder', $body, 'instalment:'.$instalment->id);
         });

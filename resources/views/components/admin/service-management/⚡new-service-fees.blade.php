@@ -166,19 +166,22 @@ new class extends Component
     }
 
     /** Standard plus piping fee, as entered. */
+    /**
+     * A typed fee as an amount for display: one the browser takes but is not a plain amount ("1e3", " 500") counts
+     * as nothing here (the fee is refused on its own field); it threw, an error page, even before Review.
+     */
+    public function plainAmount(mixed $value): string
+    {
+        try {
+            return \App\Support\Decimal::normalize(is_numeric($value) ? (string) $value : '0');
+        } catch (\InvalidArgumentException) {
+            return '0.00';
+        }
+    }
+
     private function feeTotal(): string
     {
-        // (A number the browser takes but is not a plain amount, "1e3" or " 500", counts as nothing here, and the
-        // fee is refused on its own field: it threw, an error page.)
-        $amount = function (mixed $value): string {
-            try {
-                return \App\Support\Decimal::normalize(is_numeric($value) ? (string) $value : '0');
-            } catch (\InvalidArgumentException) {
-                return '0.00';
-            }
-        };
-
-        return \App\Support\Decimal::add($amount($this->standardFee), $amount($this->pipingFee));
+        return \App\Support\Decimal::add($this->plainAmount($this->standardFee), $this->plainAmount($this->pipingFee));
     }
 
     private function validateFee(): void
@@ -194,12 +197,16 @@ new class extends Component
                 'required',
                 'numeric',
                 'min:0',
+                // (A plain amount: "1e3" and " 500" are numbers to PHP, not to the fee.)
+                'regex:/^\d+(\.\d{1,2})?$/',
             ],
 
             'pipingFee' => [
                 'required',
                 'numeric',
                 'min:0',
+                // (A plain amount: "1e3" and " 500" are numbers to PHP, not to the fee.)
+                'regex:/^\d+(\.\d{1,2})?$/',
             ],
 
             'assessedAt' => [
@@ -224,6 +231,9 @@ new class extends Component
                 'string',
                 'max:2000',
             ],
+        ], [
+            'standardFee.regex' => 'Enter the fee in shillings, e.g. 1500 or 1500.50.',
+            'pipingFee.regex' => 'Enter the fee in shillings, e.g. 1500 or 1500.50.',
         ]);
     }
 
@@ -603,8 +613,8 @@ new class extends Component
                             <x-ui.confirm name="confirm-service-fee" title="Charge the new service fee?" action="createServiceFee" confirmLabel="Charge {{ 'KES '.\App\Support\Decimal::format($feeTotal) }}">
                                 <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is charged now:</p>
                                 <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                                    <dt class="text-zinc-500">Standard fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standardFee) ? (string) $standardFee : '0')" /></dd>
-                                    <dt class="text-zinc-500">Piping fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($pipingFee) ? (string) $pipingFee : '0')" /></dd>
+                                    <dt class="text-zinc-500">Standard fee</dt><dd><x-ui.money :amount="$this->plainAmount($standardFee)" /></dd>
+                                    <dt class="text-zinc-500">Piping fee</dt><dd><x-ui.money :amount="$this->plainAmount($pipingFee)" /></dd>
                                     <dt class="font-medium">Total</dt><dd class="font-semibold"><x-ui.money :amount="$feeTotal" /></dd>
                                 </dl>
                                 <p>Any credit on the account pays it straight away. Taking it back later needs an account adjustment.</p>

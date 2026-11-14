@@ -143,13 +143,13 @@ new #[Title('Bill texts to approve')] class extends Component
             return;
         }
         $this->editingId = $message->id;
-        // (Edited before the account changed: reopened with today's figures, the old ones were what went out.)
-        if ($message->edited_at !== null && $message->customer_id !== null && \App\Queries\BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
-            SmsMessage::query()->whereKey($message->id)->where('body', (string) $message->body)->update(['edited_at' => null]);
-            $message->refresh();
+        $messenger = app(Messenger::class);
+        $this->editBody = $messenger->refreshHeldBillText($message);
+        if ($messenger->editReset) {
             $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
         }
-        $this->editBody = app(Messenger::class)->refreshHeldBillText($message);
+        // (A new edit is new wording: a warning given about the old one no longer stands.)
+        unset($this->sendAsItIs[$message->id]);
         $this->editingOriginal = $this->editBody;
         $this->editingOpenedAt = now()->toIso8601String();
         Flux::modal('edit-bill-text')->show();
@@ -158,6 +158,9 @@ new #[Title('Bill texts to approve')] class extends Component
     public function saveEdit(): void
     {
         Staff::admin(Auth::user());
+        if ($this->editingId !== null) {
+            unset($this->sendAsItIs[$this->editingId]);
+        }
         $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule()]]);
         // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
         // Only over the text as it was when the dialog opened: a reading corrected meanwhile rebuilt it, and saving

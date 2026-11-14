@@ -1779,3 +1779,87 @@ it('checks the bulk disconnection date again when confirming, keeping the ticks'
         ->assertSet('selected', [(string) $installation->connection_id]);
     expect($installation->connection->fresh()->status)->toBe('ACTIVE');
 });
+
+it('breaks a plan when an instalment is missed, even after a charge paid on the spot', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '1000', now(), $this->admin, 'Meter box charge');
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R36-SPOT', allocationReason: 'Pays the meter box', accountAdjustment: $debit);
+
+    // Nothing paid on the plan: past the first instalment's grace it is behind, not hidden by the charge paid.
+    $this->travel(12)->days();
+    expect($agreements->progress($plan->fresh())['onTrack'])->toBeFalse();
+});
+
+it('does not count money paid on a debit undone since as spent on new debt', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '1000', now(), $this->admin, 'Meter box charge');
+    app(PaymentService::class)->recordAndAllocate($customer, null, '850.00', 'CASH', now(), $this->admin, 'R36-U', allocationReason: 'Pays the meter box', accountAdjustment: $debit);
+    app(AccountSettlementService::class)->undoAdjustment($debit->fresh(), 'Charged by mistake', $this->admin);
+
+    // The 850 is the first instalment's money now: the next one due is the second.
+    $instalments = $plan->instalments()->orderBy('due_date')->get();
+    expect($agreements->progress($plan->fresh())['nextDue']?->id)->toBe($instalments[1]->id);
+});
+
+it('takes money refunded during a plan off what was paid on it', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '2400.00', 'CASH', now(), $this->admin, 'R36-OVER');
+    app(AccountSettlementService::class)->refundCredit($customer, '700', 'CASH', 'R36-REF', 'Overpaid', $this->admin);
+
+    expect($agreements->progress($plan->fresh())['paid'])->toBe('1700.00');
+});
+
+it('refuses a fee typed as "1e3" on its field, without an error page', function (string $typed) {
+    $customer = ($this->installation)()->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 11', $this->admin);
+    Livewire::test('admin.service-management.new-service-fees')->call('selectConnection', $application->id)
+        ->set('standardFee', $typed)->assertOk()->call('reviewServiceFee')->assertHasErrors('standardFee')->assertNotDispatched('modal-show');
+})->with(['1e3', ' 500']);
+
+it('reopens a re-edited text on the billing run with today\'s figures after a payment', function () {
+    config(['sms.bill_review' => true]);
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '15', '2026-11-19');
+    $text = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$bill->id)->sole();
+    $text->update(['status' => SmsMessage::HELD, 'body' => $text->body.' Thank you.', 'edited_at' => now()]);
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($installation->connection->customer, null, '500.00', 'CASH', now(), $this->admin, 'R36-BR');
+
+    $fresh = Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh()));
+    Livewire::test('admin.billing.billing-run')->call('editText', $text->id)->assertSet('textBody', $fresh)->assertDispatched('toast', type: 'info');
+});
+
+it('sends only the newest of several STOP and START confirmations held by a pause', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k', 'sms.paused' => true]);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $customer->update(['phone' => '0712345678']);
+    foreach (['STOP', 'START', 'STOP'] as $i => $word) {
+        $this->travel(11)->minutes();
+        app(SelfService::class)->handle('+254712345678', $word);
+    }
+    SmsMessage::query()->where('kind', 'self_service')->update(['status' => SmsMessage::PAUSED]);
+    config(['sms.paused' => false]);
+
+    app(Messenger::class)->resumePaused();
+    expect(SmsMessage::query()->where('kind', 'self_service')->where('status', SmsMessage::QUEUED)->count())->toBe(1)
+        ->and(SmsMessage::query()->where('kind', 'self_service')->where('status', SmsMessage::QUEUED)->value('subject'))->toStartWith('opt:stop:');
+});

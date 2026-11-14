@@ -172,6 +172,10 @@ class CollectionAgreementService
                     ->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s')))
                     ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', payment_allocations.service_fee_id))")))->sum('amount');
         $paid = Decimal::subtract(Decimal::normalize((string) (clone $payments)->sum('amount')), Decimal::normalize($toFees));
+        // Less money refunded since: it went back to the customer (counted, a plan closed "Paid in full" with money owed).
+        $paid = Decimal::subtract($paid, Decimal::normalize((string) DB::table('account_adjustments')->where('customer_id', $plan->customer_id)
+            ->where('category', 'REFUND')->where('created_at', '>=', $start->format('Y-m-d H:i:s'))
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id))")->sum('amount')));
         // Money from before the plan reversed since (a cheque that bounced, moved to its real owner, or moved away to
         // come back as a new row) is new debt the plan must cover, due after the grace days like a new bill: the
         // plan was set from a balance that counted it. (Taken off what was paid instead, a bounced cheque broke the
@@ -238,17 +242,23 @@ class CollectionAgreementService
         // due (subtracting debt not yet due made a paid instalment look unpaid, so the next was never reminded), but
         // also money already spent on new debt not yet due (a meter charge paid on the spot counted as instalment
         // money until it fell due: the instalments went unreminded, then the plan broke with no warning).
-        $paidOnNew = Decimal::normalize((string) DB::table('payment_allocations as pa')->whereIn('pa.payment_id', (clone $payments)->select('id'))
-            ->where(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('bills as nb')->whereColumn('nb.id', 'pa.bill_id')->where('nb.created_at', '>', $start))
+        // (The new debt already due, plus what was paid on new debt not due yet: they are different debts, so added,
+        // not the larger of the two. Not money on a debit undone since: that debt is gone, the money is credit.)
+        $paidOnNewNotDue = Decimal::normalize((string) DB::table('payment_allocations as pa')->whereIn('pa.payment_id', (clone $payments)->select('id'))
+            ->where(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('bills as nb')->whereColumn('nb.id', 'pa.bill_id')->where('nb.created_at', '>', $start)
+                ->where('nb.status', '<>', 'VOID')->where('nb.due_date', '>', $graceCutoff))
                 ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as nd')->whereColumn('nd.id', 'pa.account_adjustment_id')
-                    ->where('nd.type', 'DEBIT_ADJUSTMENT')->whereNull('nd.category')->where('nd.created_at', '>=', $start->format('Y-m-d H:i:s'))))
+                    ->where('nd.type', 'DEBIT_ADJUSTMENT')->whereNull('nd.category')->where('nd.created_at', '>=', $start->format('Y-m-d H:i:s'))
+                    ->where('nd.created_at', '>=', $dueBefore)
+                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', nd.id))")))
             ->sum('pa.amount'));
-        $takenByNew = Decimal::compare($paidOnNew, $newBillsDue) > 0 ? $paidOnNew : $newBillsDue;
+        $takenByNew = Decimal::add($newBillsDue, $paidOnNewNotDue);
         $covered = Decimal::subtract($paid, $takenByNew);
         $shortfall = Decimal::subtract($instalmentsDue, $covered);
         // And never behind by more than is owed beyond what is not due yet: debt written off or credited back since
         // (a new bill or charge forgiven, a mistaken credit corrected with a debit) broke a plan kept to the shilling.
-        $notYetDue = Decimal::subtract($required, $expected);
+        // (Less what is already paid on new debt not due yet: counted as still to come, it hid a missed instalment.)
+        $notYetDue = Decimal::subtract(Decimal::subtract($required, $expected), $paidOnNewNotDue);
         $owedNow = Decimal::subtract(app(AccountService::class)->accountBalance($plan->customer), $notYetDue);
         if (Decimal::compare($owedNow, $shortfall) < 0) {
             $shortfall = $owedNow;
