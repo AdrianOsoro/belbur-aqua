@@ -184,7 +184,7 @@ final class CustomerNotifications
             // for a month.)
             ->where(fn ($q) => $q->whereIn('status', CollectionsWorklist::REACHED_STATUSES)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)
                 ->when(PhoneNumber::kenyan($customer->phone), fn ($q, string $phone) => $q->where('phone', $phone), fn ($q) => $q->whereNull('phone'))))
-            ->where('created_at', '>=', now()->subDays(CollectionsWorklist::warningLastsDays()))
+            ->where('created_at', '>=', CollectionsWorklist::standingSince())
             // ... a warning about this debt: one sent before it was itself due for disconnection was about an
             // earlier debt (paid since), and this one went to the field list unwarned.
             ->when(($sinceDay = CarbonImmutable::createFromFormat('!j M Y', $since)) instanceof CarbonImmutable, fn ($q) => $q->where('created_at', '>=',

@@ -133,6 +133,8 @@ final class Messenger
                     // Not a number the network refuses for good (blacklisted, invalid): that failed again every day.
                     // Nor one taken and then not delivered (phone off): see whereRetryableFailure.
                     ->orWhere(fn ($q) => self::whereRetryableFailure($q))
+                    // ... or one that failed on a number corrected since (sent now to the new one)
+                    ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where('phone', '!=', $phone))
                     // Skipped for no phone, or as out of date while sending was paused (it was lost for good).
                                         // ... or as no longer due while it waited (paid, a plan later cancelled): due again now, so warned now.
                     ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where(fn ($q) => $q->where('error', 'like', 'No valid mobile number%')->orWhere('error', 'like', 'Not sent: out of date%')
@@ -334,12 +336,10 @@ final class Messenger
      */
     public static function retryableFailed(int $days = 3): Builder
     {
-        return SmsMessage::query()->where('status', SmsMessage::FAILED)->where('kind', '!=', 'system_alert')->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
-            ->where(fn ($q) => $q->whereNull('error')->orWhere(function ($q) {
-                foreach (self::PERMANENT_FAILURES as $code) {
-                    $q->where('error', 'not ilike', '%'.$code.'%');
-                }
-            }));
+        // (Not one taken and not delivered, phone off: the button re-sent those daily, and re-dated a warning, so
+        // the field visit slipped. The per-row "Try again" is still there for a deliberate retry.)
+        return SmsMessage::query()->where('kind', '!=', 'system_alert')->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
+            ->where(fn ($q) => self::whereRetryableFailure($q));
     }
 
     /** Send every paused text (after the pause switch is turned off, or the next day under the daily limit). */
@@ -628,7 +628,7 @@ final class Messenger
                 ->where('id', '!=', $message->id)->where(fn ($q) => $q->whereIn('status', [SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                     // (an earlier one queued: of two waiting, the first goes)
                 ->orWhere(fn ($q) => $q->where('status', SmsMessage::QUEUED)->where('id', '<', $message->id)))
-                ->where('created_at', '>=', now()->subDays(CollectionsWorklist::warningLastsDays()))
+                ->where('created_at', '>=', CollectionsWorklist::standingSince())
                 // ... about this debt (one about an earlier debt, paid since, held this one back for weeks)
                 // ... and since collections last resumed (a plan ended, a hold ended): that customer is warned again.
                 ->when(($resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r')) !== null,

@@ -20,6 +20,7 @@ use App\Services\ConnectionChangeService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\WorkOrderService;
+use App\Sms\Messenger;
 use App\Support\Settings;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -230,4 +231,39 @@ it('warns a phone number added after an attempt with no number', function () {
     $this->artisan('sms:collections')->assertSuccessful();
 
     expect(SmsMessage::query()->where('kind', 'disconnection_warning')->where('phone', '+254712000222')->exists())->toBeTrue();
+});
+
+it('leaves texts not delivered to a phone that was off out of Try failed texts again', function () {
+    $make = fn (string $reason) => tap(SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'overdue_reminder', 'subject' => 'bill:'.$reason,
+        'phone' => '+254712000222', 'body' => 'Reminder', 'status' => SmsMessage::SENT]), fn ($m) => SmsDeliveryReportController::apply($m, 'Failed', $reason));
+    $make('AbsentSubscriber');
+    $credit = $make('InsufficientBalance');
+
+    expect(Messenger::retryableFailed()->pluck('id')->all())->toBe([$credit->id]);
+});
+
+it('sends a reminder again to a corrected number after it failed on the old one', function () {
+    DB::table('bills')->where('id', $this->bill->id)->update(['due_date' => '2026-10-20']);
+    $old = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'overdue_reminder', 'subject' => 'bill:'.$this->bill->id,
+        'phone' => '+254712000222', 'body' => 'Reminder', 'status' => SmsMessage::SENT]);
+    SmsDeliveryReportController::apply($old, 'Failed', 'UserIsInactive');
+    expect(app(CollectionsWorklist::class)->dueForReminder()->pluck('id')->all())->toBe([]);
+
+    $this->customer->update(['phone' => '0722000333']);
+    expect(app(CollectionsWorklist::class)->dueForReminder()->pluck('id')->all())->toBe([$this->bill->id]);
+});
+
+it('warns again on the thirtieth day, with no day in between when no warning stands', function () {
+    config(['sms.send.disconnection_warning' => true, 'billing.collections.rewarn_after_days' => 30, 'billing.collections.auto_field_after_days' => 0]);
+    $this->artisan('sms:collections')->assertSuccessful();
+    SmsMessage::query()->update(['status' => SmsMessage::SENT]);
+
+    $this->travel(29)->days();
+    expect(app(CollectionsWorklist::class)->dueForDisconnection()->first()->warned_at)->not->toBeNull();
+    $this->artisan('sms:collections')->assertSuccessful();
+    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(1);
+
+    $this->travel(1)->days();
+    $this->artisan('sms:collections')->assertSuccessful();
+    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(2);
 });

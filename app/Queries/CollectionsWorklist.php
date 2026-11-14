@@ -106,7 +106,7 @@ final class CollectionsWorklist
             ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')', [...self::resumedBindings(), ...self::resumedBindings()])
                 // ... and still standing: one from weeks ago (paid, then the payment reversed five weeks later) sent
                 // the crew out that morning with no new text.
-            ->where('created_at', '>=', now()->subDays(self::warningLastsDays()));
+            ->where('created_at', '>=', self::standingSince());
     }
 
     /**
@@ -134,6 +134,16 @@ final class CollectionsWorklist
     public static function warningLastsDays(): int
     {
         return max((int) config('billing.collections.rewarn_after_days', 30), (int) config('billing.collections.auto_field_after_days', 0) + 1);
+    }
+
+    /**
+     * The earliest moment a warning still standing today was sent: from business-day midnight, the same for every
+     * check of the day. Counted to the minute, the 09:00 sender still saw a 30-day-old warning as recent while the
+     * 09:30 field list no longer did, and the customer went a day with no warning standing.
+     */
+    public static function standingSince(): CarbonImmutable
+    {
+        return BusinessDate::today()->subDays(self::warningLastsDays() - 1)->startOfDay()->setTimezone((string) config('app.timezone'));
     }
 
     /** The first moment a warning can be about a debt overdue since $since: business-day midnight once it is due for disconnection. */
@@ -274,6 +284,9 @@ final class CollectionsWorklist
                 // Same as Messenger::queue's retry: also skipped for no phone, or as out of date while paused.
                 // (A failure worth retrying only: not a phone that was off, which got the reminder every day.)
                 ->where('m.status', '!=', SmsMessage::LOGGED)->whereNot(fn (Builder $q) => Messenger::whereRetryableFailure($q, 'm.error', 'm.status'))
+                // (... nor a failure on a number corrected since: the reminder goes to the new one)
+                ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::FAILED)
+                    ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(m.phone, ''), '[^0-9]', '', 'g'), 9) <> RIGHT(REGEXP_REPLACE(COALESCE(customers.phone, ''), '[^0-9]', '', 'g'), 9)"))
                 ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)
                     ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%')
                         // (or skipped while a plan or hold covered it, which has ended with the bill still unpaid)

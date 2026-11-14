@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
+use App\Sms\PhoneNumber;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -254,6 +255,8 @@ class CollectionAgreementService
                 // (Logged ones only once texts are live: in test week it was logged again every day.)
                 if ($next !== null && $next->reminded_at !== null && SmsMessage::query()->where('kind', 'instalment_reminder')->where('subject', 'instalment:'.$next->id)
                     ->where(fn ($q) => $q->where(fn ($q) => Messenger::whereRetryableFailure($q))->when(Messenger::isLive(), fn ($q) => $q->orWhere('status', SmsMessage::LOGGED))
+                        // (or failed on a number corrected since)
+                        ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where('phone', '!=', (string) PhoneNumber::kenyan($plan->customer->phone)))
                         // (or skipped while instalment reminders were switched off, now on again)
                         ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'Not sent: this kind of text was switched off%')))->exists()) {
                     $next->reminded_at = null;
