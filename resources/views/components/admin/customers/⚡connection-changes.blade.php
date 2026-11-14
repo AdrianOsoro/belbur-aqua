@@ -191,7 +191,7 @@ new class extends Component
                         {{-- An application never installed: no meter, no reading. --}}
                         <flux:text>For an application that will not go ahead. Its installation job is cancelled and the connection cannot be reopened. The customer's balance stays.</flux:text>
                         @if ($connection->serviceFee)
-                            <x-ui.notice variant="warning">A new-service fee of KES {{ \App\Support\Decimal::format(\App\Support\Decimal::add((string) $connection->serviceFee->standard_fee, (string) $connection->serviceFee->piping_fee)) }} was charged for this application and stays on the account. If it will not be used, credit it back (Adjustments) or refund what was paid.</x-ui.notice>
+                            <x-ui.notice variant="warning">A new-service fee of KES {{ \App\Support\Decimal::format(\App\Support\Decimal::add((string) $connection->serviceFee->standard_fee, (string) $connection->serviceFee->piping_fee)) }} was charged for this application and stays on the account. If it will not be used, waive it once the application is closed (Waive fee on the account statement); any part already paid then becomes credit that can be refunded.</x-ui.notice>
                         @endif
                     @else
                     @php($faultOpen = $connection !== null && \App\Models\WorkOrder::query()->open()->where('type', 'METER_FAULT')->where('connection_id', $connection->id)->exists())

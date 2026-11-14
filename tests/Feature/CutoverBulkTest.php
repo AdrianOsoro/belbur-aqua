@@ -197,3 +197,11 @@ it('keeps a customer with adjustments typed by hand under Needs attention after 
     // A fresh page (another admin, or after a reload) offers the choice on the row.
     Livewire::test('admin.customers.cutover')->set('show', 'attention')->assertSee('Which adjustment is the opening balance?');
 });
+
+it('keeps an inactive customer with a sheet balance under Needs attention, out of the bulk batch', function () {
+    $this->owes->update(['status' => 'INACTIVE']);
+
+    $review = app(CutoverChecklist::class)->review();
+    expect($review['balances'])->not->toHaveKey($this->owes->id)
+        ->and(implode(' ', $review['attention'][$this->owes->id]))->toContain('is inactive');
+});

@@ -116,7 +116,7 @@ final class CutoverChecklist
      */
     public function review(array $readingEdits = [], array $balanceEdits = [], array $failures = []): array
     {
-        $customers = Customer::query()->whereNotNull('legacy_customer_id')->get(['id', 'legacy_customer_id']);
+        $customers = Customer::query()->whereNotNull('legacy_customer_id')->get(['id', 'legacy_customer_id', 'name', 'status']);
         $arrears = $this->sourceArrears($customers->pluck('legacy_customer_id')->map(fn ($id): string => (string) $id)->all());
         $confirmed = CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)
             ->whereIn('customer_id', $customers->modelKeys())->pluck('customer_id')->flip();
@@ -145,6 +145,9 @@ final class CutoverChecklist
                     : 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
             } elseif ($edit !== null && $this->decimal($edit, 2) !== $amount) {
                 $attention[$customer->id][] = 'Opening balance changed from the spreadsheet.';
+            } elseif ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0) {
+                // Refused for an inactive customer (CutoverService): left in the batch it failed every bulk confirm.
+                $attention[$customer->id][] = 'Opening balance: '.$customer->name.' is inactive: reactivate the customer to confirm a balance, or confirm 0.';
             } elseif (isset($handTyped[$customer->id]) && ($refusal = CutoverService::handRefusal(CutoverService::handAdjustments($customer->id), $amount)) !== null) {
                 // Adjustments typed by hand need a decision: a bulk confirm refused them every time, and the reason
                 // was lost on reload (the customer counted as matching again).

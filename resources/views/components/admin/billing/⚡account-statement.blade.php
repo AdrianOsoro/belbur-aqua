@@ -3,7 +3,10 @@
 use App\Models\Customer;
 use App\Queries\BillingDocuments;
 use App\Services\AccountService;
+use App\Services\AccountSettlementService;
 use App\Support\Decimal;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -33,6 +36,29 @@ new class extends Component
     /**
      * Load the customer's chronological ledger.
      */
+    public function undo(int $adjustmentId, AccountSettlementService $settlement): void
+    {
+        $this->settle(fn () => $settlement->undoAdjustment(\App\Models\AccountAdjustment::query()->where('customer_id', $this->customerId)->findOrFail($adjustmentId),
+            'Entered by mistake', Auth::user()), 'Debit undone: a matching credit was added.');
+    }
+
+    public function waiveFee(int $feeId, AccountSettlementService $settlement): void
+    {
+        $fee = \App\Models\ServiceFee::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $this->customerId))->findOrFail($feeId);
+        $this->settle(fn () => $settlement->waiveServiceFee($fee, 'Application closed before installation', Auth::user()), 'New-service fee waived: a matching credit was added.');
+    }
+
+    private function settle(callable $action, string $done): void
+    {
+        try {
+            $action();
+            $this->dispatch('toast', message: $done, type: 'success');
+            $this->dispatch('account-adjustment-recorded');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+        }
+    }
+
     public function with(
         AccountService $accountService
     ): array {
@@ -40,11 +66,21 @@ new class extends Component
             $this->customerId
         );
 
+        $ledger = $accountService->paginatedLedger($customer, withIds: true);
+        $rows = collect($ledger->items());
+        $debitIds = $rows->where('type', 'DEBIT_ADJUSTMENT')->pluck('id')->all();
+        $feeIds = $rows->where('type', 'SERVICE_FEE')->pluck('id')->all();
+
         return [
-            'ledger' => $accountService->paginatedLedger(
-                $customer
-            ),
+            'ledger' => $ledger,
             'customer' => $customer,
+            // Hand debits not yet undone, and fees of applications closed before installation not yet waived.
+            'undoable' => array_flip(array_diff($debitIds, \App\Models\AccountAdjustment::query()->whereIn('reference', array_map(fn ($id) => AccountSettlementService::UNDO_PREFIX.$id, $debitIds))
+                ->pluck('reference')->map(fn ($r) => (int) substr((string) $r, strlen(AccountSettlementService::UNDO_PREFIX)))->all())),
+            'waivable' => array_flip(\App\Models\ServiceFee::query()->whereKey($feeIds)
+                ->whereHas('connection', fn ($q) => $q->where('status', 'CLOSED')->whereDoesntHave('meterInstallations'))
+                ->whereNotIn(DB::raw("CONCAT('".AccountSettlementService::WAIVE_PREFIX."', id)"), \App\Models\AccountAdjustment::query()->where('customer_id', $customer->id)->where('reference', 'like', AccountSettlementService::WAIVE_PREFIX.'%')->select('reference'))
+                ->pluck('id')->all()),
         ];
     }
 };
@@ -79,7 +115,14 @@ new class extends Component
                     <tr>
                         <td data-label="Date" class="whitespace-nowrap">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('d M Y') }}</td>
                         <td data-label="Entry" class="font-medium text-zinc-900">{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}</td>
-                        <td data-label="Reference">{{ $entry['reference'] ?? '—' }}</td>
+                        <td data-label="Reference">
+                            {{ $entry['reference'] ?? '—' }}
+                            @if ($entry['type'] === 'DEBIT_ADJUSTMENT' && isset($undoable[$entry['id']]))
+                                <flux:button size="xs" variant="ghost" wire:click="undo({{ $entry['id'] }})" wire:confirm="Undo this debit of KES {{ Decimal::format($entry['debit']) }}? A matching credit is added; use it only for a debit entered by mistake.">Undo</flux:button>
+                            @elseif ($entry['type'] === 'SERVICE_FEE' && isset($waivable[$entry['id']]))
+                                <flux:button size="xs" variant="ghost" wire:click="waiveFee({{ $entry['id'] }})" wire:confirm="Waive this new-service fee of KES {{ Decimal::format($entry['debit']) }}? The application was closed before installation; a matching credit is added.">Waive fee</flux:button>
+                            @endif
+                        </td>
                         <td data-label="Connection">{{ $entry['connection'] ?? '—' }}</td>
                         <td data-label="Charged" class="text-right">@if (Decimal::compare($entry['debit'], '0') > 0)<x-ui.money :amount="$entry['debit']" />@else <span class="text-zinc-500">—</span> @endif</td>
                         <td data-label="Paid" class="text-right">@if (Decimal::compare($entry['credit'], '0') > 0)<x-ui.money :amount="$entry['credit']" class="text-green-700" />@else <span class="text-zinc-500">—</span> @endif</td>

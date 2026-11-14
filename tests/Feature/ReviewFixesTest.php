@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\SmsDeliveryReportController;
 use App\Models\Activity;
 use App\Models\Bill;
 use App\Models\Connection;
@@ -192,4 +193,41 @@ it('does not count a customer already on the field list as added by Send ticked 
 
     $page->call('sendSelectedToField')->assertSet('successMessage', fn (string $m) => str_starts_with($m, '0 customers added') && str_contains($m, '1 was already on it.'));
     expect(WorkOrder::query()->count())->toBe(1);
+});
+
+it('does not send a warning again every day to a phone that was off, and sends the crew a week later', function () {
+    config(['billing.collections.auto_field_after_days' => 7, 'sms.send.disconnection_warning' => true]);
+    $this->artisan('sms:collections')->assertSuccessful();
+    $warning = SmsMessage::query()->where('kind', 'disconnection_warning')->sole();
+    SmsDeliveryReportController::apply($warning, 'Failed', 'AbsentSubscriber');
+    $sentAt = $warning->fresh()->created_at;
+
+    foreach (range(1, 7) as $day) {
+        $this->travel(1)->days();
+        $this->artisan('sms:collections')->assertSuccessful();
+    }
+    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(1)
+        ->and($warning->fresh())->status->toBe(SmsMessage::FAILED)->created_at->equalTo($sentAt)->toBeTrue();
+    $this->artisan('collections:field-list')->assertSuccessful();
+    expect(WorkOrder::query()->where('type', 'DISCONNECTION')->open()->count())->toBe(1);
+});
+
+it('sends a reminder again only when it failed on our side, not when the phone was off', function (string $reason, bool $again) {
+    DB::table('bills')->where('id', $this->bill->id)->update(['due_date' => '2026-10-20']);
+    SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'overdue_reminder', 'subject' => 'bill:'.$this->bill->id,
+        'phone' => '+254712000222', 'body' => 'Reminder', 'status' => SmsMessage::SENT]);
+    SmsDeliveryReportController::apply(SmsMessage::query()->sole(), 'Failed', $reason);
+
+    expect(app(CollectionsWorklist::class)->dueForReminder()->pluck('id')->all())->toBe($again ? [$this->bill->id] : []);
+})->with([['AbsentSubscriber', false], ['DeliveryFailure', false], ['InsufficientBalance', true]]);
+
+it('warns a phone number added after an attempt with no number', function () {
+    config(['sms.send.disconnection_warning' => true]);
+    $this->customer->update(['phone' => null]);
+    $this->artisan('sms:collections')->assertSuccessful();
+    $this->travel(2)->days();
+    $this->customer->update(['phone' => '0712000222']);
+    $this->artisan('sms:collections')->assertSuccessful();
+
+    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->where('phone', '+254712000222')->exists())->toBeTrue();
 });

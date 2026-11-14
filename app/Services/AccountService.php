@@ -425,7 +425,8 @@ class AccountService
     public function paginatedLedger(
         Customer $customer,
         int $perPage = 50,
-        string $pageName = 'statementPage'
+        string $pageName = 'statementPage',
+        bool $withIds = false,
     ): LengthAwarePaginator {
         $query = $this->ledgerQuery($customer);
         $page = Paginator::resolveCurrentPage($pageName);
@@ -460,7 +461,7 @@ class AccountService
 
         /** @var Collection<int, object{entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}> $ledgerRows */
         $ledgerRows = $snapshot->whereNotNull('entry_id')->values();
-        $rows = $ledgerRows->map(fn ($entry) => [
+        $rows = $ledgerRows->map(fn ($entry) => ($withIds ? ['id' => (int) $entry->entry_id] : []) + [
             'date' => $entry->entry_date,
             'type' => $entry->type,
             'reference' => $entry->reference,

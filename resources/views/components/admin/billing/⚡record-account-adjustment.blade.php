@@ -70,6 +70,8 @@ new class extends Component
                 'nullable',
                 'string',
                 'max:255',
+                // Kept for the statement's Undo and Waive fee links (they mark a credit that cancels one charge).
+                'not_regex:/^\s*(UNDO-ADJ-|WAIVE-FEE-|CUTOVER-)/i',
             ],
 
             'reason' => [

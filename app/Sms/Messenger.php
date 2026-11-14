@@ -61,6 +61,36 @@ final class Messenger
     public const PERMANENT_FAILURES = ['UserInBlacklist', 'UserInBlackList', 'InvalidPhoneNumber', 'UnsupportedNumberType',
         'UserDoesNotExist', 'UserIsInactive', 'DoNotDisturbRejection', 'NotNetworkSubscriber', 'NotNetworkSubcriber', 'UserAccountSuspended', 'UserNotSubscribedToProduct'];
 
+    /** Failures on our side (credit, sender ID): fixed by the office, so worth sending again. */
+    public const OWN_SIDE_FAILURES = ['InsufficientBalance', 'InsufficientCredit', 'InvalidSenderId'];
+
+    /** The error a delivery report gives a failed text (SmsDeliveryReportController::apply). */
+    public const DELIVERY_FAILED_PREFIX = 'Not delivered: ';
+
+    /**
+     * Failed texts worth sending again: not a number refused for good, and not one the network took and then could
+     * not deliver (phone off, dead SIM). Those were sent again every day, a paid text each time, for weeks.
+     *
+     * @template T of \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder
+     *
+     * @param  T  $query
+     * @return T
+     */
+    public static function whereRetryableFailure($query, string $column = 'error', string $statusColumn = 'status')
+    {
+        return $query->where($statusColumn, SmsMessage::FAILED)->where(fn ($q) => $q->whereNull($column)->orWhere(function ($q) use ($column) {
+            foreach (self::PERMANENT_FAILURES as $code) {
+                $q->where($column, 'not ilike', '%'.$code.'%');
+            }
+            $q->where(function ($q) use ($column) {
+                $q->where($column, 'not like', self::DELIVERY_FAILED_PREFIX.'%');
+                foreach (self::OWN_SIDE_FAILURES as $code) {
+                    $q->orWhere($column, 'ilike', '%'.$code.'%');
+                }
+            });
+        }));
+    }
+
     /** Whether texts really go to customers now (a provider is set up and test mode is off). */
     public static function isLive(): bool
     {
@@ -104,12 +134,8 @@ final class Messenger
             $retried = SmsMessage::query()->where('kind', $kind)->where('subject', $subject)
                 ->where(fn ($q) => $q->where('status', SmsMessage::LOGGED)
                     // Not a number the network refuses for good (blacklisted, invalid): that failed again every day.
-                    ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)
-                        ->where(fn ($q) => $q->whereNull('error')->orWhere(function ($q) {
-                            foreach (self::PERMANENT_FAILURES as $code) {
-                                $q->where('error', 'not ilike', '%'.$code.'%');
-                            }
-                        })))
+                    // Nor one taken and then not delivered (phone off): see whereRetryableFailure.
+                    ->orWhere(fn ($q) => self::whereRetryableFailure($q))
                     // Skipped for no phone, or as out of date while sending was paused (it was lost for good).
                                         // ... or as no longer due while it waited (paid, a plan later cancelled): due again now, so warned now.
                     ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where(fn ($q) => $q->where('error', 'like', 'No valid mobile number%')->orWhere('error', 'like', 'Not sent: out of date%')

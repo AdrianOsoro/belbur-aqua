@@ -180,7 +180,10 @@ final class CustomerNotifications
         // (An attempt that could not reach them, no mobile number, counts too while it stands: it starts the field
         // countdown, and a new attempt every day would restart it.)
         $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
-            ->where(fn ($q) => $q->whereIn('status', CollectionsWorklist::REACHED_STATUSES)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)))
+            // (Only while the phone is the one that attempt was for: a number added or corrected since got no warning
+            // for a month.)
+            ->where(fn ($q) => $q->whereIn('status', CollectionsWorklist::REACHED_STATUSES)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)
+                ->when(PhoneNumber::kenyan($customer->phone), fn ($q, string $phone) => $q->where('phone', $phone), fn ($q) => $q->whereNull('phone'))))
             ->where('created_at', '>=', now()->subDays(CollectionsWorklist::warningLastsDays()))
             // ... a warning about this debt: one sent before it was itself due for disconnection was about an
             // earlier debt (paid since), and this one went to the field list unwarned.

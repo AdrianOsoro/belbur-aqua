@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Models\AccountAdjustment;
+use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\MpesaTransaction;
 use App\Models\Payment;
+use App\Models\ServiceFee;
 use App\Models\User;
 use App\Queries\CashUp;
 use App\Queries\CollectionsWorklist;
@@ -120,6 +122,54 @@ class AccountSettlementService
         });
     }
 
+    /** Reference prefixes of a credit that cancels one charge exactly (refundableCredit leaves the pair out). */
+    public const UNDO_PREFIX = 'UNDO-ADJ-';
+
+    public const WAIVE_PREFIX = 'WAIVE-FEE-';
+
+    /**
+     * Cancel a debit typed by hand (by mistake) with a credit linked to it. A plain credit could not be told from
+     * a correction of written-off debt, so after a write-off the customer's own money was refused for refund.
+     */
+    public function undoAdjustment(AccountAdjustment $debit, string $reason, User $actor): AccountAdjustment
+    {
+        return DB::transaction(function () use ($debit, $reason, $actor) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($debit->customer_id);
+            $debit = AccountAdjustment::query()->lockForUpdate()->findOrFail($debit->id);
+            if ($debit->type !== 'DEBIT_ADJUSTMENT' || $debit->category !== null) {
+                throw ValidationException::withMessages(['undo' => 'Only a debit typed by hand can be undone here.']);
+            }
+            if (AccountAdjustment::query()->where('reference', self::UNDO_PREFIX.$debit->id)->exists()) {
+                throw ValidationException::withMessages(['undo' => 'This debit was already undone.']);
+            }
+
+            return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', (string) $debit->amount, BusinessDate::today(), $actor,
+                'Undoes ADJ-'.$debit->id.': '.trim($reason), connection: $debit->connection, reference: self::UNDO_PREFIX.$debit->id);
+        });
+    }
+
+    /**
+     * Waive the new-service fee of an application closed before it was installed: a credit linked to the fee. (A
+     * credit typed by hand was refused for refund after a write-off, as if it were written-off debt.)
+     */
+    public function waiveServiceFee(ServiceFee $fee, string $reason, User $actor): AccountAdjustment
+    {
+        return DB::transaction(function () use ($fee, $reason, $actor) {
+            $connection = Connection::query()->findOrFail($fee->connection_id);
+            $customer = Customer::query()->lockForUpdate()->findOrFail($connection->customer_id);
+            $fee = ServiceFee::query()->lockForUpdate()->findOrFail($fee->id);
+            if ($connection->status !== 'CLOSED' || $connection->meterInstallations()->exists()) {
+                throw ValidationException::withMessages(['waive' => 'Only the fee of an application closed before installation can be waived.']);
+            }
+            if (AccountAdjustment::query()->where('reference', self::WAIVE_PREFIX.$fee->id)->exists()) {
+                throw ValidationException::withMessages(['waive' => 'This fee was already waived.']);
+            }
+
+            return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), BusinessDate::today(), $actor,
+                'New-service fee SF-'.$fee->id.' waived: '.trim($reason), connection: $connection, reference: self::WAIVE_PREFIX.$fee->id);
+        });
+    }
+
     /**
      * The adjustment already made under this retry key, or null when there is none. The same key with a
      * different customer, kind, amount or refund method is refused rather than returning the wrong one.
@@ -163,8 +213,12 @@ class AccountSettlementService
         // A payment from before the write-off, corrected since (reversed and recorded again, moved away and
         // back, an M-Pesa receipt reversed and assigned again), comes back as a new row dated now. That money
         // was already counted before the write-off: without this the written-off debt became refundable.
+        // (Reversed after any write-off that followed it: reversed between two write-offs, the second forgiving it,
+        // and recorded again after, the forgiven debt was refundable.)
         $paidSince = Decimal::subtract($paidSince, Decimal::normalize((string) Payment::query()->where('customer_id', $customer->id)
-            ->where('created_at', '<', $lastWriteOff)->where('reversed_at', '>=', $lastWriteOff)->sum('amount')));
+            ->where('created_at', '<', $lastWriteOff)->whereNotNull('reversed_at')
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as w')->where('w.customer_id', $customer->id)->where('w.category', 'WRITE_OFF')
+                ->whereColumn('w.created_at', '>', 'payments.created_at')->whereColumn('payments.reversed_at', '>=', 'w.created_at'))->sum('amount')));
         // ... less what has gone out of it since: refunds and other debits, new bills and fees. Without this a
         // payment refunded once counted again, and the written-off debt was paid out as cash.
         $chargedSince = Decimal::add(Decimal::add(
@@ -174,6 +228,16 @@ class AccountSettlementService
                 Decimal::normalize((string) DB::table('reconnection_requests')->where('customer_id', $customer->id)->where('created_at', '>=', $lastWriteOff)->sum('fee_amount')),
                 Decimal::normalize((string) DB::table('service_fees')->join('connections', 'connections.id', '=', 'service_fees.connection_id')->where('connections.customer_id', $customer->id)
                     ->where('service_fees.created_at', '>=', $lastWriteOff)->sum(DB::raw('service_fees.standard_fee + service_fees.piping_fee')))));
+        // ... but not a charge since cancelled exactly: a hand debit undone, or a closed application's fee waived (a
+        // linked credit, never a credit that could be a correction of written-off debt).
+        $cancelledSince = Decimal::add(
+            Decimal::normalize((string) AccountAdjustment::query()->from('account_adjustments as u')->where('u.customer_id', $customer->id)->where('u.type', 'CREDIT_ADJUSTMENT')
+                ->join('account_adjustments as d', DB::raw('CONCAT(\''.self::UNDO_PREFIX.'\', d.id)'), '=', 'u.reference')
+                ->where('d.customer_id', $customer->id)->where('d.created_at', '>=', $lastWriteOff)->sum('u.amount')),
+            Decimal::normalize((string) AccountAdjustment::query()->from('account_adjustments as w')->where('w.customer_id', $customer->id)->where('w.type', 'CREDIT_ADJUSTMENT')
+                ->join('service_fees as f', DB::raw('CONCAT(\''.self::WAIVE_PREFIX.'\', f.id)'), '=', 'w.reference')
+                ->where('f.created_at', '>=', $lastWriteOff)->sum('w.amount')));
+        $chargedSince = Decimal::subtract($chargedSince, $cancelledSince);
         $paidSince = Decimal::subtract($paidSince, $chargedSince);
         $beyond = Decimal::subtract($credit, $writtenOff);
         $refundable = Decimal::compare($beyond, $paidSince) > 0 ? $beyond : $paidSince;

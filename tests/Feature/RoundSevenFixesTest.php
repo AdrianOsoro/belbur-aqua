@@ -770,6 +770,53 @@ it('closes nothing silently on the Jobs screen when another administrator closed
     $page->call('reopen')->assertDispatched('toast', type: 'error');
 });
 
+it('refunds money paid after a write-off once a closed application\'s fee is waived or a mistaken debit undone', function (string $how) {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700
+    $customer = $installation->connection->customer;
+    $settle = app(AccountSettlementService::class);
+    $settle->writeOff($customer, '700', 'Customer moved away, untraceable', $this->admin);
+    $this->travel(1)->minutes();
+
+    if ($how === 'fee waived') {
+        $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 2', $this->admin);
+        $fee = app(ServiceFeeService::class)->create($application, '5000', '0', now(), $this->admin);
+        app(PaymentService::class)->recordAndAllocate($customer, null, '5000', 'CASH', now(), $this->admin, 'R19-F');
+        app(ConnectionChangeService::class)->close($application->fresh(), null, now(), 'Will not go ahead', $this->admin);
+        // A plain credit typed by hand is not enough (it could be a correction of written-off debt)...
+        expect(fn () => $settle->waiveServiceFee($fee, 'x', $this->admin))->not->toThrow(ValidationException::class);
+        expect(fn () => $settle->waiveServiceFee($fee, 'x', $this->admin))->toThrow(ValidationException::class, 'already waived');
+        $credit = '5000.00';
+    } else {
+        app(PaymentService::class)->recordAndAllocate($customer, null, '1000', 'CASH', now(), $this->admin, 'R19-P');
+        $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed on the wrong account');
+        $settle->undoAdjustment($debit, 'Entered by mistake', $this->admin);
+        $credit = '1000.00';
+    }
+
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('-'.$credit)
+        ->and(AccountSettlementService::refundableCredit($customer, $credit))->toBe($credit);
+})->with(['fee waived', 'debit undone']);
+
+it('does not refund debt forgiven by a second write-off when a payment reversed between them is recorded again', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700
+    $customer = $installation->connection->customer;
+    $payment = app(PaymentService::class)->recordAndAllocate($customer, null, '300.00', 'CASH', now(), $this->admin, 'R19-1');
+    $settle = app(AccountSettlementService::class);
+    $this->travel(1)->hours();
+    $settle->writeOff($customer, '400', 'Hardship case agreed by the office', $this->admin);
+    $this->travel(1)->hours();
+    app(PaymentReversalService::class)->reverse($payment, $this->admin, 'Reversed by mistake');
+    $this->travel(1)->hours();
+    $settle->writeOff($customer, '300', 'Forgiven again by the office', $this->admin);
+    $this->travel(1)->hours();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '300.00', 'CASH', now(), $this->admin, 'R19-1B');
+
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('-300.00')
+        ->and(AccountSettlementService::refundableCredit($customer, '300.00'))->toBe('0.00');
+});
+
 it('moves one meter-fault job on a change of owner when a second was made by hand', function () {
     $installation = ($this->installation)();
     $connectionId = $installation->connection_id;
@@ -795,4 +842,14 @@ it('takes over a hand-made meter-fault job when the fault is reported', function
 
     expect($job->id)->toBe($hand->id)
         ->and($hand->fresh()->source)->toBe('meter-fault:'.$installation->connection_id);
+});
+
+it('undoes a hand debit from the account statement once', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed on the wrong account');
+    $page = Livewire::test('admin.billing.account-statement', ['customerId' => $customer->id])->assertSee('Undo');
+
+    $page->call('undo', $debit->id)->assertDispatched('toast', type: 'success');
+    $page->call('undo', $debit->id)->assertDispatched('toast', type: 'error');
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('0.00');
 });

@@ -86,11 +86,9 @@ final class CollectionsWorklist
     public static function whereUnreachable($query)
     {
         return $query->where(fn ($q) => $q->where(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'No valid mobile number%'))
-            ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where(function ($q) {
-                foreach (Messenger::PERMANENT_FAILURES as $code) {
-                    $q->orWhere('error', 'ilike', '%'.$code.'%');
-                }
-            })));
+            // Failed and not worth sending again: refused for good, or taken and not delivered (phone off, dead
+            // SIM). Counting neither, a phone that was off got the warning every day and never reached the field list.
+            ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->whereNot(fn ($q) => Messenger::whereRetryableFailure($q))));
     }
 
     /** Warnings that count for the debt in the outer query (o.since): about it, since collections resumed, still standing. */
@@ -274,7 +272,8 @@ final class CollectionsWorklist
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')
                 ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)")
                 // Same as Messenger::queue's retry: also skipped for no phone, or as out of date while paused.
-                ->whereNotIn('m.status', [SmsMessage::LOGGED, SmsMessage::FAILED])
+                // (A failure worth retrying only: not a phone that was off, which got the reminder every day.)
+                ->where('m.status', '!=', SmsMessage::LOGGED)->whereNot(fn (Builder $q) => Messenger::whereRetryableFailure($q, 'm.error', 'm.status'))
                 ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)
                     ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%')
                         // (or skipped while a plan or hold covered it, which has ended with the bill still unpaid)
