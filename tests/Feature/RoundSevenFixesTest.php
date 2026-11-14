@@ -47,6 +47,7 @@ use App\Support\Decimal;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -1389,3 +1390,96 @@ it('leaves a failed re-send that may have reached the customer out of "try again
         ->and($maybe->fresh()->sent_at?->toDateTimeString())->toBe($first->toDateTimeString())
         ->and($maybe->fresh()->created_at->toDateTimeString())->toBe($first->toDateTimeString());
 });
+
+it('adds a bounced payment from before the plan that paid a fee to what the plan must cover, when the fee is paid again', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 8', $this->admin);
+    $fee = app(ServiceFeeService::class)->create($application, '2000', '0', now(), $this->admin);
+    $cheque = app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R31-CHQ', serviceFee: $fee);
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '2700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    app(PaymentReversalService::class)->reverse($cheque, $this->admin, 'Cheque bounced');
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R31-AGAIN', serviceFee: $fee);
+
+    $progress = $agreements->progress($plan->fresh());
+    expect($progress['paid'])->toBe('1000.00')->and($progress['required'])->toBe('3700.00')->and($progress['complete'])->toBeFalse();
+});
+
+it('refuses money dated more than a year back, and a plan starting more than 90 days ahead', function () {
+    $customer = ($this->installation)()->connection->customer;
+    expect(fn () => app(PaymentService::class)->recordAndAllocate($customer, null, '500.00', 'CASH', Carbon::parse('1926-11-14 10:00', 'Africa/Nairobi'), $this->admin, 'R31-OLD'))
+        ->toThrow(ValidationException::class, 'more than a year ago')
+        ->and(fn () => app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '10', Carbon::parse('1926-11-14'), $this->admin, 'Typo'))
+        ->toThrow(ValidationException::class, 'more than a year ago')
+        ->and(fn () => app(CashDepositService::class)->record(Carbon::parse('1926-11-14'), '100', 'SLIP-31', $this->admin))
+        ->toThrow(ValidationException::class, 'more than a year ago')
+        ->and(fn () => app(CollectionAgreementService::class)->createPlan($customer, '500', 2, Carbon::parse('2926-11-21'), 'WEEKLY', $this->admin, notify: false))
+        ->toThrow(ValidationException::class, 'within 90 days');
+
+    // A five-figure year on the payment form is a field message, not an error page.
+    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $customer->id)->set('amount', '500')->set('method', 'CASH')
+        ->set('paidAt', '20266-11-14T10:00')->call('review')->assertHasErrors('paidAt');
+});
+
+it('refuses a date not written as forms send it', function (string $value) {
+    expect(Validator::make(['d' => $value], ['d' => 'date'])->fails())->toBeTrue();
+})->with(['2026-011-14', '20266/05/20', '2026-05-20 +5 years', '@1779000000']);
+
+it('refuses an impossible "do by" date on a job, with a message', function () {
+    $customer = ($this->installation)()->connection->customer;
+    $job = app(WorkOrderService::class)->create(['type' => 'LEAK', 'title' => 'Leak', 'customer_id' => $customer->id], $this->admin);
+
+    foreach (['20266-05-20', '2026-02-30', 'soon'] as $typed) {
+        Livewire::test('admin.jobs.jobs')->set('openId', $job->id)->call('saveDetails', '', $typed, 'NORMAL')->assertDispatched('toast', type: 'error');
+    }
+    expect($job->fresh()->due_on)->toBeNull();
+});
+
+it('keeps one cancelled fault job for an inactive customer however often the fault is reported', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-10-26');
+    app(ConnectionStatusService::class)->disconnect($installation->connection, Carbon::parse('2026-11-02'), 'Leaving', $this->admin);
+    $installation->connection->customer->update(['status' => 'INACTIVE']);
+    $this->travel(1)->hours();
+
+    Livewire::test('admin.meters.meters')->call('reportFault', $installation->id);
+    Livewire::test('admin.meters.meters')->call('reportFault', $installation->id);
+    app(MissedReadingService::class)->report($installation, Carbon::parse('2026-11-01'), 'METER_BROKEN', $this->admin);
+
+    expect(WorkOrder::query()->where('type', 'METER_FAULT')->count())->toBe(1);
+});
+
+it('does not count a warning whose delivery report failed for a reason on our side as reaching the customer', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k']);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $failed = SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'manual', 'phone' => '+254712345678', 'body' => 'Hello',
+        'status' => SmsMessage::FAILED, 'error' => Messenger::DELIVERY_FAILED_PREFIX.'not enough SMS credit (InsufficientCredit)', 'sent_at' => now()->subHour()]);
+
+    expect(SmsMessage::query()->whereKey($failed->id)->where(fn ($q) => CollectionsWorklist::whereReached($q))->exists())->toBeFalse()
+        // Still tried again with the rest: it reached nobody.
+        ->and(app(Messenger::class)->retryFailed())->toBe(1);
+});
+
+it('treats a failed text sent again as a new send when it reached nobody, or its phone was corrected', function (string $error, string $phone) {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k']);
+    Queue::fake();
+    $customer = ($this->installation)()->connection->customer;
+    $customer->update(['phone' => $phone]);
+    $first = now()->subHours(5)->startOfSecond();
+    $text = SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'manual', 'phone' => '+254712345678', 'body' => 'Hello',
+        'status' => SmsMessage::FAILED, 'error' => $error, 'sent_at' => $first, 'created_at' => $first]);
+
+    expect(app(Messenger::class)->retry($text->fresh()))->toBeTrue();
+    // A new send: no longer counted from the first one.
+    expect($text->fresh()->sent_at)->toBeNull();
+})->with([
+    'phone off' => [Messenger::DELIVERY_FAILED_PREFIX.'the phone was off (AbsentSubscriber)', '0712345678'],
+    'refused for good' => ['Refused by the network (InvalidPhoneNumber)', '0712345678'],
+    'phone corrected' => ['Not enough SMS credit (InsufficientBalance)', '0711222333'],
+]);

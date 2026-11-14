@@ -88,7 +88,7 @@ final class CollectionsWorklist
         // delivery report saying it was not delivered, such as a phone that was off, or a number refused for good,
         // counts as unreachable instead: the crew is told to say it in person, and a corrected phone is warned.)
         $query->where(fn ($q) => $q->whereIn('status', self::REACHED_STATUSES)->orWhere(fn ($q) => $q->where('status', SmsMessage::PAUSED)->whereNotNull('sent_at'))
-            ->orWhere(fn ($q) => $q->whereNotNull('sent_at')->where(fn ($q) => Messenger::whereRetryableFailure($q))));
+            ->orWhere(fn ($q) => Messenger::whereMaybeReachedFailure($q)));
     }
 
     /**

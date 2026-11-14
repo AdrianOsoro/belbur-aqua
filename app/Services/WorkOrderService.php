@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\MeterInstallation;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
 use App\Models\WorkOrder;
@@ -14,6 +15,7 @@ use App\Support\BusinessDate;
 use App\Support\Staff;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -38,6 +40,14 @@ class WorkOrderService
         });
     }
 
+    /** A "do by" date: a real calendar day (30 February was saved as 2 March), with the app's year check. */
+    private static function assertDueOn(?string $dueOn): void
+    {
+        if ($dueOn !== null && Validator::make(['due_on' => $dueOn], ['due_on' => ['date_format:Y-m-d', 'date']])->fails()) {
+            throw ValidationException::withMessages(['due_on' => 'Enter a valid "do by" date.']);
+        }
+    }
+
     /**
      * A meter fault job for a connection: raised, and for an inactive customer cancelled at once as for a deactivated
      * customer (no crew to a customer whose water is off; reactivating reopens it, and closing the connection still
@@ -47,8 +57,19 @@ class WorkOrderService
      */
     public function raiseMeterFault(int $connectionId, array $data, User $actor): WorkOrder
     {
-        $job = $this->raise('meter-fault:'.$connectionId, ['type' => 'METER_FAULT', 'connection_id' => $connectionId] + $data, $actor);
         $customerId = Connection::query()->whereKey($connectionId)->value('customer_id');
+        // (Reported again while the customer is still inactive: the job already cancelled for this meter is the record;
+        // each report made and cancelled another, and every toast named a new job.)
+        if (Customer::query()->whereKey($customerId)->value('status') !== 'ACTIVE'
+            && ! WorkOrder::query()->open()->where('source', 'meter-fault:'.$connectionId)->exists()) {
+            $installedAt = MeterInstallation::query()->where('connection_id', $connectionId)->whereNull('removed_at')->value('created_at');
+            $earlier = WorkOrder::query()->where('source', 'meter-fault:'.$connectionId)->where('status', 'CANCELLED')->where('outcome', self::CUSTOMER_DEACTIVATED)
+                ->when($installedAt !== null, fn ($q) => $q->where('completed_at', '>=', $installedAt))->latest('id')->first();
+            if ($earlier !== null) {
+                return $earlier;
+            }
+        }
+        $job = $this->raise('meter-fault:'.$connectionId, ['type' => 'METER_FAULT', 'connection_id' => $connectionId] + $data, $actor);
         if ($job->isOpen() && Customer::query()->whereKey($customerId)->value('status') !== 'ACTIVE') {
             $job->update(['status' => 'CANCELLED', 'outcome' => self::CUSTOMER_DEACTIVATED, 'completed_at' => now(), 'completed_by' => $actor->id]);
             ActivityLog::record('cancelled', $job, [], $job->number().' cancelled: '.self::CUSTOMER_DEACTIVATED);
@@ -102,6 +123,10 @@ class WorkOrderService
             }
             if (isset($changes['priority']) && ! array_key_exists($changes['priority'], WorkOrder::PRIORITIES)) {
                 throw ValidationException::withMessages(['priority' => 'Choose a priority.']);
+            }
+            // (Checked as on a new job: "Do by" saved here was not, and a year typed "20266" was stored as 2006.)
+            if (array_key_exists('due_on', $changes)) {
+                self::assertDueOn(filled($changes['due_on']) ? (string) $changes['due_on'] : null);
             }
             $order->update(array_intersect_key($changes, array_flip(['status', 'priority', 'assignee', 'due_on', 'description', 'title'])));
 
@@ -245,9 +270,7 @@ class WorkOrderService
         }
         $title = trim((string) ($data['title'] ?? ''));
         $dueOn = filled($data['due_on'] ?? null) ? (string) $data['due_on'] : null;
-        if ($dueOn !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueOn) !== 1) {
-            throw ValidationException::withMessages(['due_on' => 'Enter a valid date.']);
-        }
+        self::assertDueOn($dueOn);
 
         return [
             'type' => $type, 'priority' => $priority,

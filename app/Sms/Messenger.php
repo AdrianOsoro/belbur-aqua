@@ -91,6 +91,38 @@ final class Messenger
         }));
     }
 
+    /**
+     * A failed text that may still have reached the customer: the gateway had taken an earlier send (sent_at), and
+     * what failed since was a re-send, for a reason worth retrying (no credit, a busy gateway). Not a delivery report
+     * saying it was not delivered, even for a reason on our side, nor a number refused for good: those reached nobody.
+     *
+     * @param  \Illuminate\Database\Query\Builder|Builder<SmsMessage>  $query
+     */
+    public static function whereMaybeReachedFailure(\Illuminate\Database\Query\Builder|Builder $query): void
+    {
+        $query->whereNotNull('sent_at')->where(fn ($q) => self::whereRetryableFailure($q))
+            ->where(fn ($q) => $q->whereNull('error')->orWhere('error', 'not like', self::DELIVERY_FAILED_PREFIX.'%'));
+    }
+
+    /** The same test as whereMaybeReachedFailure, for one text. */
+    public static function isMaybeReachedFailure(SmsMessage $message): bool
+    {
+        if ($message->status !== SmsMessage::FAILED || $message->sent_at === null) {
+            return false;
+        }
+        $error = (string) $message->error;
+        if (str_starts_with($error, self::DELIVERY_FAILED_PREFIX)) {
+            return false;
+        }
+        foreach (self::PERMANENT_FAILURES as $code) {
+            if (stripos($error, $code) !== false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** Whether texts really go to customers now (a provider is set up and test mode is off). */
     public static function isLive(): bool
     {
@@ -346,7 +378,7 @@ final class Messenger
         // (Nor a failed re-send of one the gateway had already taken: it may have reached the customer, so sending it
         // again is the deliberate per-row choice, not the bulk button's.)
         return SmsMessage::query()->where('kind', '!=', 'system_alert')->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
-            ->whereNull('sent_at')->where(fn ($q) => self::whereRetryableFailure($q));
+            ->where(fn ($q) => self::whereRetryableFailure($q))->whereNot(fn ($q) => self::whereMaybeReachedFailure($q));
     }
 
     /** Send every paused text (after the pause switch is turned off, or the next day under the daily limit). */
@@ -479,18 +511,19 @@ final class Messenger
             }
             $changes['phone'] = $phone;
         }
+        // (Not one the gateway had taken before, whose re-send failed: it may have reached the customer, so it keeps
+        // its first send's date and stays counted; re-dated and cleared, a retry while credit was out un-counted the
+        // warning, it went again the next day, and the field visit slipped. Only to the same phone, though: one
+        // that reached nobody, or went to a number since corrected, is a new send dated now.)
+        $maybeReached = $from === SmsMessage::FAILED && self::isMaybeReachedFailure($message) && ($changes['phone'] ?? $message->phone) === $message->phone;
         // Collections texts go with today's figures, dated when they go (the field countdown runs from then).
         if (isset($this->freshBodies[$message->id])) {
             // (Not re-dated when it may already have reached the customer and was parked after being sent again: its
             // countdown runs from the first send.)
-            $changes += ['body' => self::plain($this->freshBodies[$message->id])] + (in_array($from, [SmsMessage::PAUSED, SmsMessage::FAILED], true) && $message->sent_at !== null ? [] : ['created_at' => now()]);
+            $changes += ['body' => self::plain($this->freshBodies[$message->id])] + (($from === SmsMessage::PAUSED && $message->sent_at !== null) || $maybeReached ? [] : ['created_at' => now()]);
             unset($this->freshBodies[$message->id]);
         }
         // (A failed collections text sent again is dated now too, so the send job's age check lets it go.)
-        // (Not one the gateway had taken before, whose re-send failed: it may have reached the customer, so it keeps
-        // its first send's date and stays counted; re-dated and cleared, a retry while credit was out un-counted the
-        // warning, it went again the next day, and the field visit slipped.)
-        $maybeReached = $from === SmsMessage::FAILED && $message->sent_at !== null;
         if ($from === SmsMessage::FAILED && ! $maybeReached && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)) {
             $changes['created_at'] ??= now();
         }

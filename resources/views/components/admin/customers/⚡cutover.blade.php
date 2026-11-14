@@ -105,6 +105,8 @@ new class extends Component
                 // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
                 if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
                     $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
+                } elseif (BusinessDate::isLongAgo(Carbon::parse((string) $value))) {
+                    $fail('The opening balance date '.BusinessDate::LONG_AGO_MESSAGE);
                 }
             }],
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);

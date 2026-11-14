@@ -23,6 +23,14 @@ final class BusinessDate
         return CarbonImmutable::now(self::timezone());
     }
 
+    /** Money dated more than a year back: a year typed wrong (1926, 2016), not a payment anyone records now. */
+    public const LONG_AGO_MESSAGE = 'is more than a year ago: check the year.';
+
+    public static function isLongAgo(CarbonInterface $date): bool
+    {
+        return $date->toDateString() < self::today()->subYear()->toDateString();
+    }
+
     public static function isFuture(CarbonInterface $date): bool
     {
         return $date->toDateString() > self::today()->toDateString();

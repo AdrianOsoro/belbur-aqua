@@ -23,7 +23,9 @@ class Validator extends BaseValidator
         if (! is_string($value)) {
             return true;
         }
-        if (preg_match('/^\s*(\d+)-/', $value, $m) === 1 && strlen($m[1]) !== 4) {
+        // (And two-figure month and day: "2026-011-14" was read as 11 January. A date as forms send it, with a time
+        // at most: "20266/05/20" and "2026-05-20 +5 years" were read as other days.)
+        if (preg_match('/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/', trim($value)) !== 1) {
             return false;
         }
         $year = date_parse($value)['year'];

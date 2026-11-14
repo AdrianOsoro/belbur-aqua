@@ -63,6 +63,9 @@ class AccountAdjustmentService
         if (BusinessDate::isFuture($adjustmentDate)) {
             throw ValidationException::withMessages(['adjustmentDate' => 'The adjustment date cannot be in the future.']);
         }
+        if (BusinessDate::isLongAgo($adjustmentDate)) {
+            throw ValidationException::withMessages(['adjustmentDate' => 'The adjustment date '.BusinessDate::LONG_AGO_MESSAGE]);
+        }
         if (app(BillingPeriodService::class)->isClosed($adjustmentDate)) {
             throw ValidationException::withMessages(['adjustmentDate' => $adjustmentDate->format('F Y').' is closed: date the adjustment in an open month (today, usually).']);
         }

@@ -505,6 +505,10 @@ class PaymentService
         if (BusinessDate::isFuture(CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone()))) {
             throw ValidationException::withMessages(['paidAt' => 'The payment date cannot be in the future.']);
         }
+        // Nor decades back (1926 for 2026 left today's cash out of the cash-up). Not M-Pesa: its date is the receipt's.
+        if ($method !== 'MPESA' && BusinessDate::isLongAgo(CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone()))) {
+            throw ValidationException::withMessages(['paidAt' => 'The payment date '.BusinessDate::LONG_AGO_MESSAGE]);
+        }
         if (! in_array($method, Payment::METHODS, true)) {
             throw ValidationException::withMessages(['method' => 'Invalid payment method.']);
         }

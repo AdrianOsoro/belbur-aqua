@@ -133,7 +133,14 @@ new #[Title('Jobs')] class extends Component
 
     public function saveDetails(string $assignee, string $dueOn, string $priority, WorkOrderService $service): void
     {
-        $service->update(WorkOrder::query()->findOrFail($this->openId), ['assignee' => trim($assignee) ?: null, 'due_on' => $dueOn ?: null, 'priority' => $priority], Auth::user());
+        try {
+            $service->update(WorkOrder::query()->findOrFail($this->openId), ['assignee' => trim($assignee) ?: null, 'due_on' => $dueOn ?: null, 'priority' => $priority], Auth::user());
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // (The details row has no place for a field message: a refusal showed nothing, or an error page.)
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+
+            return;
+        }
         $this->dispatch('toast', message: 'Job updated.', type: 'success');
     }
 

@@ -9,6 +9,7 @@ use App\Models\MeterInstallation;
 use App\Models\User;
 use App\Queries\CutoverChecklist;
 use App\Support\ActivityLog;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonInterface;
@@ -158,6 +159,9 @@ class CutoverService
         }
         if (trim($reason) === '') {
             throw ValidationException::withMessages(['openingBalance' => 'Note where this balance was reconciled from.']);
+        }
+        if (BusinessDate::isLongAgo($asOf)) {
+            throw ValidationException::withMessages(['balanceAsOf' => 'The opening balance date '.BusinessDate::LONG_AGO_MESSAGE]);
         }
 
         return DB::transaction(function () use ($customer, $amount, $asOf, $actor, $reason, $postOverHandAdjustments, $linkAdjustmentId) {

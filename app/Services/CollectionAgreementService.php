@@ -37,6 +37,9 @@ class CollectionAgreementService
 
     public const MAX_INSTALMENTS = 24;
 
+    /** The furthest ahead a plan's first instalment can be, as for a hold. */
+    public const MAX_FIRST_DUE_DAYS = 90;
+
     /**
      * Agree a plan of equal instalments (the last one takes the rounding).
      */
@@ -62,6 +65,10 @@ class CollectionAgreementService
         $firstDue = CarbonImmutable::parse($firstDue->toDateString());
         if ($firstDue->toDateString() < BusinessDate::today()->toDateString()) {
             throw ValidationException::withMessages(['planFirstDue' => 'The first instalment cannot be in the past.']);
+        }
+        // (Nor far ahead: a year typed wrong paused reminders and disconnection for centuries. Capped as a hold is.)
+        if ($firstDue->toDateString() > BusinessDate::today()->addDays(self::MAX_FIRST_DUE_DAYS)->toDateString()) {
+            throw ValidationException::withMessages(['planFirstDue' => 'The first instalment must be within '.self::MAX_FIRST_DUE_DAYS.' days.']);
         }
 
         $plan = DB::transaction(function () use ($customer, $total, $count, $firstDue, $frequency, $actor, $notes) {
@@ -183,9 +190,15 @@ class CollectionAgreementService
         foreach ((clone $reversedSince)->get(['id', 'amount', 'reversed_at']) as $reversed) {
             $feePart = (string) DB::table('payment_allocation_adjustments as adj')->join('payment_allocations as pa', 'pa.id', '=', 'adj.payment_allocation_id')
                 ->where('pa.payment_id', $reversed->id)->where('adj.created_at', '>=', $start->format('Y-m-d H:i:s'))
-                ->where(fn ($q) => $q->whereNotNull('pa.reconnection_request_id')->orWhere(fn ($q) => $q->whereNotNull('pa.service_fee_id')
-                    // (Waived before the plan only: a waiver since was never in the balance the plan was set from.)
-                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', pa.service_fee_id) AND w.created_at < ?)", [$start->format('Y-m-d H:i:s')])))
+                // (Only a fee raised since the plan, as for money paid: money paid again on a fee from before the plan
+                // counts as paid on the plan, so the reversed payment's part on it is new debt too; left out, the plan
+                // closed "Paid in full" with water still owed.)
+                ->where(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('reconnection_requests as rr')->whereColumn('rr.id', 'pa.reconnection_request_id')
+                    ->where('rr.created_at', '>=', $start->format('Y-m-d H:i:s')))
+                    ->orWhere(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'pa.service_fee_id')
+                        ->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s')))
+                        // (Waived before the plan only: a waiver since was never in the balance the plan was set from.)
+                        ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', pa.service_fee_id) AND w.created_at < ?)", [$start->format('Y-m-d H:i:s')])))
                 ->sum(DB::raw('adj.previous_amount - adj.new_amount'));
             $water = Decimal::subtract((string) $reversed->amount, Decimal::normalize($feePart));
             $water = Decimal::compare($water, '0') > 0 ? $water : '0.00';

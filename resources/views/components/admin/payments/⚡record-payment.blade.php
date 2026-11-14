@@ -249,7 +249,7 @@ new class extends Component
             }],
             'method' => ['required', Rule::in(Payment::METHODS)],
             'transactionReference' => [Rule::requiredIf(in_array($this->method, ['MPESA', 'BANK'], true)), 'nullable', 'string', 'max:100'],
-            'paidAt' => ['required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
+            'paidAt' => ['bail', 'required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
                 if (BusinessDate::isFuture(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
                     $fail('The payment date cannot be in the future.');
                 } elseif ($this->method !== 'MPESA' && app(\App\Services\BillingPeriodService::class)->isClosed(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
@@ -714,7 +714,7 @@ new class extends Component
                 <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedCustomer->name }} · {{ $selectedCustomer->customer_number }}</dd>
                 <dt class="text-zinc-500">Amount</dt><dd class="font-semibold text-zinc-900">@if ($amountParsed !== null)<x-ui.money :amount="$amountParsed" />@else — @endif</dd>
                 <dt class="text-zinc-500">Method</dt><dd>{{ $methodLabels[$method] ?? $method }}@if ($transactionReference) · {{ $transactionReference }}@endif</dd>
-                <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i') : '—' }}</dd>
+                <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? rescue(fn () => \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i'), $paidAt, false) : '—' }}</dd>
                 <dt class="text-zinc-500">Pays</dt><dd>{{ $targetLabel }}</dd>
                 @if ($balanceAfter !== null)
                     <dt class="text-zinc-500">Balance after</dt><dd><x-ui.money :amount="$balanceAfter" balance /></dd>
