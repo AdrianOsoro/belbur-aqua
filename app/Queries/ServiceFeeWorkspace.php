@@ -60,8 +60,9 @@ final class ServiceFeeWorkspace
         return Connection::query()
             ->where(fn ($query) => match ($view) {
                 'owed' => $owed($query),
-                'unset' => $query->whereDoesntHave('serviceFee'),
-                default => $query->whereDoesntHave('serviceFee')->orWhere(fn ($query) => $owed($query)),
+                // (Not a closed connection: no fee can be charged there, and it was listed as still to set.)
+                'unset' => $query->whereDoesntHave('serviceFee')->where('status', '!=', 'CLOSED'),
+                default => $query->where(fn ($query) => $query->whereDoesntHave('serviceFee')->where('status', '!=', 'CLOSED'))->orWhere(fn ($query) => $owed($query)),
             })
             ->whereHas('customer', fn ($query) => $query->where('status', 'ACTIVE'));
     }

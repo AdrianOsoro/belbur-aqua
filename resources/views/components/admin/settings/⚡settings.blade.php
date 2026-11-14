@@ -106,16 +106,34 @@ new #[Title('Settings')] class extends Component
         $this->reset('zoneName');
     }
 
+    /** A zone merged or deleted by another administrator since the page opened: say so, not a 404. */
+    private function zoneOrGone(?int $id): ?Zone
+    {
+        $zone = $id === null ? null : Zone::query()->find($id);
+        if ($zone === null) {
+            $this->reset('renamingId', 'renameTo', 'mergingId', 'mergeInto');
+            $this->dispatch('toast', message: 'That zone was merged or deleted by another administrator meanwhile: nothing changed.', type: 'error');
+        }
+
+        return $zone;
+    }
+
     public function startRename(int $id): void
     {
+        if (($zone = $this->zoneOrGone($id)) === null) {
+            return;
+        }
         $this->renamingId = $id;
-        $this->renameTo = Zone::query()->findOrFail($id)->name;
+        $this->renameTo = $zone->name;
         $this->mergingId = null;
     }
 
     public function rename(ZoneService $zones): void
     {
-        $zones->rename(Zone::query()->findOrFail($this->renamingId), $this->renameTo, Auth::user());
+        if (($zone = $this->zoneOrGone($this->renamingId)) === null) {
+            return;
+        }
+        $zones->rename($zone, $this->renameTo, Auth::user());
         $this->reset('renamingId', 'renameTo');
     }
 
@@ -128,8 +146,12 @@ new #[Title('Settings')] class extends Component
 
     public function merge(ZoneService $zones): void
     {
-        $this->validate(['mergeInto' => ['required', 'integer', 'exists:zones,id']], ['mergeInto.required' => 'Choose the zone to merge into.']);
-        $moved = $zones->merge(Zone::query()->findOrFail($this->mergingId), Zone::query()->findOrFail((int) $this->mergeInto), Auth::user());
+        $this->validate(['mergeInto' => ['required', 'integer', 'exists:zones,id']], ['mergeInto.required' => 'Choose the zone to merge into.',
+            'mergeInto.exists' => 'That zone was merged or deleted by another administrator meanwhile: choose another.']);
+        if (($from = $this->zoneOrGone($this->mergingId)) === null) {
+            return;
+        }
+        $moved = $zones->merge($from, Zone::query()->findOrFail((int) $this->mergeInto), Auth::user());
         $this->reset('mergingId', 'mergeInto');
         $this->dispatch('toast', message: "Merged: {$moved} ".Str::plural('connection', $moved).' moved.', type: 'success');
     }

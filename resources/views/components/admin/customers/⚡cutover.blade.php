@@ -108,6 +108,15 @@ new class extends Component
             $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(), $this->balanceSource,
                 postOverHandAdjustments: $choice === 'none', linkAdjustmentId: ctype_digit($choice) ? (int) $choice : null);
         } catch (\Illuminate\Validation\ValidationException $exception) {
+            // Confirmed by another administrator meanwhile: the row is gone, so its refusal ended up under the table
+            // without the customer's name.
+            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+                $this->askNotOpening = null;
+                unset($this->batchFailures[$customerId]);
+                $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
+
+                return;
+            }
             // The "none of these" box shows on this customer's row when the refusal is about hand adjustments.
             $this->askNotOpening = str_starts_with((string) collect($exception->errors())->flatten()->first(), CutoverService::HAND_QUESTION) ? $customerId : null;
             $this->refusedRow = $customerId; // the refusal is shown on this row, not below the table
@@ -414,11 +423,11 @@ new class extends Component
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
-                                    @if ($refusedRow === $customer->id)@error('openingBalance')<flux:text class="mt-1 max-w-sm text-sm text-red-600">{{ $message }}</flux:text>@enderror @endif
+                                    @if ($refusedRow === $customer->id)@error('openingBalance')<flux:text class="mt-1 max-w-[calc(100vw-4rem)] text-sm text-red-600 sm:max-w-sm">{{ $message }}</flux:text>@enderror @endif
                                     {{-- Which hand adjustment is the sheet's balance (linked), or none (the amount is posted). Also
                                          for a row a bulk confirm left here for that reason. --}}
                                     @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($review['attention'][$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))
-                                        <flux:select wire:model="handChoice.{{ $customer->id }}" class="mt-1 w-72" aria-label="Which adjustment is the opening balance">
+                                        <flux:select wire:model="handChoice.{{ $customer->id }}" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" aria-label="Which adjustment is the opening balance">
                                             <flux:select.option value="">Which adjustment is the opening balance?</flux:select.option>
                                             @foreach (\App\Models\AccountAdjustment::query()->where('customer_id', $customer->id)->whereNull('category')->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->orderBy('id')->get() as $hand)
                                                 <flux:select.option :value="$hand->id">{{ $hand->type === 'CREDIT_ADJUSTMENT' ? 'Credit' : 'Debit' }} KES {{ \App\Support\Decimal::format((string) $hand->amount) }} · {{ $hand->adjustment_date->format('j M') }} · {{ \Illuminate\Support\Str::limit($hand->reason, 30) }}</flux:select.option>

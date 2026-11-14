@@ -147,6 +147,11 @@ class WorkOrderService
                     throw ValidationException::withMessages(['status' => 'The customer is no longer due for disconnection (paid, on a payment plan or on hold, or the water is already off): this job cannot be reopened.']);
                 }
             }
+            // An installation job only while the connection still waits for its meter (a finished one was reopened
+            // and a crew sent to install a meter already installed).
+            if ($order->type === 'INSTALLATION' && $order->connection_id !== null && Connection::query()->whereKey($order->connection_id)->value('status') !== 'PENDING') {
+                throw ValidationException::withMessages(['status' => 'The meter is already installed on this connection: this job cannot be reopened.']);
+            }
             // A reconnection job only while its request is approved and the water still off: one cancelled with its
             // request (or done) was reopened, and a crew could turn on water nobody had approved.
             if ($order->type === 'RECONNECTION' && str_starts_with((string) $order->source, 'reconnection:')) {

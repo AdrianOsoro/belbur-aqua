@@ -73,6 +73,15 @@ it('merges a zone with jobs in it, and refuses to delete one that has jobs', fun
     expect(Zone::query()->where('name', 'Ruiru')->exists())->toBeTrue();
 });
 
+it('says a zone was merged away meanwhile instead of a 404', function () {
+    ($this->connection)('1', 'Gone');
+    ($this->connection)('2', 'Kept');
+    $page = Livewire::test('admin.settings.settings')->set('tab', 'zones')->call('startRename', Zone::query()->where('name', 'Gone')->value('id'))->set('renameTo', 'Gone 2');
+    app(ZoneService::class)->merge(Zone::query()->where('name', 'Gone')->first(), Zone::query()->where('name', 'Kept')->first(), $this->admin);
+
+    $page->call('rename')->assertOk()->assertDispatched('toast', type: 'error');
+});
+
 it('orders the walk list by zone order', function () {
     ($this->connection)('1', 'Alpha');
     ($this->connection)('2', 'Bravo');

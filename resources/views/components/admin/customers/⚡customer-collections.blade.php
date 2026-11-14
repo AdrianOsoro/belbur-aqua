@@ -82,9 +82,23 @@ new class extends Component
     public function cancelPlan(int $planId, CollectionAgreementService $service): void
     {
         $plan = PaymentArrangement::query()->where('customer_id', $this->customerId)->findOrFail($planId);
-        $service->cancelPlan($plan, Auth::user(), $this->endReason);
+        try {
+            $service->cancelPlan($plan, Auth::user(), $this->endReason);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // Ended by another administrator meanwhile: the dialog had nothing left to show the refusal in.
+            if ($plan->fresh()?->status !== PaymentArrangement::ACTIVE) {
+                $this->reset('endReason');
+                Flux::modal('collections-end-plan')->close();
+                $this->dispatch('toast', message: 'This plan was already ended (perhaps by another administrator): nothing changed.', type: 'error');
+                $this->dispatch('account-adjustment-recorded');
+
+                return;
+            }
+            throw $e;
+        }
         $this->reset('endReason');
         Flux::modal('collections-end-plan')->close();
+        $this->dispatch('toast', message: 'Payment plan ended. Collections resume for this customer.', type: 'success');
         $this->dispatch('account-adjustment-recorded');
     }
 
@@ -108,7 +122,9 @@ new class extends Component
 
     public function releaseHold(int $holdId, CollectionAgreementService $service): void
     {
-        $service->releaseHold(CollectionHold::query()->where('customer_id', $this->customerId)->findOrFail($holdId), Auth::user());
+        $lifted = $service->releaseHold(CollectionHold::query()->where('customer_id', $this->customerId)->findOrFail($holdId), Auth::user());
+        $this->dispatch('toast', message: $lifted ? 'Hold lifted. Collections resume for this customer.' : 'This hold had already ended (perhaps lifted by another administrator): nothing changed.',
+            type: $lifted ? 'success' : 'error');
         $this->dispatch('account-adjustment-recorded');
     }
 
@@ -194,7 +210,7 @@ new class extends Component
             @if ($hold)
                 <div class="space-y-1 text-sm">
                     <p><span class="font-medium">On hold until {{ $hold->until->format('j M Y') }}</span>: {{ $hold->reason }}</p>
-                    <button type="button" class="text-xs text-teal-700 hover:underline" wire:click="releaseHold({{ $hold->id }})">Lift hold now</button>
+                    <button type="button" class="text-xs text-teal-700 hover:underline" wire:click="releaseHold({{ $hold->id }})" wire:confirm="Lift the hold now? Collections resume: reminders, warnings and the field list apply to this customer again.">Lift hold now</button>
                 </div>
             @endif
         </section>

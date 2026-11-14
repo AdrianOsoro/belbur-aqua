@@ -116,7 +116,6 @@ class CutoverService
      */
     public static function handRefusal(Collection $hand, string $amount): ?string
     {
-        $signed = fn (AccountAdjustment $a) => $a->type === 'CREDIT_ADJUSTMENT' ? Decimal::subtract('0', (string) $a->amount) : (string) $a->amount;
         $typed = $hand->where('type', 'OPENING_BALANCE');
         $typedAmount = $typed->reduce(fn (string $sum, AccountAdjustment $a) => Decimal::add($sum, (string) $a->amount), '0.00');
         if ($typed->isNotEmpty()) {
@@ -125,7 +124,8 @@ class CutoverService
                     .Decimal::format($typedAmount).' (it is linked, nothing more is posted), then put any difference on as a debit or credit adjustment.';
         }
         if ($hand->isNotEmpty() && Decimal::compare($amount, '0') !== 0) {
-            return self::HAND_QUESTION.' ('.$hand->map(fn (AccountAdjustment $a) => strtolower(str_replace('_', ' ', $a->type)).' KES '.Decimal::format($signed($a)).' on '.$a->adjustment_date->format('j M'))->implode('; ').').';
+            // (The amount unsigned: the kind says which way. "credit adjustment KES -200.00" read as a double minus.)
+            return self::HAND_QUESTION.' ('.$hand->map(fn (AccountAdjustment $a) => strtolower(str_replace('_', ' ', $a->type)).' KES '.Decimal::format((string) $a->amount).' on '.$a->adjustment_date->format('j M'))->implode('; ').').';
         }
 
         return null;

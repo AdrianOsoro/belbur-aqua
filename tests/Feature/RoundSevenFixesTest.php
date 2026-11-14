@@ -852,6 +852,30 @@ it('reopens a meter-fault job cancelled by deactivation when the customer is rea
     expect($job->fresh()->status)->toBe('OPEN');
 });
 
+it('says so when a plan or hold was already ended by the other administrator', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $customer = $installation->connection->customer;
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '700', 2, now()->addDays(2), 'WEEKLY', $this->admin, notify: false);
+    $page = Livewire::test('admin.customers.customer-collections', ['customerId' => $customer->id])->set('endReason', 'Customer asked to stop');
+    $agreements->cancelPlan($plan, $this->admin, 'Ended by the other admin');
+    $page->call('cancelPlan', $plan->id)->assertHasNoErrors()->assertDispatched('toast', type: 'error');
+
+    $hold = $agreements->hold($customer, now()->addDays(10), 'Checking a cash claim', $this->admin);
+    expect($agreements->releaseHold($hold, $this->admin))->toBeTrue()
+        ->and($agreements->releaseHold($hold->fresh(), $this->admin))->toBeFalse();
+    $page->call('releaseHold', $hold->id)->assertDispatched('toast', type: 'error');
+});
+
+it('does not reopen the installation job of a connection already installed', function () {
+    $installation = ($this->installation)();
+    $job = WorkOrder::query()->create(['type' => 'INSTALLATION', 'status' => 'DONE', 'priority' => 'NORMAL', 'title' => 'Install', 'connection_id' => $installation->connection_id,
+        'customer_id' => $installation->connection->customer_id, 'source' => 'installation:'.$installation->connection_id, 'created_by' => $this->admin->id]);
+
+    expect(fn () => app(WorkOrderService::class)->reopen($job, $this->admin))->toThrow(ValidationException::class, 'already installed');
+});
+
 it('moves one meter-fault job on a change of owner when a second was made by hand', function () {
     $installation = ($this->installation)();
     $connectionId = $installation->connection_id;

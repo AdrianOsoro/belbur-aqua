@@ -307,9 +307,10 @@ class CollectionAgreementService
         });
     }
 
-    public function releaseHold(CollectionHold $hold, User $actor): void
+    /** @return bool whether it was lifted now (false: already lifted, or already ran out) */
+    public function releaseHold(CollectionHold $hold, User $actor): bool
     {
-        DB::transaction(function () use ($hold, $actor) {
+        return DB::transaction(function () use ($hold, $actor) {
             $actor = Staff::admin($actor);
             $hold = CollectionHold::query()->lockForUpdate()->findOrFail($hold->id);
             // Not one that already ran out (a page opened before it ended): lifting it then counted as collections
@@ -317,7 +318,11 @@ class CollectionAgreementService
             if ($hold->released_at === null && $hold->until->toDateString() >= BusinessDate::today()->toDateString()) {
                 $hold->update(['released_at' => now(), 'released_by' => $actor->id]);
                 ActivityLog::record('collections resumed', $hold->customer, [], 'Collections hold lifted');
+
+                return true;
             }
+
+            return false;
         });
     }
 

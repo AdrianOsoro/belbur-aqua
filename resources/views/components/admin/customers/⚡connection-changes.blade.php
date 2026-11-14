@@ -185,7 +185,6 @@ new class extends Component
                     @if ($errors->has('unpaidFeeReason') || $unpaidFeeReason !== '')
                         <flux:input wire:model="unpaidFeeReason" label="Reason to install with the fee unpaid" />
                     @endif
-                    <flux:error name="meterNumber" />
                 @elseif ($action === 'close')
                     @if ($connection?->status === 'PENDING')
                         {{-- An application never installed: no meter, no reading. --}}
