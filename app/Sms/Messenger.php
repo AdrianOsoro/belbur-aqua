@@ -71,9 +71,9 @@ final class Messenger
      * Failed texts worth sending again: not a number refused for good, and not one the network took and then could
      * not deliver (phone off, dead SIM). Those were sent again every day, a paid text each time, for weeks.
      *
-     * @param  \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder<SmsMessage>  $query
+     * @param  \Illuminate\Database\Query\Builder|Builder<SmsMessage>  $query
      */
-    public static function whereRetryableFailure(\Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder $query, string $column = 'error', string $statusColumn = 'status'): void
+    public static function whereRetryableFailure(\Illuminate\Database\Query\Builder|Builder $query, string $column = 'error', string $statusColumn = 'status'): void
     {
         $query->where($statusColumn, SmsMessage::FAILED)->where(fn ($q) => $q->whereNull($column)->orWhere(function ($q) use ($column) {
             foreach (self::PERMANENT_FAILURES as $code) {
