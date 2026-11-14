@@ -301,7 +301,9 @@ final class Messenger
         }
         $requeued = DB::transaction(function () use ($message, $evenIfMaybeSentBy): bool {
             $requeued = SmsMessage::query()->whereKey($message->id)->where('status', $message->status)
-                ->update(['status' => SmsMessage::QUEUED, 'updated_at' => now()]) === 1;
+                // (Marked as sent before, attempts at least 1, even when the worker died mid-send before counting it:
+                // a deliberate re-send is not skipped as out of date, and parked by a pause it still counts.)
+                ->update(['status' => SmsMessage::QUEUED, 'attempts' => DB::raw('GREATEST(attempts, 1)'), 'updated_at' => now()]) === 1;
             $requeued && ActivityLog::record('text re-sent', $message, [], 'Sent a text again that may already have reached the customer (checked by '.$evenIfMaybeSentBy->name.').');
 
             return $requeued;
@@ -477,7 +479,9 @@ final class Messenger
         }
         // Collections texts go with today's figures, dated when they go (the field countdown runs from then).
         if (isset($this->freshBodies[$message->id])) {
-            $changes += ['body' => self::plain($this->freshBodies[$message->id]), 'created_at' => now()];
+            // (Not re-dated when it may already have reached the customer and was parked after being sent again: its
+            // countdown runs from the first send.)
+            $changes += ['body' => self::plain($this->freshBodies[$message->id])] + ($from === SmsMessage::PAUSED && $message->attempts > 0 ? [] : ['created_at' => now()]);
             unset($this->freshBodies[$message->id]);
         }
         // (A failed collections text sent again is dated now too, so the send job's age check lets it go.)
@@ -624,7 +628,7 @@ final class Messenger
         // (Nor for one that may already have reached the customer, sent again on purpose: its countdown stands from
         // the first send, and skipped as out of date it stopped counting at all.)
         $failedCollections = in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)
-            && ($from === SmsMessage::FAILED || ($from === SmsMessage::QUEUED && $message->attempts > 0));
+            && ($from === SmsMessage::FAILED || (in_array($from, [SmsMessage::QUEUED, SmsMessage::PAUSED], true) && $message->attempts > 0));
         if ($from !== SmsMessage::HELD && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
             if (! $failedCollections && $message->created_at !== null && $message->created_at->lt(now()->subDays(2))) {
                 return 'Not sent: out of date, it waited more than 2 days.';

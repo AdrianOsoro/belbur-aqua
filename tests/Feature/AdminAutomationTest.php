@@ -204,3 +204,15 @@ it('walks the customers whose payment plan broke from the customer page', functi
     expect($item['rows'][0]['url'])->toContain('flag%5D=broken_plan')->and($item['url'])->toContain('flag=broken_plan');
     $this->get($item['rows'][0]['url'])->assertOk()->assertSee('Auto Customer');
 });
+
+it('goes back to the first meter still unread after reading the last one on the list', function () {
+    TariffSchedule::query()->first()->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
+    $second = Connection::create(['connection_number' => 'AU-CON-W', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+    MeterInstallation::create(['connection_id' => $second->id, 'meter_id' => Meter::create(['meter_number' => 'AU-MW', 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
+    $this->actingAs($this->agent);
+
+    // The last meter on the list, opened by search: the first one is still unread.
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $second->id)
+        ->set('currentReading', '15')->call('recordReading')->assertHasNoErrors()
+        ->assertDontSee('All done')->assertSet('selectedConnectionId', $this->connection->id);
+});

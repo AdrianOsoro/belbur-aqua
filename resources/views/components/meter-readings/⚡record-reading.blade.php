@@ -114,7 +114,9 @@ new class extends Component
     private function openNextAfter(?int $connectionId, array $walk): bool
     {
         $index = $connectionId === null ? false : array_search($connectionId, $walk, true);
-        $next = $index === false ? ($walk[0] ?? null) : ($walk[$index + 1] ?? null);
+        // (After the last on the list, back to the first still unread: "All done" was said with 159 meters left
+        // when the meter read was found by search and came last in walking order.)
+        $next = $index === false ? ($walk[0] ?? null) : ($walk[$index + 1] ?? (array_values(array_filter($walk, fn ($id) => $id !== $connectionId))[0] ?? null));
         if ($next === null) {
             return false;
         }

@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Bill;
-use App\Models\BillingPeriod;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\MeterReading;
@@ -72,10 +71,13 @@ class ConnectionStatusService
                 ]);
             }
             // Nor in or before a closed month: that month's missing list and the next bill's months changed after it
-            // went to the accountant (as for a reconnection).
-            if (($closed = BillingPeriod::query()->where('status', 'CLOSED')->whereDate('period', '>=', $effectiveDate->copy()->startOfMonth()->toDateString())->max('period')) !== null) {
+            // went to the accountant (as for a reconnection). (Not for a connection never billed, such as one just
+            // imported with its past disconnection: the import then failed once any month was closed.)
+            $billedBefore = Bill::query()->where('connection_id', $connection->id)->exists()
+                || MeterReading::query()->whereIn('meter_installation_id', $connection->meterInstallations()->select('id'))->where('reading_purpose', 'BILLING')->exists();
+            if ($billedBefore && ($closed = app(BillingPeriodService::class)->closedFrom($effectiveDate)) !== null) {
                 throw ValidationException::withMessages([
-                    'effective_date' => CarbonImmutable::parse((string) $closed)->format('F Y').' is closed: date the disconnection after it, in an open month.',
+                    'effective_date' => $closed->format('F Y').' is closed: date the disconnection after it, in an open month.',
                 ]);
             }
             // Nor before the meter was last read: water was flowing then (a reading dated 1 Oct showed use while

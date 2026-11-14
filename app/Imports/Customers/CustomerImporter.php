@@ -584,7 +584,7 @@ final class CustomerImporter
             'address' => $service['address'],
             'meterNumber' => $service['meterNumber'],
             'initialReading' => $service['initialReading'],
-        ], $actor);
+        ], $actor, historical: true);
 
         if ($service['status'] === 'DISCONNECTED') {
             $this->statuses->disconnect(

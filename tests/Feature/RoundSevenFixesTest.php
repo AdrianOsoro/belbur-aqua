@@ -1194,3 +1194,19 @@ it('refuses a reconnection or disconnection dated before a closed month', functi
         ->toThrow(ValidationException::class, 'October 2026 is closed');
     app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-11-02'), 'Arrears', $this->admin);
 });
+
+it('still imports a past disconnection, and a historical connection, once a month is closed', function () {
+    $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-10-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+    $customer = Customer::create(['customer_number' => 'R26-IMP', 'name' => 'Imported', 'status' => 'ACTIVE']);
+    $lifecycle = app(CustomerConnectionLifecycleService::class);
+    $attributes = ['connectedAt' => '2025-01-01', 'zone' => null, 'address' => null, 'meterNumber' => 'R26-IMP-M', 'initialReading' => '0'];
+
+    // By hand: refused (it would join the closed month's missing list); from the import: allowed.
+    expect(fn () => $lifecycle->createConnectionWithMeter($customer->id, $attributes, $this->admin))->toThrow(ValidationException::class, 'October 2026 is closed');
+    $connection = $lifecycle->createConnectionWithMeter($customer->id, $attributes, $this->admin, historical: true);
+
+    // Never billed: its past disconnection is recorded.
+    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2025-06-15'), 'Disconnected before import', $this->admin);
+    expect($connection->fresh()->status)->toBe('DISCONNECTED');
+});

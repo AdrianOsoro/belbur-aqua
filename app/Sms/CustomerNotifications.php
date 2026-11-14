@@ -182,7 +182,7 @@ final class CustomerNotifications
         $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
             // (Only while the phone is the one that attempt was for: a number added or corrected since got no warning
             // for a month.)
-            ->where(fn ($q) => $q->whereIn('status', CollectionsWorklist::REACHED_STATUSES)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)
+            ->where(fn ($q) => $q->where(fn ($q) => CollectionsWorklist::whereReached($q))->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)
                 ->when(PhoneNumber::kenyan($customer->phone), fn ($q, string $phone) => $q->where('phone', $phone), fn ($q) => $q->whereNull('phone'))))
             ->where('created_at', '>=', CollectionsWorklist::standingSince())
             // ... a warning about this debt: one sent before it was itself due for disconnection was about an
@@ -209,7 +209,7 @@ final class CustomerNotifications
             // never warned again nor put on the field list. (Also an old attempt that could not reach them: with
             // no new attempt, a payment reversed weeks later sent the crew out that morning.)
             if (SmsMessage::query()->where('kind', 'disconnection_warning')->where('subject', $subject)
-                ->where(fn ($q) => $q->whereIn('status', CollectionsWorklist::REACHED_STATUSES)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)))->exists()) {
+                ->where(fn ($q) => $q->where(fn ($q) => CollectionsWorklist::whereReached($q))->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)))->exists()) {
                 $subject .= ':w'.BusinessDate::today()->format('Ymd');
             }
             $this->messenger->queue($customer, 'disconnection_warning', $body, $subject);

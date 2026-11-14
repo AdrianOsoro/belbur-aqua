@@ -181,14 +181,22 @@ class CustomerConnectionLifecycleService
         }
     }
 
-    /** @param array{connectedAt: string, zone: string|null, address: string|null, meterNumber: string, initialReading: string|int|float} $attributes */
-    public function createConnectionWithMeter(int $customerId, array $attributes, User $actor): Connection
+    /**
+     * $historical: a connection recorded from before go-live (the import), dated in months that may be closed.
+     *
+     * @param  array{connectedAt: string, zone: string|null, address: string|null, meterNumber: string, initialReading: string|int|float}  $attributes
+     */
+    public function createConnectionWithMeter(int $customerId, array $attributes, User $actor, bool $historical = false): Connection
     {
-        return DB::transaction(function () use ($customerId, $attributes, $actor) {
+        return DB::transaction(function () use ($customerId, $attributes, $actor, $historical) {
             $customer = Customer::query()->lockForUpdate()->findOrFail($customerId);
             $actor = Staff::admin($actor);
             $this->assertActiveCustomer($customer);
             $this->validateNotFuture(CarbonImmutable::parse($attributes['connectedAt'])->startOfDay(), 'connectedAt');
+            // Not added by hand in or before a closed month: it joined that month's missing-readings list afterwards.
+            if (! $historical && ($closed = app(BillingPeriodService::class)->closedFrom(CarbonImmutable::parse($attributes['connectedAt']))) !== null) {
+                throw ValidationException::withMessages(['connectedAt' => $closed->format('F Y').' is closed: date the connection after it, in an open month.']);
+            }
 
             $connection = Connection::create([
                 'customer_id' => $customer->id,

@@ -28,6 +28,18 @@ class BillingPeriodService
         return $this->lockedPeriod($month, forUpdate: false)->isClosed();
     }
 
+    /**
+     * The latest closed month in or after $date's month (null: none). A status change dated there would change a
+     * month already with the accountant (its missing list, its bills). Takes $date's month lock, as isClosed does.
+     */
+    public function closedFrom(CarbonInterface $date): ?CarbonImmutable
+    {
+        $this->isClosed($date);
+        $closed = BillingPeriod::query()->where('status', 'CLOSED')->whereDate('period', '>=', CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString())->max('period');
+
+        return $closed === null ? null : CarbonImmutable::parse((string) $closed);
+    }
+
     /** Call inside the bill writer's transaction, after its customer lock. */
     public function assertOpen(CarbonInterface $month, string $field = 'billingPeriod'): void
     {

@@ -101,6 +101,10 @@ class ConnectionChangeService
                     ? $connection->connection_number.' already has meter '.$current->meter->meter_number.' installed (perhaps just now by another administrator). Nothing was changed.'
                     : 'Only a pending connection can be installed.']);
             }
+            // Not dated in or before a closed month (the connection joined that month's missing-readings list).
+            if (($closed = app(BillingPeriodService::class)->closedFrom($date)) !== null) {
+                throw ValidationException::withMessages(['installedAt' => $closed->format('F Y').' is closed: date the installation after it, in an open month.']);
+            }
             // Water is turned on only for an active customer (one deactivated after applying got service).
             if ($customer->status !== 'ACTIVE') {
                 throw ValidationException::withMessages(['meterNumber' => 'This customer is no longer active. Reactivate them before installing the meter.']);

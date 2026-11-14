@@ -60,7 +60,7 @@ final class CollectionsWorklist
             // warning used to count, and the field job then said "warned" when nobody was.
             ->selectSub($this->standingWarnings(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
                 // Paused, held or only logged (texts not live yet) has not reached anyone either.
-                ->whereIn('status', self::REACHED_STATUSES)), 'warned_at')
+                ->where(fn ($q) => self::whereReached($q))), 'warned_at')
             // A warning that could never reach them (no mobile number, or one the network refuses for good): the
             // field countdown runs from that attempt, or such a customer never reached the field list.
             // (Counted like a warning sent: about this debt, since collections resumed, and still standing. From the
@@ -74,6 +74,17 @@ final class CollectionsWorklist
 
     /** Statuses of a warning that can have reached the customer. */
     public const REACHED_STATUSES = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED];
+
+    /**
+     * Texts that can have reached the customer: those statuses, and one sent before and parked again by a pause or
+     * the daily limit after being sent again on purpose (it stopped counting and the field visit slipped).
+     *
+     * @param  Builder|\Illuminate\Database\Eloquent\Builder<SmsMessage>  $query
+     */
+    public static function whereReached(Builder|\Illuminate\Database\Eloquent\Builder $query): void
+    {
+        $query->where(fn ($q) => $q->whereIn('status', self::REACHED_STATUSES)->orWhere(fn ($q) => $q->where('status', SmsMessage::PAUSED)->where('attempts', '>', 0)));
+    }
 
     /**
      * Warnings that could never reach the customer: no mobile number, or a number the network refuses for good.

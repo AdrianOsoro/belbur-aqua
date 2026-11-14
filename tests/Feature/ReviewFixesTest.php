@@ -329,3 +329,19 @@ it('refuses Send again anyway while sending is paused, but lets a staff alert go
 
     expect($maybe->fresh()->status)->toBe(SmsMessage::UNCONFIRMED);
 });
+
+it('keeps counting a warning sent again on purpose, even stuck mid-send or parked by the pause', function () {
+    config(['sms.driver' => 'africastalking', 'sms.africastalking.api_key' => 'k', 'sms.test_mode' => false, 'sms.paused' => false]);
+    Queue::fake();
+    // Left SENDING by a worker that died before counting the attempt, days ago.
+    $stuck = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$this->customer->id.':2026-09-16',
+        'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::SENDING, 'attempts' => 0, 'created_at' => now()->subDays(3), 'updated_at' => now()->subDays(3)]);
+
+    expect(app(Messenger::class)->retry($stuck, $this->admin))->toBeTrue()
+        ->and($stuck->fresh()->attempts)->toBeGreaterThan(0)
+        ->and(app(Messenger::class)->checkBeforeSend($stuck->fresh()))->toBeTrue();
+
+    // Parked by the pause before it went: it still counts as the warning.
+    $stuck->update(['status' => SmsMessage::PAUSED]);
+    expect(app(CollectionsWorklist::class)->dueForDisconnection()->first()->warned_at)->not->toBeNull();
+});

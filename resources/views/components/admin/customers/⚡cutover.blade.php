@@ -105,11 +105,14 @@ new class extends Component
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         // A balance other than the spreadsheet's needs a reason on the row, as a changed reading does: a sign typed
         // the wrong way turned an 800 debt into an 800 refundable credit with nothing to show for it.
-        // (Thousands commas are dropped once, for the check and the confirmation alike; anything that is not a plain
-        // amount, such as "8e2", is left for the service to refuse with its own message.)
-        $typedBalance = str_replace(',', '', trim((string) ($this->openingBalances[$customerId] ?? '')));
+        try {
+            $typedBalance = self::plainBalance((string) ($this->openingBalances[$customerId] ?? ''));
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->refusedRow = $customerId;
+            throw $e;
+        }
         $sheet = app(CutoverChecklist::class)->sheetArrears($customer);
-        $differs = $sheet !== null && preg_match('/\A-?\d+(\.\d{1,2})?\z/', $typedBalance) === 1 && Decimal::compare(Decimal::normalize($typedBalance, 2), $sheet) !== 0;
+        $differs = $this->differsFromSheet($sheet, $typedBalance);
         if ($differs && mb_strlen(trim((string) ($this->balanceReasons[$customerId] ?? ''))) < 5) {
             $this->refusedRow = $customerId;
             throw \Illuminate\Validation\ValidationException::withMessages(['openingBalance' => 'This differs from the spreadsheet (KES '.Decimal::format($sheet).'): say why in the box below, then confirm.']);
@@ -215,6 +218,40 @@ new class extends Component
         $typed = preg_replace('/(KES|KSH|,|\s)/i', '', $this->expectedTotal) ?? '';
         try {
             return $typed !== '' && Decimal::compare(Decimal::normalize($typed, 2), $importedTotal) === 0;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+    }
+
+    /**
+     * The typed balance as the confirmation will read it: thousands commas only in their groups ("1,200,50" was
+     * read as 120050), and dropped once for the check and the confirmation alike.
+     */
+    public static function plainBalance(string $typed): string
+    {
+        $typed = trim($typed);
+        if (str_contains($typed, ',')) {
+            if (preg_match('/\A[+-]?\d{1,3}(,\d{3})+(\.\d*)?\z/', $typed) !== 1) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['openingBalance' => 'Enter the opening balance as a plain amount, negative for credit (commas only between thousands).']);
+            }
+            $typed = str_replace(',', '', $typed);
+        }
+
+        return $typed;
+    }
+
+    /**
+     * Whether the amount, read as the confirmation will read it (a leading "+", a trailing "." and so on), is other
+     * than the spreadsheet's: matched against a pattern instead, "+800" against a sheet of -800 was confirmed with
+     * no reason. Not an amount at all: left for the confirmation's own message.
+     */
+    public function differsFromSheet(?string $sheet, string $typed): bool
+    {
+        if ($sheet === null || preg_match('/\.\d{3,}\s*\z/', $typed) === 1) {
+            return false;
+        }
+        try {
+            return Decimal::compare(Decimal::normalize($typed, 2), $sheet) !== 0;
         } catch (\InvalidArgumentException) {
             return false;
         }
@@ -437,7 +474,7 @@ new class extends Component
                             @if ($customer->opening_balance_event)
                                 <flux:badge color="green" size="sm">Confirmed · {{ number_format((float) $customer->opening_balance_event->confirmed_value, 2) }}</flux:badge>
                                 @if ($customer->source_arrears !== null && (float) $customer->opening_balance_event->confirmed_value !== (float) $customer->source_arrears)
-                                    <div class="text-xs text-amber-700">Spreadsheet: {{ number_format((float) $customer->source_arrears, 2) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet') ? \Illuminate\Support\Str::afterLast((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') : '' }}</div>
+                                    <div class="text-xs text-amber-700">Spreadsheet: {{ number_format((float) $customer->source_arrears, 2) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') ? \Illuminate\Support\Str::after(\Illuminate\Support\Str::after((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet ('), '): ') : '' }}</div>
                                 @endif
                             @else
                                 <div class="flex flex-wrap items-start gap-2">
@@ -456,7 +493,7 @@ new class extends Component
                                         </flux:select>
                                     @endif
                                 </div>
-                                @if ($customer->source_arrears !== null && preg_match('/\A-?\d+(\.\d{1,2})?\z/', str_replace(',', '', trim((string) ($openingBalances[$customer->id] ?? '')))) === 1 && (float) str_replace(',', '', (string) $openingBalances[$customer->id]) !== (float) $customer->source_arrears)
+                                @if ($customer->source_arrears !== null && $this->differsFromSheet(\App\Support\Decimal::normalize((string) $customer->source_arrears, 2), str_replace(',', '', trim((string) ($openingBalances[$customer->id] ?? '')))))
                                     <flux:input wire:model="balanceReasons.{{ $customer->id }}" placeholder="Why it differs from the spreadsheet" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" />
                                 @endif
                                 <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>

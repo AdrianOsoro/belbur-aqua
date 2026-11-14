@@ -104,6 +104,9 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
         ->assertHasErrors('openingBalance')
         // An amount the confirmation cannot read is refused with a message, not an error page.
         ->set('openingBalances.'.$this->customer->id, '8e2')->call('confirmBalance', $this->customer->id)->assertHasErrors('openingBalance')
+        // A different amount however it is typed ("+", a trailing point) needs the reason too; a comma out of place is refused.
+        ->set('openingBalances.'.$this->customer->id, '+2377.')->call('confirmBalance', $this->customer->id)->assertHasErrors('openingBalance')
+        ->set('openingBalances.'.$this->customer->id, '2,37742')->call('confirmBalance', $this->customer->id)->assertHasErrors('openingBalance')
         ->set('openingBalances.'.$this->customer->id, '2,377.42')
         ->set('balanceSource', 'LIVE workbook, 31 Oct 2026')
         ->call('confirmBalance', $this->customer->id)

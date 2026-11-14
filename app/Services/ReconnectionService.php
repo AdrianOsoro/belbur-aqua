@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\BillingPeriod;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
@@ -14,7 +13,6 @@ use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
 use App\Support\Staff;
-use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -151,8 +149,8 @@ class ReconnectionService
             // a standing fee each and came back on the missing-readings list. (Recording it after the crew restored the
             // water, in an open month, is fine.)
             // (Nor before one: dated into an open January, a closed February off all month was billed all the same.)
-            if (($closed = BillingPeriod::query()->where('status', 'CLOSED')->whereDate('period', '>=', $effectiveDate->copy()->startOfMonth()->toDateString())->max('period')) !== null) {
-                throw ValidationException::withMessages(['effective_date' => CarbonImmutable::parse((string) $closed)->format('F Y').' is closed: date the reconnection after it, in an open month.']);
+            if (($closed = app(BillingPeriodService::class)->closedFrom($effectiveDate)) !== null) {
+                throw ValidationException::withMessages(['effective_date' => $closed->format('F Y').' is closed: date the reconnection after it, in an open month.']);
             }
             $connection->update(['status' => 'ACTIVE']);
             $event = ConnectionStatusEvent::create([
