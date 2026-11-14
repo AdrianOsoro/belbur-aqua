@@ -7,6 +7,7 @@ use App\Services\PlantLogService;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -44,4 +45,9 @@ it('keeps the plant log to administrators, and works from its page', function ()
     Livewire::test('admin.plant.plant-log')->set('measure', 'PH')->set('value', '7.2')->call('save')->assertHasNoErrors()->assertSee('7.20');
     expect(PlantLogEntry::query()->count())->toBe(1);
     $this->get(route('admin.plant.index'))->assertOk();
+});
+
+it('refuses a plant log entry dated more than a year back', function () {
+    expect(fn () => app(PlantLogService::class)->record(Carbon::parse('2016-11-13'), 'PH', '7.3', $this->admin))
+        ->toThrow(ValidationException::class, 'more than a year ago');
 });

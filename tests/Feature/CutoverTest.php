@@ -184,3 +184,15 @@ it('says what is wrong with a refused date, without a code name', function () {
 
     expect($errors->first('balanceAsOf'))->toBe('Enter a real date, with a four-figure year.');
 });
+
+it('tells the admin as a toast when their verify lost to another administrator\'s', function () {
+    $this->actingAs($this->admin);
+    $page = Livewire::test('admin.customers.cutover')->set('openingReadings.'.$this->installation->id, '120')
+        ->set('readingReasons.'.$this->installation->id, 'Photo shows 120');
+    // The other admin verifies first (the row may then leave the list: the toast is what the admin sees).
+    $this->cutover->verifyOpeningReading($this->installation, '110', $this->admin, 'Photo shows 110');
+
+    $page->call('verifyReading', $this->installation->id, null, true)
+        ->assertDispatched('toast', type: 'error')->assertHasErrors('openingReading');
+    expect($this->installation->fresh()->initial_reading)->toBe('110.0000');
+});

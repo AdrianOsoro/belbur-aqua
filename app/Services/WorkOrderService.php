@@ -44,7 +44,7 @@ class WorkOrderService
     private static function assertDueOn(?string $dueOn): void
     {
         if ($dueOn !== null && Validator::make(['due_on' => $dueOn], ['due_on' => ['date_format:Y-m-d', 'date']])->fails()) {
-            throw ValidationException::withMessages(['due_on' => 'Enter a valid "do by" date.']);
+            throw ValidationException::withMessages(['due_on' => 'Enter a real "do by" date, with a four-figure year.']);
         }
     }
 

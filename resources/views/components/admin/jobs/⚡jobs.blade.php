@@ -376,7 +376,7 @@ new #[Title('Jobs')] class extends Component
                     <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$jobPosition >= count($jobQueue) - 1">Next</flux:button>
                 </div>
             @endif
-            <div class="space-y-4" aria-label="Job {{ $selected->number() }}" x-data="{ assignee: @js((string) $selected->assignee), dueOn: @js((string) $selected->due_on?->toDateString()), priority: @js($selected->priority) }">
+            <div class="space-y-4" aria-label="Job {{ $selected->number() }}" x-data="{ assignee: @js((string) $selected->assignee), dueOn: @js((string) $selected->due_on?->toDateString()), priority: @js($selected->priority), dueBad: false }">
                 <div class="flex items-start justify-between gap-2">
                     <div>
                         <flux:heading size="lg">{{ $selected->title }}</flux:heading>
@@ -403,11 +403,12 @@ new #[Title('Jobs')] class extends Component
                 @if ($selected->isOpen())
                     <div class="grid gap-3 sm:grid-cols-2">
                         <flux:input x-model="assignee" label="Who" size="sm" placeholder="Name of staff or plumber" />
-                        <flux:input x-model="dueOn" type="date" label="Do by" size="sm" />
+                        {{-- (A day the browser cannot read, 30/02 typed in, left the value empty: Save wiped the date with "Job updated.") --}}
+                        <flux:input x-model="dueOn" type="date" label="Do by" size="sm" x-on:input="dueBad = $event.target.validity?.badInput === true" x-on:change="dueBad = $event.target.validity?.badInput === true" />
                         <flux:select x-model="priority" label="Priority" size="sm">
                             @foreach (WorkOrder::PRIORITIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
                         </flux:select>
-                        <div class="flex items-end"><flux:button size="sm" x-on:click="$wire.saveDetails(assignee, dueOn, priority, @js(['assignee' => (string) $selected->assignee, 'due_on' => (string) $selected->due_on?->toDateString(), 'priority' => (string) $selected->priority]))">Save</flux:button></div>
+                        <div class="flex items-end"><flux:button size="sm" x-on:click="if (dueBad) { window.baToast('Enter a real date, with a four-figure year.', 'error'); return; } $wire.saveDetails(assignee, dueOn, priority, @js(['assignee' => (string) $selected->assignee, 'due_on' => (string) $selected->due_on?->toDateString(), 'priority' => (string) $selected->priority]))">Save</flux:button></div>
                     </div>
                     @if ($selected->status === 'OPEN')
                         <flux:button size="sm" variant="ghost" wire:click="setStatus('IN_PROGRESS')">Mark in progress</flux:button>

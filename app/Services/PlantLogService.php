@@ -31,6 +31,10 @@ class PlantLogService
         if (BusinessDate::isFuture($date)) {
             throw ValidationException::withMessages(['loggedOn' => 'The date cannot be in the future.']);
         }
+        // (Nor a year typed wrong: 2016 for 2026 went into the water statistics.)
+        if (BusinessDate::isLongAgo($date)) {
+            throw ValidationException::withMessages(['loggedOn' => 'The date '.BusinessDate::LONG_AGO_MESSAGE]);
+        }
 
         return DB::transaction(function () use ($date, $measure, $value, $actor, $sourceMeterId, $notes) {
             $actor = Staff::admin($actor);

@@ -84,7 +84,14 @@ new class extends Component
         $this->errorInstallationId = $installationId;
         $installation = MeterInstallation::query()->whereNull('removed_at')
             ->whereHas('connection.customer', fn ($query) => $query->whereNotNull('legacy_customer_id'))->findOrFail($installationId);
-        $event = app(CutoverService::class)->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null, $seen, $firstVerify);
+        try {
+            $event = app(CutoverService::class)->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null, $seen, $firstVerify);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // (Also as a toast: when the other admin's verify finished the customer, the row left the list and the
+            // refusal had nowhere to show; the admin thought their reading was saved.)
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+            throw $e;
+        }
         unset($this->batchFailures[$installation->connection->customer_id]);
         // (The correction box closes once saved: it stayed open with the value and reason.)
         unset($this->readingReasons[$installationId]);
@@ -112,7 +119,7 @@ new class extends Component
                     $fail('The opening balance date '.BusinessDate::LONG_AGO_MESSAGE);
                 }
             }],
-        ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
+        ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.', 'balanceAsOf.before_or_equal' => 'The opening balance date cannot be in the future.']);
     }
 
     public function confirmBalance(int $customerId, CutoverService $cutover): void
@@ -527,7 +534,7 @@ new class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="3" class="p-4 text-zinc-500">{{ match ($show) { 'pending' => 'Every imported customer is ready for go-live.', 'attention' => 'Nothing needs attention.', default => 'No imported customers.' } }}</td></tr>
+                    <tr><td colspan="3" class="p-4 text-zinc-500">{{ trim($search) !== '' ? 'No customer matches “'.trim($search).'” here.' : match ($show) { 'pending' => 'Every imported customer is ready for go-live.', 'attention' => 'Nothing needs attention.', default => 'No imported customers.' } }}</td></tr>
                 @endforelse
             </tbody>
         </table>

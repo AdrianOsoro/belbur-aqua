@@ -44,7 +44,7 @@ class CashDepositService
             throw ValidationException::withMessages(['depositDate' => 'The date cannot be in the future.']);
         }
         if (BusinessDate::isLongAgo($date)) {
-            throw ValidationException::withMessages(['depositDate' => 'The date '.BusinessDate::LONG_AGO_MESSAGE]);
+            throw ValidationException::withMessages(['depositDate' => 'The deposit date '.BusinessDate::LONG_AGO_MESSAGE]);
         }
         // Not into a closed month: its cash-up and journal (cash banked) changed after it went to the accountant.
         if (app(BillingPeriodService::class)->isClosed($date)) {
