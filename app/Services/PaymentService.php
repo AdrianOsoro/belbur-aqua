@@ -566,7 +566,11 @@ class PaymentService
                 // after they went to the accountant (owner's decision, 14 Nov 2026). (The replay hash keeps the receipt's
                 // time, so a retry still matches.)
                 $receiptTime = CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone());
-                if ($method === 'MPESA' && app(BillingPeriodService::class)->isClosed($receiptTime)) {
+                // (Not a payment moved to its real owner: a move is not a new receipt, and it keeps its date as a cash
+                // move does.)
+                $redated = false;
+                if ($method === 'MPESA' && ! str_starts_with((string) $operationKey, 'transfer:') && app(BillingPeriodService::class)->isClosed($receiptTime)) {
+                    $redated = true;
                     $notes = trim(($notes ?? '').' M-Pesa time '.$receiptTime->format('j M Y H:i').': '.$receiptTime->format('F Y').' was closed, so it is recorded today.');
                     $paidAt = now()->utc()->startOfSecond();
                 }
@@ -612,8 +616,11 @@ class PaymentService
                 $this->applyCustomerCredit($customer);
                 // Paid enough to stop being due: take them off the field list straight away.
                 app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
-                // Sent after commit, and never blocks the payment.
-                app(CustomerNotifications::class)->paymentReceived($payment);
+                // Sent after commit, and never blocks the payment. (Not for a receipt re-dated out of a closed month: it is
+                // weeks old, and the text would thank them for a payment on a day they did not pay.)
+                if (! $redated) {
+                    app(CustomerNotifications::class)->paymentReceived($payment);
+                }
 
                 return $payment;
             });

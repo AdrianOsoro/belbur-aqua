@@ -28,6 +28,10 @@
         <div>
             <div class="label">Date paid</div>
             <div>{{ $payment->paid_at->timezone(config('app.business_timezone'))->format('j M Y, H:i') }}</div>
+            {{-- (A receipt recorded today out of a closed month: its real M-Pesa time is in the note, and belongs here.) --}}
+            @if (preg_match('/M-Pesa time ([^:]+:\d{2}): .+ was closed/', (string) $payment->notes, $mpesaTime) === 1)
+                <div class="text-xs">M-Pesa time: {{ $mpesaTime[1] }}</div>
+            @endif
         </div>
         <div>
             <div class="label">Method</div>
