@@ -66,6 +66,8 @@ class ZoneService
             $into = $zones->get($into->id) ?? throw ValidationException::withMessages(['mergeInto' => 'That zone no longer exists.']);
             // Query-builder update: the model hook would re-match the name, which is not needed here.
             $moved = Connection::query()->toBase()->where('zone', $from->name)->update(['zone' => $into->name, 'updated_at' => now()]);
+            // Jobs keep their zone by name (a restricting foreign key): left behind, the delete failed with a 500.
+            DB::table('work_orders')->where('zone', $from->name)->update(['zone' => $into->name, 'updated_at' => now()]);
             $from->delete();
             $this->renameInInterruptions($from->name, $into->name);
             ActivityLog::record('merged', $into, ['zone' => [$from->name, $into->name]], "Zone {$from->name} merged into {$into->name} ({$moved} connections)");
@@ -92,6 +94,9 @@ class ZoneService
             $zone = Zone::query()->lockForUpdate()->findOrFail($zone->id);
             if (Connection::query()->where('zone', $zone->name)->exists()) {
                 throw ValidationException::withMessages(['zone' => 'Connections are still in '.$zone->name.'. Merge it into another zone instead.']);
+            }
+            if (DB::table('work_orders')->where('zone', $zone->name)->exists()) {
+                throw ValidationException::withMessages(['zone' => 'Jobs are recorded in '.$zone->name.'. Merge it into another zone instead.']);
             }
             $zone->delete();
         });

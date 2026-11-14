@@ -37,8 +37,9 @@ class MeterReadingCorrectionService
         string $correctedValue,
         User $correctedBy,
         string $reason,
+        ?string $reviewedValue = null,
     ): MeterReadingCorrection {
-        return $this->apply($reading, $correctedValue, $correctedBy, $reason, trueUp: false);
+        return $this->apply($reading, $correctedValue, $correctedBy, $reason, trueUp: false, reviewedValue: $reviewedValue);
     }
 
     /**
@@ -95,6 +96,7 @@ class MeterReadingCorrectionService
         string $reason,
         bool $trueUp,
         bool $replacesEstimate = false,
+        ?string $reviewedValue = null,
     ): MeterReadingCorrection {
         try {
             $newValue = Decimal::nonNegative($correctedValue, 4);
@@ -105,7 +107,7 @@ class MeterReadingCorrectionService
             throw ValidationException::withMessages(['reason' => 'A correction reason is required.']);
         }
 
-        return DB::transaction(function () use ($reading, $newValue, $correctedBy, $reason, $trueUp, $replacesEstimate) {
+        return DB::transaction(function () use ($reading, $newValue, $correctedBy, $reason, $trueUp, $replacesEstimate, $reviewedValue) {
             // Use the same customer-first protocol as recording and payment allocation.
             $storedReading = MeterReading::query()->findOrFail($reading->id);
             $storedInstallation = MeterInstallation::query()->findOrFail($storedReading->meter_installation_id);
@@ -135,6 +137,11 @@ class MeterReadingCorrectionService
             }
 
             $oldValue = (string) $reading->reading_value;
+            // The value the administrator reviewed, checked under the lock: two admins confirming at once were both
+            // told it worked, and the slower one's correction silently replaced the other's.
+            if ($reviewedValue !== null && $reviewedValue !== '' && Decimal::compare($oldValue, $reviewedValue, 4) !== 0) {
+                throw ValidationException::withMessages(['correctedValue' => 'Someone else corrected this reading to '.Decimal::format($oldValue, 4).' meanwhile. Nothing was changed: review it again.']);
+            }
             if ($trueUp && (! $reading->is_estimated || Decimal::compare($newValue, $oldValue, 4) >= 0)) {
                 throw ValidationException::withMessages(['correctedValue' => 'Only an estimated reading can be trued up, and only downwards.']);
             }

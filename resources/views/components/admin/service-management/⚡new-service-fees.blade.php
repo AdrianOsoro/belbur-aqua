@@ -129,14 +129,23 @@ new class extends Component
             ->findOrFail($this->selectedConnectionId);
 
 
-        $service->create(
-            $connection,
-            $this->standardFee,
-            $this->pipingFee,
-            Carbon::parse($this->assessedAt),
-            Auth::user(),
-            $this->feeNotes ?: null,
-        );
+        try {
+            $service->create(
+                $connection,
+                $this->standardFee,
+                $this->pipingFee,
+                Carbon::parse($this->assessedAt),
+                Auth::user(),
+                $this->feeNotes ?: null,
+            );
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // Refused behind the confirm dialog (closed or charged by someone else meanwhile): say so in front of it.
+            if (isset($e->errors()['connection'])) {
+                Flux::modal('confirm-service-fee')->close();
+                $this->dispatch('toast', message: (string) collect($e->errors()['connection'])->first(), type: 'error');
+            }
+            throw $e;
+        }
 
 
         $this->successMessage =
@@ -491,7 +500,9 @@ new class extends Component
                     </div>
 
 
-                    @if (! $serviceFee)
+                    @if (! $serviceFee && $selectedConnection->status === 'CLOSED')
+                        <x-ui.notice variant="warning">{{ $selectedConnection->connection_number }} is closed: no new-service fee can be charged.</x-ui.notice>
+                    @elseif (! $serviceFee)
 
                         {{-- ================================================= --}}
                         {{-- CREATE FEE --}}

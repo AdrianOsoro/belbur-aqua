@@ -70,7 +70,9 @@ it('refuses Send to field from a page opened before the customer stopped being d
     };
 
     $page->call('orderDisconnection', $this->connection->id)->assertDispatched('toast', type: 'error');
-    $page->set('selected', [(string) $this->connection->id])->call('sendSelectedToField');
+    // Ticked before: no longer listed, but named, not dropped without a word.
+    $page->set('selected', [(string) $this->connection->id])->call('sendSelectedToField')
+        ->assertSet('successMessage', fn (string $m) => str_starts_with($m, '0 customers added') && str_contains($m, 'Not added: Review Fix is no longer due'));
     expect(WorkOrder::query()->where('type', 'DISCONNECTION')->count())->toBe(0);
 })->with(['hold', 'pays']);
 
@@ -182,4 +184,12 @@ it('reopens a field job cancelled by mistake while the customer is still due', f
     app(WorkOrderService::class)->cancel($job, 'Cancelled by mistake', $this->admin);
 
     expect(app(WorkOrderService::class)->reopen($job->fresh(), $this->admin)->status)->toBe('OPEN');
+});
+
+it('does not count a customer already on the field list as added by Send ticked to field', function () {
+    $page = Livewire::test('admin.service-management.disconnections')->set('selected', [(string) $this->connection->id]);
+    ($this->sendToField)();
+
+    $page->call('sendSelectedToField')->assertSet('successMessage', fn (string $m) => str_starts_with($m, '0 customers added') && str_contains($m, '1 was already on it.'));
+    expect(WorkOrder::query()->count())->toBe(1);
 });

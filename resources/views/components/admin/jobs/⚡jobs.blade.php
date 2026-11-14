@@ -11,6 +11,7 @@ use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -142,7 +143,7 @@ new #[Title('Jobs')] class extends Component
         $this->validate(['photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192']]);
         $path = $this->photo ? $this->photo->store('jobs/'.now()->format('Y/m'), 'reading-photos') : null;
         try {
-            $service->complete(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user(), $path);
+            $this->sayIfClosedMeanwhile(fn () => $service->complete(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user(), $path));
             $path = null;
             $this->reset('outcome', 'photo');
             $this->advance($queue, 'Job done.');
@@ -157,14 +158,35 @@ new #[Title('Jobs')] class extends Component
     public function cancel(WorkOrderService $service): void
     {
         $queue = $this->queue();
-        $service->cancel(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user());
+        $this->sayIfClosedMeanwhile(fn () => $service->cancel(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user()));
         $this->reset('outcome');
         $this->advance($queue, 'Job cancelled.');
     }
 
     public function reopen(WorkOrderService $service): void
     {
-        $service->reopen(WorkOrder::query()->findOrFail($this->openId), Auth::user());
+        try {
+            $service->reopen(WorkOrder::query()->findOrFail($this->openId), Auth::user());
+            $this->dispatch('toast', message: 'Job reopened.', type: 'success');
+        } catch (ValidationException $e) {
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+        }
+    }
+
+    /**
+     * A job closed by another administrator meanwhile: its outcome box is gone, so the refusal beside it was never
+     * seen. Say it as a toast.
+     */
+    private function sayIfClosedMeanwhile(callable $action): void
+    {
+        try {
+            $action();
+        } catch (ValidationException $e) {
+            if (! (WorkOrder::query()->find($this->openId)?->isOpen() ?? false)) {
+                $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first().' Another administrator closed it meanwhile.', type: 'error');
+            }
+            throw $e;
+        }
     }
 
     /** @return \Illuminate\Database\Eloquent\Builder<WorkOrder> the jobs listed, in list order */

@@ -3,7 +3,9 @@
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\User;
+use App\Models\WorkOrder;
 use App\Models\Zone;
+use App\Services\WorkOrderService;
 use App\Services\ZoneService;
 use App\Support\Settings;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -51,6 +53,24 @@ it('renames a zone on every connection and merges spelling variants', function (
 
     expect(fn () => $zones->create('kiamumbi south', $this->admin))->toThrow(ValidationException::class);
     expect(fn () => $zones->delete(Zone::query()->first(), $this->admin))->toThrow(ValidationException::class);
+});
+
+it('merges a zone with jobs in it, and refuses to delete one that has jobs', function () {
+    $b = ($this->connection)('2', 'Belbu');
+    $job = app(WorkOrderService::class)->create(['type' => 'LEAK', 'connection_id' => $b->id], $this->admin);
+    ($this->connection)('3', 'Belbur');
+    $zones = app(ZoneService::class);
+    expect($job->zone)->toBe('Belbu');
+
+    $zones->merge(Zone::query()->where('name', 'Belbu')->first(), Zone::query()->where('name', 'Belbur')->first(), $this->admin);
+    expect($job->fresh()->zone)->toBe('Belbur')->and($b->fresh()->zone)->toBe('Belbur');
+
+    // A zone with no connections left but jobs recorded in it: a plain refusal, not a 500.
+    $zones->create('Ruiru', $this->admin);
+    WorkOrder::query()->whereKey($job->id)->update(['zone' => 'Ruiru']);
+    Livewire::test('admin.settings.settings')->set('tab', 'zones')
+        ->call('deleteZone', Zone::query()->where('name', 'Ruiru')->value('id'))->assertDispatched('toast', type: 'error');
+    expect(Zone::query()->where('name', 'Ruiru')->exists())->toBeTrue();
 });
 
 it('orders the walk list by zone order', function () {

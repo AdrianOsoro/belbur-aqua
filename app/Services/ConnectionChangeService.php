@@ -95,7 +95,11 @@ class ConnectionChangeService
             [$customer, $connection] = $this->lock($connection);
             $actor = Staff::admin($actor);
             if ($connection->status !== 'PENDING') {
-                throw ValidationException::withMessages(['meterNumber' => 'Only a pending connection can be installed.']);
+                // Installed by another administrator meanwhile: say which meter, not only that it cannot be done.
+                $current = $connection->meterInstallations()->whereNull('removed_at')->with('meter:id,meter_number')->first();
+                throw ValidationException::withMessages(['meterNumber' => $current !== null
+                    ? $connection->connection_number.' already has meter '.$current->meter->meter_number.' installed (perhaps just now by another administrator). Nothing was changed.'
+                    : 'Only a pending connection can be installed.']);
             }
             // Water is turned on only for an active customer (one deactivated after applying got service).
             if ($customer->status !== 'ACTIVE') {

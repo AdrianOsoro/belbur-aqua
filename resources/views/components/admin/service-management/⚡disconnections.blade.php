@@ -122,17 +122,21 @@ new class extends Component
     public function sendSelectedToField(): void
     {
         $count = 0;
+        $already = 0;
         $skipped = [];
-        foreach ($this->selectedIds() as $connectionId) {
+        // Every ticked row, not only those still listed: one that left the list since the page opened (paid, on a
+        // plan or hold) was dropped without a word.
+        foreach (array_values(array_unique(array_map('intval', $this->selected))) as $connectionId) {
             try {
-                $this->raiseDisconnectionJob($connectionId);
-                $count++;
+                $this->raiseDisconnectionJob($connectionId, $created);
+                $created ? $count++ : $already++;
             } catch (ValidationException $e) {
                 $skipped[] = collect($e->errors())->flatten()->first();
             }
         }
         $this->selected = [];
         $this->successMessage = $count.' '.Str::plural('customer', $count).' added to the field list (Jobs). Print it from Jobs → Print field list.'
+            .($already > 0 ? ' '.$already.' '.($already === 1 ? 'was' : 'were').' already on it.' : '')
             .($skipped === [] ? '' : ' Not added: '.implode(' ', $skipped));
     }
 
@@ -224,9 +228,9 @@ new class extends Component
      * Raise the field job, checked again under the customer's lock: a page opened earlier may still list a customer
      * who has since paid, agreed a plan or been put on hold (which cancel open jobs under the same lock).
      */
-    private function raiseDisconnectionJob(int $connectionId): string
+    private function raiseDisconnectionJob(int $connectionId, ?bool &$created = null): string
     {
-        return DB::transaction(function () use ($connectionId) {
+        return DB::transaction(function () use ($connectionId, &$created) {
             $connection = Connection::query()->with('customer')->find($connectionId);
             if ($connection === null || $connection->status !== 'ACTIVE') {
                 throw ValidationException::withMessages(['field' => ($connection?->connection_number ?? 'This connection').' is no longer connected: nothing to send.']);
@@ -240,8 +244,9 @@ new class extends Component
                 'title' => 'Disconnect '.$connection->connection_number.' for arrears',
                 'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.',
             ], Auth::user());
+            $created = $order->wasRecentlyCreated;
 
-            return $order->number().' is on the field list for '.$connection->customer->name.'.';
+            return $order->number().($created ? ' is on' : ' was already on').' the field list for '.$connection->customer->name.'.';
         });
     }
 

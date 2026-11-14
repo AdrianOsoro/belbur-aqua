@@ -2,10 +2,12 @@
 
 namespace App\Queries;
 
+use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\CustomerImportResult;
 use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
+use App\Services\CutoverService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -119,6 +121,10 @@ final class CutoverChecklist
         $confirmed = CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)
             ->whereIn('customer_id', $customers->modelKeys())->pluck('customer_id')->flip();
 
+        // Customers with adjustments typed by hand (checked one by one only for these).
+        $handTyped = AccountAdjustment::query()->whereIn('customer_id', $customers->modelKeys())->whereNull('category')
+            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
+            ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->distinct()->pluck('customer_id')->flip();
         $attention = [];
         $pending = [];
         $balances = [];
@@ -139,6 +145,10 @@ final class CutoverChecklist
                     : 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
             } elseif ($edit !== null && $this->decimal($edit, 2) !== $amount) {
                 $attention[$customer->id][] = 'Opening balance changed from the spreadsheet.';
+            } elseif (isset($handTyped[$customer->id]) && ($refusal = CutoverService::handRefusal(CutoverService::handAdjustments($customer->id), $amount)) !== null) {
+                // Adjustments typed by hand need a decision: a bulk confirm refused them every time, and the reason
+                // was lost on reload (the customer counted as matching again).
+                $attention[$customer->id][] = 'Opening balance: '.$refusal;
             } else {
                 $balances[$customer->id] = $amount;
             }
@@ -165,7 +175,7 @@ final class CutoverChecklist
         foreach ($failures as $customerId => $messages) {
             $customerId = (int) $customerId;
             if (isset($pending[$customerId])) { // Otherwise resolved since the batch.
-                $attention[$customerId] = [...($attention[$customerId] ?? []), ...$messages];
+                $attention[$customerId] = array_values(array_unique([...($attention[$customerId] ?? []), ...$messages]));
                 $sortKey[$customerId] ??= null;
             }
         }

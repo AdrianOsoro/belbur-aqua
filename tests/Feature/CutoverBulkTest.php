@@ -186,3 +186,14 @@ it('counts steps another administrator confirmed during the batch as done, not a
         ->assertSet('batchFailures', [])
         ->assertDispatched('toast', type: 'success', message: 'Confirmed 4 go-live steps. 2 were already confirmed by another administrator meanwhile.');
 });
+
+it('keeps a customer with adjustments typed by hand under Needs attention after a reload', function () {
+    app(AccountAdjustmentService::class)->record($this->owes, 'DEBIT_ADJUSTMENT', '1500.25', now(), $this->admin, 'Typed before go-live');
+
+    $review = app(CutoverChecklist::class)->review();
+    expect($review['balances'])->not->toHaveKey($this->owes->id)
+        ->and(implode(' ', $review['attention'][$this->owes->id]))->toContain(CutoverService::HAND_QUESTION);
+
+    // A fresh page (another admin, or after a reload) offers the choice on the row.
+    Livewire::test('admin.customers.cutover')->set('show', 'attention')->assertSee('Which adjustment is the opening balance?');
+});

@@ -55,6 +55,11 @@ class ServiceFeeService
             if ($customer->status !== 'ACTIVE') {
                 throw ValidationException::withMessages(['connection' => $customer->name.' is inactive: reactivate the customer before charging a fee.']);
             }
+            // Not on a closed connection (an application closed by another administrator while this form was open
+            // was charged, and the customer owed a fee for a connection that will never be installed).
+            if ($connection->status === 'CLOSED') {
+                throw ValidationException::withMessages(['connection' => $connection->connection_number.' is closed: nothing was charged.']);
+            }
             $standardFee = $this->money($standardFee, 'standard_fee');
             $pipingFee = $this->money($pipingFee, 'piping_fee');
 

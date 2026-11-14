@@ -40,6 +40,7 @@ use App\Sms\Messenger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 // Fixes from the seventh round of the pre-launch deep test.
 
@@ -217,7 +218,7 @@ it('skips bill texts waiting for approval once their bill is past its due date',
 
 it('refuses to save customer details someone else changed since the form opened', function () {
     $customer = ($this->installation)()->connection->customer;
-    $form = Livewire\Livewire::test('admin.customers.manage-customers')->call('editCustomer', $customer->id);
+    $form = Livewire::test('admin.customers.manage-customers')->call('editCustomer', $customer->id);
     $this->travel(1)->seconds();
     $customer->update(['phone' => '0711222333']);
 
@@ -740,6 +741,33 @@ it('estimates a new owner from the meter\'s history before the change of owner',
 
     expect($preview)->not->toHaveKey('error')
         ->and($preview['installation']->connection_id)->toBe($new->id);
+});
+
+it('refuses a reading correction when the reading changed after it was reviewed', function () {
+    $installation = ($this->installation)();
+    $bill = ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $reading = $bill->meterReading;
+    $corrections = app(MeterReadingCorrectionService::class);
+    // The other administrator's correction lands first.
+    $corrections->correct($reading, '4', $this->admin, 'Misread', reviewedValue: '5');
+
+    expect(fn () => $corrections->correct($reading->fresh(), '4.5', $this->admin, 'Misread', reviewedValue: '5'))
+        ->toThrow(ValidationException::class, 'Someone else corrected this reading')
+        ->and($reading->fresh()->reading_value)->toBe('4.0000');
+});
+
+it('closes nothing silently on the Jobs screen when another administrator closed the job first, and says why Reopen is refused', function () {
+    $installation = ($this->installation)();
+    $jobs = app(WorkOrderService::class);
+    $job = $jobs->create(['type' => 'LEAK', 'connection_id' => $installation->connection_id], $this->admin);
+    $page = Livewire::test('admin.jobs.jobs')->call('open', $job->id)->set('outcome', 'Not needed');
+    $jobs->complete($job, 'Fixed the joint', $this->admin);
+
+    $page->call('cancel')->assertDispatched('toast', type: 'error');
+    expect($job->fresh()->status)->toBe('DONE');
+
+    $installation->connection->customer->update(['status' => 'INACTIVE']);
+    $page->call('reopen')->assertDispatched('toast', type: 'error');
 });
 
 it('moves one meter-fault job on a change of owner when a second was made by hand', function () {

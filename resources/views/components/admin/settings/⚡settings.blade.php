@@ -136,7 +136,16 @@ new #[Title('Settings')] class extends Component
 
     public function deleteZone(int $id, ZoneService $zones): void
     {
-        $zones->delete(Zone::query()->findOrFail($id), Auth::user());
+        $zone = Zone::query()->find($id);
+        if ($zone === null) {
+            return;
+        }
+        try {
+            $zones->delete($zone, Auth::user());
+            $this->dispatch('toast', message: 'Zone '.$zone->name.' deleted.', type: 'success');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+        }
     }
 
     public function move(int $id, int $direction, ZoneService $zones): void
@@ -161,6 +170,7 @@ new #[Title('Settings')] class extends Component
             'zones' => $this->tab === 'zones'
                 ? Zone::query()->orderBy('sort_order')->orderBy('name')->get()->each(function (Zone $zone) {
                     $zone->setAttribute('connection_count', DB::table('connections')->where('zone', $zone->name)->count());
+                    $zone->setAttribute('has_jobs', DB::table('work_orders')->where('zone', $zone->name)->exists());
                 })
                 : collect(),
         ];
@@ -263,7 +273,7 @@ new #[Title('Settings')] class extends Component
                                         <flux:menu>
                                             <flux:menu.item icon="pencil" wire:click="startRename({{ $zone->id }})">Rename</flux:menu.item>
                                             <flux:menu.item icon="arrows-pointing-in" wire:click="startMerge({{ $zone->id }})">Merge into another zone</flux:menu.item>
-                                            @if ($zone->connection_count === 0)
+                                            @if ($zone->connection_count === 0 && ! $zone->has_jobs)
                                                 <flux:menu.item icon="trash" variant="danger" wire:click="deleteZone({{ $zone->id }})">Delete</flux:menu.item>
                                             @endif
                                         </flux:menu>

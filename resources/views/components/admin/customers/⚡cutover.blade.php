@@ -102,7 +102,8 @@ new class extends Component
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         try {
             // The choice counts only while it is on screen for this customer (a hidden one stayed set).
-            $shown = $this->askNotOpening === $customerId || str_contains(implode(' ', (array) ($this->batchFailures[$customerId] ?? [])), CutoverService::HAND_QUESTION);
+            $shown = $this->askNotOpening === $customerId || str_contains(implode(' ', (array) ($this->batchFailures[$customerId] ?? [])), CutoverService::HAND_QUESTION)
+                || $this->asksWhichAdjustment($customerId);
             $choice = $shown ? (string) ($this->handChoice[$customerId] ?? '') : '';
             $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(), $this->balanceSource,
                 postOverHandAdjustments: $choice === 'none', linkAdjustmentId: ctype_digit($choice) ? (int) $choice : null);
@@ -193,6 +194,19 @@ new class extends Component
         } catch (\InvalidArgumentException) {
             return false;
         }
+    }
+
+    /** The account's hand adjustments need staff to say which, if any, is the opening balance (shown after a reload too). */
+    private function asksWhichAdjustment(int $customerId): bool
+    {
+        $amount = trim((string) ($this->openingBalances[$customerId] ?? ''));
+        try {
+            $amount = Decimal::normalize($amount, 2);
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+
+        return str_starts_with((string) CutoverService::handRefusal(CutoverService::handAdjustments($customerId), $amount), CutoverService::HAND_QUESTION);
     }
 
     public function with(CutoverChecklist $checklist): array
@@ -403,7 +417,7 @@ new class extends Component
                                     @if ($refusedRow === $customer->id)@error('openingBalance')<flux:text class="mt-1 max-w-sm text-sm text-red-600">{{ $message }}</flux:text>@enderror @endif
                                     {{-- Which hand adjustment is the sheet's balance (linked), or none (the amount is posted). Also
                                          for a row a bulk confirm left here for that reason. --}}
-                                    @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($batchFailures[$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))
+                                    @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($review['attention'][$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))
                                         <flux:select wire:model="handChoice.{{ $customer->id }}" class="mt-1 w-72" aria-label="Which adjustment is the opening balance">
                                             <flux:select.option value="">Which adjustment is the opening balance?</flux:select.option>
                                             @foreach (\App\Models\AccountAdjustment::query()->where('customer_id', $customer->id)->whereNull('category')->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->orderBy('id')->get() as $hand)

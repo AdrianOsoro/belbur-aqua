@@ -208,6 +208,7 @@ new class extends Component
                     $validated['correctedValue'],
                 correctedBy: Auth::user(),
                 reason: $validated['reason'],
+                reviewedValue: $this->reviewedValue,
             );
 
             $this->successMessage = ($reading->reading_purpose ?? 'BILLING') === 'MONITORING'
