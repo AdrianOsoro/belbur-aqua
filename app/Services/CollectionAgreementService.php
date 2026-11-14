@@ -199,7 +199,9 @@ class CollectionAgreementService
                     ->where(fn ($q) => $q->where('rr.created_at', '>=', $start->format('Y-m-d H:i:s'))->orWhere('rr.cancelled_at', '>=', $start->format('Y-m-d H:i:s'))))
                     ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'pa.service_fee_id')
                         ->where(fn ($q) => $q->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s'))
-                            ->orWhereRaw("EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', sf.id) AND w.created_at >= ?)", [$start->format('Y-m-d H:i:s')]))))
+                            ->orWhereRaw("EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', sf.id) AND w.created_at >= ?)", [$start->format('Y-m-d H:i:s')])))
+                    // (Likewise a hand debit from before it undone since: the undo credit gave the money back.)
+                    ->orWhereRaw("pa.account_adjustment_id IS NOT NULL AND EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', pa.account_adjustment_id) AND u.created_at >= ?)", [$start->format('Y-m-d H:i:s')]))
                 ->sum(DB::raw('adj.previous_amount - adj.new_amount'));
             $water = Decimal::subtract((string) $reversed->amount, Decimal::normalize($feePart));
             $water = Decimal::compare($water, '0') > 0 ? $water : '0.00';

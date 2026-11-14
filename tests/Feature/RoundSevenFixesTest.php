@@ -1548,3 +1548,23 @@ it('does not send again by itself a reminder whose re-send failed after the firs
     $maybe->update(['sent_at' => null]);
     expect(app(Messenger::class)->queue($customer, 'overdue_reminder', 'Reminder', 'bill:999'))->not->toBeNull();
 });
+
+it('keeps a plan on track when a debit from before it is undone and the cheque that paid it bounces', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '1000', now(), $this->admin, 'Meter box charge');
+    $cheque = app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin, 'R33-CHQ',
+        allocationReason: 'Pays the meter box', accountAdjustment: $debit);
+    $this->travel(1)->minutes();
+    $agreements = app(CollectionAgreementService::class);
+    $plan = $agreements->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    // Undone: the 1000 is the customer's again, as credit. Then the cheque bounces: only the credit goes.
+    app(AccountSettlementService::class)->undoAdjustment($debit->fresh(), 'Charged by mistake', $this->admin);
+    $this->travel(1)->minutes();
+    app(PaymentReversalService::class)->reverse($cheque->fresh(), $this->admin, 'Cheque bounced');
+
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('1700.00')
+        ->and($agreements->progress($plan->fresh())['required'])->toBe('1700.00');
+});
