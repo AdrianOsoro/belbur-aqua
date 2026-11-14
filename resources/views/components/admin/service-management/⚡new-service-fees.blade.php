@@ -187,8 +187,20 @@ new class extends Component
             ],
 
             'assessedAt' => [
+                'bail',
                 'required',
                 'date',
+                // (Checked at review, as Record payment does: refused only on "Charge", after the summary.)
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $date = Carbon::parse((string) $value);
+                    if (\App\Support\BusinessDate::isFuture($date)) {
+                        $fail('The assessment date cannot be in the future.');
+                    } elseif (\App\Support\BusinessDate::isLongAgo($date)) {
+                        $fail('The assessment date '.\App\Support\BusinessDate::LONG_AGO_MESSAGE);
+                    } elseif (app(\App\Services\BillingPeriodService::class)->isClosed($date)) {
+                        $fail($date->format('F Y').' is closed: date the fee in an open month (today, usually).');
+                    }
+                },
             ],
 
             'feeNotes' => [

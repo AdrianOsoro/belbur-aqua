@@ -285,6 +285,10 @@ final class CustomerImportNormalizer
         // Arrears as Excel shows money: "1,234.50", "KES 500", "(250.00)" for a negative. Only for text cells,
         // and only when what is left is still an exact decimal (parsed below as usual).
         if (! $reading && $type === 'text') {
+            // (Said on the review: a sheet misread this way became a refundable credit with nothing to show for it.)
+            if (preg_match('/\A\(.*\)\z/u', $value) === 1) {
+                $issues[] = $this->issue('BRACKETED_CREDIT', $field, 'Brackets are read as minus: these arrears are imported as a credit. Check the sheet meant a credit.', 'warning');
+            }
             $value = $this->plainMoney($value);
         }
         $decimal = in_array($type, ['text', 'number'], true) ? $this->parseDecimal($value, $type === 'number') : null;

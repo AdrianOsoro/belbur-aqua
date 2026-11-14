@@ -605,4 +605,12 @@ final class CustomerImportNormalizerTest extends TestCase
     {
         self::assertSame([], array_values(array_filter($result['issues'], static fn (array $issue): bool => $issue['severity'] === 'error')));
     }
+
+    public function test_bracketed_arrears_are_imported_as_a_credit_with_a_note(): void
+    {
+        $result = $this->normalize(['OpeningArrears' => '(500)'], ['OpeningArrears' => 'text']);
+
+        self::assertSame('-500.00', $result['normalized']['OpeningArrears']);
+        self::assertContains('BRACKETED_CREDIT', array_column($result['issues'], 'code'));
+    }
 }

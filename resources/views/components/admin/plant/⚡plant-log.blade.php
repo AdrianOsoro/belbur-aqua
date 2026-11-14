@@ -95,7 +95,8 @@ new #[Title('Plant log')] class extends Component
         @endif
         <div class="min-w-48 flex-1"><flux:input wire:model="notes" label="Notes (optional)" /></div>
         <flux:button type="submit" variant="primary">Log</flux:button>
-        <flux:error name="measure" /><flux:error name="value" /><flux:error name="loggedOn" />
+        {{-- (Value and date show their own messages at the field: repeated here, each refusal showed twice.) --}}
+        <flux:error name="measure" />
     </form>
 
     <section class="space-y-2" aria-labelledby="costs-heading">
