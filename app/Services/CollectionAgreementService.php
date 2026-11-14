@@ -312,7 +312,9 @@ class CollectionAgreementService
         DB::transaction(function () use ($hold, $actor) {
             $actor = Staff::admin($actor);
             $hold = CollectionHold::query()->lockForUpdate()->findOrFail($hold->id);
-            if ($hold->released_at === null) {
+            // Not one that already ran out (a page opened before it ended): lifting it then counted as collections
+            // resuming again, and the customer was warned a second time and the field visit put back a week.
+            if ($hold->released_at === null && $hold->until->toDateString() >= BusinessDate::today()->toDateString()) {
                 $hold->update(['released_at' => now(), 'released_by' => $actor->id]);
                 ActivityLog::record('collections resumed', $hold->customer, [], 'Collections hold lifted');
             }

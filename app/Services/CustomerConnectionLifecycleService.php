@@ -99,6 +99,15 @@ class CustomerConnectionLifecycleService
                     : 'This customer has KES '.Decimal::format(ltrim($balance, '-')).' in credit. Refund it (More → Refund credit on the customer\'s account) before deactivating.']);
             }
 
+            // Their field jobs end with them: a crew was still asked to replace the meter of an inactive customer
+            // whose water is off.
+            if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE') {
+                foreach ($customer->connections()->pluck('id') as $connectionId) {
+                    foreach (['METER_FAULT', 'DISCONNECTION'] as $jobType) {
+                        app(WorkOrderService::class)->closeFor((int) $connectionId, $jobType, 'Customer deactivated.', $actor, 'CANCELLED');
+                    }
+                }
+            }
             $customer->fill($attributes)->save();
 
             return $customer;

@@ -187,7 +187,7 @@ new class extends Component
                     </details>
                     <flux:modal.trigger name="collections-end-plan"><button type="button" class="text-xs text-red-700 hover:underline">End plan</button></flux:modal.trigger>
                 </div>
-            @elseif ($lastPlan)
+            @elseif ($lastPlan && $lastPlan->status === 'BROKEN')
                 <p class="text-sm text-amber-800">The payment plan broke on {{ $lastPlan->ended_at->timezone(BusinessDate::timezone())->format('j M Y') }} ({{ $lastPlan->end_reason }}). Normal collections apply again.</p>
             @endif
 

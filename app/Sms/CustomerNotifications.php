@@ -176,10 +176,10 @@ final class CustomerNotifications
         // Not again within a month of a warning that went out: paying the oldest bill moved the debt's date, and
         // the customer was warned again two days later for money the first warning covered (and the field
         // countdown restarted each time).
-        $resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', [BusinessDate::today()->toDateString()])->value('r');
+        $resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r');
         $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
             ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
-            ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))
+            ->where('created_at', '>=', now()->subDays(CollectionsWorklist::warningLastsDays()))
             // ... a warning about this debt: one sent before it was itself due for disconnection was about an
             // earlier debt (paid since), and this one went to the field list unwarned.
             ->when(($sinceDay = CarbonImmutable::createFromFormat('!j M Y', $since)) instanceof CarbonImmutable, fn ($q) => $q->where('created_at', '>=',
@@ -195,11 +195,18 @@ final class CustomerNotifications
             // Once per debt: a customer who pays up and falls behind again (a new "since" date) is warned about the
             // new debt. Keyed by calendar month, a customer listed on 30 Nov was warned again on 1 Dec.
             $sinceDate = CarbonImmutable::createFromFormat('!j M Y', $since);
-            $this->messenger->queue($customer, 'disconnection_warning', $body,
-                'customer:'.$customer->id.':'.($sinceDate !== null ? $sinceDate->format('Y-m-d') : BusinessDate::today()->format('Y-m'))
-                    // (a new key once collections resumed after a plan or hold: the same debt is warned again; to the
-                    // second, as a hold placed and lifted the same day as a warning resumes collections again)
-                    .($resumed !== null && $sinceDate !== null && CarbonImmutable::parse((string) $resumed)->greaterThan($sinceDate) ? ':'.CarbonImmutable::parse((string) $resumed)->format('YmdHis') : ''));
+            $subject = 'customer:'.$customer->id.':'.($sinceDate !== null ? $sinceDate->format('Y-m-d') : BusinessDate::today()->format('Y-m'))
+                // (a new key once collections resumed after a plan or hold: the same debt is warned again; to the
+                // second, as a hold placed and lifted the same day as a warning resumes collections again)
+                .($resumed !== null && $sinceDate !== null && CarbonImmutable::parse((string) $resumed)->greaterThan($sinceDate) ? ':'.CarbonImmutable::parse((string) $resumed)->format('YmdHis') : '');
+            // A warning under this key that no longer counts (the days setting was raised, or it is older than a
+            // warning stands): warn again under today's date. The same key was refused and the customer was
+            // never warned again nor put on the field list.
+            if (SmsMessage::query()->where('kind', 'disconnection_warning')->where('subject', $subject)
+                ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])->exists()) {
+                $subject .= ':w'.BusinessDate::today()->format('Ymd');
+            }
+            $this->messenger->queue($customer, 'disconnection_warning', $body, $subject);
         });
     }
 

@@ -45,12 +45,13 @@ class WorkOrderService
         $actor = Staff::readingRecorder($actor);
         $existing = WorkOrder::query()->open()->where('source', $source)->first()
             // A job added by hand for the same disconnection or reconnection is the same work: no second one.
-            ?? (in_array($data['type'], ['DISCONNECTION', 'RECONNECTION'], true) && ! empty($data['connection_id'])
+            // (A meter fault too: a report beside a hand-made fault job made two, and a change of owner then failed.)
+            ?? (in_array($data['type'], ['DISCONNECTION', 'RECONNECTION', 'METER_FAULT'], true) && ! empty($data['connection_id'])
                 ? WorkOrder::query()->open()->where('type', $data['type'])->where('connection_id', $data['connection_id'])->first() : null);
         if ($existing) {
             // A hand-made job taken over for arrears (or a reconnection) now belongs to that work: it closes
             // with it when the customer pays. It used to stay open, and a crew could be sent to a paid-up customer.
-            if ($existing->source === null && str_starts_with($source, strtolower((string) $data['type']).':')) {
+            if ($existing->source === null && str_starts_with($source, str_replace('_', '-', strtolower((string) $data['type'])).':')) {
                 $existing->update(['source' => $source, 'customer_id' => $existing->customer_id ?? ($data['customer_id'] ?? Connection::query()->whereKey($data['connection_id'] ?? 0)->value('customer_id'))]);
             }
 

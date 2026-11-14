@@ -605,10 +605,10 @@ final class Messenger
                 ->where('id', '!=', $message->id)->where(fn ($q) => $q->whereIn('status', [SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                     // (an earlier one queued: of two waiting, the first goes)
                 ->orWhere(fn ($q) => $q->where('status', SmsMessage::QUEUED)->where('id', '<', $message->id)))
-                ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))
+                ->where('created_at', '>=', now()->subDays(CollectionsWorklist::warningLastsDays()))
                 // ... about this debt (one about an earlier debt, paid since, held this one back for weeks)
                 // ... and since collections last resumed (a plan ended, a hold ended): that customer is warned again.
-                ->when(($resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', [BusinessDate::today()->toDateString()])->value('r')) !== null,
+                ->when(($resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r')) !== null,
                     fn ($q) => $q->where('created_at', '>=', $resumed))
                 ->when(($dueNow = app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->first()) !== null,
                     fn ($q) => $q->where('created_at', '>=', CollectionsWorklist::warnableFrom((string) $dueNow->since)))

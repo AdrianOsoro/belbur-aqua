@@ -202,9 +202,18 @@ class ConnectionChangeService
             ]);
             // The faulty meter stays on: its open fault job goes with it, or the new owner was billed from a
             // meter reported broken and no crew was sent to replace it.
-            WorkOrder::query()->open()->where('connection_id', $stored->id)->where('type', 'METER_FAULT')->get()
-                ->each(function (WorkOrder $order) use ($new, $newOwner) {
-                    $order->update(['connection_id' => $new->id, 'customer_id' => $newOwner->id, 'source' => 'meter-fault:'.$new->id]);
+            // (One job moves; a second one, made by hand beside a report, is the same work and is closed: both
+            // taking the same key failed the handover with a database error.)
+            WorkOrder::query()->open()->where('connection_id', $stored->id)->where('type', 'METER_FAULT')->orderByRaw('source IS NULL')->orderBy('id')->get()
+                ->each(function (WorkOrder $order, int $i) use ($new, $newOwner, $stored, $actor) {
+                    if ($i > 0) {
+                        $order->update(['status' => 'CANCELLED', 'outcome' => 'Same meter fault as another job, moved to '.$new->connection_number.'.', 'completed_at' => now(), 'completed_by' => $actor->id]);
+                        ActivityLog::record('cancelled', $order, [], $order->number().' cancelled: duplicate meter-fault job on a change of owner');
+
+                        return;
+                    }
+                    $order->update(['connection_id' => $new->id, 'customer_id' => $newOwner->id, 'source' => 'meter-fault:'.$new->id,
+                        'description' => trim(($order->description ?? '')."\n".'Moved from '.$stored->connection_number.' to '.$new->connection_number.' with the meter (change of owner).')]);
                     ActivityLog::record('moved', $order, [], $order->number().' moved to '.$new->connection_number.' with the meter (change of owner).');
                 });
             ActivityLog::record('owner changed', $new, [], 'Took over '.$stored->connection_number.' from '.$oldOwner?->customer_number.' as '.$new->connection_number);

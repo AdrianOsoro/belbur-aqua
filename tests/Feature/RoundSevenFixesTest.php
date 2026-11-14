@@ -14,6 +14,7 @@ use App\Models\PaymentArrangement;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Models\WorkOrder;
 use App\Mpesa\MpesaPayments;
 use App\Queries\CollectionsWorklist;
 use App\Services\AccountAdjustmentService;
@@ -582,4 +583,123 @@ it('cancels a meter-fault job when the connection closes and keeps the faulty me
 
     expect($job->fresh()->status)->toBe('CANCELLED')
         ->and(Meter::query()->whereKey($installation->meter_id)->value('status'))->toBe('FAULTY');
+});
+
+it('warns again under a new key when the days setting was raised after a warning', function () {
+    Queue::fake();
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '10', '2026-09-01'); // due 16 Sep
+    $customer = $installation->connection->customer;
+    $this->travelTo(Carbon::parse('2026-10-17 09:00:00', 'Africa/Nairobi'));
+    app(CustomerNotifications::class)->disconnectionWarning($customer, '1200.00', '16 Sep 2026');
+    SmsMessage::query()->where('customer_id', $customer->id)->update(['status' => SmsMessage::SENT]);
+
+    config(['billing.collections.disconnect_after_days' => 35]);
+    $this->travelTo(Carbon::parse('2026-10-21 09:00:00', 'Africa/Nairobi'));
+    expect(app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->first()?->warned_at)->toBeNull();
+    app(CustomerNotifications::class)->disconnectionWarning($customer, '1200.00', '16 Sep 2026');
+
+    expect(SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')->pluck('subject')->all())
+        ->toContain('customer:'.$customer->id.':2026-09-16:w20261021');
+});
+
+it('does not count a warning older than a warning stands', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '10', '2026-09-01');
+    $customer = $installation->connection->customer;
+    SmsMessage::query()->forceCreate(['customer_id' => $customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$customer->id.':2026-09-16',
+        'phone' => '+254712345678', 'body' => 'Warning', 'status' => SmsMessage::SENT, 'created_at' => '2026-10-17 06:00:00', 'updated_at' => '2026-10-17 06:00:00']);
+    $warnedAt = fn () => app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->first()?->warned_at;
+
+    $this->travelTo(Carbon::parse('2026-11-10 09:00:00', 'Africa/Nairobi'));
+    expect($warnedAt())->not->toBeNull();
+    $this->travelTo(Carbon::parse('2026-11-25 09:00:00', 'Africa/Nairobi'));
+    expect($warnedAt())->toBeNull();
+});
+
+it('ends a hold at midnight in Nairobi, so a warning just after it counts', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-08-01', '10', '2026-09-01');
+    $customer = $installation->connection->customer;
+    $this->travelTo(Carbon::parse('2026-10-20 10:00:00', 'Africa/Nairobi'));
+    app(CollectionAgreementService::class)->hold($customer, Carbon::parse('2026-10-28'), 'Checking a cash claim', $this->admin);
+    SmsMessage::query()->forceCreate(['customer_id' => $customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$customer->id.':night',
+        'phone' => '+254712345678', 'body' => 'Warning', 'status' => SmsMessage::SENT, 'created_at' => '2026-10-28 22:30:00', 'updated_at' => '2026-10-28 22:30:00']);
+
+    $this->travelTo(Carbon::parse('2026-10-29 09:00:00', 'Africa/Nairobi'));
+
+    expect((string) app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->first()?->warned_at)->toBe('2026-10-28 22:30:00');
+});
+
+it('leaves a hold that already ran out alone when it is lifted from an old page', function () {
+    $installation = ($this->installation)();
+    $customer = $installation->connection->customer;
+    $this->travelTo(Carbon::parse('2026-10-20 10:00:00', 'Africa/Nairobi'));
+    $hold = app(CollectionAgreementService::class)->hold($customer, Carbon::parse('2026-10-28'), 'Checking a cash claim', $this->admin);
+    $this->travelTo(Carbon::parse('2026-11-03 11:00:00', 'Africa/Nairobi'));
+
+    app(CollectionAgreementService::class)->releaseHold($hold, $this->admin);
+
+    expect($hold->fresh()->released_at)->toBeNull();
+});
+
+it('does not refund the same money twice after a write-off', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700
+    $customer = $installation->connection->customer;
+    $settle = app(AccountSettlementService::class);
+    $settle->writeOff($customer, '700', 'Customer moved away, untraceable', $this->admin);
+    AccountAdjustment::query()->create(['customer_id' => $customer->id, 'type' => 'CREDIT_ADJUSTMENT', 'amount' => '800.00', 'adjustment_date' => now()->toDateString(),
+        'reason' => 'Bill corrected', 'created_by' => $this->admin->id]);
+    $this->travel(1)->minutes();
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin);
+    $settle->refundCredit($customer, '1000', 'cash', '', 'Overpaid', $this->admin);
+    $this->travel(5)->minutes();
+
+    // 800 credit left: 100 beyond the write-off is theirs, the rest is written-off debt.
+    expect(fn () => $settle->refundCredit($customer, '800', 'M-Pesa', 'RFD17A0001', 'Moving away', $this->admin))->toThrow(ValidationException::class)
+        ->and($settle->refundCredit($customer, '100', 'M-Pesa', 'RFD17A0002', 'Moving away', $this->admin)->amount)->toBe('100.00');
+});
+
+it('does not refund a payment after a write-off that went on a new charge', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700
+    $customer = $installation->connection->customer;
+    $settle = app(AccountSettlementService::class);
+    $settle->writeOff($customer, '700', 'Customer moved away, untraceable', $this->admin);
+    AccountAdjustment::query()->create(['customer_id' => $customer->id, 'type' => 'CREDIT_ADJUSTMENT', 'amount' => '500.00', 'adjustment_date' => now()->toDateString(),
+        'reason' => 'Bill corrected', 'created_by' => $this->admin->id]);
+    $this->travel(1)->minutes();
+    AccountAdjustment::query()->create(['customer_id' => $customer->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => '1000.00', 'adjustment_date' => now()->toDateString(),
+        'reason' => 'Meter tampering', 'created_by' => $this->admin->id]);
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1000.00', 'CASH', now(), $this->admin);
+
+    expect(AccountSettlementService::refundableCredit($customer, '500.00'))->toBe('0.00');
+});
+
+it('moves one meter-fault job on a change of owner when a second was made by hand', function () {
+    $installation = ($this->installation)();
+    $connectionId = $installation->connection_id;
+    $hand = WorkOrder::query()->create(['type' => 'METER_FAULT', 'status' => 'OPEN', 'priority' => 'NORMAL', 'title' => 'Meter fault', 'connection_id' => $connectionId,
+        'customer_id' => $installation->connection->customer_id, 'created_by' => $this->admin->id]);
+    WorkOrder::query()->create(['type' => 'METER_FAULT', 'status' => 'OPEN', 'priority' => 'NORMAL', 'title' => 'Meter broken', 'connection_id' => $connectionId,
+        'customer_id' => $installation->connection->customer_id, 'source' => 'meter-fault:'.$connectionId, 'created_by' => $this->admin->id]);
+    $newOwner = Customer::create(['customer_number' => 'R17-NEW2', 'name' => 'New owner', 'status' => 'ACTIVE', 'phone' => '0712345679']);
+
+    $new = app(ConnectionChangeService::class)->changeOwner($installation->connection, $newOwner, '5', Carbon::parse('2026-11-20'), $this->admin);
+
+    expect(WorkOrder::query()->open()->where('type', 'METER_FAULT')->where('connection_id', $new->id)->count())->toBe(1)
+        ->and(WorkOrder::query()->open()->where('type', 'METER_FAULT')->where('connection_id', $connectionId)->count())->toBe(0)
+        ->and($hand->fresh()->status)->toBe('CANCELLED');
+});
+
+it('takes over a hand-made meter-fault job when the fault is reported', function () {
+    $installation = ($this->installation)();
+    $hand = WorkOrder::query()->create(['type' => 'METER_FAULT', 'status' => 'OPEN', 'priority' => 'NORMAL', 'title' => 'Meter fault', 'connection_id' => $installation->connection_id,
+        'customer_id' => $installation->connection->customer_id, 'created_by' => $this->admin->id]);
+
+    $job = app(WorkOrderService::class)->raise('meter-fault:'.$installation->connection_id, ['type' => 'METER_FAULT', 'connection_id' => $installation->connection_id, 'title' => 'Meter broken'], $this->admin);
+
+    expect($job->id)->toBe($hand->id)
+        ->and($hand->fresh()->source)->toBe('meter-fault:'.$installation->connection_id);
 });

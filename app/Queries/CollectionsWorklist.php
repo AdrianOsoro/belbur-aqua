@@ -69,7 +69,10 @@ final class CollectionsWorklist
                     [(int) config('billing.collections.disconnect_after_days', 30), BusinessDate::timezone()])
                 // ... and after any plan or hold that paused collections ended (a warning from before a plan that then
                 // broke sent the crew out the morning it broke, with no new text).
-                ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')', [BusinessDate::today()->toDateString(), BusinessDate::today()->toDateString()]), 'warned_at')
+                ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')', [...self::resumedBindings(), ...self::resumedBindings()])
+                // ... and still standing: one from weeks ago (paid, then the payment reversed five weeks later) sent
+                // the crew out that morning with no new text.
+                ->where('created_at', '>=', now()->subDays(self::warningLastsDays())), 'warned_at')
             // A warning that could never reach them (no mobile number, or one the network refuses for good): the
             // field countdown runs from that attempt, or such a customer never reached the field list.
             ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
@@ -87,10 +90,30 @@ final class CollectionsWorklist
 
     /**
      * When collections last resumed for customers.id: a broken or cancelled plan ended, or a hold ran out or was lifted.
-     * Takes one binding, today's business date (the app clock, not the database's).
+     * Takes resumedBindings(): a hold ends at business-day midnight (it counted from UTC midnight, three hours
+     * late, and a warning sent in between never counted), and today's date on the app clock, not the database's.
      */
     public const RESUMED_SQL = "(SELECT MAX(r) FROM (SELECT pa.ended_at AS r FROM payment_arrangements pa WHERE pa.customer_id = customers.id AND pa.status IN ('BROKEN', 'CANCELLED', 'COMPLETED') "
-        ."UNION ALL SELECT COALESCE(ch.released_at, ch.until + INTERVAL '1 day') FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < ?::date)) resumed)";
+        ."UNION ALL SELECT COALESCE(ch.released_at, ((ch.until + 1)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')) FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < ?::date)) resumed)";
+
+    /**
+     * Bindings for RESUMED_SQL: the business time zone (hold ends) and today's business date.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function resumedBindings(): array
+    {
+        return [BusinessDate::timezone(), BusinessDate::today()->toDateString()];
+    }
+
+    /**
+     * How many days a disconnection warning stands: the re-warn period, but never shorter than the field-list
+     * delay (or a customer was warned again every 30 days and never reached a 45-day field list).
+     */
+    public static function warningLastsDays(): int
+    {
+        return max((int) config('billing.collections.rewarn_after_days', 30), (int) config('billing.collections.auto_field_after_days', 0) + 1);
+    }
 
     /** The first moment a warning can be about a debt overdue since $since: business-day midnight once it is due for disconnection. */
     public static function warnableFrom(string $since): CarbonImmutable

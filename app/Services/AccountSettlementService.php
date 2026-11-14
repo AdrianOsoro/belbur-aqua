@@ -143,7 +143,8 @@ class AccountSettlementService
 
     /**
      * The part of a customer's credit that is money they paid: all of it with no write-off; after a write-off,
-     * the credit beyond the amount written off, or (if more) what they have paid since the last write-off.
+     * the credit beyond the amount written off, or (if more) what they have paid since the last write-off less
+     * what has gone out since (refunds, new charges).
      */
     public static function refundableCredit(Customer $customer, string $credit): string
     {
@@ -156,7 +157,19 @@ class AccountSettlementService
             return $credit;
         }
         $lastWriteOff = (clone $writeOffs)->max('created_at');
-        $paidSince = Decimal::normalize((string) Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('created_at', '>', $lastWriteOff)->sum('amount'));
+        // (From the second of the write-off: timestamps are to the second, and a payment in that second was
+        // treated as written-off money.)
+        $paidSince = Decimal::normalize((string) Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('created_at', '>=', $lastWriteOff)->sum('amount'));
+        // ... less what has gone out of it since: refunds and other debits, new bills and fees. Without this a
+        // payment refunded once counted again, and the written-off debt was paid out as cash.
+        $chargedSince = Decimal::add(Decimal::add(
+            Decimal::normalize((string) AccountAdjustment::query()->where('customer_id', $customer->id)->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])->where('created_at', '>=', $lastWriteOff)->sum('amount')),
+            Decimal::normalize((string) DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')->where('connections.customer_id', $customer->id)->where('bills.created_at', '>=', $lastWriteOff)->sum('bills.total_charges'))),
+            Decimal::add(
+                Decimal::normalize((string) DB::table('reconnection_requests')->where('customer_id', $customer->id)->where('created_at', '>=', $lastWriteOff)->sum('fee_amount')),
+                Decimal::normalize((string) DB::table('service_fees')->join('connections', 'connections.id', '=', 'service_fees.connection_id')->where('connections.customer_id', $customer->id)
+                    ->where('service_fees.created_at', '>=', $lastWriteOff)->sum(DB::raw('service_fees.standard_fee + service_fees.piping_fee')))));
+        $paidSince = Decimal::subtract($paidSince, $chargedSince);
         $beyond = Decimal::subtract($credit, $writtenOff);
         $refundable = Decimal::compare($beyond, $paidSince) > 0 ? $beyond : $paidSince;
         if (Decimal::compare($refundable, '0') < 0) {
