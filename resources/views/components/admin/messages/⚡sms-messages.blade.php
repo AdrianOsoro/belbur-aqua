@@ -46,6 +46,8 @@ new #[Title('Messages')] class extends Component
             $queued => 'Message queued to send again.',
             $skipped !== null => (string) $skipped,
             $messenger->backForReview > 0 => 'Back on Bill texts to check. '.$message->fresh()?->error,
+            // (Sent again by another administrator a moment ago.)
+            $message->status === SmsMessage::FAILED && $message->fresh()?->status !== SmsMessage::FAILED => 'Already sent again by another administrator.',
             default => 'This message cannot be sent again from here.',
         });
     }

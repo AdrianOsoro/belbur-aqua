@@ -173,7 +173,10 @@ class CutoverService
             $link = null;
             if ($linkAdjustmentId !== null) {
                 $chosen = $hand->firstWhere('id', $linkAdjustmentId);
-                if ($chosen === null || Decimal::compare($signed($chosen), $amount) !== 0) {
+                if ($chosen === null) {
+                    throw ValidationException::withMessages(['openingBalance' => 'That adjustment was linked or changed by another administrator meanwhile. Reload and choose again.']);
+                }
+                if (Decimal::compare($signed($chosen), $amount) !== 0) {
                     throw ValidationException::withMessages(['openingBalance' => 'The adjustment chosen is not KES '.Decimal::format($amount).' on this account. Choose the one typed for the sheet\'s balance.']);
                 }
                 $link = collect([$chosen]);
@@ -189,7 +192,9 @@ class CutoverService
                     if (app(BillingPeriodService::class)->isClosed($adjustment->adjustment_date)) {
                         continue;
                     }
-                    $adjustment->update(['reference' => 'CUTOVER-'.$customer->customer_number] + ($adjustment->type === 'DEBIT_ADJUSTMENT' ? ['type' => 'OPENING_BALANCE'] : []));
+                    // (Its own typed reference is kept in the reason, where the statement still shows it.)
+                    $adjustment->update(['reference' => 'CUTOVER-'.$customer->customer_number] + ($adjustment->type === 'DEBIT_ADJUSTMENT' ? ['type' => 'OPENING_BALANCE'] : [])
+                        + (filled($adjustment->reference) && ! str_starts_with((string) $adjustment->reference, 'CUTOVER-') ? ['reason' => mb_substr($adjustment->reason.' (ref '.$adjustment->reference.')', 0, 1000)] : []));
                 }
 
                 return CutoverEvent::query()->create([

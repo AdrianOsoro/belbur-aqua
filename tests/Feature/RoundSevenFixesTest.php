@@ -35,12 +35,14 @@ use App\Services\MissedReadingService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Services\ReconnectionService;
 use App\Services\ServiceFeeService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -1120,4 +1122,24 @@ it('lets the admin link the right credit, not only the oldest, and never one typ
     app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '200', now(), $this->admin, 'Bill over-read');
 
     expect(AccountSettlementService::linkableCredits($customer->id, '200.00', $second->created_at))->toHaveCount(0);
+});
+
+it('estimates the true rate after a reconnection, counting only the days the water was on', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-07-01', '10', '2026-07-26');
+    ($this->billOn)($installation, '2026-08-01', '20', '2026-08-26');
+    $connection = $installation->connection;
+    $this->travelTo(Carbon::parse('2026-09-03 09:00:00', 'Africa/Nairobi'));
+    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-09-03'), 'Arrears', $this->admin);
+    $this->travelTo(Carbon::parse('2026-11-05 09:00:00', 'Africa/Nairobi'));
+    $reconnection = app(ReconnectionService::class);
+    $request = $reconnection->approve($reconnection->request($connection->fresh(), $this->admin, null, $connection->statusEvents()->orderByDesc('id')->value('id'), (string) Str::uuid()), $this->admin, allowWaterArrears: true, allowUnpaidFee: true, reason: 'Agreed');
+    $reconnection->confirm($request, Carbon::parse('2026-11-05'), $this->admin);
+    // 10 m³ a month while supplied: 8 days before the disconnection and 21 after the reconnection.
+    ($this->billOn)($installation, '2026-11-01', '29.5', '2026-11-26');
+    $this->travelTo(Carbon::parse('2026-12-31 09:00:00', 'Africa/Nairobi'));
+
+    $preview = app(EstimationService::class)->preview($connection->fresh(), Carbon::parse('2026-12-01'));
+
+    expect((float) str($preview['basis'])->after(': ')->before(' m³')->toString())->toBeGreaterThan(9.0)->toBeLessThan(11.0);
 });

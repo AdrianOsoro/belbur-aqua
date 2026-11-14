@@ -107,11 +107,17 @@ class EstimationService
             $total = Decimal::add($total, (string) $bill->consumption, 4);
             $charged = max(1, (int) ($bill->months_covered ?? 1));
             $days = $this->daysRead($bill, $premises);
-            // (A long span over a disconnection counts as the months it charged: the months off were not billed and
-            // used no water, and counted as days they halved the first estimate after a reconnection.)
-            $offBetween = $days !== null && $days > self::MAX_DAYS * $charged && ConnectionStatusEvent::query()->where('connection_id', $bill->connection_id)
-                ->where('event_type', 'DISCONNECTION')->whereBetween('effective_date', [CarbonImmutable::parse((string) $bill->getAttribute('reading_date'))->subDays((int) $days)->toDateString(), (string) $bill->getAttribute('reading_date')])->exists();
-            $span += $days === null || $offBetween || ($days >= self::MIN_DAYS * $charged && $days <= self::MAX_DAYS * $charged) ? $charged : $days / self::DAYS_PER_MONTH;
+            // Days the water was off in the span (disconnected, including a disconnection already in force when it
+            // began): a bill after a reconnection counts the days supplied. Counted whole, or with the months off,
+            // the first estimate after a reconnection came out at half the true rate and the next actual bill
+            // was then charged at a higher band.
+            $off = $days === null ? 0 : $this->daysOff((int) $bill->connection_id, CarbonImmutable::parse((string) $bill->getAttribute('reading_date'))->subDays((int) $days), CarbonImmutable::parse((string) $bill->getAttribute('reading_date')));
+            $span += match (true) {
+                $days === null => $charged,
+                $off > 0 => max(0, $days - $off) / self::DAYS_PER_MONTH,
+                $days >= self::MIN_DAYS * $charged && $days <= self::MAX_DAYS * $charged => $charged,
+                default => $days / self::DAYS_PER_MONTH,
+            };
         }
         if ($span * self::DAYS_PER_MONTH < self::MIN_DAYS) {
             return ['error' => 'Only '.(int) round($span * self::DAYS_PER_MONTH).' days of readings since the meter was fitted: too few to estimate from. The meter must be read.'];
@@ -132,6 +138,31 @@ class EstimationService
             'basis' => 'Average of the last '.$bills.($monthsShown !== $usage->count() ? ' ('.$monthsShown.' '.($monthsShown === 1 ? 'month' : 'months').')' : '').': '.Decimal::normalize($average, 2).' m³'
                 .($monthsShown !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
+    }
+
+    /** Days in [$from, $to) the connection was disconnected, from its status events. */
+    private function daysOff(int $connectionId, CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        $events = ConnectionStatusEvent::query()->where('connection_id', $connectionId)->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])
+            ->where('effective_date', '<', $to->toDateString())->orderBy('effective_date')->orderBy('id')->get(['event_type', 'effective_date']);
+        $off = 0;
+        $offSince = null;
+        foreach ($events as $event) {
+            $date = CarbonImmutable::parse((string) $event->effective_date->toDateString());
+            if ($event->event_type === 'DISCONNECTION') {
+                $offSince ??= $date;
+            } elseif ($offSince !== null) {
+                $start = $offSince->max($from);
+                $off += $date->gt($start) ? (int) $start->diffInDays($date) : 0;
+                $offSince = null;
+            }
+        }
+        if ($offSince !== null) {
+            $start = $offSince->max($from);
+            $off += $to->gt($start) ? (int) $start->diffInDays($to) : 0;
+        }
+
+        return $off;
     }
 
     /** Fewer days of readings than this are too few to estimate from. */

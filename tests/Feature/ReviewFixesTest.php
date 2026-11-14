@@ -295,7 +295,17 @@ it('sends a failed warning again by hand days later instead of calling it out of
     $warning = SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:'.$this->customer->id.':2026-09-16',
         'phone' => '+254712000222', 'body' => 'Warning', 'status' => SmsMessage::FAILED, 'error' => 'CouldNotRoute', 'created_at' => now()->subDays(3)]);
 
-    app(Messenger::class)->retry($warning);
+    expect(app(Messenger::class)->retry($warning))->toBeTrue();
 
-    expect($warning->fresh()->status)->not->toBe(SmsMessage::SKIPPED);
+    // Queued, rebuilt and dated now (the field countdown runs from now), and the send job lets it go.
+    $sent = $warning->fresh();
+    expect($sent->status)->toBe(SmsMessage::QUEUED)
+        ->and($sent->created_at->greaterThanOrEqualTo(now()->subMinute()))->toBeTrue()
+        ->and(app(Messenger::class)->checkBeforeSend($sent))->toBeTrue();
+
+    // A customer who paid since is not warned on a retry.
+    $sent->update(['status' => SmsMessage::FAILED, 'error' => 'CouldNotRoute', 'created_at' => now()->subDays(3)]);
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '3000', 'CASH', now(), $this->admin, 'R23-P');
+    expect(app(Messenger::class)->retry($sent->fresh()))->toBeFalse()
+        ->and($sent->fresh()->status)->toBe(SmsMessage::SKIPPED);
 });

@@ -480,6 +480,10 @@ final class Messenger
             $changes += ['body' => self::plain($this->freshBodies[$message->id]), 'created_at' => now()];
             unset($this->freshBodies[$message->id]);
         }
+        // (A failed collections text sent again is dated now too, so the send job's age check lets it go.)
+        if ($from === SmsMessage::FAILED && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)) {
+            $changes['created_at'] ??= now();
+        }
         $released = 0;
         if ($message->edited_at === null && ($bill = $this->billOf($message)) !== null) {
             $notifications = app(CustomerNotifications::class);
@@ -615,11 +619,11 @@ final class Messenger
             return 'Not sent: the account changed after the wording was edited. Edit it again, or send that text on its own.';
         }
         // A paused receipt or reminder is only worth sending soon after it was written.
-        // (Not a failed collections text sent again: the checks above already confirm it is still due and it is
-        // rebuilt with today's figures. Refused as "out of date", it turned SKIPPED and the field countdown was lost.)
+        // (Not the age rule for a failed collections text sent again: the still-due checks below decide, and it is
+        // rebuilt and re-dated. Refused as "out of date", it turned SKIPPED and the field countdown was lost.)
         $failedCollections = $from === SmsMessage::FAILED && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true);
-        if ($from !== SmsMessage::HELD && ! $failedCollections && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
-            if ($message->created_at !== null && $message->created_at->lt(now()->subDays(2))) {
+        if ($from !== SmsMessage::HELD && in_array($message->kind, ['payment_received', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'], true)) {
+            if (! $failedCollections && $message->created_at !== null && $message->created_at->lt(now()->subDays(2))) {
                 return 'Not sent: out of date, it waited more than 2 days.';
             }
             if ($customer !== null && in_array($message->kind, ['overdue_reminder', 'disconnection_warning', 'instalment_reminder'], true)
