@@ -986,3 +986,22 @@ it('still refunds new money after a cheque bounced between two write-offs', func
 
     expect(AccountSettlementService::refundableCredit($customer, '1000.00'))->toBe('1000.00');
 });
+
+it('counts estimates in a row across a meter replacement', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-07-01', '3', '2026-07-26');
+    ($this->billOn)($installation, '2026-08-01', '6', '2026-08-26');
+    $this->travelTo(Carbon::parse('2026-09-30 09:00:00', 'Africa/Nairobi'));
+    app(EstimationService::class)->estimate($installation->connection, Carbon::parse('2026-09-01'), $this->admin);
+    $this->travelTo(Carbon::parse('2026-10-31 09:00:00', 'Africa/Nairobi'));
+    app(EstimationService::class)->estimate($installation->connection, Carbon::parse('2026-10-01'), $this->admin);
+    $estimated = (string) $installation->readings()->orderByDesc('billing_period')->value('reading_value');
+    $this->travelTo(Carbon::parse('2026-11-05 09:00:00', 'Africa/Nairobi'));
+    Meter::create(['meter_number' => 'R21-NEW', 'status' => 'AVAILABLE']);
+    app(MeterService::class)->replaceMeter($installation->connection, $installation, $estimated, 'R21-NEW', '0', now(), $this->admin, 'Stuck');
+    $this->travelTo(Carbon::parse('2026-11-30 09:00:00', 'Africa/Nairobi'));
+
+    $preview = app(EstimationService::class)->preview($installation->connection->fresh(), Carbon::parse('2026-11-01'));
+
+    expect($preview['error'] ?? '')->toContain('Already estimated 2 months in a row');
+});

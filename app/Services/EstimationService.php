@@ -38,14 +38,21 @@ class EstimationService
         if ($installation === null) {
             return ['error' => 'No meter is installed.'];
         }
-        $meterHistory = $this->handoverChain($installation);
-        $billing = MeterReading::query()->whereIn('meter_installation_id', $meterHistory)->where('reading_purpose', 'BILLING')
+        // The premises: every meter on this connection and on the connections it took over by a change of owner,
+        // whatever was replaced or handed over in which order (a replacement next to a handover lost the history,
+        // and a new owner was estimated at zero for two months).
+        $premises = $this->premises($connection);
+        // (The meter's own last value for where the estimate starts.)
+        $billing = MeterReading::query()->whereIn('meter_installation_id', $this->handoverChain($installation))->where('reading_purpose', 'BILLING')
             ->where('billing_period', '<', $month->toDateString())
             ->orderByDesc('billing_period')->orderByDesc('id');
         // Counted in months of water, not estimate bills (owner's decision, 13 Nov 2026): one estimate for a
-        // four-month gap was "one estimate" and passed a limit of two.
+        // four-month gap was "one estimate" and passed a limit of two. (Over the premises: a meter replaced with
+        // its estimate as the final reading started the count again, and four months went unread.)
         $streak = 0;
-        foreach ((clone $billing)->with('bill:id,meter_reading_id,months_covered')->limit(24)->get(['id', 'is_estimated']) as $reading) {
+        foreach (MeterReading::query()->whereIn('meter_installation_id', $premises)->where('reading_purpose', 'BILLING')
+            ->where('billing_period', '<', $month->toDateString())->orderByDesc('billing_period')->orderByDesc('id')
+            ->with('bill:id,meter_reading_id,months_covered')->limit(24)->get(['id', 'is_estimated']) as $reading) {
             if (! $reading->is_estimated) {
                 break;
             }
@@ -60,13 +67,16 @@ class EstimationService
         }
 
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
-        // The premises' water: this meter, the meters it replaced on this connection, and the same meter before a
-        // change of owner (a meter replaced mid-month left nothing to estimate from).
-        $premises = array_values(array_unique([...$meterHistory, ...$connection->meterInstallations()->pluck('id')->all()]));
-        $usage = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
+        // Bills up to the last actual reading, estimates before it included: once read, an estimate (lowered or
+        // not) and the bill that settled it together hold the real water. Left out, the settling bill's leftover
+        // (often 0) counted as a month and the next estimate ran a third low. Estimates since are left out.
+        $lastActual = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
             ->whereIn('r.meter_installation_id', $premises)->where('r.is_estimated', false)
-            ->where('bills.billing_period', '<', $month->toDateString())
-            ->orderByDesc('bills.billing_period')->limit($history)
+            ->where('bills.billing_period', '<', $month->toDateString())->max('bills.billing_period');
+        $usage = $lastActual === null ? collect() : Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
+            ->whereIn('r.meter_installation_id', $premises)->where('bills.status', '!=', 'VOID')
+            ->where('bills.billing_period', '<=', $lastActual)
+            ->orderByDesc('bills.billing_period')->orderByDesc('bills.id')->limit($history)
             ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'r.reading_date', 'r.meter_installation_id']);
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
@@ -99,7 +109,7 @@ class EstimationService
         return [
             'installation' => $installation,
             'value' => Decimal::add($previous, Decimal::multiply($average, (string) $covered, 4), 4),
-            'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' months)' : '').': '.Decimal::normalize($average, 2).' m³'
+            'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' '.($months === 1 ? 'month' : 'months').')' : '').': '.Decimal::normalize($average, 2).' m³'
                 .($months !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
     }
@@ -123,6 +133,31 @@ class EstimationService
             ->where('billing_period', '<', $bill->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->value('reading_date');
 
         return $previous === null ? null : (float) CarbonImmutable::parse((string) $previous)->diffInDays(CarbonImmutable::parse((string) $bill->getAttribute('reading_date')));
+    }
+
+    /**
+     * Every installation at the premises: this connection's, and those of the connections it took over by a change
+     * of owner (found through each installation's handover predecessor), until nothing new is found.
+     *
+     * @return list<int>
+     */
+    private function premises(Connection $connection): array
+    {
+        $connections = [$connection->id];
+        $installations = [];
+        for ($i = 0; $i < 12; $i++) {
+            $installations = MeterInstallation::query()->whereIn('connection_id', $connections)->get();
+            $before = $installations->map(fn (MeterInstallation $installation) => MeterInstallation::query()->where('meter_id', $installation->meter_id)
+                ->whereDate('removed_at', $installation->installed_at->toDateString())->where('removal_reason', 'like', 'Change of owner to %')
+                ->where('final_reading', $installation->initial_reading)->whereNotIn('connection_id', $connections)->value('connection_id'))
+                ->filter()->unique()->values()->all();
+            if ($before === []) {
+                break;
+            }
+            $connections = [...$connections, ...$before];
+        }
+
+        return array_values(array_map('intval', $installations->modelKeys()));
     }
 
     /**
