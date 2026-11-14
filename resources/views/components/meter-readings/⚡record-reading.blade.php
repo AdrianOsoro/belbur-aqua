@@ -277,6 +277,17 @@ new class extends Component
 
         $walk = $this->readingPurpose === 'BILLING' && $this->nextAfterSave ? $this->walkList() : [];
 
+        // A replacement meter fitted after the round's month: the agent (who cannot pick the month) takes its first
+        // reading for the month it went on, which bills the months between. (Refused for the round's month, the
+        // agent was told to do what they had just done.)
+        if ($this->readingPurpose === 'BILLING' && ! \App\Support\Staff::permits(Auth::user(), 'manage')
+            && $installation->installed_at->format('Y-m') > \Carbon\Carbon::parse($this->billingPeriod)->format('Y-m')
+            && \App\Models\MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists()
+            // (Only when the round's month is still unbilled: one billed on the old meter is refused as already billed.)
+            && ! \App\Models\Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())->where('status', '<>', 'VOID')->exists()) {
+            $this->billingPeriod = $installation->installed_at->copy()->startOfMonth()->toDateString();
+        }
+
         // Stored before saving so the reading row records it; removed again if the reading is refused.
         $photoPath = $this->photo ? $this->photo->store(now()->format('Y/m'), 'reading-photos') : null;
         try {

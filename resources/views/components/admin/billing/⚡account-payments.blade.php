@@ -131,9 +131,10 @@ new class extends Component
                         <td data-label="Amount" class="text-right font-medium">
                             <span @class(['line-through' => $payment->reversed_at])><x-ui.money :amount="(string) $payment->amount" /></span>
                             @if ($payment->reversed_at)
-                                <span class="block text-xs font-normal text-red-700">
+                                {{-- (Wraps, and without "Moved to …" twice: a long reason pushed every row's amount and actions off-screen.) --}}
+                                <span class="block max-w-xs whitespace-normal text-xs font-normal text-red-700">
                                     {{ $payment->transferredTo ? 'Moved to '.$payment->transferredTo->customer->customer_number : 'Reversed' }}
-                                    {{ $payment->reversed_at->timezone($tz)->format('j M Y') }} · {{ $payment->reversal_reason }}
+                                    {{ $payment->reversed_at->timezone($tz)->format('j M Y') }} · {{ \Illuminate\Support\Str::after((string) $payment->reversal_reason, ': ') !== '' && str_starts_with((string) $payment->reversal_reason, 'Moved to ') ? \Illuminate\Support\Str::after((string) $payment->reversal_reason, ': ') : $payment->reversal_reason }}
                                 </span>
                             @endif
                         </td>

@@ -1992,3 +1992,27 @@ it('counts a reconnection with water still owed as collections starting again', 
         ->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r');
     expect($resumed)->not->toBeNull();
 });
+
+it('lets the agent take a replacement meter\'s first reading for the month it went on', function () {
+    $old = ($this->installation)();
+    ($this->billOn)($old, '2026-09-01', '5', '2026-10-02');
+    $old->update(['removed_at' => '2026-11-14']);
+    $new = MeterInstallation::create(['connection_id' => $old->connection_id, 'meter_id' => Meter::create(['meter_number' => 'R39-NEW', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-11-14', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
+    $this->actingAs(User::factory()->create(['role' => 'METER_AGENT', 'active' => true]));
+
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $old->connection_id)
+        ->set('readingDate', now()->toDateString())->set('currentReading', '3')->call('recordReading')->assertHasNoErrors();
+    expect(Bill::query()->where('connection_id', $old->connection_id)->latest('id')->value('billing_period')?->format('Y-m'))->toBe('2026-11');
+});
+
+it('says a month already billed on the earlier meter is already billed', function () {
+    $old = ($this->installation)();
+    ($this->billOn)($old, '2026-10-01', '5', '2026-10-26');
+    $old->update(['removed_at' => '2026-11-05']);
+    $new = MeterInstallation::create(['connection_id' => $old->connection_id, 'meter_id' => Meter::create(['meter_number' => 'R39-NEW2', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-11-05', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
+
+    expect(fn () => app(ReadingService::class)->record($new, Carbon::parse('2026-10-01'), now(), '3', $this->admin))
+        ->toThrow(ValidationException::class, 'October 2026 is already billed');
+});

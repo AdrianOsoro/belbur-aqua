@@ -111,6 +111,10 @@ class ReadingService
                 // (After a replacement the earlier month is not settled: the new meter's first reading bills it. "Nothing
                 // to bill" made it look settled, against what the estimate screen said.)
                 $replaced = MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists();
+                // (A month already billed on the old meter is settled: "billed with its first reading" said otherwise.)
+                if (Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->where('status', '<>', 'VOID')->exists()) {
+                    throw ValidationException::withMessages(['billingPeriod' => $billingPeriod->format('F Y').' is already billed (on the earlier meter).']);
+                }
                 throw ValidationException::withMessages(['billingPeriod' => $replaced
                     ? 'The meter fitted now went on in '.$installation->installed_at->format('F Y').': '.$billingPeriod->format('F Y').' is billed with its first reading.'
                     : 'This meter was installed in '.$installation->installed_at->format('F Y').': there is nothing to bill for '.$billingPeriod->format('F Y').'.']);
