@@ -21,6 +21,9 @@ use Illuminate\Validation\ValidationException;
  */
 class WorkOrderService
 {
+    /** The outcome of jobs cancelled because their customer was deactivated (the work itself was never done). */
+    public const CUSTOMER_DEACTIVATED = 'Customer deactivated.';
+
     /**
      * @param  array{type: string, title?: string|null, description?: string|null, priority?: string|null, customer_id?: int|null, connection_id?: int|null, zone?: string|null, assignee?: string|null, due_on?: string|null}  $data
      */
@@ -130,6 +133,9 @@ class WorkOrderService
             }
             if ($order->connection_id !== null && Connection::query()->whereKey($order->connection_id)->value('status') === 'CLOSED') {
                 throw ValidationException::withMessages(['status' => 'The connection is closed: this job cannot be reopened.']);
+            }
+            if ($order->customer_id !== null && Customer::query()->whereKey($order->customer_id)->value('status') !== 'ACTIVE') {
+                throw ValidationException::withMessages(['status' => 'The customer is inactive: reactivate them before reopening this job.']);
             }
             if ($order->source !== null && WorkOrder::query()->open()->where('source', $order->source)->exists()) {
                 throw ValidationException::withMessages(['status' => 'Another open job already covers this.']);

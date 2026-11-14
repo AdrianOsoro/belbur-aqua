@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
 use App\Models\User;
 use App\Queries\BillingRun;
 use App\Support\BusinessDate;
@@ -37,7 +38,8 @@ class EstimationService
         if ($installation === null) {
             return ['error' => 'No meter is installed.'];
         }
-        $billing = $installation->readings()->where('reading_purpose', 'BILLING')
+        $meterHistory = $this->handoverChain($installation);
+        $billing = MeterReading::query()->whereIn('meter_installation_id', $meterHistory)->where('reading_purpose', 'BILLING')
             ->where('billing_period', '<', $month->toDateString())
             ->orderByDesc('billing_period')->orderByDesc('id');
         // Counted in months of water, not estimate bills (owner's decision, 13 Nov 2026): one estimate for a
@@ -59,7 +61,7 @@ class EstimationService
 
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
         $usage = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
-            ->where('r.meter_installation_id', $installation->id)->where('r.is_estimated', false)
+            ->whereIn('r.meter_installation_id', $meterHistory)->where('r.is_estimated', false)
             ->where('bills.billing_period', '<', $month->toDateString())
             ->orderByDesc('bills.billing_period')->limit($history)->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered']);
         if ($usage->isEmpty()) {
@@ -89,6 +91,31 @@ class EstimationService
             'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' months)' : '').': '.Decimal::normalize($average, 2).' m³'
                 .($months !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
+    }
+
+    /**
+     * This installation and the ones before it on the same meter through changes of owner: a new owner's first
+     * months on a meter reported broken could not be estimated (no bill of their own yet), and the water went
+     * unbilled. The same meter at the same premises: its history is the meter's, not the owner's.
+     *
+     * @return list<int>
+     */
+    private function handoverChain(MeterInstallation $installation): array
+    {
+        $ids = [$installation->id];
+        $current = $installation;
+        while (count($ids) < 12) {
+            $previous = MeterInstallation::query()->where('meter_id', $current->meter_id)->whereKeyNot($ids)
+                ->whereDate('removed_at', $current->installed_at->toDateString())->where('removal_reason', 'like', 'Change of owner to %')
+                ->where('final_reading', $current->initial_reading)->orderByDesc('id')->first();
+            if ($previous === null) {
+                break;
+            }
+            $ids[] = $previous->id;
+            $current = $previous;
+        }
+
+        return $ids;
     }
 
     public function estimate(Connection $connection, CarbonInterface $month, User $actor): Bill

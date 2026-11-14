@@ -103,8 +103,9 @@ class CustomerConnectionLifecycleService
             // whose water is off.
             if ($attributes['status'] === 'INACTIVE' && $customer->exists && $customer->status !== 'INACTIVE') {
                 foreach ($customer->connections()->pluck('id') as $connectionId) {
-                    foreach (['METER_FAULT', 'DISCONNECTION'] as $jobType) {
-                        app(WorkOrderService::class)->closeFor((int) $connectionId, $jobType, 'Customer deactivated.', $actor, 'CANCELLED');
+                    // (A reconnection job too: it could never be completed for an inactive customer.)
+                    foreach (['METER_FAULT', 'DISCONNECTION', 'RECONNECTION'] as $jobType) {
+                        app(WorkOrderService::class)->closeFor((int) $connectionId, $jobType, WorkOrderService::CUSTOMER_DEACTIVATED, $actor, 'CANCELLED');
                     }
                 }
             }

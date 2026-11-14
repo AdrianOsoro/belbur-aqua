@@ -61,6 +61,7 @@ it('refuses a second application at the same premises unless the administrator c
 
     expect(fn () => $this->service->apply($customer, 'West', ' plot 9 ', $this->admin))
         ->toThrow(ValidationException::class, $first->connection_number);
+    expect(fn () => $this->service->apply($customer, 'West', "Plot \t 9", $this->admin))->toThrow(ValidationException::class);
     $this->service->apply($customer, 'West', 'Plot 12', $this->admin);
     $this->service->apply($customer, 'West', 'Plot 9', $this->admin, allowSecond: true);
 

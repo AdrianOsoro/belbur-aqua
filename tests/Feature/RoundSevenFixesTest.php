@@ -24,10 +24,12 @@ use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
 use App\Services\ConnectionChangeService;
 use App\Services\ConnectionStatusService;
+use App\Services\CustomerConnectionLifecycleService;
 use App\Services\CutoverService;
 use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\MeterStockService;
+use App\Services\MissedReadingService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
@@ -704,6 +706,41 @@ it('does not make written-off debt refundable when a payment from before the wri
         ->and(AccountSettlementService::refundableCredit($customer, '200.00'))->toBe('0.00')
         ->and(fn () => $settle->refundCredit($customer, '200', 'cash', '', 'Moving out', $this->admin))->toThrow(ValidationException::class);
 })->with(['re-recorded', 'moved away and back']);
+
+it('returns a meter reported broken as faulty when the connection is closed after the customer was deactivated', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $connection = $installation->connection;
+    $customer = $connection->customer;
+    $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
+    app(MissedReadingService::class)->report($installation, Carbon::parse('2026-11-01'), 'METER_BROKEN', $this->admin);
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), now(), '7', $this->admin);
+    $this->travelTo(Carbon::parse('2026-12-01 09:00:00', 'Africa/Nairobi'));
+    app(ConnectionStatusService::class)->disconnect($connection, Carbon::parse('2026-12-01'), 'Leaving', $this->admin);
+    $this->travel(1)->days();
+    app(PaymentService::class)->recordAndAllocate($customer, null, app(AccountService::class)->accountBalance($customer), 'CASH', now(), $this->admin, 'R18-D');
+    app(CustomerConnectionLifecycleService::class)->saveCustomer($customer->id, ['status' => 'INACTIVE'], $this->admin);
+    $job = WorkOrder::query()->where('type', 'METER_FAULT')->sole();
+    expect($job->status)->toBe('CANCELLED')
+        ->and(fn () => app(WorkOrderService::class)->reopen($job, $this->admin))->toThrow(ValidationException::class, 'inactive');
+
+    app(ConnectionChangeService::class)->close($connection->fresh(), null, Carbon::parse('2026-12-02'), 'Customer left', $this->admin);
+
+    expect($installation->meter->fresh()->status)->toBe('FAULTY');
+});
+
+it('estimates a new owner from the meter\'s history before the change of owner', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $newOwner = Customer::create(['customer_number' => 'R18-B', 'name' => 'New owner', 'status' => 'ACTIVE', 'phone' => '0712345670']);
+    $new = app(ConnectionChangeService::class)->changeOwner($installation->connection, $newOwner, '8', Carbon::parse('2026-11-20'), $this->admin);
+    $this->travelTo(Carbon::parse('2026-12-31 09:00:00', 'Africa/Nairobi'));
+
+    $preview = app(EstimationService::class)->preview($new, Carbon::parse('2026-12-01'));
+
+    expect($preview)->not->toHaveKey('error')
+        ->and($preview['installation']->connection_id)->toBe($new->id);
+});
 
 it('moves one meter-fault job on a change of owner when a second was made by hand', function () {
     $installation = ($this->installation)();

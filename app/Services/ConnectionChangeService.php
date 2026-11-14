@@ -58,9 +58,10 @@ class ConnectionChangeService
             }
             // Two admins recording the same application (or one recording it twice) made two connections and two
             // installation jobs. A second one at the same premises needs saying so.
-            $premises = mb_strtolower(trim((string) $address));
+            $same = fn (?string $text) => mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', (string) $text)));
+            $premises = $same($address);
             $pending = Connection::query()->where('customer_id', $customer->id)->where('status', 'PENDING')->get()
-                ->first(fn (Connection $open) => mb_strtolower(trim((string) $open->address)) === $premises);
+                ->first(fn (Connection $open) => $same($open->address) === $premises);
             if ($pending !== null && ! $allowSecond) {
                 throw ValidationException::withMessages(['allowSecond' => 'This customer already has an application '.($premises === '' ? 'with no address' : 'at '.trim((string) $address))
                     .' waiting to be installed ('.$pending->connection_number.', perhaps just recorded by another administrator). Tick the box to record a second one anyway.']);
@@ -258,7 +259,10 @@ class ConnectionChangeService
             if (! $keepMeterInstalled) {
                 // A meter reported faulty and never replaced comes back as faulty, not into stock: it could have
                 // been fitted at another premises.
-                $faulty = WorkOrder::query()->open()->where('connection_id', $connection->id)->where('type', 'METER_FAULT')->exists();
+                // (Also a fault job cancelled only because the customer was deactivated: the meter was never fixed.)
+                $faulty = WorkOrder::query()->where('connection_id', $connection->id)->where('type', 'METER_FAULT')
+                    ->where(fn ($q) => $q->open()->orWhere(fn ($q) => $q->where('status', 'CANCELLED')->where('outcome', WorkOrderService::CUSTOMER_DEACTIVATED)
+                        ->where('completed_at', '>=', $installation->created_at)))->exists(); // (cancelled while this meter was on)
                 Meter::query()->whereKey($installation->meter_id)->update(['status' => $faulty ? 'FAULTY' : 'AVAILABLE', 'updated_at' => now()]);
             }
         }
