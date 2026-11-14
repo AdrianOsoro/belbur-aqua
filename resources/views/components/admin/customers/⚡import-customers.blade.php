@@ -165,8 +165,10 @@ new class extends Component
             $this->forgetPlan();
             $counts = $task->counts ?? [];
             $message = sprintf(
-                'Import finished: %d customers created, %d existing customers given a connection, %d skipped, %d failed.',
-                $counts['created'] ?? 0, $counts['service_added'] ?? 0, $counts['skipped'] ?? 0, $counts['failed'] ?? 0,
+                'Import finished: %d %s created, %d existing %s given a connection, %d skipped, %d failed.',
+                $counts['created'] ?? 0, \Illuminate\Support\Str::plural('customer', $counts['created'] ?? 0),
+                $counts['service_added'] ?? 0, \Illuminate\Support\Str::plural('customer', $counts['service_added'] ?? 0),
+                $counts['skipped'] ?? 0, $counts['failed'] ?? 0,
             );
             $this->dispatch('toast', message: $message, type: ($counts['failed'] ?? 0) > 0 ? 'warning' : 'success');
             session()->flash('import-finished', $message);

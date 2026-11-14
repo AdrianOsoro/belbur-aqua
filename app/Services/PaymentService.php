@@ -571,7 +571,7 @@ class PaymentService
                 $redated = false;
                 if ($method === 'MPESA' && ! str_starts_with((string) $operationKey, 'transfer:') && app(BillingPeriodService::class)->isClosed($receiptTime)) {
                     $redated = true;
-                    $notes = trim(($notes ?? '').' M-Pesa time '.$receiptTime->format('j M Y H:i').': '.$receiptTime->format('F Y').' was closed, so it is recorded today.');
+                    $notes = ltrim(($notes !== null && trim($notes) !== '' ? trim($notes).' · ' : '').'M-Pesa time '.$receiptTime->format('j M Y H:i').': '.$receiptTime->format('F Y').' was closed, so it is recorded today.');
                     $paidAt = now()->utc()->startOfSecond();
                 }
                 $payment = Payment::create([

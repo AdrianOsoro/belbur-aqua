@@ -123,7 +123,10 @@ new class extends Component
                             @endif
                         </td>
                         <td data-label="Method">{{ $methodLabels[$payment->method] ?? $payment->method }}</td>
-                        <td data-label="Reference">{{ $payment->transaction_reference ?? '—' }}</td>
+                        <td data-label="Reference">{{ $payment->transaction_reference ?? '—' }}
+                            {{-- (Recorded today out of a closed month: the customer paid then.) --}}
+                            @if (preg_match('/M-Pesa time ([^:]+:\d{2}): .+ was closed/', (string) $payment->notes, $mpesaTime) === 1)<span class="block text-xs text-zinc-500">M-Pesa time {{ $mpesaTime[1] }}</span>@endif
+                        </td>
                         <td data-label="Connection">{{ $payment->connection?->connection_number ?? '—' }}</td>
                         <td data-label="Amount" class="text-right font-medium">
                             <span @class(['line-through' => $payment->reversed_at])><x-ui.money :amount="(string) $payment->amount" /></span>

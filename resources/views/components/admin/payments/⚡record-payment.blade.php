@@ -202,7 +202,8 @@ new class extends Component
             $this->differentPayment = false;
             $this->confirmRepeat = false;
             $this->receiptPaymentId = $payment->id;
-            $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.';
+            $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.'
+                .(str_contains((string) $payment->notes, 'was closed, so it is recorded today') ? ' Its month is closed, so it is dated today; the M-Pesa time is kept in the note.' : '');
             $this->automaticAllocation();
             $this->amount = '';
             $this->transactionReference = '';
@@ -253,7 +254,8 @@ new class extends Component
                 if (BusinessDate::isFuture(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
                     $fail('The payment date cannot be in the future.');
                 } elseif ($this->method !== 'MPESA' && app(\App\Services\BillingPeriodService::class)->isClosed(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
-                    // (Not an M-Pesa receipt typed in for a missed callback: it keeps its real date, as callbacks do.)
+                    // (Not an M-Pesa receipt typed in for a missed callback: it is recorded today with its time in the note,
+                    // as callbacks and statements are; the review says so.)
                     // Not into a month already with the accountant (its cash-up and journal changed afterwards).
                     $fail(CarbonImmutable::parse((string) $value)->format('F Y').' is closed: date the payment in an open month (today, usually), or reopen the month.');
                 } elseif (BusinessDate::isLongAgo(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
@@ -717,7 +719,11 @@ new class extends Component
                 <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedCustomer->name }} · {{ $selectedCustomer->customer_number }}</dd>
                 <dt class="text-zinc-500">Amount</dt><dd class="font-semibold text-zinc-900">@if ($amountParsed !== null)<x-ui.money :amount="$amountParsed" />@else — @endif</dd>
                 <dt class="text-zinc-500">Method</dt><dd>{{ $methodLabels[$method] ?? $method }}@if ($transactionReference) · {{ $transactionReference }}@endif</dd>
-                <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? rescue(fn () => \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i'), $paidAt, false) : '—' }}</dd>
+                <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? rescue(fn () => \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i'), $paidAt, false) : '—' }}
+                    {{-- (Said here: the review showed the receipt's date and a different one was saved.) --}}
+                    @if ($method === 'MPESA' && $paidAt && rescue(fn () => app(\App\Services\BillingPeriodService::class)->isClosed(\Carbon\CarbonImmutable::parse($paidAt)), false, false))
+                        <span class="block text-xs text-amber-800">{{ \Carbon\CarbonImmutable::parse($paidAt)->format('F Y') }} is closed: it is recorded today, with this M-Pesa time in the note.</span>
+                    @endif</dd>
                 <dt class="text-zinc-500">Pays</dt><dd>{{ $targetLabel }}</dd>
                 @if ($balanceAfter !== null)
                     <dt class="text-zinc-500">Balance after</dt><dd><x-ui.money :amount="$balanceAfter" balance /></dd>

@@ -520,7 +520,7 @@ class AccountService
             ->selectRaw(
                 // The statement date is the business (Nairobi) day, like cash-up and receipts: a payment at 01:30
                 // on 1 Nov showed as 31 Oct. Ordering still uses the UTC instant.
-                "payments.id AS entry_id, CAST(payments.paid_at AT TIME ZONE ? AS DATE) AS entry_date, payments.paid_at AT TIME ZONE 'UTC' AS sort_time, 2 AS entry_order, 'PAYMENT' AS type, COALESCE(payments.transaction_reference, payments.payment_number) AS reference, connections.connection_number AS connection, CAST(0 AS DECIMAL(12, 2)) AS debit, payments.amount AS credit",
+                "payments.id AS entry_id, CAST(payments.paid_at AT TIME ZONE ? AS DATE) AS entry_date, payments.paid_at AT TIME ZONE 'UTC' AS sort_time, 2 AS entry_order, 'PAYMENT' AS type, COALESCE(payments.transaction_reference, payments.payment_number) || COALESCE(' · M-Pesa time ' || substring(payments.notes from 'M-Pesa time ([^:]+:[0-9]{2}): [A-Za-z]+ [0-9]{4} was closed'), '') AS reference, connections.connection_number AS connection, CAST(0 AS DECIMAL(12, 2)) AS debit, payments.amount AS credit",
                 [BusinessDate::timezone()],
             );
 

@@ -399,7 +399,10 @@ new class extends Component
                                         </form>
                                     @else
                                         <div class="whitespace-pre-line">{{ $text->body }}</div>
-                                        @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>@endif
+                                        @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>
+                                            {{-- (As Bill texts flags it: the old wording above no longer matches the account.) --}}
+                                            @if ($text->customer_id && \App\Queries\BillTextInbox::accountChangedSince((int) $text->customer_id, $text->edited_at))<div class="text-xs font-medium text-amber-800">The account changed since this was edited: Edit to see today's figures.</div>@endif
+                                        @endif
                                     @endif
                                 </td>
                                 <td data-label="Size" class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>

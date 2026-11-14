@@ -39,6 +39,11 @@ class EstimationService
         if ($installation === null) {
             return ['error' => 'No meter is installed.'];
         }
+        // (A month before the meter on now was fitted: the preview offered an estimate, then saving refused it with
+        // "the reading date cannot be before the meter installation date".)
+        if ($month->format('Y-m') < $installation->installed_at->format('Y-m')) {
+            return ['error' => 'The meter on now was fitted in '.$installation->installed_at->format('F Y').': '.$month->format('F Y').' is billed with its first reading.'];
+        }
         // The premises: every meter on this connection and on the connections it took over by a change of owner,
         // whatever was replaced or handed over in which order (a replacement next to a handover lost the history,
         // and a new owner was estimated at zero for two months).

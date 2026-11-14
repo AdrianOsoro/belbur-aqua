@@ -1920,3 +1920,24 @@ it('asks an instalment reminder for what is still to pay on it, with today\'s fi
 
     expect(app(CustomerNotifications::class)->instalmentReminderBody($customer, $second->fresh()))->toContain('425.00')->not->toContain('850.00');
 });
+
+it('says at review and after that a typed-in M-Pesa receipt from a closed month is dated today, and shows its time', function () {
+    $customer = ($this->installation)()->connection->customer;
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-05-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]);
+
+    Livewire::test('admin.payments.record-payment')->call('selectCustomer', $customer->id)->set('amount', '55')->set('method', 'MPESA')
+        ->set('transactionReference', 'TK37MANUA1')->set('paidAt', '2026-05-20T10:30')->call('review')->assertHasNoErrors()
+        ->assertSee('May 2026 is closed: it is recorded today');
+    $payment = app(PaymentService::class)->recordAndAllocate($customer, null, '55.00', 'MPESA', Carbon::parse('2026-05-20 10:30', 'Africa/Nairobi'), $this->admin, 'TK37MANUA2', 'Typed in');
+
+    expect($payment->notes)->toStartWith('Typed in · M-Pesa time 20 May 2026 10:30')
+        ->and(collect(app(AccountService::class)->paginatedLedger($customer, 50)->items())->pluck('reference')->implode(' '))->toContain('TK37MANUA2 · M-Pesa time 20 May 2026 10:30');
+});
+
+it('says plainly that a month before the current meter was fitted cannot be estimated', function () {
+    $installation = ($this->installation)();
+    $installation->update(['installed_at' => '2026-11-20']);
+
+    expect(app(EstimationService::class)->preview($installation->connection->fresh(), Carbon::parse('2026-10-01')))
+        ->toBe(['error' => 'The meter on now was fitted in November 2026: October 2026 is billed with its first reading.']);
+});
