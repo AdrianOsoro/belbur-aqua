@@ -14,6 +14,7 @@ use App\Queries\CollectionsWorklist;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -188,13 +189,27 @@ class AccountSettlementService
      */
     public static function linkableCredit(int $customerId, string $amount, mixed $since): ?AccountAdjustment
     {
+        return self::linkableCredits($customerId, $amount, $since)->first();
+    }
+
+    /**
+     * Every such credit, oldest first: the right one may not be the oldest (a goodwill credit, then the real
+     * correction). Not one typed after a write-off that followed the charge: it may correct written-off bills, and
+     * linked it became refundable cash.
+     *
+     * @return Collection<int, AccountAdjustment>
+     */
+    public static function linkableCredits(int $customerId, string $amount, mixed $since): Collection
+    {
         return AccountAdjustment::query()->where('customer_id', $customerId)->where('type', 'CREDIT_ADJUSTMENT')->where('created_at', '>', $since)
             ->whereNull('category')->where('amount', $amount)
             ->where(fn ($q) => $q->whereNull('reference')->orWhere(fn ($q) => $q->where('reference', 'not like', self::UNDO_PREFIX.'%')
                 ->where('reference', 'not like', self::WAIVE_PREFIX.'%')->where('reference', 'not like', 'CUTOVER-%')))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cutover_events')->whereColumn('cutover_events.account_adjustment_id', 'account_adjustments.id'))
             ->whereNotIn(DB::raw("TO_CHAR(adjustment_date, 'YYYY-MM-01')"), DB::table('billing_periods')->where('status', 'CLOSED')->selectRaw("TO_CHAR(period, 'YYYY-MM-01')"))
-            ->orderBy('id')->first();
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as w')->where('w.customer_id', $customerId)->where('w.category', 'WRITE_OFF')
+                ->where('w.created_at', '>', $since)->whereColumn('w.created_at', '<', 'account_adjustments.created_at'))
+            ->orderBy('id')->get();
     }
 
     /** Link the chosen hand credit as the one cancelling this charge, keeping its own reference in the log. */
@@ -203,9 +218,9 @@ class AccountSettlementService
         if ($customer->status !== 'ACTIVE') {
             throw ValidationException::withMessages(['undo' => $customer->name.' is inactive: reactivate the customer first.']);
         }
-        $credit = self::linkableCredit($customer->id, $amount, $since);
-        if ($credit === null || $credit->id !== $creditId) {
-            throw ValidationException::withMessages(['undo' => 'That credit can no longer be linked (changed meanwhile). Nothing was changed: look again.']);
+        $credit = self::linkableCredits($customer->id, $amount, $since)->firstWhere('id', $creditId);
+        if ($credit === null) {
+            throw ValidationException::withMessages(['undo' => 'That credit cannot be linked to this charge (already linked, or not a credit of the same amount typed since it). Nothing was changed: look again.']);
         }
         $credit = AccountAdjustment::query()->lockForUpdate()->findOrFail($credit->id);
         $old = $credit->reference;

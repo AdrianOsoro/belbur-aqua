@@ -1097,3 +1097,27 @@ it('asks for a reason on a refund, and keeps a linked credit\'s own reference', 
 
     expect($hand->fresh()->reason)->toContain('RCPT-7781');
 });
+
+it('lets the admin link the right credit, not only the oldest, and never one typed after a write-off', function () {
+    $installation = ($this->installation)();
+    $customer = $installation->connection->customer;
+    $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed by mistake');
+    $this->travel(1)->minutes();
+    $goodwill = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Outage goodwill');
+    $this->travel(1)->minutes();
+    $correction = app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '500', now(), $this->admin, 'Corrects the debit');
+
+    app(AccountSettlementService::class)->undoAdjustment($debit, 'x', $this->admin, $correction->id);
+    expect($correction->fresh()->reference)->toBe(AccountSettlementService::UNDO_PREFIX.$debit->id)
+        ->and($goodwill->fresh()->reference)->toBeNull();
+
+    // A credit typed after a write-off that followed the charge is not offered.
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02');
+    $second = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '200', now(), $this->admin, 'Another mistake');
+    $this->travel(1)->minutes();
+    app(AccountSettlementService::class)->writeOff($customer, app(AccountService::class)->accountBalance($customer), 'Board forgave the arrears', $this->admin);
+    $this->travel(1)->minutes();
+    app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '200', now(), $this->admin, 'Bill over-read');
+
+    expect(AccountSettlementService::linkableCredits($customer->id, '200.00', $second->created_at))->toHaveCount(0);
+});
