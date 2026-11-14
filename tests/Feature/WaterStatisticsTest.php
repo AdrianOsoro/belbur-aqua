@@ -56,6 +56,7 @@ it('matches the workbook water balance: September without a bulk meter, October 
 
     // October, as in the spreadsheet dashboard: extraction 2,001, domestic 0.1, bulk supply 1,243, billed 951.2777.
     SourceMeter::where('code', 'BULK_SUPPLY')->first()->update(['opening_reading' => '500.0000', 'installed_on' => '2026-10-01']);
+    SourceMeter::where('code', 'DOMESTIC')->first()->update(['installed_on' => '2026-10-01']); // new meter, starting at 0
     $this->sources->recordMonth(['EXTRACTION' => '22107', 'DOMESTIC' => '0.1', 'BULK_SUPPLY' => '1743'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
     ($this->bill)('2', 'North', '2026-10-01', '951.2777');
     $october = app(WaterBalance::class)->month(Carbon::parse('2026-10-01'));
@@ -122,6 +123,8 @@ it('records source readings from the screen after a confirmation, for meter agen
 });
 
 it('shows the water statistics with charts, data tables and the month\'s money', function () {
+    // New meters starting at 0 (with an install date, so their first month is a real volume).
+    SourceMeter::query()->whereIn('code', ['EXTRACTION', 'DOMESTIC'])->update(['installed_on' => '2026-10-01']);
     $this->sources->recordMonth(['EXTRACTION' => '2001', 'DOMESTIC' => '0.1'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
     ($this->bill)('1', 'North', '2026-10-01', '12');
     ($this->bill)('2', 'South', '2026-10-01', '3');
@@ -154,21 +157,21 @@ it('picks clean axis ticks and readable numbers', function () {
 
 it('opens on the latest month whose reading round is done, not a half-read one', function () {
     config(['billing.reading_cutoff_day' => 25]);
-    ($this->bill)('D1', 'North', '2026-10-01', '10');
-    // November is being read: one meter so far, read today.
+    ($this->bill)('D1', 'North', '2026-09-01', '10');
+    // October is still being read on 11 Nov (meters are read early in the following month): one meter so far.
     $customer = Customer::create(['customer_number' => 'CUS-WSD2', 'name' => 'Household D2', 'status' => 'ACTIVE']);
     $connection = Connection::create(['connection_number' => 'CON-WSD2', 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'zone' => 'North']);
     $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'M-WSD2', 'status' => 'INSTALLED'])->id,
         'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
-    app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-11'), '2', $this->admin);
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-10-01'), Carbon::parse('2026-11-02'), '2', $this->admin);
 
-    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-10');
+    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-09');
     $this->actingAs($this->admin);
-    Livewire::test('admin.reports.water-statistics')->assertSet('month', '2026-10');
-    Livewire::test('admin.reports.water-statistics')->set('month', '2026-11')->assertSee('November 2026 is still being read');
+    Livewire::test('admin.reports.water-statistics')->assertSet('month', '2026-09');
+    Livewire::test('admin.reports.water-statistics')->set('month', '2026-10')->assertSee('October 2026 is still being read');
 
     $this->travelTo(Carbon::parse('2026-11-26 09:00:00', 'Africa/Nairobi'));
-    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-11');
+    expect(app(WaterBalance::class)->latestMonthWithData()->format('Y-m'))->toBe('2026-10');
 });
 
 it('leaves voided bills out, as the finance reports do', function () {

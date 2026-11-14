@@ -116,10 +116,10 @@ it('sends through Africa\'s Talking and records the outcome', function () {
 
     ($this->bill)(($this->meter)('6'), '2026-10-01', '10');
     $failed = SmsMessage::query()->latest('id')->first();
-    expect($failed->status)->toBe('FAILED')->and($failed->error)->toBe('InsufficientBalance');
+    expect($failed->status)->toBe('FAILED')->and($failed->error)->toBe('Not enough SMS credit (InsufficientBalance)');
 });
 
-it('reminds once about recently overdue bills and warns customers due for disconnection once a month', function () {
+it('reminds once about recently overdue bills and warns customers due for disconnection once per debt', function () {
     $recent = ($this->meter)('7');
     // Each bill is issued on the 21st and due 15 days later.
     $october = ($this->bill)($recent, '2026-10-01', '10'); // 600.00 due 5 Nov
@@ -136,7 +136,7 @@ it('reminds once about recently overdue bills and warns customers due for discon
     // but together they are over 30 days overdue and above KES 1,000: one warning this month.
     expect(SmsMessage::query()->where('kind', 'overdue_reminder')->pluck('subject')->all())->toBe(['bill:'.$october->id])
         ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)
-        ->toBe('Dear Texted 8, your Belbur Aqua account has an outstanding balance of KES 4,300.00, overdue since 5 Sep 2026. To avoid disconnection, please pay via M-Pesa Paybill 522533, Account 8104670 promptly. Queries: 0720000000.');
+        ->toBe('Dear Texted 8, KES 4,300.00 on your Belbur Aqua account has been overdue since 5 Sep 2026. To avoid disconnection, please pay via M-Pesa Paybill 522533, Account 8104670 promptly. Queries: 0720000000.');
 });
 
 it('lists customers due for disconnection and every message for administrators', function () {

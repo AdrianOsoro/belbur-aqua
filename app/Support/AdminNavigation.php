@@ -156,7 +156,10 @@ final class AdminNavigation
         return Cache::remember('admin-navigation-badges', 60, fn () => array_filter([
             'admin.jobs.index' => WorkOrder::query()->open()->count(),
             'admin.payments.mpesa' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW])->count(),
-            'admin.messages.bills' => SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->count(),
+            'admin.messages.bills' => SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
+                // Not texts for bills past their due date: they are skipped, not sent.
+                ->where(fn ($q) => $q->where('subject', 'like', 'bill:%:corrected:%')
+                    ->orWhereIn('subject', DB::table('bills')->where('due_date', '>=', BusinessDate::today()->toDateString())->selectRaw("CONCAT('bill:', id)")))->count(),
             'admin.reconnections.index' => DB::table('reconnection_requests')->where('status', 'PENDING')->count(),
             'admin.disconnections.index' => DB::query()->fromSub(app(CollectionsWorklist::class)->dueForDisconnection(), 'due')->count(),
         ]));

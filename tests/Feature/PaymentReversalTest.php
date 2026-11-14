@@ -39,6 +39,8 @@ beforeEach(function () {
             'billing_period' => '2026-10-01', 'previous_reading' => '0', 'current_reading' => '10', 'consumption' => '10', 'rate_per_m3' => '100.00',
             'consumption_charge' => $billAmount, 'standing_fee' => '0.00', 'total_charges' => $billAmount, 'due_date' => '2026-10-16', 'status' => 'UNPAID',
         ]);
+        // Issued the day it was read, before the payments below (statements date a bill by its issue day).
+        $bill->forceFill(['created_at' => '2026-10-04 06:00:00'])->saveQuietly();
 
         return [$customer, $bill];
     };

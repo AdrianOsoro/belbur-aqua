@@ -42,20 +42,44 @@ new #[Title('Settings')] class extends Component
         $this->loadValues();
     }
 
-    private function loadValues(): void
+    /** @var array<string, mixed> the values as the page loaded them */
+    #[\Livewire\Attributes\Locked]
+    public array $loaded = [];
+
+    /** Load every setting, or only one tab's (saving one tab kept throwing away unsaved edits on the others). */
+    private function loadValues(?string $group = null): void
     {
         foreach (Settings::DEFINITIONS as $key => $definition) {
+            if ($group !== null && ($definition['group'] ?? null) !== $group) {
+                continue;
+            }
             $value = config($key);
-            $this->values[Settings::field($key)] = $definition['type'] === 'boolean' ? (bool) $value : (string) $value;
+            $field = Settings::field($key);
+            $this->values[$field] = $definition['type'] === 'boolean' ? (bool) $value : (string) $value;
+            $this->loaded[$field] = $this->values[$field];
         }
     }
 
     public function save(string $group): void
     {
         $this->resetValidation();
+        // Only what this admin changed, and not over a change someone else saved since the page opened: the whole
+        // tab used to be saved from the page's copy, undoing another admin's "Pause all texts" or Paybill.
         $values = [];
         foreach (Settings::group($group) as $key => $definition) {
-            $values[$key] = $this->values[Settings::field($key)] ?? null;
+            $field = Settings::field($key);
+            $mine = $this->values[$field] ?? null;
+            // (Strictly: "08104670" and "8104670" are different account numbers, not the same number.)
+            if ($mine === ($this->loaded[$field] ?? null)) {
+                continue;
+            }
+            $stored = $definition['type'] === 'boolean' ? (bool) config($key) : (string) config($key);
+            if ($stored !== ($this->loaded[$field] ?? null) && $stored !== $mine) {
+                $this->addError('values.'.$field, $definition['label'].' was changed by someone else since you opened this page (it is now "'.(is_bool($stored) ? ($stored ? 'on' : 'off') : $stored).'"). Reload the page, then change it again if needed.');
+
+                return;
+            }
+            $values[$key] = $mine;
         }
         try {
             $changed = Settings::save($values, Auth::user());
@@ -63,7 +87,7 @@ new #[Title('Settings')] class extends Component
             // Show each error beside its field (values.<field>).
             throw \Illuminate\Validation\ValidationException::withMessages(collect($e->errors())->mapWithKeys(fn ($messages, $field) => ['values.'.$field => $messages])->all());
         }
-        $this->loadValues();
+        $this->loadValues($group);
         $this->dispatch('toast', message: $changed === [] ? 'Nothing changed.' : 'Saved '.count($changed).' '.Str::plural('setting', count($changed)).'.', type: 'success');
     }
 
@@ -72,7 +96,7 @@ new #[Title('Settings')] class extends Component
         Settings::reset(Settings::key($field), Auth::user());
         // The default comes back from config on the next request; reload it now from the config files.
         config([Settings::key($field) => data_get(require config_path(Str::before(Settings::key($field), '.').'.php'), Str::after(Settings::key($field), '.'))]);
-        $this->loadValues();
+        $this->loadValues(Settings::DEFINITIONS[Settings::key($field)]['group'] ?? null);
         $this->dispatch('toast', message: 'Returned to the default.', type: 'success');
     }
 
@@ -82,16 +106,34 @@ new #[Title('Settings')] class extends Component
         $this->reset('zoneName');
     }
 
+    /** A zone merged or deleted by another administrator since the page opened: say so, not a 404. */
+    private function zoneOrGone(?int $id): ?Zone
+    {
+        $zone = $id === null ? null : Zone::query()->find($id);
+        if ($zone === null) {
+            $this->reset('renamingId', 'renameTo', 'mergingId', 'mergeInto');
+            $this->dispatch('toast', message: 'That zone was merged or deleted by another administrator meanwhile: nothing changed.', type: 'error');
+        }
+
+        return $zone;
+    }
+
     public function startRename(int $id): void
     {
+        if (($zone = $this->zoneOrGone($id)) === null) {
+            return;
+        }
         $this->renamingId = $id;
-        $this->renameTo = Zone::query()->findOrFail($id)->name;
+        $this->renameTo = $zone->name;
         $this->mergingId = null;
     }
 
     public function rename(ZoneService $zones): void
     {
-        $zones->rename(Zone::query()->findOrFail($this->renamingId), $this->renameTo, Auth::user());
+        if (($zone = $this->zoneOrGone($this->renamingId)) === null) {
+            return;
+        }
+        $zones->rename($zone, $this->renameTo, Auth::user());
         $this->reset('renamingId', 'renameTo');
     }
 
@@ -104,15 +146,28 @@ new #[Title('Settings')] class extends Component
 
     public function merge(ZoneService $zones): void
     {
-        $this->validate(['mergeInto' => ['required', 'integer', 'exists:zones,id']], ['mergeInto.required' => 'Choose the zone to merge into.']);
-        $moved = $zones->merge(Zone::query()->findOrFail($this->mergingId), Zone::query()->findOrFail((int) $this->mergeInto), Auth::user());
+        $this->validate(['mergeInto' => ['required', 'integer', 'exists:zones,id']], ['mergeInto.required' => 'Choose the zone to merge into.',
+            'mergeInto.exists' => 'That zone was merged or deleted by another administrator meanwhile: choose another.']);
+        if (($from = $this->zoneOrGone($this->mergingId)) === null) {
+            return;
+        }
+        $moved = $zones->merge($from, Zone::query()->findOrFail((int) $this->mergeInto), Auth::user());
         $this->reset('mergingId', 'mergeInto');
         $this->dispatch('toast', message: "Merged: {$moved} ".Str::plural('connection', $moved).' moved.', type: 'success');
     }
 
     public function deleteZone(int $id, ZoneService $zones): void
     {
-        $zones->delete(Zone::query()->findOrFail($id), Auth::user());
+        $zone = Zone::query()->find($id);
+        if ($zone === null) {
+            return;
+        }
+        try {
+            $zones->delete($zone, Auth::user());
+            $this->dispatch('toast', message: 'Zone '.$zone->name.' deleted.', type: 'success');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+        }
     }
 
     public function move(int $id, int $direction, ZoneService $zones): void
@@ -137,6 +192,7 @@ new #[Title('Settings')] class extends Component
             'zones' => $this->tab === 'zones'
                 ? Zone::query()->orderBy('sort_order')->orderBy('name')->get()->each(function (Zone $zone) {
                     $zone->setAttribute('connection_count', DB::table('connections')->where('zone', $zone->name)->count());
+                    $zone->setAttribute('has_jobs', DB::table('work_orders')->where('zone', $zone->name)->exists());
                 })
                 : collect(),
         ];
@@ -167,24 +223,28 @@ new #[Title('Settings')] class extends Component
                         <flux:checkbox wire:model="values.{{ $field }}" :label="$definition['label']" />
                     @elseif ($definition['type'] === 'template')
                         <flux:textarea wire:model.live.debounce.500ms="values.{{ $field }}" :label="$definition['label']" rows="4" />
-                        @php($text = (string) ($values[$field] ?? ''))
+                        {{-- Counted as it will be sent: curly quotes and dashes become plain ones. --}}
+                        @php($text = \App\Sms\Messenger::plain((string) ($values[$field] ?? ''), false))
                         <p class="text-xs text-zinc-500">
                             {{ mb_strlen($text) }} characters · about {{ MessageTemplate::parts($text) }} SMS {{ Str::plural('part', MessageTemplate::parts($text)) }} before placeholders are filled.
-                            Placeholders: {{ implode(' ', array_merge(Settings::COMMON_PLACEHOLDERS, $definition['placeholders'] ?? [])) }}
+                            Placeholders: {{ implode(' ', array_unique(array_merge(Settings::COMMON_PLACEHOLDERS, $definition['placeholders'] ?? []))) }}
                         </p>
-                        @if ($text !== '' && MessageTemplate::parts($text) > 0 && preg_match('/[^\x0A\x0D\x20-\x7E]/u', $text))
+                        @if ($text !== '' && ! MessageTemplate::gsm($text))
                             <p class="text-xs text-amber-700">This text has a special character (for example ³, → or an emoji). Each SMS part then holds 70 characters instead of 160, which roughly doubles the cost.</p>
                         @endif
                     @else
                         <flux:input wire:model="values.{{ $field }}" :label="$definition['label']" :type="in_array($definition['type'], ['integer', 'money'], true) ? 'number' : 'text'" :step="$definition['type'] === 'money' ? '0.01' : '1'" />
                     @endif
                     @if (isset($definition['help']))<p class="text-xs text-zinc-500">{{ $definition['help'] }}</p>@endif
-                    <flux:error name="values.{{ $field }}" />
+                    {{-- (A labelled textarea shows its own error: shown twice.) --}}
+                    {{-- (Labelled inputs show their own error; only checkboxes need one here.) --}}
+                    @if ($definition['type'] === 'boolean')<flux:error name="values.{{ $field }}" />@endif
                     @if (array_key_exists($key, $saved))
                         <button type="button" class="text-xs text-zinc-500 underline" wire:click="resetSetting('{{ $field }}')" wire:confirm="Return this setting to its default?">Use default</button>
                     @endif
                 </div>
             @endforeach
+            @if ($errors->any())<p class="text-sm text-red-600" role="alert">Not saved: check the messages above.</p>@endif
             <flux:button type="submit" variant="primary">Save {{ strtolower($groups[$tab]) }}</flux:button>
         </form>
     @else
@@ -235,7 +295,7 @@ new #[Title('Settings')] class extends Component
                                         <flux:menu>
                                             <flux:menu.item icon="pencil" wire:click="startRename({{ $zone->id }})">Rename</flux:menu.item>
                                             <flux:menu.item icon="arrows-pointing-in" wire:click="startMerge({{ $zone->id }})">Merge into another zone</flux:menu.item>
-                                            @if ($zone->connection_count === 0)
+                                            @if ($zone->connection_count === 0 && ! $zone->has_jobs)
                                                 <flux:menu.item icon="trash" variant="danger" wire:click="deleteZone({{ $zone->id }})">Delete</flux:menu.item>
                                             @endif
                                         </flux:menu>

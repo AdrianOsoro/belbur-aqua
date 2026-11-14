@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Support\Decimal;
@@ -31,8 +32,11 @@ final class MeterReadings
             DB::table('bills')
                 ->join('meter_readings', 'meter_readings.id', '=', 'bills.meter_reading_id')
                 ->where('meter_readings.meter_installation_id', $installation->id)
+                // Actual readings only: an estimate (or the one being replaced) is not usual use.
+                ->where('meter_readings.is_estimated', false)
                 ->orderByDesc('bills.billing_period')->limit($bills)
-                ->select('bills.consumption'),
+                // Per month: a bill covering two missed months counts as two months' use, not one big month.
+                ->selectRaw('bills.consumption / GREATEST(bills.months_covered, 1) AS consumption'),
             'recent_bills',
         )->avg('consumption');
 
@@ -71,11 +75,12 @@ final class MeterReadings
             $query->whereKey((int) $id);
         } elseif ($search !== '') {
             $like = '%'.addcslashes($search, '%_\\').'%';
-            $query->where(function (Builder $query) use ($like, $id, $isReadingId) {
+            $meterLike = '%'.addcslashes(Meter::clean($search), '%_\\').'%';
+            $query->where(function (Builder $query) use ($like, $meterLike, $id, $isReadingId) {
                 $query->whereHas('meterInstallation.connection.customer', fn (Builder $query) => $query
                     ->where('name', 'ilike', $like)->orWhere('customer_number', 'ilike', $like))
                     ->orWhereHas('meterInstallation.connection', fn (Builder $query) => $query->where('connection_number', 'ilike', $like))
-                    ->orWhereHas('meterInstallation.meter', fn (Builder $query) => $query->where('meter_number', 'ilike', $like));
+                    ->orWhereHas('meterInstallation.meter', fn (Builder $query) => $query->where('meter_number', 'ilike', $like)->orWhere('meter_number', 'ilike', $meterLike));
                 if ($isReadingId) {
                     $query->orWhereKey((int) $id);
                 }

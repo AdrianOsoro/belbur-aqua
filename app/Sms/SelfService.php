@@ -38,20 +38,43 @@ final class SelfService
         }
         // The first word, ignoring punctuation and tabs: "Stop.", "STOP!" and "Stop\tplease" all mean STOP.
         $keyword = preg_match('/\p{L}+/u', $text, $word) === 1 ? mb_strtoupper($word[0]) : '';
+        // Spelled out with dots or spaces ("S.T.O.P", "s t o p"): the letters of a short text taken together.
+        $letters = mb_strtoupper((string) preg_replace('/[^\p{L}]/u', '', $text));
+        if (mb_strlen($letters) <= 11 && in_array($letters, [...self::STOP, ...self::START, 'BAL', 'BALANCE', 'SALIO'], true)) {
+            $keyword = $letters;
+        }
         // An opt-out is recorded every time, even when the reply below is rate-limited.
         $optOut = match (true) {
             in_array($keyword, self::STOP, true) => true,
             in_array($keyword, self::START, true) => false,
             default => null,
         };
-        if ($optOut !== null) {
-            $this->setOptOut($everyone, $optOut, $phone);
+        // A repeated STOP (or START) changes nothing and gets no second confirmation text; one that changes
+        // something is always confirmed (it was silent if another reply went out in the last ten minutes).
+        $changed = $optOut !== null && $this->setOptOut($everyone, $optOut, $phone);
+        if ($optOut !== null && ! $changed) {
+            return;
         }
-        if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10))) {
+        if (! Cache::add('sms-self-service:'.$phone, true, now()->addMinutes(10)) && ! $changed) {
+            return;
+        }
+        // And at most DAILY_REPLIES replies a day per number, whatever it texts: two phones auto-replying to
+        // each other with "BAL" could otherwise cost a text every ten minutes all day.
+        $isBalance = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true);
+        // Counted in texts sent: a balance goes once per account on a shared phone.
+        $texts = $isBalance ? $customers->count() : 1;
+        Cache::add('sms-self-service-day:'.$phone, 0, now()->addDay());
+        // (A STOP or START that changed something is always confirmed: the customer must know it took.)
+        if (! $changed && (int) Cache::get('sms-self-service-day:'.$phone, 0) + $texts > self::DAILY_REPLIES) {
+            return;
+        }
+        Cache::increment('sms-self-service-day:'.$phone, $texts);
+        // The help text at most once a day per number: a phone that auto-replies would otherwise get it every
+        // ten minutes, 144 texts a day. BAL, STOP and START are always answered (within the ten minutes).
+        if ($optOut === null && ! $isBalance && ! Cache::add('sms-self-service-help:'.$phone, true, now()->addDay())) {
             return;
         }
         $phoneLine = filled(config('billing.business.phone')) ? ' Queries: '.config('billing.business.phone').'.' : '';
-        $isBalance = in_array($keyword, ['BAL', 'BALANCE', 'SALIO'], true);
         // A balance is per account; a STOP/START confirmation or the help text goes to the phone once.
         foreach ($isBalance ? $customers : $customers->take(1) as $customer) {
             $body = match (true) {
@@ -60,28 +83,39 @@ final class SelfService
                 $isBalance => $this->balanceText($customer).$phoneLine,
                 default => 'Belbur Aqua: text BAL to get your water balance, or STOP to stop announcements.'.$phoneLine,
             };
-            $this->messenger->queue($customer, 'self_service', $body, toPhone: $phone);
+            // (A STOP or START confirmation is marked: it is still news after a pause, unlike a balance an hour old.
+            // Dropped as out of date, the customer never learnt the opt-out took, and a second STOP got no reply.)
+            $this->messenger->queue($customer, 'self_service', $body, $optOut !== null ? 'opt:'.($optOut ? 'stop' : 'start').':'.$phone.':'.now()->format('YmdHisv') : null, toPhone: $phone);
         }
     }
+
+    private const DAILY_REPLIES = 6;
 
     /** Words that stop announcements (English and Swahili), and words that turn them back on. */
     private const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'ACHA', 'SITISHA'];
 
     private const START = ['START', 'ANZA'];
 
-    /** @param  Collection<int, Customer>  $customers */
-    private function setOptOut(Collection $customers, bool $optOut, string $phone): void
+    /**
+     * @param  Collection<int, Customer>  $customers
+     * @return bool whether any account changed
+     */
+    private function setOptOut(Collection $customers, bool $optOut, string $phone): bool
     {
+        $changed = false;
         foreach ($customers as $customer) {
             if ($customer->sms_opt_out === $optOut) {
                 continue;
             }
+            $changed = true;
             DB::transaction(function () use ($customer, $optOut, $phone) {
                 $customer->update(['sms_opt_out' => $optOut]);
                 ActivityLog::record($optOut ? 'announcements stopped' : 'announcements restarted', $customer, ['sms_opt_out' => [! $optOut, $optOut]],
                     ($optOut ? 'Customer texted STOP from ' : 'Customer texted START from ').$phone.($optOut ? ': no more announcements.' : ': announcements on again.'));
             });
         }
+
+        return $changed;
     }
 
     private function balanceText(Customer $customer): string

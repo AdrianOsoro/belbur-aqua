@@ -115,6 +115,15 @@ new class extends Component
     {
         abort_unless(Gate::allows('manage'), 403);
         $this->validateFee();
+        // (Refused here, before the summary: "Charge KES 0.00", or a charge to an inactive customer, was offered and
+        // refused only on Charge.)
+        if (\App\Support\Decimal::compare($this->feeTotal(), '0') <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['standardFee' => 'The total New Service Fee must be greater than zero.']);
+        }
+        $customer = Connection::query()->with('customer')->find($this->selectedConnectionId)?->customer;
+        if ($customer !== null && $customer->status !== 'ACTIVE') {
+            throw \Illuminate\Validation\ValidationException::withMessages(['connection' => $customer->name.' is inactive: reactivate the customer before charging a fee.']);
+        }
         Flux::modal('confirm-service-fee')->show();
     }
 
@@ -129,14 +138,23 @@ new class extends Component
             ->findOrFail($this->selectedConnectionId);
 
 
-        $service->create(
-            $connection,
-            $this->standardFee,
-            $this->pipingFee,
-            Carbon::parse($this->assessedAt),
-            Auth::user(),
-            $this->feeNotes ?: null,
-        );
+        try {
+            $service->create(
+                $connection,
+                $this->standardFee,
+                $this->pipingFee,
+                Carbon::parse($this->assessedAt),
+                Auth::user(),
+                $this->feeNotes ?: null,
+            );
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // Refused behind the confirm dialog (closed or charged by someone else meanwhile): say so in front of it.
+            if (isset($e->errors()['connection'])) {
+                Flux::modal('confirm-service-fee')->close();
+                $this->dispatch('toast', message: (string) collect($e->errors()['connection'])->first(), type: 'error');
+            }
+            throw $e;
+        }
 
 
         $this->successMessage =
@@ -148,12 +166,22 @@ new class extends Component
     }
 
     /** Standard plus piping fee, as entered. */
+    /**
+     * A typed fee as an amount for display: one the browser takes but is not a plain amount ("1e3", " 500") counts
+     * as nothing here (the fee is refused on its own field); it threw, an error page, even before Review.
+     */
+    public function plainAmount(mixed $value): string
+    {
+        try {
+            return \App\Support\Decimal::normalize(is_numeric($value) ? (string) $value : '0');
+        } catch (\InvalidArgumentException) {
+            return '0.00';
+        }
+    }
+
     private function feeTotal(): string
     {
-        return \App\Support\Decimal::add(
-            \App\Support\Decimal::normalize(is_numeric($this->standardFee) ? (string) $this->standardFee : '0'),
-            \App\Support\Decimal::normalize(is_numeric($this->pipingFee) ? (string) $this->pipingFee : '0'),
-        );
+        return \App\Support\Decimal::add($this->plainAmount($this->standardFee), $this->plainAmount($this->pipingFee));
     }
 
     private function validateFee(): void
@@ -169,17 +197,33 @@ new class extends Component
                 'required',
                 'numeric',
                 'min:0',
+                // (A plain amount: "1e3" and " 500" are numbers to PHP, not to the fee.)
+                'regex:/^\d+(\.\d{1,2})?$/',
             ],
 
             'pipingFee' => [
                 'required',
                 'numeric',
                 'min:0',
+                // (A plain amount: "1e3" and " 500" are numbers to PHP, not to the fee.)
+                'regex:/^\d+(\.\d{1,2})?$/',
             ],
 
             'assessedAt' => [
+                'bail',
                 'required',
                 'date',
+                // (Checked at review, as Record payment does: refused only on "Charge", after the summary.)
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $date = Carbon::parse((string) $value);
+                    if (\App\Support\BusinessDate::isFuture($date)) {
+                        $fail('The assessment date cannot be in the future.');
+                    } elseif (\App\Support\BusinessDate::isLongAgo($date)) {
+                        $fail('The assessment date '.\App\Support\BusinessDate::LONG_AGO_MESSAGE);
+                    } elseif (app(\App\Services\BillingPeriodService::class)->isClosed($date)) {
+                        $fail($date->format('F Y').' is closed: date the fee in an open month (today, usually).');
+                    }
+                },
             ],
 
             'feeNotes' => [
@@ -187,6 +231,9 @@ new class extends Component
                 'string',
                 'max:2000',
             ],
+        ], [
+            'standardFee.regex' => 'Enter the fee in shillings, e.g. 1500 or 1500.50.',
+            'pipingFee.regex' => 'Enter the fee in shillings, e.g. 1500 or 1500.50.',
         ]);
     }
 
@@ -246,6 +293,12 @@ new class extends Component
 
 
     @error('customer')
+        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+            {{ $message }}
+        </div>
+    @enderror
+    {{-- (A refusal from the fee itself, e.g. already charged by another admin, was shown nowhere.) --}}
+    @error('connection')
         <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
             {{ $message }}
         </div>
@@ -485,7 +538,9 @@ new class extends Component
                     </div>
 
 
-                    @if (! $serviceFee)
+                    @if (! $serviceFee && $selectedConnection->status === 'CLOSED')
+                        <x-ui.notice variant="warning">{{ $selectedConnection->connection_number }} is closed: no new-service fee can be charged.</x-ui.notice>
+                    @elseif (! $serviceFee)
 
                         {{-- ================================================= --}}
                         {{-- CREATE FEE --}}
@@ -558,8 +613,8 @@ new class extends Component
                             <x-ui.confirm name="confirm-service-fee" title="Charge the new service fee?" action="createServiceFee" confirmLabel="Charge {{ 'KES '.\App\Support\Decimal::format($feeTotal) }}">
                                 <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is charged now:</p>
                                 <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                                    <dt class="text-zinc-500">Standard fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standardFee) ? (string) $standardFee : '0')" /></dd>
-                                    <dt class="text-zinc-500">Piping fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($pipingFee) ? (string) $pipingFee : '0')" /></dd>
+                                    <dt class="text-zinc-500">Standard fee</dt><dd><x-ui.money :amount="$this->plainAmount($standardFee)" /></dd>
+                                    <dt class="text-zinc-500">Piping fee</dt><dd><x-ui.money :amount="$this->plainAmount($pipingFee)" /></dd>
                                     <dt class="font-medium">Total</dt><dd class="font-semibold"><x-ui.money :amount="$feeTotal" /></dd>
                                 </dl>
                                 <p>Any credit on the account pays it straight away. Taking it back later needs an account adjustment.</p>
@@ -655,7 +710,7 @@ new class extends Component
                         {{-- RECORD PAYMENT --}}
                         {{-- ================================================= --}}
 
-                        @if ($status !== 'PAID')
+                        @if (! in_array($status, ['PAID', 'WAIVED'], true))
                             {{-- Fee payments use the one Record payment screen, so they get the same
                                  checks, confirmation step and receipt as every other payment. --}}
                             <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5">

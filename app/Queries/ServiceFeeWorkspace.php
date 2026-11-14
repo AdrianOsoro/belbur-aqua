@@ -4,6 +4,7 @@ namespace App\Queries;
 
 use App\Models\Connection;
 use App\Models\ServiceFee;
+use App\Services\AccountSettlementService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -55,13 +56,14 @@ final class ServiceFeeWorkspace
     {
         $owed = fn ($query) => $query->whereHas('serviceFee', fn ($query) => $query->whereRaw(
             'standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)'
-        ));
+        )->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id))"));
 
         return Connection::query()
             ->where(fn ($query) => match ($view) {
                 'owed' => $owed($query),
-                'unset' => $query->whereDoesntHave('serviceFee'),
-                default => $query->whereDoesntHave('serviceFee')->orWhere(fn ($query) => $owed($query)),
+                // (Not a closed connection: no fee can be charged there, and it was listed as still to set.)
+                'unset' => $query->whereDoesntHave('serviceFee')->where('status', '!=', 'CLOSED'),
+                default => $query->where(fn ($query) => $query->whereDoesntHave('serviceFee')->where('status', '!=', 'CLOSED'))->orWhere(fn ($query) => $owed($query)),
             })
             ->whereHas('customer', fn ($query) => $query->where('status', 'ACTIVE'));
     }
@@ -88,10 +90,10 @@ final class ServiceFeeWorkspace
             'serviceFee' => $fee,
             'required' => $required,
             'paid' => $paid,
-            'balance' => $balance,
-            'status' => Decimal::compare($paid, '0.00', 2) === 0
+            'balance' => $fee->isWaived() ? '0.00' : $balance,
+            'status' => $fee->isWaived() ? 'WAIVED' : (Decimal::compare($paid, '0.00', 2) === 0
                 ? 'UNPAID'
-                : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : 'PARTIALLY_PAID'),
+                : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : 'PARTIALLY_PAID')),
             'payments' => $fee->payments()->orderByDesc('payments.paid_at')->orderByDesc('payments.id')->paginate($perPage, ['*'], $pageName),
         ];
     }

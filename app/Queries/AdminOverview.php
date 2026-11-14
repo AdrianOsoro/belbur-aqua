@@ -2,14 +2,15 @@
 
 namespace App\Queries;
 
-use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceInterruption;
 use App\Models\WorkOrder;
+use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -52,14 +53,23 @@ final class AdminOverview
     public function data(): array
     {
         $today = BusinessDate::today();
-        $month = $today->startOfMonth();
-        $run = $this->billingRun->summary($month);
+        // Readings and bills: the month being read (in early November, October). Money: this calendar month.
+        $month = ReadingRound::openMonth();
+        $calendarMonth = $today->startOfMonth();
+        // The agent's round: active connections only, as on the list below (a disconnected meter's final bill
+        // is for the billing run, and counted it as "to read" though no one would read it).
+        $run = $this->billingRun->summary($month, includeDisconnected: false);
 
         // Payment instants are stored in UTC; the month boundaries are Nairobi midnights.
-        $collected = Payment::query()->counted()
-            ->where('paid_at', '>=', BusinessDate::instant($month))
-            ->where('paid_at', '<', BusinessDate::instant($month->addMonth()))
-            ->sum('amount');
+        // As the finance report: money received this month less payments reversed this month (a transfer moves
+        // money between accounts, so neither side counts). Counting only payments still standing changed a
+        // past month's figure whenever an old payment was reversed.
+        $from = BusinessDate::instant($calendarMonth);
+        $to = BusinessDate::instant($calendarMonth->addMonth());
+        $collected = Decimal::subtract(
+            Decimal::normalize((string) Payment::query()->whereNull('transferred_from_payment_id')->where('paid_at', '>=', $from)->where('paid_at', '<', $to)->sum('amount')),
+            Decimal::normalize((string) Payment::query()->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', $from)->where('reversed_at', '<', $to)->sum('amount')),
+        );
 
         // The worklist rows carry the full count and total (window functions run before LIMIT),
         // so the overdue figures cost one scan instead of three.
@@ -77,6 +87,7 @@ final class AdminOverview
 
         return [
             'month' => $month,
+            'calendarMonth' => $calendarMonth,
             'monthStatus' => $run['status'],
             'readingsDone' => $run['billed_connections'],
             'readingsExpected' => $run['billed_connections'] + $run['missing_readings'],
@@ -107,25 +118,21 @@ final class AdminOverview
     }
 
     /**
-     * Customers with water bills past their due date and not fully paid: amount and oldest due date.
-     * Bill status is kept current by every allocation write (and checked by Data Health), so only
-     * UNPAID and PARTIALLY_PAID bills are read; the outstanding amount is still computed from allocations.
+     * Customers owing something past its due date (AccountService::overdueChargesQuery: water bills, opening
+     * and debit balances), capped at what they really owe for water: the dashboard listed customers in
+     * credit as overdue, and left out opening arrears.
      */
     private function overdueByCustomer(CarbonImmutable $today): Builder
     {
-        $unpaid = DB::table('bills')
-            ->join('connections', 'connections.id', '=', 'bills.connection_id')
-            ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
-            ->whereIn('bills.status', Bill::OPEN_STATUSES)
-            ->where('bills.due_date', '<', $today->toDateString())
-            ->groupBy('bills.id', 'bills.total_charges', 'bills.due_date', 'connections.customer_id')
-            ->havingRaw('bills.total_charges > COALESCE(SUM(payment_allocations.amount), 0)')
-            ->selectRaw('connections.customer_id, bills.due_date, bills.total_charges - COALESCE(SUM(payment_allocations.amount), 0) AS outstanding');
+        $accounts = app(AccountService::class);
+        $overdue = $accounts->overdueChargesQuery($today->toDateString(), false);
+        $candidates = array_map('intval', (clone $overdue)->pluck('customer_id')->all());
 
-        return DB::query()->fromSub($unpaid, 'unpaid')
+        return DB::query()->fromSub($overdue, 'unpaid')
             ->join('customers', 'customers.id', '=', 'unpaid.customer_id')
+            ->leftJoinSub($accounts->overdueWaterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'unpaid.customer_id')
             ->where('customers.status', 'ACTIVE')
-            ->groupBy('customers.id', 'customers.name', 'customers.customer_number')
-            ->selectRaw('customers.id, customers.name, customers.customer_number, SUM(unpaid.outstanding) AS overdue, MIN(unpaid.due_date) AS since');
+            ->whereRaw('LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) > 0')
+            ->selectRaw('customers.id, customers.name, customers.customer_number, LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) AS overdue, unpaid.since');
     }
 }

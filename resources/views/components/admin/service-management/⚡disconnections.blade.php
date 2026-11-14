@@ -1,7 +1,8 @@
 <?php
 
-use App\Queries\ConnectionSearch;
 use App\Models\Connection;
+use App\Queries\CollectionsWorklist;
+use App\Queries\ConnectionSearch;
 use App\Services\AccountService;
 use App\Services\ConnectionStatusService;
 use Carbon\Carbon;
@@ -13,7 +14,6 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
-use App\Queries\CollectionsWorklist;
 
 new class extends Component
 {
@@ -122,30 +122,48 @@ new class extends Component
     public function sendSelectedToField(): void
     {
         $count = 0;
-        foreach ($this->selectedIds() as $connectionId) {
-            $this->orderDisconnection($connectionId);
-            $count++;
+        $already = 0;
+        $skipped = [];
+        // Every ticked row, not only those still listed: one that left the list since the page opened (paid, on a
+        // plan or hold) was dropped without a word.
+        foreach (array_values(array_unique(array_map('intval', $this->selected))) as $connectionId) {
+            try {
+                $this->raiseDisconnectionJob($connectionId, $created);
+                $created ? $count++ : $already++;
+            } catch (ValidationException $e) {
+                $skipped[] = collect($e->errors())->flatten()->first();
+            }
         }
         $this->selected = [];
-        $this->successMessage = $count.' '.Str::plural('customer', $count).' added to the field list (Jobs). Print it from Jobs → Print field list.';
+        $this->successMessage = $count.' '.Str::plural('customer', $count).' added to the field list (Jobs). Print it from Jobs → Print field list.'
+            .($already > 0 ? ' '.$already.' '.($already === 1 ? 'was' : 'were').' already on it.' : '')
+            .($skipped === [] ? '' : ' Not added: '.implode(' ', $skipped));
     }
 
     public function reviewBulk(): void
     {
         $this->bulkResult = null;
-        $this->validate([
+        $this->validate(...$this->bulkRules());
+        Flux::modal('confirm-bulk-disconnect')->show();
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, string>} the bulk form's rules and messages */
+    private function bulkRules(): array
+    {
+        return [[
             'selected' => ['required', 'array', 'min:1'],
-            'bulkDate' => ['required', 'date'],
+            'bulkDate' => ['bail', 'required', 'date', 'before_or_equal:'.\App\Support\BusinessDate::today()->toDateString(), fn (string $attribute, mixed $value, \Closure $fail) => \App\Support\BusinessDate::isLongAgo(Carbon::parse((string) $value)) ? $fail('The disconnection date '.\App\Support\BusinessDate::LONG_AGO_MESSAGE) : null],
             'bulkReason' => ['required', 'string', 'max:255'],
             'bulkNotes' => ['nullable', 'string', 'max:2000'],
-        ], ['selected.required' => 'Tick the customers to disconnect first.']);
-        Flux::modal('confirm-bulk-disconnect')->show();
+        ], ['selected.required' => 'Tick the customers to disconnect first.', 'bulkDate.before_or_equal' => 'The disconnection date cannot be in the future.']];
     }
 
     /** Record the disconnection of every ticked connection, each on its own; one failing does not stop the rest. */
     public function disconnectSelected(ConnectionStatusService $service): void
     {
-        $this->validate(['bulkDate' => ['required', 'date'], 'bulkReason' => ['required', 'string', 'max:255'], 'bulkNotes' => ['nullable', 'string', 'max:2000']]);
+        // (The same checks as before the dialog opened: its date can be changed inside it, and 2016 typed there failed
+        // every ticked row instead of the field.)
+        $this->validate(...$this->bulkRules());
         $result = ['done' => [], 'failed' => []];
         foreach ($this->selectedIds() as $connectionId) {
             $connection = Connection::query()->with('customer:id,name')->find($connectionId);
@@ -182,7 +200,6 @@ new class extends Component
 
     public ?string $successMessage = null;
 
-
     public function mount(): void
     {
         $this->bulkDate = \App\Support\BusinessDate::today()->toDateString();
@@ -204,17 +221,41 @@ new class extends Component
         }
     }
 
-
     /** Send someone to turn the water off: a job on the field list, closed when the disconnection is recorded. */
     public function orderDisconnection(int $connectionId): void
     {
-        $connection = Connection::query()->with('customer')->where('status', 'ACTIVE')->findOrFail($connectionId);
-        $order = app(\App\Services\WorkOrderService::class)->raise('disconnection:'.$connection->id, [
-            'type' => 'DISCONNECTION', 'connection_id' => $connection->id,
-            'title' => 'Disconnect '.$connection->connection_number.' for arrears',
-            'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.',
-        ], Auth::user());
-        $this->successMessage = $order->number().' is on the field list for '.$connection->customer->name.'.';
+        try {
+            $this->successMessage = $this->raiseDisconnectionJob($connectionId);
+        } catch (ValidationException $e) {
+            $this->successMessage = null;
+            $this->dispatch('toast', message: collect($e->errors())->flatten()->first(), type: 'error');
+        }
+    }
+
+    /**
+     * Raise the field job, checked again under the customer's lock: a page opened earlier may still list a customer
+     * who has since paid, agreed a plan or been put on hold (which cancel open jobs under the same lock).
+     */
+    private function raiseDisconnectionJob(int $connectionId, ?bool &$created = null): string
+    {
+        return DB::transaction(function () use ($connectionId, &$created) {
+            $connection = Connection::query()->with('customer')->find($connectionId);
+            if ($connection === null || $connection->status !== 'ACTIVE') {
+                throw ValidationException::withMessages(['field' => ($connection?->connection_number ?? 'This connection').' is no longer connected: nothing to send.']);
+            }
+            \App\Models\Customer::query()->lockForUpdate()->findOrFail($connection->customer_id);
+            if (! app(CollectionsWorklist::class)->isDue($connection->customer_id)) {
+                throw ValidationException::withMessages(['field' => $connection->customer->name.' is no longer due for disconnection (paid, on a payment plan or on hold).']);
+            }
+            $order = app(\App\Services\WorkOrderService::class)->raise('disconnection:'.$connection->id, [
+                'type' => 'DISCONNECTION', 'connection_id' => $connection->id,
+                'title' => 'Disconnect '.$connection->connection_number.' for arrears',
+                'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.',
+            ], Auth::user());
+            $created = $order->wasRecentlyCreated;
+
+            return $order->number().($created ? ' is on' : ' was already on').' the field list for '.$connection->customer->name.'.';
+        });
     }
 
     public function selectConnection(int $connectionId): void
@@ -242,7 +283,6 @@ new class extends Component
         $this->resetValidation();
     }
 
-
     public function clearSelection(): void
     {
         $this->selectedConnectionId = null;
@@ -262,7 +302,6 @@ new class extends Component
         $this->resetValidation();
     }
 
-
     /** Validate the form, then ask the administrator to confirm before anything changes. */
     public function review(): void
     {
@@ -276,15 +315,12 @@ new class extends Component
     ): void {
         $this->validateDisconnection();
 
-
         $connection = Connection::query()
             ->findOrFail($this->selectedConnectionId);
-
 
         $customerName = $connection->customer->name;
         $queue = $this->queue();
         $position = array_search($connection->id, $queue, true);
-
 
         $service->disconnect(
             $connection,
@@ -295,7 +331,6 @@ new class extends Component
             $this->operationKey,
             $this->expectedStatusEventId,
         );
-
 
         $currentStatus = $connection->fresh()->status;
         $message =
@@ -321,8 +356,13 @@ new class extends Component
             ],
 
             'effectiveDate' => [
+                'bail',
                 'required',
                 'date',
+                // Caught on review, not only on the final confirm.
+                'before_or_equal:'.\App\Support\BusinessDate::today()->toDateString(),
+                // (Nor a year typed wrong: dated 2016 for 2026, the months before it could no longer be billed.)
+                fn (string $attribute, mixed $value, \Closure $fail) => \App\Support\BusinessDate::isLongAgo(Carbon::parse((string) $value)) ? $fail('The disconnection date '.\App\Support\BusinessDate::LONG_AGO_MESSAGE) : null,
             ],
 
             'reason' => [
@@ -336,9 +376,8 @@ new class extends Component
                 'string',
                 'max:2000',
             ],
-        ]);
+        ], ['effectiveDate.before_or_equal' => 'The disconnection date cannot be in the future.']);
     }
-
 
     public function with(ConnectionSearch $search, AccountService $accounts, CollectionsWorklist $worklist): array
     {

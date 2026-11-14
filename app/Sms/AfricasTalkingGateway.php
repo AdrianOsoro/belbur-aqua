@@ -2,6 +2,7 @@
 
 namespace App\Sms;
 
+use App\Http\Controllers\SmsDeliveryReportController;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -52,14 +53,19 @@ final class AfricasTalkingGateway implements SmsGateway
             return ['status' => 'FAILED', 'error' => 'Africa\'s Talking replied '.$status.': '.self::short((string) ($response->json('SMSMessageData.Message') ?? $response->body()))];
         }
         $recipientStatus = (string) ($recipient['status'] ?? 'Rejected');
-        if ($recipientStatus === 'Success') {
+        // Status codes 100 (Processed), 101 (Sent) and 102 (Queued) all mean accepted: marking "Processed" or
+        // "Queued" as failed invited a "Try again" that would text the customer twice.
+        if ($recipientStatus === 'Success' || in_array((int) ($recipient['statusCode'] ?? 0), [100, 101, 102], true)) {
             return ['status' => 'SENT', 'provider_message_id' => $recipient['messageId'] ?? null];
         }
         if (in_array($recipientStatus, self::TEMPORARY, true)) {
             return ['status' => 'RETRY', 'error' => 'Africa\'s Talking had a temporary fault ('.$recipientStatus.').'];
         }
 
-        return ['status' => 'FAILED', 'error' => $recipientStatus, 'provider_message_id' => $recipient['messageId'] ?? null];
+        // In plain words, with the code kept for checks that look for it (a number refused for good).
+        $explained = SmsDeliveryReportController::explain($recipientStatus);
+
+        return ['status' => 'FAILED', 'error' => $explained === $recipientStatus ? $recipientStatus : ucfirst($explained).' ('.$recipientStatus.')', 'provider_message_id' => $recipient['messageId'] ?? null];
     }
 
     /** Account credit from the user data API, e.g. "KES 1234.5000" → "1234.50". */

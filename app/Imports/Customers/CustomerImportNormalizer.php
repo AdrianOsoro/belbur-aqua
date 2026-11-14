@@ -2,6 +2,7 @@
 
 namespace App\Imports\Customers;
 
+use App\Sms\PhoneNumber;
 use App\Support\BusinessDate;
 
 /**
@@ -229,9 +230,20 @@ final class CustomerImportNormalizer
             $issues[] = $this->issue('TEXT_TOO_LONG', $field, 'The exact-text field exceeds its '.$limit.'-character limit.');
         }
 
+        // Excel re-saves turn identifiers into "1781431429743.0" or "1,781,432,392,467": the same ID, which
+        // used to be imported as a new customer (or a second meter). Read them as the plain number, with a note.
+        if ($field !== 'Phone' && preg_match('/\A[0-9]+\.0+\z/', $value) === 1) {
+            $issues[] = $this->issue('IDENTIFIER_DECIMAL_DROPPED', $field, 'Read "'.$value.'" as '.strstr($value, '.', true).' (Excel had added ".0").', 'warning');
+            $value = (string) strstr($value, '.', true);
+        } elseif ($field !== 'Phone' && preg_match('/\A[0-9]{1,3}(?:,[0-9]{3})+\z/', $value) === 1) {
+            $issues[] = $this->issue('IDENTIFIER_COMMAS_DROPPED', $field, 'Read "'.$value.'" as '.str_replace(',', '', $value).' (Excel had added thousands commas).', 'warning');
+            $value = str_replace(',', '', $value);
+        }
+
         if ($field === 'Phone') {
-            if (preg_match('/\A[0-9]{10}\z/', $value) !== 1) {
-                $issues[] = $this->issue('PHONE_FORMAT', $field, 'The source phone is not ten digits; it was preserved without padding or reformatting.', 'warning');
+            // Only a number texts cannot reach is worth a note: "0725 597 104" and "+254 725 597 104" are fine.
+            if (preg_match('/\A[0-9]{10}\z/', $value) !== 1 && PhoneNumber::kenyan($value) === null) {
+                $issues[] = $this->issue('PHONE_FORMAT', $field, 'This phone is not a Kenyan mobile number texts can reach; it was kept as written.', 'warning');
             }
         } elseif (preg_match('/\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][+-]?[0-9]+\z/', $value) === 1) {
             $issues[] = $this->issue('SCIENTIFIC_TEXT_IDENTIFIER', $field, 'Scientific notation in a text identifier cannot be safely interpreted.');
@@ -252,9 +264,13 @@ final class CustomerImportNormalizer
         }
 
         if (strcmp($value, $today) > 0) {
-            $issues[] = $this->issue('FUTURE_DATE', $field, 'Source dates cannot be in the future relative to the current UTC date.');
+            $issues[] = $this->issue('FUTURE_DATE', $field, 'Dates cannot be after today.');
 
             return null;
+        }
+        // A mistyped year (2002 for 2022, 1924 for 2024) is still a valid date: say so rather than import it silently.
+        if (strcmp($value, '2000-01-01') < 0) {
+            $issues[] = $this->issue('OLD_DATE', $field, 'The date '.$value.' is before 2000: check the year.', 'warning');
         }
 
         return $value;
@@ -264,15 +280,21 @@ final class CustomerImportNormalizer
     private function normalizeDecimal(string $field, string $value, string $type, array &$issues): ?string
     {
         $reading = $field === 'OpeningReading';
+        // Spaces around a typed number ("318.13 ") are not part of it.
+        $value = $type === 'text' ? trim($value, " \t\u{00A0}") : $value;
         // Arrears as Excel shows money: "1,234.50", "KES 500", "(250.00)" for a negative. Only for text cells,
         // and only when what is left is still an exact decimal (parsed below as usual).
         if (! $reading && $type === 'text') {
+            // (Said on the review: a sheet misread this way became a refundable credit with nothing to show for it.)
+            if (preg_match('/\A(?:(?:KES|KSHS?|SH)\.?\s*)?\(.*\)\z/iu', $value) === 1) {
+                $issues[] = $this->issue('BRACKETED_CREDIT', $field, 'Brackets are read as minus: the go-live checklist will show these arrears as a credit. Check the sheet meant a credit.', 'warning');
+            }
             $value = $this->plainMoney($value);
         }
         $decimal = in_array($type, ['text', 'number'], true) ? $this->parseDecimal($value, $type === 'number') : null;
 
         if ($decimal === null) {
-            $issues[] = $this->issue('INVALID_DECIMAL', $field, 'A plain decimal is required; only raw numeric cells may use bounded scientific notation.');
+            $issues[] = $this->issue('INVALID_DECIMAL', $field, 'Not a number the import can read (write it like 1250.50, without letters or symbols).');
 
             return null;
         }
@@ -308,6 +330,8 @@ final class CustomerImportNormalizer
     {
         $text = $value; // not trimmed: stray spaces stay an error, as for every other decimal
         $negative = false;
+        // The currency first, then the brackets: "KES (300)" as well as "(KES 300)".
+        $text = (string) preg_replace('/\A(?:KES|KSHS?|SH)\.?\s*(?=\()/i', '', $text);
         if (preg_match('/\A\((.*)\)\z/u', $text, $match) === 1) {
             [$negative, $text] = [true, trim($match[1])];
         }

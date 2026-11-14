@@ -9,11 +9,15 @@ use App\Models\Payment;
 use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
 use App\Models\ServiceInterruption;
+use App\Models\SmsMessage;
+use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
+use App\Services\CollectionAgreementService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\PaymentInstructions;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -33,6 +37,54 @@ final class CustomerNotifications
         });
     }
 
+    /**
+     * A bill corrected after its text already went out: the customer is told the new figures, once per
+     * correction (they used to keep only the first, wrong text).
+     */
+    public function billCorrected(Bill $bill, int $correctionId): void
+    {
+        $this->safely('bill_issued', function () use ($bill, $correctionId) {
+            $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
+            // One waiting corrected text per bill: a second correction updates it instead of adding another.
+            // (Also one that failed: tried again later, it and a new one both went out with the same figures.)
+            $waiting = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
+                ->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])->orderByDesc('id')->first();
+            if ($waiting !== null) {
+                $failed = $waiting->status === SmsMessage::FAILED;
+                // Dated now: it is this correction's text (kept with the first one's date, it was skipped as older
+                // than the bill text that went out with the first correction's figures).
+                // A failed one comes back for approval, with the new figures.
+                // (An edit is said to be replaced, as on a bill text; a paused one keeps its reason.)
+                $note = $waiting->edited_at !== null ? 'Your edited wording was replaced because the reading was corrected again.'
+                    : ($waiting->status === SmsMessage::PAUSED ? $waiting->error : null);
+                $waiting->update(($failed ? ['status' => SmsMessage::HELD, 'error' => 'Corrected again after it failed: check and send.'] : [])
+                    + ['body' => Messenger::plain($this->correctedBillBody($bill)), 'edited_at' => null, 'created_at' => now(), 'error' => $note]);
+
+                return;
+            }
+            // Held for review like a new bill text: a reading an agent misread is corrected again before it goes.
+            $this->messenger->queue($customer, 'bill_issued', $this->correctedBillBody($bill), 'bill:'.$bill->id.':corrected:'.$correctionId,
+                hold: (bool) config('sms.bill_review', true));
+        });
+    }
+
+    /** Short and current: the new figures and today's total, no "is ready" or a due date already gone. */
+    public function correctedBillBody(Bill $bill): string
+    {
+        $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
+        $balance = $this->accounts->accountBalance($customer);
+        $total = Decimal::compare($balance, '0') < 0
+            ? 'You have KES '.Decimal::format(Decimal::subtract('0', $balance)).' credit.'
+            : 'TOTAL DUE now: KES '.Decimal::format($balance).'.';
+        $pay = PaymentInstructions::text($customer);
+        $phone = (string) config('billing.business.phone', '');
+
+        return 'Belbur Aqua: your '.$bill->billing_period->format('F Y').' water bill was CORRECTED to '.Decimal::format((string) $bill->consumption, 2)
+            .' m3, KES '.Decimal::format((string) $bill->total_charges).'. '.$total
+            .($pay !== '' && Decimal::compare($balance, '0') > 0 ? ' Pay via '.$pay.'.' : '')
+            .($phone !== '' ? ' Queries: '.$phone.'.' : '');
+    }
+
     /** The bill text with today's figures (used again when a held text is sent, unless it was edited). */
     public function billBody(Bill $bill): string
     {
@@ -42,7 +94,18 @@ final class CustomerNotifications
         $outstanding = Decimal::subtract((string) $bill->total_charges, $paid);
         $balance = $this->accounts->accountBalance($customer);
         $total = Decimal::compare($balance, '0') > 0 ? $balance : '0.00';
-        $arrears = Decimal::subtract($total, Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00');
+        $outstanding = Decimal::compare($outstanding, '0') > 0 ? $outstanding : '0.00';
+        // Everything else on the account, so the text always adds up: bill − paid on it + other = total due.
+        // Other is negative when credit covers part of it (an opening credit, a write-off); the text then
+        // says so, instead of "Arrears 0.00 | TOTAL DUE 0.00" under a bill (texts were sent that did not add up).
+        $other = Decimal::subtract($total, $outstanding);
+        $arrears = Decimal::compare($other, '0') > 0 ? $other : '0.00';
+        $balanceLine = Decimal::compare($other, '0') >= 0
+            ? 'Arrears: KES '.Decimal::format($other).' | TOTAL DUE: KES '.Decimal::format($total)
+                // A bill paid in full with money left over: say so (it read "TOTAL DUE 0.00" with no word of credit).
+                .(Decimal::compare($balance, '0') < 0 ? ' | Credit left: KES '.Decimal::format(Decimal::subtract('0', $balance)) : '')
+            : 'Less credit: KES '.Decimal::format(Decimal::subtract('0', $other)).' | TOTAL DUE: KES '.Decimal::format($total)
+                .(Decimal::compare($balance, '0') < 0 ? ' | Credit left: KES '.Decimal::format(Decimal::subtract('0', $balance)) : '');
 
         return $this->render('bill_issued', $customer, [
             '{month}' => $bill->billing_period->format('F Y'),
@@ -52,9 +115,11 @@ final class CustomerNotifications
             '{curr}' => Decimal::format((string) $bill->current_reading, 2),
             '{used}' => Decimal::format((string) $bill->consumption, 2),
             '{charge}' => Decimal::format((string) $bill->consumption_charge),
-            '{standing}' => Decimal::format((string) $bill->standing_fee),
+            '{standing}' => Decimal::format((string) $bill->standing_fee).((int) $bill->months_covered > 1 ? ' for '.$bill->months_covered.' months' : ''),
             '{bill}' => Decimal::format((string) $bill->total_charges),
-            '{arrears}' => Decimal::format(Decimal::compare($arrears, '0') > 0 ? $arrears : '0.00'),
+            '{paid}' => Decimal::compare($paid, '0') > 0 ? ' (paid KES '.Decimal::format($paid).')' : '',
+            '{balance}' => $balanceLine,
+            '{arrears}' => Decimal::format($arrears),
             '{total}' => Decimal::format($total),
             '{due}' => $bill->due_date->format('j M Y'),
         ]);
@@ -62,40 +127,95 @@ final class CustomerNotifications
 
     public function paymentReceived(Payment $payment): void
     {
+        // A payment entered days late (catching up on old cash, a backlog of statement lines) would text a
+        // stale "thank you" with today's balance: only receipts for payments made in the last week
+        // (a weekly M-Pesa statement upload still confirms each payment).
+        if ($payment->paid_at->lt(now()->subDays(7))) {
+            return;
+        }
         $this->safely('payment_received', function () use ($payment) {
-            $customer = $payment->customer()->firstOrFail();
-            $body = $this->render('payment_received', $customer, [
-                '{amount}' => Decimal::format((string) $payment->amount),
-                '{ref}' => $payment->transaction_reference ?? $payment->payment_number,
-                '{date}' => $payment->paid_at->timezone(BusinessDate::timezone())->format('j M Y'),
-            ]);
-            $this->messenger->queue($customer, 'payment_received', $body, 'payment:'.$payment->id);
+            $this->messenger->queue($payment->customer()->firstOrFail(), 'payment_received', $this->receiptBody($payment), 'payment:'.$payment->id);
         });
+    }
+
+    /** The receipt text, with the balance as it stands now (rebuilt when a paused receipt is finally sent). */
+    public function receiptBody(Payment $payment): string
+    {
+        return $this->render('payment_received', $payment->customer()->firstOrFail(), [
+            '{amount}' => Decimal::format((string) $payment->amount),
+            // A cash payment has no reference: its 40-character payment number cost a second SMS part.
+            '{ref}' => $payment->transaction_reference ?? Payment::methodLabel($payment->method),
+            '{date}' => $payment->paid_at->timezone(BusinessDate::timezone())->format('j M Y'),
+        ]);
     }
 
     public function overdueReminder(Bill $bill, string $outstanding): void
     {
         $this->safely('overdue_reminder', function () use ($bill, $outstanding) {
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
-            $body = $this->render('overdue_reminder', $customer, [
-                '{month}' => $bill->billing_period->format('F Y'),
-                '{outstanding}' => Decimal::format($outstanding),
-                '{due}' => $bill->due_date->format('j M Y'),
-            ]);
-            $this->messenger->queue($customer, 'overdue_reminder', $body, 'bill:'.$bill->id);
+            $this->messenger->queue($customer, 'overdue_reminder', $this->reminderBody($bill, $outstanding), 'bill:'.$bill->id);
         });
     }
 
-    /** One warning per customer per month while they stay on the disconnection list. */
+    public function reminderBody(Bill $bill, string $outstanding): string
+    {
+        return $this->render('overdue_reminder', $bill->connection()->firstOrFail()->customer()->firstOrFail(), [
+            '{month}' => $bill->billing_period->format('F Y'),
+            '{outstanding}' => Decimal::format($outstanding),
+            '{due}' => $bill->due_date->format('j M Y'),
+        ]);
+    }
+
+    public function warningBody(Customer $customer, string $overdue, string $since): string
+    {
+        return $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
+    }
+
+    /** One warning per debt (its oldest due date) while the customer stays on the disconnection list. */
     public function disconnectionWarning(Customer $customer, string $overdue, string $since): void
     {
-        $this->safely('disconnection_warning', function () use ($customer, $overdue, $since) {
-            $body = $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
-            // Once a month per debt: a customer who pays up and falls behind again in the same month (a new
-            // "since" date) is warned about the new debt.
+        // Not again within a month of a warning that went out: paying the oldest bill moved the debt's date, and
+        // the customer was warned again two days later for money the first warning covered (and the field
+        // countdown restarted each time).
+        $resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r');
+        // (An attempt that could not reach them, no mobile number, counts too while it stands: it starts the field
+        // countdown, and a new attempt every day would restart it.)
+        $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
+            // (Only while the phone is the one that attempt was for: a number added or corrected since got no warning
+            // for a month.)
+            // (... or one waiting under the pause or daily limit: it goes when sending resumes, and a new one was
+            // added every morning beside it.)
+            ->where(fn ($q) => $q->where(fn ($q) => CollectionsWorklist::whereReached($q))->orWhere('status', SmsMessage::PAUSED)->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)
+                ->when(PhoneNumber::kenyan($customer->phone), fn ($q, string $phone) => $q->where('phone', $phone), fn ($q) => $q->whereNull('phone'))))
+            ->where('created_at', '>=', CollectionsWorklist::standingSince())
+            // ... a warning about this debt: one sent before it was itself due for disconnection was about an
+            // earlier debt (paid since), and this one went to the field list unwarned.
+            ->when(($sinceDay = CarbonImmutable::createFromFormat('!j M Y', $since)) instanceof CarbonImmutable, fn ($q) => $q->where('created_at', '>=',
+                CollectionsWorklist::warnableFrom($sinceDay->toDateString())))
+            // ... and since collections last resumed (a plan broke, a hold ended): then they are warned again.
+            ->when($resumed !== null, fn ($q) => $q->where('created_at', '>=', $resumed))
+            ->exists();
+        if ($recent) {
+            return;
+        }
+        $this->safely('disconnection_warning', function () use ($customer, $overdue, $since, $resumed) {
+            $body = $this->warningBody($customer, $overdue, $since);
+            // Once per debt: a customer who pays up and falls behind again (a new "since" date) is warned about the
+            // new debt. Keyed by calendar month, a customer listed on 30 Nov was warned again on 1 Dec.
             $sinceDate = CarbonImmutable::createFromFormat('!j M Y', $since);
-            $this->messenger->queue($customer, 'disconnection_warning', $body,
-                'customer:'.$customer->id.':'.BusinessDate::today()->format('Y-m').($sinceDate !== null ? ':'.$sinceDate->format('Y-m-d') : ''));
+            $subject = 'customer:'.$customer->id.':'.($sinceDate !== null ? $sinceDate->format('Y-m-d') : BusinessDate::today()->format('Y-m'))
+                // (a new key once collections resumed after a plan or hold: the same debt is warned again; to the
+                // second, as a hold placed and lifted the same day as a warning resumes collections again)
+                .($resumed !== null && $sinceDate !== null && CarbonImmutable::parse((string) $resumed)->greaterThan($sinceDate) ? ':'.CarbonImmutable::parse((string) $resumed)->format('YmdHis') : '');
+            // A warning under this key that no longer counts (the days setting was raised, or it is older than a
+            // warning stands): warn again under today's date. The same key was refused and the customer was
+            // never warned again nor put on the field list. (Also an old attempt that could not reach them: with
+            // no new attempt, a payment reversed weeks later sent the crew out that morning.)
+            if (SmsMessage::query()->where('kind', 'disconnection_warning')->where('subject', $subject)
+                ->where(fn ($q) => $q->where(fn ($q) => CollectionsWorklist::whereReached($q))->orWhere(fn ($q) => CollectionsWorklist::whereUnreachable($q)))->exists()) {
+                $subject .= ':w'.BusinessDate::today()->format('Ymd');
+            }
+            $this->messenger->queue($customer, 'disconnection_warning', $body, $subject);
         });
     }
 
@@ -114,6 +234,9 @@ final class CustomerNotifications
     public function interruptionNotice(Customer $customer, ServiceInterruption $interruption): void
     {
         $this->safely('interruption_notice', function () use ($customer, $interruption) {
+            if ($this->phoneAlreadyTold($customer, 'interruption_notice', 'interruption:'.$interruption->id.':')) {
+                return;
+            }
             $tz = BusinessDate::timezone();
             $body = $this->render('interruption_notice', $customer, [
                 '{zones}' => $interruption->zonesLabel(), '{cause}' => $interruption->cause,
@@ -127,6 +250,9 @@ final class CustomerNotifications
     public function supplyRestored(Customer $customer, ServiceInterruption $interruption): void
     {
         $this->safely('supply_restored', function () use ($customer, $interruption) {
+            if ($this->phoneAlreadyTold($customer, 'supply_restored', 'restored:'.$interruption->id.':')) {
+                return;
+            }
             $body = $this->render('supply_restored', $customer, ['{zones}' => $interruption->zonesLabel()]);
             $this->messenger->queue($customer, 'supply_restored', $body, 'restored:'.$interruption->id.':'.$customer->id);
         });
@@ -136,18 +262,47 @@ final class CustomerNotifications
     {
         $this->safely('missed_reading', function () use ($customer, $missed) {
             $body = $this->render('missed_reading', $customer, ['{reason}' => strtolower(MissedReading::label($missed->reason))]);
+            // With no business phone set, "text a clear photo of the meter to ," made no sense: drop that part.
+            if (blank(config('billing.business.phone'))) {
+                $body = (string) preg_replace('/,? ?or text a clear photo of the meter to\s*,?/i', '', $body);
+            }
             $this->messenger->queue($customer, 'missed_reading', $body, 'missed:'.$missed->meter_installation_id.':'.$missed->billing_period->format('Y-m'));
         });
     }
 
-    public function instalmentReminder(Customer $customer, PaymentArrangementInstalment $instalment): void
+    /**
+     * An instalment reminder with today's figures: what is still to pay on it (part may be paid already), and at most
+     * what is owed (a credit since the plan left less than an instalment, and the text asked for it all).
+     */
+    public function instalmentReminderBody(Customer $customer, PaymentArrangementInstalment $instalment): string
     {
-        $this->safely('instalment_reminder', function () use ($customer, $instalment) {
-            $body = $this->render('instalment_reminder', $customer, [
-                '{amount}' => Decimal::format((string) $instalment->amount), '{due}' => $instalment->due_date->format('j M Y'),
-            ]);
-            $this->messenger->queue($customer, 'instalment_reminder', $body, 'instalment:'.$instalment->id);
+        $amount = Decimal::normalize((string) $instalment->amount);
+        $plan = $instalment->arrangement;
+        if ($plan !== null) {
+            $progress = app(CollectionAgreementService::class)->progress($plan);
+            if ($progress['nextDue']?->id === $instalment->id && $progress['nextDueAmount'] !== null && Decimal::compare($progress['nextDueAmount'], $amount) < 0) {
+                $amount = $progress['nextDueAmount'];
+            }
+        }
+        $owed = app(AccountService::class)->accountBalance($customer);
+        if (Decimal::compare($owed, $amount) < 0 && Decimal::compare($owed, '0') > 0) {
+            $amount = $owed;
+        }
+
+        return $this->render('instalment_reminder', $customer, [
+            '{amount}' => Decimal::format($amount), '{due}' => $instalment->due_date->format('j M Y'),
+        ]);
+    }
+
+    /** @return SmsMessage|null the reminder (null when switched off, failed to queue, or already sent) */
+    public function instalmentReminder(Customer $customer, PaymentArrangementInstalment $instalment): ?SmsMessage
+    {
+        $message = null;
+        $this->safely('instalment_reminder', function () use ($customer, $instalment, &$message) {
+            $message = $this->messenger->queue($customer, 'instalment_reminder', $this->instalmentReminderBody($customer, $instalment), 'instalment:'.$instalment->id);
         });
+
+        return $message?->fresh();
     }
 
     /**
@@ -156,19 +311,47 @@ final class CustomerNotifications
      *
      * @param  array<string, string>  $values
      */
-    private function render(string $kind, Customer $customer, array $values): string
+    private function render(string $kind, Customer $customer, array $values, ?string $name = null): string
     {
         $balance = $this->accounts->accountBalance($customer);
         $text = strtr((string) config('sms.templates.'.$kind, ''), $values + [
-            '{name}' => $customer->name,
+            '{name}' => $name ?? $customer->name,
             '{customer_number}' => (string) $customer->customer_number,
-            '{balance}' => Decimal::format($balance),
+            // A customer in credit read "New balance: KES -6,084.31": say it in words.
+            '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
             '{pay}' => PaymentInstructions::text($customer),
             '{phone}' => (string) config('billing.business.phone', ''),
         ]);
 
         // Tidy what an empty setting leaves behind, e.g. "Queries: ." when no phone is configured.
-        return trim((string) preg_replace(['/ ?Queries: ?\.?$/m', '/Pay via M-Pesa:? ?(\n|$)/'], ['', '$1'], $text));
+        $text = trim((string) preg_replace(['/ ?Queries: ?\.?$/m', '/Pay via M-Pesa:? ?(\n|$)/'], ['', '$1'], $text));
+        // Too long for one text (a long name, a two-month fee line): the least needed words go first, the
+        // "Queries" phone then the full name, so the amounts, how to pay and the due date always fit (cutting
+        // from the end dropped the due date).
+        $fits = fn (string $body) => mb_strlen($plain = Messenger::plain($body, cut: false)) <= Messenger::MAX_LENGTH && MessageTemplate::parts($plain) <= Messenger::MAX_PARTS;
+        if (! $fits($text)) {
+            $text = trim((string) preg_replace('/ ?Queries: ?[^\n]*$/m', '', $text));
+        }
+        if (! $fits($text) && $name === null) {
+            $first = (string) strtok(trim($customer->name), ' /,');
+            foreach (array_filter([$first !== '' && $first !== trim($customer->name) ? $first : null, 'customer']) as $shorter) {
+                $short = $this->render($kind, $customer, $values, $shorter);
+                if ($fits($short) || $shorter === 'customer') {
+                    return $short;
+                }
+            }
+        }
+
+        return $text;
+    }
+
+    /** A phone shared by two accounts already told about this (one notice per phone, not per account). */
+    private function phoneAlreadyTold(Customer $customer, string $kind, string $subjectPrefix): bool
+    {
+        $phone = PhoneNumber::kenyan($customer->phone);
+
+        return $phone !== null && SmsMessage::query()->where('kind', $kind)->where('subject', 'like', $subjectPrefix.'%')->where('phone', $phone)
+            ->where('customer_id', '!=', $customer->id)->exists();
     }
 
     private function safely(string $kind, callable $send): void

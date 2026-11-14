@@ -55,6 +55,34 @@ it('records an application, waits for the fee, then installs a meter', function 
         ->and(WorkOrder::query()->open()->count())->toBe(0);
 });
 
+it('refuses a second application at the same premises unless the administrator confirms it', function () {
+    $customer = ($this->customer)('1');
+    $first = $this->service->apply($customer, 'West', 'Plot 9', $this->admin);
+
+    expect(fn () => $this->service->apply($customer, 'West', ' plot 9 ', $this->admin))
+        ->toThrow(ValidationException::class, $first->connection_number);
+    expect(fn () => $this->service->apply($customer, 'West', "Plot \t 9", $this->admin))->toThrow(ValidationException::class);
+    $this->service->apply($customer, 'West', 'Plot 12', $this->admin);
+    $this->service->apply($customer, 'West', 'Plot 9', $this->admin, allowSecond: true);
+
+    expect(Connection::query()->where('customer_id', $customer->id)->where('status', 'PENDING')->count())->toBe(3);
+});
+
+it('charges no new-service fee on a closed application, and names the meter when installed twice', function () {
+    $customer = ($this->customer)('1');
+    $closed = $this->service->apply($customer, 'West', 'Plot 9', $this->admin);
+    $this->service->close($closed, null, Carbon::parse('2026-11-15'), 'Will not go ahead', $this->admin);
+    expect(fn () => app(ServiceFeeService::class)->create($closed->fresh(), '5000', '0', Carbon::parse('2026-11-15'), $this->admin))
+        ->toThrow(ValidationException::class, 'is closed');
+
+    $pending = $this->service->apply($customer, 'West', 'Plot 10', $this->admin);
+    Meter::create(['meter_number' => 'TWICE-1', 'status' => 'AVAILABLE']);
+    Meter::create(['meter_number' => 'TWICE-2', 'status' => 'AVAILABLE']);
+    $this->service->install($pending, 'TWICE-1', '0', Carbon::parse('2026-11-15'), $this->admin, 'Agreed');
+    expect(fn () => $this->service->install($pending, 'TWICE-2', '0', Carbon::parse('2026-11-15'), $this->admin, 'Agreed'))
+        ->toThrow(ValidationException::class, 'already has meter TWICE-1 installed');
+});
+
 it('closes an active connection with a final bill and returns the meter to stock', function () {
     $customer = ($this->customer)('1');
     $connection = ($this->active)($customer);
@@ -71,6 +99,9 @@ it('closes an active connection with a final bill and returns the meter to stock
 });
 
 it('hands a connection to a new owner: final bill stays with the old owner, the meter carries on', function () {
+    // After the reading day: the handover's final reading bills November (before it, with October unread, it
+    // would bill October, as any reading that day does).
+    config(['billing.reading_cutoff_day' => 10]);
     $old = ($this->customer)('1');
     $new = ($this->customer)('2');
     $connection = ($this->active)($old);

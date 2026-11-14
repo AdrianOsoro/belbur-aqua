@@ -30,11 +30,11 @@ it('shows the agent the month and date instead of letting them change them', fun
     $this->actingAs($this->agent);
 
     Livewire::test('meter-readings.record-reading')->call('selectConnection', $this->connection->id)
-        ->assertSeeText('Monthly bill for November 2026')->assertSeeText('read today, 12 Nov')
+        ->assertSeeText('Monthly bill for October 2026')->assertSeeText('read today, 12 Nov')
         ->assertDontSee('Check only (no bill)')->assertDontSee('Billing month')->assertDontSee('Date read');
 });
 
-it('always saves an agent\'s reading as this month\'s bill, read today, whatever the browser sends', function () {
+it('always saves an agent\'s reading as the bill for the month being read, read today, whatever the browser sends', function () {
     $this->actingAs($this->agent);
 
     Livewire::test('meter-readings.record-reading')->call('selectConnection', $this->connection->id)
@@ -43,9 +43,10 @@ it('always saves an agent\'s reading as this month\'s bill, read today, whatever
 
     $reading = MeterReading::query()->sole();
     expect($reading->reading_purpose)->toBe('BILLING')
-        ->and($reading->billing_period->toDateString())->toBe('2026-11-01')
+        // On 12 Nov the open month is October: meters are read early in the following month.
+        ->and($reading->billing_period->toDateString())->toBe('2026-10-01')
         ->and($reading->reading_date->toDateString())->toBe('2026-11-12')
-        ->and(Bill::query()->whereDate('billing_period', '2026-11-01')->count())->toBe(1);
+        ->and(Bill::query()->whereDate('billing_period', '2026-10-01')->count())->toBe(1);
 });
 
 it('still lets an administrator record a check reading or another month', function () {

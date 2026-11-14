@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
  * @property numeric-string $fee_amount
  * @property Carbon $assessed_at
  * @property Carbon|null $confirmed_at
+ * @property Carbon|null $cancelled_at
  */
 class ReconnectionRequest extends Model
 {
@@ -20,7 +21,7 @@ class ReconnectionRequest extends Model
     protected function casts(): array
     {
         return [
-            'fee_amount' => 'decimal:2', 'assessed_at' => 'date', 'confirmed_at' => 'datetime',
+            'fee_amount' => 'decimal:2', 'assessed_at' => 'date', 'confirmed_at' => 'datetime', 'cancelled_at' => 'datetime',
             'disconnection_event_id' => 'integer', 'status_event_id' => 'integer',
         ];
     }

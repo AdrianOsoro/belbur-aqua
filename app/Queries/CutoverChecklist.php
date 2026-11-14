@@ -2,14 +2,17 @@
 
 namespace App\Queries;
 
+use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\CustomerImportResult;
 use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
+use App\Services\CutoverService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -54,8 +57,17 @@ final class CutoverChecklist
      */
     public function page(string $show = 'pending', string $search = '', int $perPage = 25, array $attentionIds = []): LengthAwarePaginator
     {
+        // Imported meters only, as in activeInstallations(): a replacement has no imported reading to verify.
+        $imported = function ($query) {
+            $query->whereNull('removed_at')->whereNotExists(fn ($q) => $q->selectRaw('1')->from('meter_installations as replaced')
+                ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'));
+            self::onlyImportedConnections($query);
+
+            return $query;
+        };
         $customers = Customer::query()->whereNotNull('legacy_customer_id')
-            ->with(['connections.meterInstallations' => fn ($query) => $query->whereNull('removed_at')->with('meter')]);
+            ->with(['connections.meterInstallations' => fn ($query) => $imported($query)->with('meter')->withExists('readings')])
+            ->withExists(['connections as has_replacement_meter' => fn ($query) => $query->whereHas('meterInstallations', fn ($q) => $q->whereNotNull('removed_at'))]);
         if ($show === 'attention') {
             // Keep review()'s order: missing balances first, then the largest amounts.
             $ids = array_map('intval', $attentionIds);
@@ -72,7 +84,7 @@ final class CutoverChecklist
         if ($show === 'pending') {
             $customers->where(fn (Builder $query) => $query
                 ->whereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_BALANCE))
-                ->orWhereHas('connections.meterInstallations', fn ($query) => $query->whereNull('removed_at')
+                ->orWhereHas('connections.meterInstallations', fn ($query) => $imported($query)
                     ->whereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_READING))));
         }
 
@@ -86,9 +98,26 @@ final class CutoverChecklist
             $customer->setAttribute('opening_balance_event', $events->first(fn ($event) => $event->customer_id === $customer->id && $event->type === CutoverEvent::OPENING_BALANCE));
             $customer->setAttribute('verified_installation_ids', $events->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_READING)->pluck('meter_installation_id')->all());
             $customer->setAttribute('source_arrears', $arrears[$customer->legacy_customer_id] ?? null);
+            $customer->setAttribute('source_arrears_raw', $this->rawArrears[$customer->legacy_customer_id] ?? null);
         });
 
         return $page;
+    }
+
+    /**
+     * Whether an opening balance of exactly this amount was typed by hand (it is linked on confirm, so an inactive
+     * customer needs no reactivating for it).
+     *
+     * @param  Collection<int, int>  $handTyped
+     */
+    private function typedAs(int $customerId, string $amount, Collection $handTyped): bool
+    {
+        if (! $handTyped->has($customerId)) {
+            return false;
+        }
+        $typed = CutoverService::handAdjustments($customerId)->where('type', 'OPENING_BALANCE');
+
+        return $typed->isNotEmpty() && Decimal::compare($typed->reduce(fn (string $sum, $a) => Decimal::add($sum, (string) $a->amount), '0.00'), $amount) === 0;
     }
 
     /**
@@ -104,11 +133,15 @@ final class CutoverChecklist
      */
     public function review(array $readingEdits = [], array $balanceEdits = [], array $failures = []): array
     {
-        $customers = Customer::query()->whereNotNull('legacy_customer_id')->get(['id', 'legacy_customer_id']);
+        $customers = Customer::query()->whereNotNull('legacy_customer_id')->get(['id', 'legacy_customer_id', 'name', 'status']);
         $arrears = $this->sourceArrears($customers->pluck('legacy_customer_id')->map(fn ($id): string => (string) $id)->all());
         $confirmed = CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)
             ->whereIn('customer_id', $customers->modelKeys())->pluck('customer_id')->flip();
 
+        // Customers with adjustments typed by hand (checked one by one only for these).
+        $handTyped = AccountAdjustment::query()->whereIn('customer_id', $customers->modelKeys())->whereNull('category')
+            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
+            ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->distinct()->pluck('customer_id')->flip(); // (narrowed by CutoverService::handAdjustments)
         $attention = [];
         $pending = [];
         $balances = [];
@@ -124,9 +157,18 @@ final class CutoverChecklist
             $pending[$customer->id] = true;
             $edit = $balanceEdits[$customer->id] ?? null;
             if ($amount === null) {
-                $attention[$customer->id][] = 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
+                $attention[$customer->id][] = ($this->rawArrears[(string) $customer->legacy_customer_id] ?? null) !== null
+                    ? 'The spreadsheet\'s arrears could not be read as an amount: enter the balance, or 0 if nothing is owed.'
+                    : 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
             } elseif ($edit !== null && $this->decimal($edit, 2) !== $amount) {
                 $attention[$customer->id][] = 'Opening balance changed from the spreadsheet.';
+            } elseif ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0 && ! $this->typedAs($customer->id, $amount, $handTyped)) {
+                // Refused for an inactive customer (CutoverService): left in the batch it failed every bulk confirm.
+                $attention[$customer->id][] = 'Opening balance: '.$customer->name.' is inactive: reactivate the customer to confirm a balance, or confirm 0.';
+            } elseif (isset($handTyped[$customer->id]) && ($refusal = CutoverService::handRefusal(CutoverService::handAdjustments($customer->id), $amount)) !== null) {
+                // Adjustments typed by hand need a decision: a bulk confirm refused them every time, and the reason
+                // was lost on reload (the customer counted as matching again).
+                $attention[$customer->id][] = 'Opening balance: '.$refusal;
             } else {
                 $balances[$customer->id] = $amount;
             }
@@ -153,7 +195,7 @@ final class CutoverChecklist
         foreach ($failures as $customerId => $messages) {
             $customerId = (int) $customerId;
             if (isset($pending[$customerId])) { // Otherwise resolved since the batch.
-                $attention[$customerId] = [...($attention[$customerId] ?? []), ...$messages];
+                $attention[$customerId] = array_values(array_unique([...($attention[$customerId] ?? []), ...$messages]));
                 $sortKey[$customerId] ??= null;
             }
         }
@@ -161,9 +203,17 @@ final class CutoverChecklist
         $balances = array_diff_key($balances, $attention);
         $readings = array_filter($readings, fn (array $reading): bool => ! isset($attention[$reading['customer_id']]));
 
-        // Missing amounts first (they need a decision), then the largest balances.
-        uksort($attention, fn (int $a, int $b): int => [($sortKey[$a] ?? null) !== null, Decimal::compare('0', $sortKey[$a] ?? '0'), $a]
-            <=> [($sortKey[$b] ?? null) !== null, Decimal::compare('0', $sortKey[$b] ?? '0'), $b]);
+        // Missing amounts first (they need a decision), then the largest balances (comparing against zero
+        // only split them into zero and non-zero, so the rest came out in customer order).
+        uksort($attention, function (int $a, int $b) use ($sortKey): int {
+            $amountA = $sortKey[$a] ?? null;
+            $amountB = $sortKey[$b] ?? null;
+            if ($amountA === null || $amountB === null) {
+                return [$amountA !== null, $a] <=> [$amountB !== null, $b];
+            }
+
+            return Decimal::compare((string) $amountB, (string) $amountA) ?: $a <=> $b;
+        });
 
         $owed = '0.00';
         $credit = '0.00';
@@ -206,7 +256,43 @@ final class CutoverChecklist
             ->join('connections', 'connections.id', '=', 'meter_installations.connection_id')
             ->join('customers', 'customers.id', '=', 'connections.customer_id')
             ->whereNotNull('customers.legacy_customer_id')
-            ->whereNull('meter_installations.removed_at');
+            ->whereNull('meter_installations.removed_at')
+            // A meter fitted later to replace another was set up by staff, not imported: it has no opening
+            // reading to verify (replacements reopened the checklist and could be "verified as imported").
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('meter_installations as replaced')
+                ->whereColumn('replaced.connection_id', 'meter_installations.connection_id')->whereNotNull('replaced.removed_at'))
+            ->where(fn ($query) => self::onlyImportedConnections($query));
+    }
+
+    /**
+     * Installations on connections the import created. A connection staff added later to an imported customer
+     * was not imported: when the import recorded which connections it created for the customer, only those
+     * count (on the totals, the page, and for Verify).
+     *
+     * Narrows a query over meter_installations.
+     */
+    public static function onlyImportedConnections(\Illuminate\Contracts\Database\Query\Builder $query, string $installations = 'meter_installations'): void
+    {
+        // The import records the connection it created: a connection with no such result was added by staff, also
+        // for a customer imported without one (that reopened the finished checklist). Customers with no import
+        // results at all (imported before results were kept) count all their connections.
+        $query->where(fn ($query) => $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->whereColumn('r.connection_id', $installations.'.connection_id'))
+            // (Only results that created or connected something: a later re-upload's SKIPPED rows are no history.)
+            ->orWhereNotExists(fn ($q) => $q->selectRaw('1')->from('customer_import_results as r')->join('connections as own', 'own.id', '=', $installations.'.connection_id')
+                ->whereColumn('r.customer_id', 'own.customer_id')->whereIn('r.outcome', [CustomerImportResult::CREATED, CustomerImportResult::SERVICE_ADDED])));
+    }
+
+    /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */
+    private array $rawArrears = [];
+
+    /** The spreadsheet's arrears for one customer, as an amount (null when not given or not an amount). */
+    public function sheetArrears(Customer $customer): ?string
+    {
+        if ($customer->legacy_customer_id === null) {
+            return null;
+        }
+
+        return $this->decimal($this->sourceArrears([(string) $customer->legacy_customer_id])[(string) $customer->legacy_customer_id] ?? null, 2);
     }
 
     /**
@@ -231,9 +317,12 @@ final class CutoverChecklist
                 ->whereColumn('r.legacy_customer_id', 'customer_import_rows.legacy_customer_id')
                 ->where('r.outcome', CustomerImportResult::CREATED))
             ->orderBy('customer_import_batches.created_at')
-            ->get(['customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values'])
+            ->get(['customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values', 'customer_import_rows.source_values'])
             ->each(function (CustomerImportRow $row) use (&$arrears): void {
                 $arrears[(string) $row->legacy_customer_id] = $row->normalized_values['OpeningArrears'] ?? null;
+                // What the sheet said when it could not be read as an amount ("500/=", "see notes").
+                $raw = trim((string) ($row->source_values['OpeningArrears'] ?? ''));
+                $this->rawArrears[(string) $row->legacy_customer_id] = $arrears[(string) $row->legacy_customer_id] === null && $raw !== '' ? mb_substr($raw, 0, 60) : null;
             });
 
         return $arrears;

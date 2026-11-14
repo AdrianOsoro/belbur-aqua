@@ -19,9 +19,10 @@ beforeEach(function () {
     config(['queue.default' => 'sync', 'sms.send.interruption_notice' => true, 'sms.send.supply_restored' => true]);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->actingAs($this->admin);
+    // One phone per customer: zones of the same length shared phones, and a shared phone is now told once.
     foreach (['North' => 2, 'South' => 1] as $zone => $count) {
         for ($i = 1; $i <= $count; $i++) {
-            $customer = Customer::create(['customer_number' => "INT-{$zone}-{$i}", 'name' => "{$zone} {$i}", 'status' => 'ACTIVE', 'phone' => '07110000'.strlen($zone).$i, 'sms_opt_out' => $i === 2]);
+            $customer = Customer::create(['customer_number' => "INT-{$zone}-{$i}", 'name' => "{$zone} {$i}", 'status' => 'ACTIVE', 'phone' => '0711000'.(ord($zone[0]) % 100).$i, 'sms_opt_out' => $i === 2]);
             Connection::create(['connection_number' => "INT-CON-{$zone}-{$i}", 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'zone' => $zone]);
         }
     }

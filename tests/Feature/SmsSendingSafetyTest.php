@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Sms\AfricasTalkingGateway;
+use App\Sms\Messenger;
 use App\Sms\SmsGateway;
 use App\Support\Settings;
 use Carbon\Carbon;
@@ -92,7 +93,8 @@ describe('sending each text at most once', function () {
     it('records a retried message that fails again as failed, not stuck sending', function () {
         $message = ($this->message)('FAILED', extra: ['error' => 'InsufficientBalance', 'attempts' => 1]);
         $this->gateway->script = [['status' => 'FAILED', 'error' => 'InsufficientBalance']];
-        ($this->run)($message);
+        // A failed text goes again only by a deliberate retry (the send job itself claims only QUEUED texts).
+        app(Messenger::class)->retry($message);
 
         expect($message->fresh())->status->toBe('FAILED')->attempts->toBe(2);
     });
@@ -217,12 +219,13 @@ describe('customers texting STOP', function () {
             ->and(SmsMessage::query()->where('kind', 'self_service')->latest('id')->first()->body)->toContain('announcements again');
     });
 
-    it('records a STOP even when the reply is held back by the ten-minute limit', function () {
+    it('records and confirms a STOP even inside the ten-minute limit', function () {
         ($this->text)('BAL');
         ($this->text)('ACHA');
 
+        // A STOP that changes something is always confirmed (it used to be silent after another reply).
         expect($this->customer->fresh()->sms_opt_out)->toBeTrue()
-            ->and(SmsMessage::query()->where('kind', 'self_service')->count())->toBe(1);
+            ->and(SmsMessage::query()->where('kind', 'self_service')->count())->toBe(2);
     });
 
     it('mentions STOP in the help reply', function () {

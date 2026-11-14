@@ -15,7 +15,7 @@
         </a>
 
         <flux:header class="border-b border-zinc-200 bg-white">
-            <a href="{{ route('dashboard') }}" class="me-4 flex shrink-0 items-center" wire:navigate>
+            <a href="{{ route('dashboard') }}" class="ba-tap-button me-4 flex shrink-0 items-center" wire:navigate>
                 <img src="{{ asset('images/brand/mark.png') }}" alt="Belbur Aqua Limited" width="36" height="36" class="size-9 sm:hidden">
                 <img src="{{ asset('images/brand/logo.png') }}" alt="Belbur Aqua Limited" width="148" height="40" class="hidden h-10 w-auto sm:block">
             </a>
@@ -25,6 +25,7 @@
                     icon="clipboard-document-check"
                     :href="route('readings.record')"
                     :current="request()->routeIs('readings.record')"
+                    class="ba-tap-button"
                     wire:navigate
                 >
                     <span class="sm:hidden">{{ __('Readings') }}</span><span class="max-sm:hidden">{{ __('Record reading') }}</span>
@@ -33,6 +34,7 @@
                     icon="arrow-up-circle"
                     :href="route('readings.source')"
                     :current="request()->routeIs('readings.source')"
+                    class="ba-tap-button"
                     wire:navigate
                 >
                     <span class="sm:hidden">{{ __('Source') }}</span><span class="max-sm:hidden">{{ __('Source meters') }}</span>
@@ -42,7 +44,7 @@
             <flux:spacer />
 
             <flux:dropdown position="bottom" align="end">
-                <flux:profile :initials="auth()->user()->initials()" icon-trailing="chevron-down" />
+                <flux:profile :initials="auth()->user()->initials()" icon-trailing="chevron-down" class="ba-tap-button" />
 
                 <flux:menu>
                     <div class="px-2 py-1.5 text-sm leading-tight">
@@ -73,6 +75,8 @@
         <main id="main-content" tabindex="-1">
             {{ $slot }}
         </main>
+
+        @include('partials.toasts')
 
         @fluxScripts
     </body>

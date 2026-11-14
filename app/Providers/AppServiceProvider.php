@@ -11,14 +11,18 @@ use App\Sms\SmsGateway;
 use App\Support\BusinessDate;
 use App\Support\Settings;
 use App\Support\Staff;
+use App\Validation\Validator;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Livewire\Livewire;
@@ -46,6 +50,12 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+        \Illuminate\Support\Facades\Validator::resolver(fn ($translator, $data, $rules, $messages, $attributes) => new Validator($translator, $data, $rules, $messages, $attributes));
+
+        // Calls from outside services, each counted on its own (routes/web.php).
+        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30] as $name => $perMinute) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)->by($name.'|'.$request->ip()));
+        }
 
         // Business details, collection rules and message wording changed on Administration → Settings.
         Settings::flushDefaults();

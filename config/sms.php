@@ -32,8 +32,8 @@ return [
     'templates' => [
         'bill_issued' => "Dear {name}, your Belbur Aqua water bill for {month} is ready{estimated}.\n"
             ."Meter {meter}: Prev {prev} m3 -> Curr {curr} m3 | Used {used} m3\n"
-            ."Charge: KES {charge} | Standing fee: KES {standing} | Bill: KES {bill}\n"
-            ."Arrears: KES {arrears} | TOTAL DUE: KES {total}\n"
+            ."Charge: KES {charge} | Standing fee: KES {standing} | Bill: KES {bill}{paid}\n"
+            ."{balance}\n"
             ."Pay via M-Pesa: {pay}\n"
             .'Due date: {due}. Queries: {phone}',
         'payment_received' => 'Dear {name}, payment of KES {amount} received (Ref: {ref}, {date}). New balance: KES {balance}. Thank you - Belbur Aqua.',
@@ -43,7 +43,7 @@ return [
         'missed_reading' => 'Dear {name}, we could not read your water meter ({reason}). Please give us access, or text a clear photo of the meter to {phone}, so your bill is not estimated - Belbur Aqua.',
         'interruption_notice' => 'Dear {name}, water supply to {zones} will be interrupted from {start}{until} for {cause}. We apologise for the inconvenience. Queries: {phone}.',
         'supply_restored' => 'Dear {name}, water supply to {zones} has been restored. Thank you for your patience - Belbur Aqua. Queries: {phone}.',
-        'disconnection_warning' => 'Dear {name}, your Belbur Aqua account has an outstanding balance of KES {arrears}, overdue since {since}. To avoid disconnection, please pay via M-Pesa {pay} promptly. Queries: {phone}.',
+        'disconnection_warning' => 'Dear {name}, KES {arrears} on your Belbur Aqua account has been overdue since {since}. To avoid disconnection, please pay via M-Pesa {pay} promptly. Queries: {phone}.',
     ],
 
     // Customers texting in (Africa's Talking incoming-message callback): BAL replies with the balance.

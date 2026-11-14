@@ -90,7 +90,7 @@ it('replaces curly quotes and dashes so a name does not double the cost of a tex
         ->and(MessageTemplate::parts(Messenger::plain(str_repeat('a', 150).'’')))->toBe(1);
 });
 
-it('never shows the meter agent customer money, and keeps missed reports to this month', function () {
+it('never shows the meter agent customer money, and keeps missed reports to the month being read', function () {
     $this->travelTo(Carbon::parse('2026-11-12 10:00:00', 'Africa/Nairobi'));
     $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $tariff = TariffSchedule::create(['name' => 'Agent', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id]);
@@ -103,10 +103,11 @@ it('never shows the meter agent customer money, and keeps missed reports to this
 
     Livewire::test('meter-readings.record-reading')->call('selectConnection', $connection->id)
         ->set('billingPeriod', '2026-02-01')->set('missedReason', 'GATE_LOCKED')->set('missedNotes', 'Locked')->call('reportMissed');
-    expect(MissedReading::query()->sole()->billing_period->toDateString())->toBe('2026-11-01');
+    // On 12 Nov the month being read is October (meters are read early in the following month).
+    expect(MissedReading::query()->sole()->billing_period->toDateString())->toBe('2026-10-01');
 
     Livewire::test('meter-readings.record-reading')->call('selectConnection', $connection->id)->set('nextAfterSave', false)
         ->set('currentReading', '112')->call('recordReading')->assertHasNoErrors()
-        ->assertSet('successMessage', 'Reading saved and the November 2026 bill issued.')
-        ->assertDispatched('toast', message: 'Reading saved and the November 2026 bill issued.', type: 'success');
+        ->assertSet('successMessage', 'Reading saved and the October 2026 bill issued.')
+        ->assertDispatched('toast', message: 'Reading saved and the October 2026 bill issued.', type: 'success');
 });

@@ -22,6 +22,27 @@ class BillingPeriodService
 {
     public function __construct(private BillingRun $run) {}
 
+    /** Whether the month is closed (call inside the bill writer's transaction, after its customer lock). */
+    public function isClosed(CarbonInterface $month): bool
+    {
+        return $this->lockedPeriod($month, forUpdate: false)->isClosed();
+    }
+
+    /**
+     * The latest closed month in or after $date's month (null: none). A status change dated there would change a
+     * month already with the accountant (its missing list, its bills). Takes $date's month lock, as isClosed does.
+     */
+    public function closedFrom(CarbonInterface $date): ?CarbonImmutable
+    {
+        // (Each month from $date's up to now, so a close of a later month waits for this change too.)
+        for ($month = CarbonImmutable::parse($date->toDateString())->startOfMonth(); $month->lte(BusinessDate::today()); $month = $month->addMonth()) {
+            $this->isClosed($month);
+        }
+        $closed = BillingPeriod::query()->where('status', 'CLOSED')->whereDate('period', '>=', CarbonImmutable::parse($date->toDateString())->startOfMonth()->toDateString())->max('period');
+
+        return $closed === null ? null : CarbonImmutable::parse((string) $closed);
+    }
+
     /** Call inside the bill writer's transaction, after its customer lock. */
     public function assertOpen(CarbonInterface $month, string $field = 'billingPeriod'): void
     {
@@ -32,6 +53,7 @@ class BillingPeriodService
 
     public function close(CarbonInterface $month, User $actor, ?string $reason = null): BillingPeriod
     {
+        Staff::admin($actor); // permission first: a meter agent is refused, whatever the month
         $period = $this->month($month);
         // Compare calendar months, not instants: $period is midnight UTC, the business month starts at
         // midnight Nairobi time (3 hours earlier), so an instant comparison called this month "future".
@@ -80,14 +102,23 @@ class BillingPeriodService
         });
     }
 
-    /** Ensure the month's row exists, then lock it (share for bill writers, update for close/reopen). */
+    /**
+     * Lock the month: shared for bill writers, exclusive for close and reopen, through an advisory lock on the
+     * month. Writers no longer create the month's row (two first bills of a month waited on each other for
+     * it); a month without a row is open. Close and reopen create the row under the exclusive lock.
+     */
     private function lockedPeriod(CarbonInterface $month, bool $forUpdate): BillingPeriod
     {
         $period = $this->month($month)->toDateString();
-        DB::table('billing_periods')->insertOrIgnore(['period' => $period, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
-        $query = BillingPeriod::query()->whereDate('period', $period);
+        if (! $forUpdate) {
+            DB::select('SELECT pg_advisory_xact_lock_shared(hashtext(?))', ['billing-period:'.$period]);
 
-        return ($forUpdate ? $query->lockForUpdate() : $query->sharedLock())->firstOrFail();
+            return BillingPeriod::query()->whereDate('period', $period)->first() ?? new BillingPeriod(['period' => $period, 'status' => 'OPEN']);
+        }
+        DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['billing-period:'.$period]);
+        DB::table('billing_periods')->insertOrIgnore(['period' => $period, 'status' => 'OPEN', 'created_at' => now(), 'updated_at' => now()]);
+
+        return BillingPeriod::query()->whereDate('period', $period)->lockForUpdate()->firstOrFail();
     }
 
     private function month(CarbonInterface $month): CarbonImmutable

@@ -58,7 +58,10 @@ it('ages each unpaid charge from its due date into the right band', function () 
 
 it('compares each month\'s billing with what was collected, by Nairobi date', function () {
     $meter = ($this->metered)('2');
-    ($this->read)($meter, '2026-10-01', '10'); // 1,000.00 billed in October
+    // 1,000.00 issued in October (bills count in the month they are issued, like money when received).
+    $this->travelTo(Carbon::parse('2026-10-25 10:00', 'Africa/Nairobi'));
+    ($this->read)($meter, '2026-10-01', '10');
+    $this->travelTo(Carbon::parse('2026-11-20 09:00', 'Africa/Nairobi'));
     $customer = $meter->connection->customer;
     AccountAdjustment::create(['customer_id' => $customer->id, 'type' => 'OPENING_BALANCE', 'amount' => '999.00', 'adjustment_date' => '2026-10-01', 'reason' => 'Cutover', 'created_by' => $this->admin->id]);
     // 00:30 on 1 November in Nairobi is still 31 October in UTC: it counts as November.
@@ -67,13 +70,16 @@ it('compares each month\'s billing with what was collected, by Nairobi date', fu
 
     $months = collect($this->reports->billingAndCollections(2))->keyBy(fn ($row) => $row['month']->format('Y-m'));
 
-    expect($months['2026-10'])->toMatchArray(['billed' => '1000.00', 'collected' => '250.00', 'efficiency' => '25.0'])
-        ->and($months['2026-11'])->toMatchArray(['billed' => '0.00', 'collected' => '750.00', 'efficiency' => null]);
+    expect($months['2026-10'])->toMatchArray(['billed' => '1000.00', 'collected' => '250.00', 'efficiency' => '25.0', 'partial' => false])
+        // The current month is partial: no percentage until it is over.
+        ->and($months['2026-11'])->toMatchArray(['billed' => '0.00', 'collected' => '750.00', 'efficiency' => null, 'partial' => true]);
 });
 
 it('shows both reports to administrators with CSV exports', function () {
     $meter = ($this->metered)('3');
+    $this->travelTo(Carbon::parse('2026-08-25 10:00', 'Africa/Nairobi')); // issued in August
     ($this->read)($meter, '2026-08-01', '10');
+    $this->travelTo(Carbon::parse('2026-11-20 09:00', 'Africa/Nairobi'));
     $this->actingAs($this->admin);
 
     $page = Livewire::test('admin.reports.finance')->assertSee('Finance 3')->assertSee('Over 90 days');

@@ -183,7 +183,7 @@ sudo supervisorctl reread && sudo supervisorctl update && sudo supervisorctl sta
 
 ## 7. Scheduler (cron)
 
-The scheduler runs, each day (Nairobi time): `data-health:scan` at 02:00, `collections:review-plans` at 08:30 (payment plans kept or broken, instalment reminders, and, when `BILLING_AUTO_FIELD_AFTER_DAYS` or the matching setting is above 0, adding warned customers to the field job list), and `sms:collections` at 09:00 (overdue reminders and disconnection warnings).
+The scheduler runs, each day (Nairobi time): `data-health:scan` at 02:00, `collections:review-plans` at 08:30 (payment plans kept or broken, instalment reminders, stale disconnection jobs and reconnection approvals), `sms:collections` at 09:00 (overdue reminders and disconnection warnings), and `collections:field-list` at 09:30 (when `BILLING_AUTO_FIELD_AFTER_DAYS` or the matching setting is above 0, adding warned customers to the field job list).
 
 ```sh
 sudo -iu belbur crontab -e

@@ -39,10 +39,14 @@ final class DataHealthScanner
 
     public function run(DataHealthRun $run): DataHealthRun
     {
-        if ($run->status !== DataHealthRun::QUEUED) {
-            return $run;
+        // Claimed in one conditional UPDATE: a worker holding an old copy of a run another worker already
+        // finished ran it again (duplicate results, and an aborted transaction).
+        $claimed = DataHealthRun::query()->whereKey($run->id)->where('status', DataHealthRun::QUEUED)
+            ->update(['status' => DataHealthRun::RUNNING, 'started_at' => now(), 'updated_at' => now()]);
+        if ($claimed !== 1) {
+            return $run->fresh() ?? $run;
         }
-        $run->update(['status' => DataHealthRun::RUNNING, 'started_at' => now()]);
+        $run->refresh();
         $previous = DataHealthRun::query()->where('status', DataHealthRun::FINISHED)->where('id', '<', $run->id)->latest('id')->first();
         $limit = max(1, (int) config('data-health.stored_findings_per_check', 1000));
 
@@ -89,6 +93,12 @@ final class DataHealthScanner
         }
         foreach (array_chunk($insert, 500) as $chunk) {
             DataHealthFinding::query()->insert($chunk);
+        }
+        // The previous scan kept only its first findings: one not among them may simply not have been kept, so
+        // "new" is at most how many more there are now (fixing a kept finding made an old one look new).
+        $before = $previous === null ? null : DataHealthResult::query()->where('run_id', $previous->id)->where('check_key', $key)->value('finding_count');
+        if ($before !== null && (int) $before > $limit) {
+            $new = min($new, max(0, $count - (int) $before));
         }
 
         DataHealthResult::query()->create([

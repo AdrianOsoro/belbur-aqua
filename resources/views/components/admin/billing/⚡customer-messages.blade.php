@@ -27,12 +27,31 @@ new class extends Component
     public function send(Messenger $messenger, AccountService $accounts): void
     {
         $actor = Staff::admin(Auth::user());
-        $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS)]], ['body.required' => 'Write the message first.']);
+        $this->validate(['body' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule(), new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS)]], ['body.required' => 'Write the message first.']);
         $customer = Customer::query()->findOrFail($this->customerId);
-        $message = $messenger->sendFromStaff($customer, MessageTemplate::render(trim($this->body), $customer, $accounts->accountBalance($customer)), $actor);
+        // Never sent to an inactive customer: said now (it read as "queued" and was then skipped).
+        if ($customer->status !== 'ACTIVE') {
+            $this->addError('body', $customer->name.' is inactive, so texts are not sent to them. Reactivate the customer first.');
+
+            return;
+        }
+        $filled = MessageTemplate::render(trim($this->body), $customer, $accounts->accountBalance($customer));
+        // Checked once filled in for this customer too: the placeholders made it longer, and it was cut off.
+        if (mb_strlen($filled) > Messenger::MAX_LENGTH || MessageTemplate::parts(Messenger::plain($filled, false)) > Messenger::MAX_PARTS) {
+            $this->addError('body', 'Filled in for '.$customer->name.', this message is too long for '.Messenger::MAX_PARTS.' SMS parts. Shorten it.');
+
+            return;
+        }
+        $message = $messenger->sendFromStaff($customer, $filled, $actor);
         $this->reset('body');
-        $this->dispatch('toast', type: $message->status === 'SKIPPED' ? 'warning' : 'success',
-            message: $message->status === 'SKIPPED' ? 'Not sent: this customer has no usable mobile number.' : 'Message queued for '.$customer->name.'.');
+        // What really happens to it (an inactive customer's or a paused one read as "queued").
+        $hold = \App\Sms\SendingControls::holdReason();
+        $this->dispatch('toast', type: $message->status === 'SKIPPED' || $hold !== null ? 'warning' : 'success',
+            message: match (true) {
+                $message->status === 'SKIPPED' => 'Not sent: '.lcfirst(\Illuminate\Support\Str::after((string) ($message->error ?? 'this customer has no usable mobile number.'), 'Not sent: ')),
+                $hold !== null => 'Message for '.$customer->name.' is waiting: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')),
+                default => 'Message queued for '.$customer->name.'.',
+            });
     }
 
     public function setOptOut(bool $optOut): void

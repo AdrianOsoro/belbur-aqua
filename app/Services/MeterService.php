@@ -10,7 +10,9 @@ use App\Models\MeterInstallation;
 use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\Staff;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -125,6 +127,9 @@ class MeterService
             if (BusinessDate::isFuture($replacementDate)) {
                 throw ValidationException::withMessages(['replacementDate' => 'Choose today or an earlier date.']);
             }
+            if (BusinessDate::isLongAgo($replacementDate)) {
+                throw ValidationException::withMessages(['replacementDate' => 'The replacement date '.BusinessDate::LONG_AGO_MESSAGE]);
+            }
 
             // Reconciliation is a prerequisite, never an implicit bill or correction.
             $bills = Bill::query()->whereIn('meter_reading_id', $billingReadings->modelKeys())
@@ -146,7 +151,15 @@ class MeterService
             }
 
             if (Decimal::compare($finalReading, $previousReading, 4) !== 0) {
-                throw ValidationException::withMessages(['oldMeterFinalReading' => 'Bill this final reading first, then return here to replace the meter. Payment is not required.']);
+                // A connection whose billing has not started yet (a new owner's, before their first month) cannot
+                // bill it: say when it can, rather than "bill it first", which is refused.
+                $starts = $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->startOfMonth() : null;
+                if ($starts !== null && $starts->greaterThan(BusinessDate::today()->startOfMonth()->subMonth()) && $starts->greaterThan(ReadingRound::monthFor(BusinessDate::today()))) {
+                    throw ValidationException::withMessages(['oldMeterFinalReading' => 'Billing for this connection starts in '.$starts->format('F Y').', so this reading cannot be billed yet. '
+                        .'Bill this reading for '.$starts->format('F Y').' first (choose that month on the reading form, from 1 '.$starts->format('F').'), then replace the meter; if it must come off now, note the reading and add the water to the first bill by hand.']);
+                }
+                throw ValidationException::withMessages(['oldMeterFinalReading' => 'Bill this final reading first, then return here to replace the meter. Payment is not required. '
+                    .'If this month is already billed, correct its reading to this final reading under Reading corrections instead.']);
             }
 
             /*
@@ -172,7 +185,7 @@ class MeterService
             /*
              * Create the new physical meter.
              */
-            $newMeter = Meter::takeForInstall($newMeterNumber, 'newMeterNumber');
+            $newMeter = Meter::takeForInstall($newMeterNumber, 'newMeterNumber', $replacementDate);
 
             /*
              * Install the replacement meter onto

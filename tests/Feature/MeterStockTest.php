@@ -3,6 +3,7 @@
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
+use App\Models\MeterInstallation;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\CustomerConnectionLifecycleService;
@@ -42,14 +43,22 @@ it('changes the status of meters not on a connection only', function () {
 
 it('lists meters with counts and raises a job for a faulty installed meter', function () {
     app(MeterStockService::class)->addToStock('S-1 S-2', $this->admin);
+    expect(Meter::query()->whereIn('meter_number', ['S-1', 'S-2'])->count())->toBe(2); // two meters, not "S-1S-2"
     app(CustomerConnectionLifecycleService::class)->createConnectionWithMeter($this->customer->id, ['connectedAt' => now()->toDateString(), 'zone' => 'Hill', 'address' => null, 'meterNumber' => 'S-1', 'initialReading' => '0'], $this->admin);
     $installationId = Connection::query()->first()->meterInstallations()->value('id');
 
     Livewire::test('admin.meters.meters')
         ->assertSee('S-1')->assertSee('Meter Stock')->assertSee('Hill')
         ->set('status', 'AVAILABLE')->assertSee('S-2')->assertDontSee('Meter Stock')
-        ->call('reportFault', $installationId);
+        ->call('reportFault', $installationId)->assertDispatched('toast', type: 'success');
     expect(WorkOrder::query()->where('type', 'METER_FAULT')->count())->toBe(1);
+    // Again: the open job is named, not "raised" a second time.
+    Livewire::test('admin.meters.meters')->call('reportFault', $installationId)
+        ->assertDispatched('toast', type: 'info', message: WorkOrder::query()->first()->number().' is already open for this meter: no second job raised.');
+    // From a page opened before the meter came off: a plain message, not a 404.
+    MeterInstallation::query()->whereKey($installationId)->update(['removed_at' => now()]);
+    Livewire::test('admin.meters.meters')->call('reportFault', $installationId)->assertOk()->assertDispatched('toast', type: 'error');
+    MeterInstallation::query()->whereKey($installationId)->update(['removed_at' => null]);
 
     Livewire::test('admin.meters.meters')->set('newMeters', 'S-3')->call('addStock')->assertHasNoErrors();
     expect(Meter::query()->where('status', 'AVAILABLE')->count())->toBe(2);

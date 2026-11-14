@@ -70,15 +70,16 @@ it('picks the right customers for each group', function () {
     $south = ($this->customer)('MSG-5', [], 'South');
     $optedOut = ($this->customer)('MSG-6', ['sms_opt_out' => true]);
     $noPhone = ($this->customer)('MSG-7', ['phone' => null]);
+    $landline = ($this->customer)('MSG-9', ['phone' => '070560459']); // nine digits, not a mobile: skipped on sending
     ($this->customer)('MSG-8', ['status' => 'INACTIVE']);
     AccountAdjustment::create(['customer_id' => $south->id, 'type' => 'OPENING_BALANCE', 'amount' => '5000.00', 'adjustment_date' => '2026-01-01', 'reason' => 'x', 'created_by' => $this->admin->id]);
     $audience = app(MessageAudience::class);
     $ids = fn (string $group, array $options = []) => $audience->query($group, $options)->orderBy('customers.id')->pluck('id')->all();
 
-    expect($ids('all'))->toBe([$north->id, $south->id, $noPhone->id])
+    expect($ids('all'))->toBe([$north->id, $south->id, $noPhone->id, $landline->id])
         ->and($ids('zone', ['zone' => 'South']))->toBe([$south->id])
         ->and($ids('owing', ['min_balance' => '1000']))->toBe([$south->id])
-        ->and($audience->count('all'))->toBe(['recipients' => 2, 'without_phone' => 1])
+        ->and($audience->count('all'))->toBe(['recipients' => 2, 'without_phone' => 2])
         ->and($optedOut)->not->toBeNull();
 });
 

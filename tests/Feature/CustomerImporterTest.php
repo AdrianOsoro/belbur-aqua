@@ -138,7 +138,8 @@ it('creates the customers but not the service when a meter appears twice in the 
 });
 
 it('creates the customer but not the service when the meter is already registered', function () {
-    Meter::query()->create(['meter_number' => '888888', 'status' => 'AVAILABLE']);
+    // (Installed elsewhere: a meter waiting in stock is installed by the import.)
+    Meter::query()->create(['meter_number' => '888888', 'status' => 'INSTALLED']);
     $batch = stageRows($this->admin, [serviceRow('9100000000008', '888888')]);
 
     app(CustomerImporter::class)->import($batch, $this->admin);

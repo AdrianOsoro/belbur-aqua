@@ -3,7 +3,9 @@
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\User;
+use App\Models\WorkOrder;
 use App\Models\Zone;
+use App\Services\WorkOrderService;
 use App\Services\ZoneService;
 use App\Support\Settings;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -51,6 +53,33 @@ it('renames a zone on every connection and merges spelling variants', function (
 
     expect(fn () => $zones->create('kiamumbi south', $this->admin))->toThrow(ValidationException::class);
     expect(fn () => $zones->delete(Zone::query()->first(), $this->admin))->toThrow(ValidationException::class);
+});
+
+it('merges a zone with jobs in it, and refuses to delete one that has jobs', function () {
+    $b = ($this->connection)('2', 'Belbu');
+    $job = app(WorkOrderService::class)->create(['type' => 'LEAK', 'connection_id' => $b->id], $this->admin);
+    ($this->connection)('3', 'Belbur');
+    $zones = app(ZoneService::class);
+    expect($job->zone)->toBe('Belbu');
+
+    $zones->merge(Zone::query()->where('name', 'Belbu')->first(), Zone::query()->where('name', 'Belbur')->first(), $this->admin);
+    expect($job->fresh()->zone)->toBe('Belbur')->and($b->fresh()->zone)->toBe('Belbur');
+
+    // A zone with no connections left but jobs recorded in it: a plain refusal, not a 500.
+    $zones->create('Ruiru', $this->admin);
+    WorkOrder::query()->whereKey($job->id)->update(['zone' => 'Ruiru']);
+    Livewire::test('admin.settings.settings')->set('tab', 'zones')
+        ->call('deleteZone', Zone::query()->where('name', 'Ruiru')->value('id'))->assertDispatched('toast', type: 'error');
+    expect(Zone::query()->where('name', 'Ruiru')->exists())->toBeTrue();
+});
+
+it('says a zone was merged away meanwhile instead of a 404', function () {
+    ($this->connection)('1', 'Gone');
+    ($this->connection)('2', 'Kept');
+    $page = Livewire::test('admin.settings.settings')->set('tab', 'zones')->call('startRename', Zone::query()->where('name', 'Gone')->value('id'))->set('renameTo', 'Gone 2');
+    app(ZoneService::class)->merge(Zone::query()->where('name', 'Gone')->first(), Zone::query()->where('name', 'Kept')->first(), $this->admin);
+
+    $page->call('rename')->assertOk()->assertDispatched('toast', type: 'error');
 });
 
 it('orders the walk list by zone order', function () {
@@ -113,4 +142,18 @@ it('changes settings and zones from the settings page', function () {
 it('keeps meter agents off the settings page', function () {
     $this->actingAs(User::factory()->create(['role' => 'METER_AGENT', 'active' => true]));
     $this->get(route('admin.settings.index'))->assertForbidden();
+});
+
+it('saves only what this admin changed, and not over another admin\'s change made since', function () {
+    $page = Livewire::test('admin.settings.settings');
+    // Another admin pauses texts and changes the slogan meanwhile.
+    Settings::save(['sms.paused' => true, 'billing.business.name' => 'Changed elsewhere'], $this->admin);
+
+    // Saving an unrelated field keeps their pause.
+    $page->set('values.billing__business__address', 'Plot 9')->call('save', 'business')->assertHasNoErrors();
+    expect((bool) config('sms.paused'))->toBeTrue()->and(config('billing.business.name'))->toBe('Changed elsewhere');
+
+    // Changing the field they changed is refused.
+    Livewire::test('admin.settings.settings')->tap(fn () => Settings::save(['billing.business.name' => 'Again elsewhere'], $this->admin))
+        ->set('values.billing__business__name', 'Mine')->call('save', 'business')->assertHasErrors('values.billing__business__name');
 });

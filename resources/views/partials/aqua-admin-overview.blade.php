@@ -89,7 +89,7 @@
     {{-- This month at a glance --}}
     <section aria-label="This month" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <a href="{{ route('admin.billing.run') }}" wire:navigate class="block rounded-xl border border-zinc-200 bg-white p-5 transition hover:border-zinc-300">
-            <div class="text-sm font-medium text-zinc-500">Meters read this month</div>
+            <div class="text-sm font-medium text-zinc-500">Meters read for {{ $month->format('F') }}</div>
             <div class="mt-2 text-2xl font-semibold text-zinc-900 tabular-nums">{{ number_format($readingsDone) }} <span class="text-base font-normal text-zinc-500">of {{ number_format($readingsExpected) }}</span></div>
             <div class="mt-3 h-2 overflow-hidden rounded-full bg-zinc-100" role="progressbar" aria-label="Meters read" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $readingPercent }}">
                 <div class="h-full rounded-full bg-[var(--ba-accent)]" style="width: {{ $readingPercent }}%"></div>
@@ -98,7 +98,7 @@
         </a>
 
         <a href="{{ route('admin.billing.run') }}" wire:navigate class="block rounded-xl border border-zinc-200 bg-white p-5 transition hover:border-zinc-300">
-            <div class="text-sm font-medium text-zinc-500">Billed this month</div>
+            <div class="text-sm font-medium text-zinc-500">Billed for {{ $month->format('F') }}</div>
             <div class="mt-2 text-2xl font-semibold text-zinc-900"><x-ui.money :amount="$billed" /></div>
             <div class="mt-2 text-xs text-zinc-500">Water bills for {{ $month->format('F') }}</div>
             @if ($estimatedBills > 0)
@@ -109,7 +109,7 @@
         <div class="rounded-xl border border-zinc-200 bg-white p-5">
             <div class="text-sm font-medium text-zinc-500">Collected this month</div>
             <div class="mt-2 text-2xl font-semibold text-green-700"><x-ui.money :amount="$collected" /></div>
-            <div class="mt-2 text-xs text-zinc-500">All payments received since 1 {{ $month->format('F') }}</div>
+            <div class="mt-2 text-xs text-zinc-500">All payments received since 1 {{ ($calendarMonth ?? $month)->format('F') }}</div>
         </div>
 
         <div class="rounded-xl border border-zinc-200 bg-white p-5">

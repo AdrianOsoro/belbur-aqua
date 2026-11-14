@@ -42,7 +42,8 @@ beforeEach(function () {
         ]);
         // This upload was imported: it created the customer (only such an upload's arrears count).
         CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $this->batch->id, 'source_row' => (int) $suffix + 3,
-            'legacy_customer_id' => $customer->legacy_customer_id, 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $customer->id, 'messages' => [], 'imported_by' => $this->admin->id]);
+            'legacy_customer_id' => $customer->legacy_customer_id, 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $customer->id,
+            'connection_id' => $installation->connection_id, 'messages' => [], 'imported_by' => $this->admin->id]); // (as the importer records it)
 
         return [$customer, $installation];
     };
@@ -120,13 +121,13 @@ it('lists steps that fail during the batch under Needs attention and confirms th
             parent::__construct($adjustments);
         }
 
-        public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason): CutoverEvent
+        public function confirmOpeningBalance(Customer $customer, string $amount, CarbonInterface $asOf, User $actor, string $reason, bool $postOverHandAdjustments = false, ?int $linkAdjustmentId = null): CutoverEvent
         {
             if ($customer->id === $this->failing) {
                 throw ValidationException::withMessages(['openingBalance' => 'Simulated refusal.']);
             }
 
-            return parent::confirmOpeningBalance($customer, $amount, $asOf, $actor, $reason);
+            return parent::confirmOpeningBalance($customer, $amount, $asOf, $actor, $reason, $postOverHandAdjustments, $linkAdjustmentId);
         }
     });
 
@@ -153,4 +154,63 @@ it('confirms readings alone without a total when every balance is done', functio
         ->assertHasNoErrors();
 
     expect(CutoverEvent::query()->where('type', CutoverEvent::OPENING_READING)->count())->toBe(4);
+});
+
+it('counts steps another administrator confirmed during the batch as done, not as needing attention', function () {
+    $other = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    app()->instance(CutoverService::class, new class(app(AccountAdjustmentService::class), $other, $this->owes, $this->owesMeter) extends CutoverService
+    {
+        private bool $raced = false;
+
+        public function __construct(AccountAdjustmentService $adjustments, private User $other, private Customer $owes, private MeterInstallation $owesMeter)
+        {
+            parent::__construct($adjustments);
+        }
+
+        public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null, ?string $seen = null, bool $firstVerify = false): CutoverEvent
+        {
+            if (! $this->raced) {
+                // The other admin's bulk confirm gets to this customer first.
+                $this->raced = true;
+                parent::verifyOpeningReading($this->owesMeter, (string) $this->owesMeter->initial_reading, $this->other);
+                parent::confirmOpeningBalance($this->owes, '1500.25', now(), $this->other, 'Other admin');
+            }
+
+            return parent::verifyOpeningReading($installation, $reading, $actor, $reason, $seen, $firstVerify);
+        }
+    });
+
+    Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook')->set('expectedTotal', '1340.25')
+        ->call('confirmMatching', app(CutoverChecklist::class)->review()['fingerprint'])
+        ->assertHasNoErrors()
+        ->assertSet('batchFailures', [])
+        ->assertDispatched('toast', type: 'success', message: 'Confirmed 4 go-live steps. 2 were already confirmed by another administrator meanwhile.');
+});
+
+it('keeps a customer with adjustments typed by hand under Needs attention after a reload', function () {
+    app(AccountAdjustmentService::class)->record($this->owes, 'DEBIT_ADJUSTMENT', '1500.25', now(), $this->admin, 'Typed before go-live');
+
+    $review = app(CutoverChecklist::class)->review();
+    expect($review['balances'])->not->toHaveKey($this->owes->id)
+        ->and(implode(' ', $review['attention'][$this->owes->id]))->toContain(CutoverService::HAND_QUESTION);
+
+    // A fresh page (another admin, or after a reload) offers the choice on the row.
+    Livewire::test('admin.customers.cutover')->set('show', 'attention')->assertSee('Which adjustment is the opening balance?');
+});
+
+it('keeps an inactive customer with a sheet balance under Needs attention, out of the bulk batch', function () {
+    $this->owes->update(['status' => 'INACTIVE']);
+
+    $review = app(CutoverChecklist::class)->review();
+    expect($review['balances'])->not->toHaveKey($this->owes->id)
+        ->and(implode(' ', $review['attention'][$this->owes->id]))->toContain('is inactive');
+});
+
+it('refuses a bulk confirm dated over a year back on the date field, confirming nothing', function () {
+    $fingerprint = app(CutoverChecklist::class)->review()['fingerprint'];
+
+    Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook')->set('expectedTotal', '1340.25')
+        ->set('balanceAsOf', now()->subYears(10)->toDateString())
+        ->call('confirmMatching', $fingerprint)->assertHasErrors('balanceAsOf');
+    expect(CutoverEvent::count())->toBe(0);
 });

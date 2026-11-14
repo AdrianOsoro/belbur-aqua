@@ -101,7 +101,8 @@ it('retains the existing defaults when there is no query', function () {
     Livewire::test('meter-readings.record-reading')
         ->assertSet('selectedConnectionId', null)
         ->assertSet('readingDate', '2026-10-11')
-        ->assertSet('billingPeriod', '2026-10-01')
+        // Meters are read early in the following month: on 11 Oct the open month is September.
+        ->assertSet('billingPeriod', '2026-09-01')
         ->assertSet('currentReading', '')
         ->assertSet('readingPurpose', 'BILLING')
         ->assertHasNoErrors();
@@ -115,8 +116,9 @@ it('uses the reading month unless a valid billing period is supplied', function 
         ->assertSet('billingPeriod', $expected)
         ->assertHasNoErrors();
 })->with([
-    'missing' => [null, '2026-09-01'],
-    'invalid' => ['2026-02-30', '2026-09-01'],
+    // Read on 23 September, before the reading day (the 25th): August's bill.
+    'missing' => [null, '2026-08-01'],
+    'invalid' => ['2026-02-30', '2026-08-01'],
     'explicit other month' => ['2026-07-19', '2026-07-01'],
 ]);
 
@@ -125,7 +127,7 @@ it('ignores invalid query dates without crashing or errors', function (mixed $da
     Livewire::withQueryParams(['readingDate' => $date, 'billingPeriod' => $date])
         ->test('meter-readings.record-reading')
         ->assertSet('readingDate', '2026-10-11')
-        ->assertSet('billingPeriod', '2026-10-01')
+        ->assertSet('billingPeriod', '2026-09-01')
         ->assertHasNoErrors();
 })->with([
     'array' => [['2026-09-23']],

@@ -123,14 +123,18 @@ new class extends Component
                             @endif
                         </td>
                         <td data-label="Method">{{ $methodLabels[$payment->method] ?? $payment->method }}</td>
-                        <td data-label="Reference">{{ $payment->transaction_reference ?? '—' }}</td>
+                        <td data-label="Reference">{{ $payment->transaction_reference ?? '—' }}
+                            {{-- (Recorded today out of a closed month: the customer paid then.) --}}
+                            @if (preg_match('/M-Pesa time ([^:]+:\d{2}): .+ was closed/', (string) $payment->notes, $mpesaTime) === 1)<span class="block text-xs text-zinc-500">M-Pesa time {{ $mpesaTime[1] }}</span>@endif
+                        </td>
                         <td data-label="Connection">{{ $payment->connection?->connection_number ?? '—' }}</td>
                         <td data-label="Amount" class="text-right font-medium">
                             <span @class(['line-through' => $payment->reversed_at])><x-ui.money :amount="(string) $payment->amount" /></span>
                             @if ($payment->reversed_at)
-                                <span class="block text-xs font-normal text-red-700">
+                                {{-- (Wraps, and without "Moved to …" twice: a long reason pushed every row's amount and actions off-screen.) --}}
+                                <span class="block max-w-xs whitespace-normal text-xs font-normal text-red-700">
                                     {{ $payment->transferredTo ? 'Moved to '.$payment->transferredTo->customer->customer_number : 'Reversed' }}
-                                    {{ $payment->reversed_at->timezone($tz)->format('j M Y') }} · {{ $payment->reversal_reason }}
+                                    {{ $payment->reversed_at->timezone($tz)->format('j M Y') }} · {{ \Illuminate\Support\Str::after((string) $payment->reversal_reason, ': ') !== '' && str_starts_with((string) $payment->reversal_reason, 'Moved to ') ? \Illuminate\Support\Str::after((string) $payment->reversal_reason, ': ') : $payment->reversal_reason }}
                                 </span>
                             @endif
                         </td>
@@ -177,7 +181,7 @@ new class extends Component
                         <p>Use this for a duplicate entry, a bounced cheque or money that never arrived. The payment stays on the statement, marked reversed; the bills it paid open again and the customer owes that amount once more.</p>
                         @if ($splitShares->isNotEmpty())
                             <div role="alert" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
-                                <p><strong>This M-Pesa receipt was split between {{ $splitShares->count() }} customers.</strong> Reversing it reverses every share and sends the receipt back to M-Pesa payments to split again:</p>
+                                <p><strong>This M-Pesa receipt was recorded in {{ $splitShares->count() }} parts{{ $splitShares->pluck('customer_id')->unique()->count() > 1 ? ' for '.$splitShares->pluck('customer_id')->unique()->count().' customers' : '' }}.</strong> Reversing it reverses every share and sends the receipt back to M-Pesa payments to split again:</p>
                                 <ul class="list-disc pl-5">
                                     @foreach ($splitShares as $share)
                                         <li>{{ $share->customer?->name }} · {{ $share->customer?->customer_number }} · <x-ui.money :amount="(string) $share->amount" /></li>
@@ -214,6 +218,10 @@ new class extends Component
                 @endif
 
                 <flux:textarea wire:model="reason" label="Reason" rows="2" placeholder="{{ $mode === 'move' ? 'e.g. Customer typed a neighbour\'s account number' : 'e.g. Entered twice; cheque returned unpaid' }}" />
+                {{-- Any refusal the service gives (a reference rule, a closed month): it used to be hidden, so nothing seemed to happen. --}}
+                @foreach (['transactionReference', 'paidAt', 'amount', 'billingPeriod', 'customer'] as $field)
+                    @error($field)<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                @endforeach
                 <flux:error name="payment" />
 
                 <div class="flex justify-end gap-2">

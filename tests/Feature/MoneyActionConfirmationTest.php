@@ -130,3 +130,10 @@ it('warns before disconnecting a customer who is not due or not warned', functio
     Livewire::test('admin.service-management.disconnections')->set('selected', [(string) $due->id])
         ->assertSee('Kiprono Bett')->assertSee('Total overdue')->assertSee('1 of them has not been sent a disconnection warning yet');
 });
+
+it('refuses a new-service fee date at review, before the summary', function (string $date) {
+    $connection = Connection::create(['connection_number' => 'MC-CON-9', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE']);
+    Livewire::test('admin.service-management.new-service-fees')->call('selectConnection', $connection->id)
+        ->set('standardFee', '1000')->set('assessedAt', $date)
+        ->call('reviewServiceFee')->assertHasErrors('assessedAt')->assertNotDispatched('modal-show');
+})->with(['next year' => fn () => now()->addYear()->toDateString(), 'long ago' => '1926-11-20']);

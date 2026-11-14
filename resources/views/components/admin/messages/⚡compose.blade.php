@@ -65,7 +65,23 @@ new #[Title('New message')] class extends Component
     /** @return list<mixed> */
     private static function bodyRules(): array
     {
-        return ['required', 'string', 'max:'.Messenger::MAX_LENGTH, new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS)];
+        return ['required', 'string', 'max:'.Messenger::MAX_LENGTH, new \App\Rules\KnownPlaceholders(MessageTemplate::PLACEHOLDERS),
+            // Checked once filled in for the longest name and the real payment details: a text that fits as typed
+            // was cut off after the placeholders were replaced.
+            function (string $attribute, mixed $value, \Closure $fail): void {
+                $longest = MessageTemplate::longest(trim((string) $value));
+                $filled = mb_strlen($longest);
+                if (is_string($value) && $filled > Messenger::MAX_LENGTH) {
+                    $fail('Once the names and payment details are filled in, this message can be '.$filled.' characters, over the '.Messenger::MAX_LENGTH.' limit. Shorten it by '.($filled - Messenger::MAX_LENGTH).'.');
+
+                    return;
+                }
+                // And in SMS parts: one emoji or special letter makes each part hold 70 characters, and the text
+                // was cut off mid-word after its payment details.
+                if (is_string($value) && ($parts = MessageTemplate::parts(Messenger::plain($longest, false))) > Messenger::MAX_PARTS) {
+                    $fail('Once filled in, this message would take '.$parts.' SMS parts; keep it to '.Messenger::MAX_PARTS.' (remove emoji and special letters, or shorten it).');
+                }
+            }];
     }
 
     public function send(MessageAudience $audiences): void
@@ -73,14 +89,37 @@ new #[Title('New message')] class extends Component
         $actor = Staff::admin(Auth::user());
         $this->validate(['body' => self::bodyRules()]);
         $audiences->count($this->audience, $this->options()); // validates the group
-        $campaign = SmsCampaign::query()->create([
-            'body' => trim($this->body), 'audience' => $this->audience, 'audience_options' => $this->options(),
-            'audience_label' => $audiences->label($this->audience, $this->options()), 'created_by' => $actor->id,
-        ]);
+        // The same announcement to the same group just now (two admins with the dialog open): not sent twice.
+        $campaign = \Illuminate\Support\Facades\DB::transaction(function () use ($actor, $audiences) {
+            \Illuminate\Support\Facades\DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-campaigns'))");
+            // (The same group: the same zone or chosen customers, not the same kind of group; a failed send can be repeated.)
+            $twin = SmsCampaign::query()->with('author:id,name')->where('body', trim($this->body))->where('audience', $this->audience)
+                ->whereRaw('audience_options::jsonb = ?::jsonb', [json_encode($this->options())])->where('status', '!=', 'FAILED')
+                ->where('created_at', '>=', now()->subMinutes(30))->latest('id')->first();
+            if ($twin !== null) {
+                Flux::modal('confirm-campaign')->close();
+                $this->dispatch('toast', type: 'warning', message: 'Not sent: the same announcement went to this group at '.$twin->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i')
+                    .($twin->author ? ' (sent by '.$twin->author->name.')' : '').'.');
+
+                return null;
+            }
+
+            return SmsCampaign::query()->create([
+                'body' => trim($this->body), 'audience' => $this->audience, 'audience_options' => $this->options(),
+                'audience_label' => $audiences->label($this->audience, $this->options()), 'created_by' => $actor->id,
+            ]);
+        });
+        if ($campaign === null) {
+            return;
+        }
         SendSmsCampaign::dispatch($campaign->id);
         Flux::modal('confirm-campaign')->close();
         $this->reset('body');
-        $this->dispatch('toast', type: 'success', message: 'Announcement queued. It appears under Messages as each text goes out.');
+        // Said plainly when texts are held (it read as sent while sending was paused).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $this->dispatch('toast', type: $hold === null ? 'success' : 'warning', message: $hold === null
+            ? 'Announcement queued. It appears under Messages as each text goes out.'
+            : 'Announcement queued but not going out yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.');
     }
 
     public function with(MessageAudience $audiences): array
@@ -102,7 +141,7 @@ new #[Title('New message')] class extends Component
             'zones' => collect(\App\Models\Zone::names()),
             'count' => $count,
             'countError' => $error,
-            'parts' => MessageTemplate::parts($sample === '' ? '' : str_replace(MessageTemplate::PLACEHOLDERS, str_repeat('x', 12), $sample)),
+            'parts' => MessageTemplate::parts($sample === '' ? '' : MessageTemplate::longest($sample)),
             'label' => $audiences->label($this->audience, $this->options()),
             'campaigns' => SmsCampaign::query()->with('author:id,name')->latest('id')->limit(10)->get(),
         ];
@@ -167,7 +206,7 @@ new #[Title('New message')] class extends Component
     </form>
 
     <x-ui.confirm name="confirm-campaign" title="Send this announcement?" action="send" confirmLabel="Send to {{ number_format($count['recipients'] ?? 0) }}">
-        <p><strong>{{ $label }}</strong>: {{ number_format($count['recipients'] ?? 0) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients'] ?? 0) }}, about {{ number_format(($count['recipients'] ?? 0) * $parts) }} SMS parts in all.</p>
+        <p><strong>{{ $label }}</strong>: {{ number_format($count['recipients'] ?? 0) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients'] ?? 0) }}, about {{ number_format(($count['recipients'] ?? 0) * $parts) }} SMS {{ \Illuminate\Support\Str::plural('part', ($count['recipients'] ?? 0) * $parts) }} in all.</p>
         @if ($preview !== '')
             <p class="text-xs font-medium text-zinc-500">How it reads for one of them:</p>
             <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $preview }}</p>

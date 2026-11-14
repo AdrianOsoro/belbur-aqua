@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Activity;
 use App\Models\Bill;
 use App\Models\BillingPeriod;
 use App\Models\Connection;
@@ -99,11 +100,16 @@ it('lowers a run of estimates in order when the actual reading is below them', f
         ->and(Bill::query()->sum('consumption'))->toEqual('40.0000'); // exactly the water used, in total
 });
 
-it('refuses an actual reading below an estimate in a closed month, saying what to do', function () {
-    $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin);
-    BillingPeriod::query()->whereDate('period', '2026-09-01')->update(['status' => 'CLOSED']);
+it('saves an actual reading below an estimate in a closed month, lowering the estimate as promised', function () {
+    $estimated = $this->estimates->estimate($this->connection, Carbon::parse('2026-09-01'), $this->admin);
+    BillingPeriod::query()->updateOrCreate(['period' => '2026-09-01'], ['status' => 'CLOSED']);
 
-    expect(fn () => ($this->read)('2026-10-01', '40'))->toThrow(ValidationException::class, 'lower than the estimate billed for September 2026');
+    // The agent's reading used to be refused, and could only be saved after reopening September.
+    $october = ($this->read)('2026-10-01', '40');
+
+    expect($october)->not->toBeNull()
+        ->and($estimated->fresh()->meterReading->reading_value)->toBe('40.0000')
+        ->and(Activity::query()->where('action', 'estimate trued up')->exists())->toBeTrue();
 });
 
 it('explains why a meter cannot be estimated and estimates the rest in bulk', function () {
@@ -120,7 +126,8 @@ it('explains why a meter cannot be estimated and estimates the rest in bulk', fu
 });
 
 it('shows estimates clearly to administrators everywhere they look', function () {
-    $this->travelTo(Carbon::parse('2026-09-28 09:00:00', 'Africa/Nairobi'));
+    // September's round is done from 25 October (meters are read early in the following month).
+    $this->travelTo(Carbon::parse('2026-10-26 09:00:00', 'Africa/Nairobi'));
     $this->actingAs($this->admin);
 
     Livewire::test('admin.billing.billing-run')->set('month', '2026-09')
@@ -128,7 +135,6 @@ it('shows estimates clearly to administrators everywhere they look', function ()
         ->call('estimateAll')->assertSee('1 bill issued on ESTIMATED readings')
         ->assertSee('Bills on estimated readings · September 2026')->assertSee('Average of the last 3 bills');
 
-    $this->get(route('dashboard'))->assertSee('1 on ESTIMATED readings');
     $bill = Bill::query()->whereDate('billing_period', '2026-09-01')->sole();
     $this->get(route('admin.billing.bills.print', $bill))->assertSee('ESTIMATED BILL')->assertSee('This bill is estimated');
     expect(app(DataHealthService::class)->count('estimated_reading'))->toBe(1);

@@ -6,14 +6,17 @@ use App\Models\BillingPeriod;
 use App\Models\MissedReading;
 use App\Models\MpesaTransaction;
 use App\Models\PaymentArrangement;
+use App\Models\ReconnectionRequest;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
+use App\Services\ReconnectionService;
 use App\Sms\SmsGateway;
 use App\Support\BackupStatus;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
@@ -64,6 +67,11 @@ final class TodayChecklist
                 ->orderByRaw("CASE priority WHEN 'URGENT' THEN 0 ELSE 1 END")->orderByRaw('due_on NULLS LAST')->limit(self::ROWS)->get()
                 ->map(fn (WorkOrder $job) => ['label' => $job->title, 'detail' => trim($job->number().' · '.($job->customer->name ?? $job->zone ?? '').($job->due_on ? ' · by '.$job->due_on->format('j M') : '')), 'url' => route('admin.jobs.index', ['show' => 'urgent', 'job' => $job->id])])->all());
 
+        // Texts tell customers how to pay and whom to call: with these unset they read "please pay via M-Pesa  to
+        // avoid disconnection" (Settings, Business details).
+        $missing = array_keys(array_filter(['the M-Pesa Paybill' => config('billing.business.mpesa_paybill'), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
+        $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(' and ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
+
         // Backups: reported by the backup tool on the server (config/backup.php).
         $backup = BackupStatus::backupProblem();
         $add('backup', $backup !== null, 'red', 'circle-stack', (string) $backup, 'Backups', route('admin.backups.index'));
@@ -97,13 +105,28 @@ final class TodayChecklist
             fn () => MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)->orderByDesc('amount')->limit(self::ROWS)->get()
                 ->map(fn (MpesaTransaction $t) => ['label' => $money($t->amount).' · '.$t->trans_id, 'detail' => trim(($t->payer ?? '').($t->account_reference ? ' · typed "'.$t->account_reference.'"' : '')), 'url' => route('admin.payments.mpesa', ['start' => 1]).'#queue-heading'])->all());
 
-        $held = SmsMessage::query()->where('status', SmsMessage::HELD)->count();
+        // Statement payments matched to a customer but not recorded yet: the customer still looks unpaid (and
+        // can be warned) until someone presses Record.
+        $matched = MpesaTransaction::query()->where('status', MpesaTransaction::MATCHED)->count();
+        $add('mpesa-matched', $matched > 0, 'amber', 'banknotes', $matched.' M-Pesa '.($matched > 1 ? 'payments are' : 'payment is').' matched to a customer but not recorded yet.', 'Record them', route('admin.payments.mpesa').'#queue-heading');
+
+        // Only texts that would still be sent: one for a bill past its due date is skipped when released.
+        $held = SmsMessage::query()->where('status', SmsMessage::HELD)->where(fn ($q) => $q->where('subject', 'like', 'bill:%:corrected:%')
+            ->orWhereIn('subject', DB::table('bills')->where('due_date', '>=', $today->toDateString())->selectRaw("CONCAT('bill:', id)")))->count();
         $add('held', $held > 0, 'amber', 'chat-bubble-left-right', $held.' bill '.($held > 1 ? 'texts are' : 'text is').' waiting for you to approve. Check the readings, then send.', 'Approve texts', route('admin.messages.bills'));
 
         $ready = $this->readyToReconnect()->count();
         $add('reconnect', $ready > 0, 'green', 'arrow-path', $ready.' disconnected '.($ready > 1 ? 'customers have' : 'customer has').' paid up and can be reconnected.', 'Work through the list', route('admin.reconnections.index', ['show' => 'ready', 'start' => 1]),
             fn () => $this->readyToReconnect()->orderBy('customers.name')->limit(self::ROWS)->get()
                 ->map(fn ($row) => ['label' => $row->name, 'detail' => $row->customer_number.' · '.$row->connection_number, 'url' => route('admin.reconnections.index', ['show' => 'ready', 'connection' => $row->id])])->all());
+
+        // Requests the customer has paid in full since asking: nothing tells anyone otherwise, and the water stays off.
+        $reconnections = app(ReconnectionService::class);
+        $paidUp = ReconnectionRequest::query()->with(['connection:id,connection_number', 'customer:id,name,customer_number'])->where('status', 'PENDING')->get()
+            ->filter(fn ($request) => $request->customer !== null && $reconnections->feeOutstanding($request) === '0.00'
+                && $this->accounts->overdueWaterArrears($request->customer) === '0.00');
+        $add('reconnect-paid', $paidUp->isNotEmpty(), 'green', 'arrow-path', $paidUp->count().' reconnection '.($paidUp->count() > 1 ? 'requests are' : 'request is').' paid in full: approve '.($paidUp->count() > 1 ? 'them' : 'it').' so the water can go back on.', 'Approve', route('admin.reconnections.index', ['show' => 'started', 'start' => 1]),
+            fn () => $paidUp->take(self::ROWS)->map(fn ($request) => ['label' => $request->customer->name, 'detail' => $request->customer->customer_number.' · '.$request->connection?->connection_number, 'url' => route('admin.reconnections.index', ['connection' => $request->connection_id])])->all());
 
         $approved = DB::table('reconnection_requests')->where('status', 'APPROVED')->count();
         $add('approved', $approved > 0, 'blue', 'arrow-path', $approved.' approved '.($approved > 1 ? 'reconnections' : 'reconnection').' to confirm once the water is on.', 'Work through the list', route('admin.reconnections.index', ['show' => 'started', 'start' => 1]),
@@ -122,22 +145,25 @@ final class TodayChecklist
                 ->orderByDesc('total_amount')->limit(self::ROWS)->get()
                 ->map(fn (PaymentArrangement $plan) => ['label' => $plan->customer->name, 'detail' => trim($plan->customer->customer_number.' · '.($plan->customer->phone ?? '').' · '.$plan->end_reason), 'url' => route('admin.billing.accounts.show', ['customer' => $plan->customer_id, 'list' => ['flag' => 'broken_plan']])])->all());
 
-        // Month end: read or estimate the rest before closing.
-        $missing = $missingReadings ?? $this->billingRun->summary($month)['missing_readings'];
-        $daysLeft = (int) $today->diffInDays($month->endOfMonth()->startOfDay());
-        $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in '.$month->format('F').'. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
-            fn () => collect($this->billingRun->missingReadings($month, self::ROWS)->items())
+        // End of the round (the month being read): read or estimate the rest before closing.
+        $readingMonth = ReadingRound::openMonth();
+        $missing = $readingMonth->equalTo($month) && $missingReadings !== null ? $missingReadings : $this->billingRun->summary($readingMonth, includeDisconnected: false)['missing_readings'];
+        $daysLeft = (int) $today->diffInDays(ReadingRound::doneFrom($readingMonth)->startOfDay());
+        $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread for '.$readingMonth->format('F').', with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in the round. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
+            fn () => collect($this->billingRun->missingReadings($readingMonth, self::ROWS)->items())
                 ->map(fn ($row) => ['label' => $row->customer_name, 'detail' => $row->connection_number.($row->zone ? ' · '.$row->zone : '').($row->missed_reason ? ' · not read: '.MissedReading::label($row->missed_reason) : ''), 'url' => route('readings.record', ['connection' => $row->id])])->all());
 
-        $last = $month->subMonth();
+        // The month before the one being read: its round is over. The calendar month before used to be asked
+        // for on the 3rd, while the agent was still reading it.
+        $last = $readingMonth->subMonth();
         $lastOpen = BillingPeriod::query()->whereDate('period', $last->toDateString())->where('status', 'CLOSED')->doesntExist()
             && DB::table('bills')->whereDate('billing_period', $last->toDateString())->exists();
-        $add('close', $lastOpen && $today->day >= 3, 'blue', 'lock-closed', $last->format('F').' is billed but not closed. Close it so its bills cannot change.', 'Billing run', route('admin.billing.run', ['month' => $last->format('Y-m')]));
+        $add('close', $lastOpen && ReadingRound::isDone($last), 'blue', 'lock-closed', $last->format('F').' is billed but not closed. Close it so its bills cannot change.', 'Billing run', route('admin.billing.run', ['month' => $last->format('Y-m')]));
 
-        $cash = Decimal::subtract(
+        $cash = Decimal::subtract(Decimal::subtract(
             (string) DB::table('payments')->whereNull('reversed_at')->where('method', 'CASH')->sum('amount'),
             (string) DB::table('cash_deposits')->sum('amount'),
-        );
+        ), (string) DB::table('account_adjustments')->where('category', 'REFUND')->where('refund_method', 'CASH')->sum('amount'));
         $add('cash', Decimal::compare($cash, '5000') >= 0, 'blue', 'banknotes', 'KES '.Decimal::format($cash).' cash received is not recorded as banked.', 'Cash-up', route('admin.reports.finance', ['tab' => 'cashup']));
 
         $order = ['red' => 0, 'amber' => 1, 'green' => 2, 'blue' => 3];

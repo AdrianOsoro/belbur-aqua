@@ -28,10 +28,12 @@ final class StatementReader
         'payer' => ['otherpartyinfo', 'otherparty', 'payer', 'customername', 'name', 'sender', 'msisdn', 'phonenumber'],
         'status' => ['transactionstatus', 'status'],
         'details' => ['details', 'transactiondetails', 'description', 'narrative', 'narration', 'particulars', 'remarks', 'reasontype', 'transactiontype'],
+        'linked' => ['linkedtransactionid', 'linkedtransaction', 'originaltransactionid', 'originalreceipt'],
+        'withdrawn' => ['withdrawn', 'withdrawal', 'withdrawals', 'amountwithdrawn', 'withdrawnamount', 'paidout', 'moneyout', 'debit', 'debits', 'debitamount'],
     ];
 
     /**
-     * @return array{columns: array<string, string>, rows: list<array{row: int, receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null, raw: array<string, string>}>, skipped: array<string, int>}
+     * @return array{columns: array<string, string>, rows: list<array{row: int, receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null, raw: array<string, string>}>, skipped: array<string, int>, reversals: list<array{row: int, receipt: string, amount: string|null}>}
      */
     public function read(string $path, int $maxRows): array
     {
@@ -46,6 +48,7 @@ final class StatementReader
             $header = null;
             $columns = [];
             $rows = [];
+            $reversals = [];
             $skipped = ['not money received' => 0, 'not completed' => 0, 'no valid receipt number' => 0, 'no readable date' => 0];
             $line = 0;
             while (($cells = fgetcsv($handle, 0, $delimiter, '"', '')) !== false) {
@@ -77,6 +80,27 @@ final class StatementReader
                 // "Ksh. 1,000" once became 0.10 (the period after Ksh was kept as a decimal point).
                 $amount = Decimal::fromMoneyInput($value('amount'));
                 if ($amount === null || Decimal::compare($amount, '0') <= 0) {
+                    // Money out that reverses an earlier receipt ("Reversal for QK…", "MPESA REVERSAL QK…"): the
+                    // receipt it names must not be recorded (it used to be, as if the money had stayed).
+                    $linked = strtoupper((string) preg_replace('/\s+/', '', $value('linked')));
+                    $details = $value('details');
+                    // Only a line that says it is a reversal: a charge or settlement row also carries a linked ID, and
+                    // one set a real receipt aside for good.
+                    if (stripos($details, 'revers') !== false) {
+                        $reversed = preg_match('/\A[A-Z0-9]{10}\z/', $linked) === 1 ? $linked : $this->codeFromDetails((string) preg_replace('/'.preg_quote(strtoupper($value('receipt')), '/').'/', '', strtoupper($details)));
+                        if ($reversed !== '') {
+                            $out = Decimal::fromMoneyInput(ltrim(trim($value('withdrawn') !== '' ? $value('withdrawn') : $value('amount')), '-'));
+                            $reversals[] = ['row' => $line, 'receipt' => $reversed, 'amount' => $out !== null && Decimal::compare($out, '0') > 0 ? $out : null];
+
+                            continue;
+                        }
+                    }
+                    $skipped['not money received']++;
+
+                    continue;
+                }
+                // Money in that says it is a reversal (a charge refunded): not a customer's payment.
+                if (stripos($value('details'), 'revers') !== false) {
                     $skipped['not money received']++;
 
                     continue;
@@ -121,7 +145,7 @@ final class StatementReader
             $used[$field] = $columns[$index];
         }
 
-        return ['columns' => $used, 'rows' => $rows, 'skipped' => array_filter($skipped)];
+        return ['columns' => $used, 'rows' => $rows, 'skipped' => array_filter($skipped), 'reversals' => $reversals];
     }
 
     /**

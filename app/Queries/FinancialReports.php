@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Services\AccountService;
+use App\Services\AccountSettlementService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -37,9 +38,14 @@ final class FinancialReports
         $fees = DB::table('reconnection_requests as r')
             ->selectRaw('r.customer_id, r.assessed_at AS due_date, r.fee_amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.reconnection_request_id = r.id), 0) AS outstanding');
         $serviceFees = DB::table('service_fees as f')->join('connections as c', 'c.id', '=', 'f.connection_id')
-            ->selectRaw('c.customer_id, f.assessed_at AS due_date, f.standard_fee + f.piping_fee - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.service_fee_id = f.id), 0) AS outstanding');
+            ->selectRaw('c.customer_id, f.assessed_at AS due_date, f.standard_fee + f.piping_fee - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.service_fee_id = f.id), 0) AS outstanding')
+            // Not a waived fee, nor an undone debit (below): counted as owed, the waive credit came off the oldest
+            // band and a 61–90-day debtor showed as current.
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', f.id))");
         $adjustments = DB::table('account_adjustments as d')->whereIn('d.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
-            ->selectRaw('d.customer_id, d.adjustment_date AS due_date, d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0) AS outstanding');
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', d.id))")
+            // Due as everywhere else: an opening balance at once, a debit adjustment after its days to pay.
+            ->selectRaw("d.customer_id, CASE WHEN d.type = 'OPENING_BALANCE' THEN CAST(d.adjustment_date AS DATE) ELSE CAST(d.adjustment_date AS DATE) + ".AccountService::ADJUSTMENT_DUE_DAYS.' END AS due_date, d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0) AS outstanding');
 
         return DB::query()->fromSub($bills->unionAll($fees)->unionAll($serviceFees)->unionAll($adjustments), 'charges')
             ->where('outstanding', '>', 0);
@@ -110,10 +116,14 @@ final class FinancialReports
     }
 
     /**
-     * Per month: what was billed (water bills, fees, debit adjustments; opening balances excluded as they
-     * are not new billing), what was collected (payments by Nairobi date), and collection efficiency.
+     * Per month: what was billed (water bills by the month they were issued, fees, debit adjustments less
+     * billing corrections; opening balances excluded as they are not new billing), what was collected
+     * (payments by Nairobi date), and collection efficiency. Bills are counted when issued, like money when
+     * received: by billing month, a June bill issued in July set July's money against June's bills, and the
+     * column read 0% for June and 6,994% for a fresh month. The current month is partial (no percentage),
+     * and months before the first bill are left out.
      *
-     * @return array<int, array{month: CarbonImmutable, water: string, fees: string, adjustments: string, billed: string, collected: string, efficiency: string|null}>
+     * @return array<int, array{month: CarbonImmutable, water: string, fees: string, adjustments: string, billed: string, collected: string, efficiency: string|null, partial: bool}>
      */
     public function billingAndCollections(int $months = 12): array
     {
@@ -121,20 +131,25 @@ final class FinancialReports
         $start = $end->subMonths(max(1, $months) - 1);
         $from = $start->toDateString();
         $series = DB::query()->selectRaw("generate_series(CAST(? AS DATE), CAST(? AS DATE), INTERVAL '1 month')::date AS month", [$from, $end->toDateString()]);
-        $water = DB::table('bills')->where('status', '<>', 'VOID')->where('billing_period', '>=', $from)
-            ->selectRaw("date_trunc('month', billing_period)::date AS month, SUM(total_charges) AS amount")->groupByRaw('1');
+        $tz = BusinessDate::timezone();
+        // created_at holds UTC without a zone: the issue month is the Nairobi month.
+        $water = DB::table('bills')->where('status', '<>', 'VOID')->where('created_at', '>=', CarbonImmutable::parse($from.' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
+            ->selectRaw("date_trunc('month', (created_at AT TIME ZONE 'UTC') AT TIME ZONE ?)::date AS month, SUM(total_charges) AS amount", [$tz])->groupByRaw('1');
         $reconnections = DB::table('reconnection_requests')->where('assessed_at', '>=', $from)
             ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(fee_amount) AS amount")->groupByRaw('1');
         $serviceFees = DB::table('service_fees')->where('assessed_at', '>=', $from)
             ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(standard_fee + piping_fee) AS amount")->groupByRaw('1');
         // A refund pays credit back to the customer: it is not billing.
-        $adjustments = DB::table('account_adjustments')->where('type', 'DEBIT_ADJUSTMENT')
-            ->where(fn ($q) => $q->whereNull('category')->orWhere('category', '<>', 'REFUND'))->where('adjustment_date', '>=', $from)
-            ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(amount) AS amount")->groupByRaw('1');
+        // A billing correction (an ordinary credit adjustment) takes billing back off; write-offs are debt given
+        // up, and go-live opening credits are not billing. A 5,000 debit then its 5,000 correction added 5,000.
+        $adjustments = DB::table('account_adjustments')
+            ->where(fn ($q) => $q->where(fn ($q) => $q->where('type', 'DEBIT_ADJUSTMENT')->where(fn ($q) => $q->whereNull('category')->orWhere('category', '<>', 'REFUND')))
+                ->orWhere(fn ($q) => $q->where('type', 'CREDIT_ADJUSTMENT')->whereNull('category')->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))))
+            ->where('adjustment_date', '>=', $from)
+            ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END) AS amount")->groupByRaw('1');
         // Payments are UTC instants; months are Nairobi calendar months. As in the accountant's month journal
         // (CashUp): money counts in the month it was received and a reversal in the month it was made, so a
         // later reversal never rewrites a closed month. A payment moved between customers is the same money.
-        $tz = BusinessDate::timezone();
         $received = DB::table('payments')->whereNull('transferred_from_payment_id')->where('paid_at', '>=', BusinessDate::instant($start))
             ->selectRaw("date_trunc('month', paid_at AT TIME ZONE ?)::date AS month, amount", [$tz]);
         $reversed = DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', BusinessDate::instant($start))
@@ -151,19 +166,26 @@ final class FinancialReports
             ->selectRaw('s.month, COALESCE(water.amount, 0) AS water, COALESCE(reconnection.amount, 0) + COALESCE(service.amount, 0) AS fees, COALESCE(adjustment.amount, 0) AS adjustments, COALESCE(paid.amount, 0) AS collected')
             ->get();
 
-        return $rows->map(function ($row): array {
+        $mapped = $rows->map(function ($row) use ($end): array {
             $collected = Decimal::normalize((string) $row->collected);
             $billed = Decimal::add(Decimal::add((string) $row->water, (string) $row->fees), (string) $row->adjustments);
+            $month = CarbonImmutable::parse($row->month);
+            $partial = $month->format('Y-m') === $end->format('Y-m'); // calendar months, not instants (UTC vs Nairobi)
 
             return [
-                'month' => CarbonImmutable::parse($row->month),
+                'month' => $month,
                 'water' => Decimal::normalize((string) $row->water),
                 'fees' => Decimal::normalize((string) $row->fees),
                 'adjustments' => Decimal::normalize((string) $row->adjustments),
                 'billed' => $billed,
                 'collected' => $collected,
-                'efficiency' => Decimal::compare($billed, '0') > 0 ? Decimal::normalize(bcdiv(bcmul($collected, '100', 4), $billed, 4), 1) : null,
+                'efficiency' => ! $partial && Decimal::compare($billed, '0') > 0 ? Decimal::normalize(bcdiv(bcmul($collected, '100', 4), $billed, 4), 1) : null,
+                'partial' => $partial,
             ];
-        })->values()->all();
+        })->values();
+        // Leave out the empty months before anything was billed or collected.
+        $first = $mapped->search(fn (array $row): bool => $row['billed'] !== '0.00' || $row['collected'] !== '0.00');
+
+        return $first === false ? [] : $mapped->slice($first)->values()->all();
     }
 }

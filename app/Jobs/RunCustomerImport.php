@@ -6,6 +6,7 @@ use App\Imports\Customers\CustomerImporter;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportTask;
 use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -31,11 +32,13 @@ class RunCustomerImport implements ShouldQueue
 
     public function handle(CustomerImporter $importer): void
     {
-        $task = CustomerImportTask::query()->find($this->taskId);
-        if ($task === null || $task->status !== CustomerImportTask::QUEUED) {
+        // Claimed in one conditional UPDATE: two copies of this job that both read QUEUED ran the import twice.
+        $claimed = CustomerImportTask::query()->whereKey($this->taskId)->where('status', CustomerImportTask::QUEUED)
+            ->update(['status' => CustomerImportTask::RUNNING, 'started_at' => now(), 'updated_at' => now()]);
+        if ($claimed !== 1) {
             return;
         }
-        $task->update(['status' => CustomerImportTask::RUNNING, 'started_at' => now()]);
+        $task = CustomerImportTask::query()->findOrFail($this->taskId);
 
         try {
             $result = $importer->import(
@@ -46,6 +49,10 @@ class RunCustomerImport implements ShouldQueue
         } catch (ValidationException $exception) {
             // An expected refusal (upload unreadable, another run holds the file, actor no longer an admin).
             $this->finishAsFailed($task, collect($exception->errors())->flatten()->first() ?? 'The import could not start.');
+
+            return;
+        } catch (AuthorizationException) {
+            $this->finishAsFailed($task, 'The administrator who started this import can no longer import. Start it again.');
 
             return;
         }

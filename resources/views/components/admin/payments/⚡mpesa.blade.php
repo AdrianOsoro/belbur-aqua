@@ -54,7 +54,9 @@ new #[Title('M-Pesa payments')] class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
-    public function upload(MpesaPayments $mpesa): void
+    // Not named upload(): that is Livewire's own file-upload helper in the browser ($wire.upload), so a form
+    // calling it never reached the server.
+    public function readStatement(MpesaPayments $mpesa): void
     {
         $this->validate(['statement' => ['required', 'file', 'max:5120']], ['statement.required' => 'Choose the statement file.']);
         $import = $mpesa->stageStatement($this->statement, Auth::user());
@@ -68,7 +70,15 @@ new #[Title('M-Pesa payments')] class extends Component
         $result = $mpesa->recordImport($import, Auth::user(), array_map('intval', $this->hold));
         $this->reset('hold');
         Flux::modal('confirm-record-statement')->close();
+        // Nothing of it left here: the same statement was opened again on another screen, which took its rows.
+        if ($result['recorded'] + $result['already'] + $result['review'] === 0 && ($newer = MpesaImport::query()->where('id', '>', $import->id)->with('uploader:id,name')->latest('id')->first()) !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Nothing recorded: '.($newer->uploader?->name ?? 'another administrator').' opened a statement at '
+                .$newer->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i').' that took these rows. Record them from there, or from Needs attention below.');
+
+            return;
+        }
         $this->dispatch('toast', type: 'success', message: $result['recorded'].' M-Pesa '.($result['recorded'] === 1 ? 'payment' : 'payments').' recorded'
+            .($result['already'] ? '; '.$result['already'].' already recorded by hand' : '')
             .($result['review'] ? '; '.$result['review'].' moved to Needs attention.' : '.'));
     }
 
@@ -136,11 +146,25 @@ new #[Title('M-Pesa payments')] class extends Component
     {
         $this->validate(['customerId' => ['required', 'integer']], ['customerId.required' => 'Choose the customer this payment is for.']);
         [$type, $id] = $this->target !== '' ? explode(':', $this->target) + [null, null] : [null, null];
-        $transaction = $mpesa->assign(MpesaTransaction::query()->findOrFail($this->assigningId), Customer::query()->findOrFail($this->customerId), Auth::user(),
-            $type, $id !== null ? (int) $id : null, $this->reason !== '' ? $this->reason : null);
+        $row = MpesaTransaction::query()->findOrFail($this->assigningId);
+        try {
+            $transaction = $mpesa->assign($row, Customer::query()->findOrFail($this->customerId), Auth::user(),
+                $type, $id !== null ? (int) $id : null, $this->reason !== '' ? $this->reason : null);
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            // Dealt with by someone else meanwhile: its form row has left the queue, so the refusal is said here.
+            if (! in_array($row->fresh()?->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
+                $this->reset('assigningId', 'customerId', 'customerSearch', 'target', 'reason');
+                $this->dispatch('toast', type: 'error', message: 'M-Pesa '.$row->trans_id.' was dealt with by someone else meanwhile: nothing recorded. See Recently dealt with.');
+
+                return;
+            }
+            throw $exception;
+        }
         $done = $this->assigningId;
         $this->reset('assigningId', 'customerId', 'customerSearch', 'target', 'reason');
-        $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'. Next one is open.');
+        $this->dispatch('toast', type: 'success', message: $transaction->status === \App\Models\MpesaTransaction::ALREADY_RECORDED
+            ? 'M-Pesa '.$transaction->trans_id.' was already recorded by hand: nothing more recorded. Next one is open.'
+            : 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'. Next one is open.');
         $this->openNext($done);
     }
 
@@ -177,7 +201,10 @@ new #[Title('M-Pesa payments')] class extends Component
             }
             $resolved[] = ['customer' => $customer, 'amount' => trim((string) preg_replace('/[,\s]|KES/i', '', $part['amount'] ?? ''))];
         }
-        $transaction = $mpesa->split(MpesaTransaction::query()->findOrFail($this->splittingId), $resolved, Auth::user());
+        $transaction = $this->unlessDealtWith($this->splittingId, fn () => $mpesa->split(MpesaTransaction::query()->findOrFail($this->splittingId), $resolved, Auth::user()));
+        if ($transaction === null) {
+            return;
+        }
         $this->cancel();
         $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.count($resolved).' customers.');
     }
@@ -185,10 +212,15 @@ new #[Title('M-Pesa payments')] class extends Component
     /** One click from a suggestion: record for that customer, oldest charge first. */
     public function assignTo(int $transactionId, int $customerId, MpesaPayments $mpesa): void
     {
-        $transaction = $mpesa->assign(MpesaTransaction::query()->findOrFail($transactionId), Customer::query()->findOrFail($customerId), Auth::user());
+        $transaction = $this->unlessDealtWith($transactionId, fn () => $mpesa->assign(MpesaTransaction::query()->findOrFail($transactionId), Customer::query()->findOrFail($customerId), Auth::user()));
+        if ($transaction === null) {
+            return;
+        }
         $this->cancel();
         $this->openNext($transactionId);
-        $this->dispatch('toast', type: 'success', message: 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'.');
+        $this->dispatch('toast', type: 'success', message: $transaction->status === \App\Models\MpesaTransaction::ALREADY_RECORDED
+            ? 'M-Pesa '.$transaction->trans_id.' was already recorded by hand: nothing more recorded.'
+            : 'M-Pesa '.$transaction->trans_id.' recorded for '.$transaction->customer?->name.'.');
     }
 
     public function startIgnore(int $transactionId): void
@@ -201,14 +233,70 @@ new #[Title('M-Pesa payments')] class extends Component
     public function ignore(MpesaPayments $mpesa): void
     {
         $done = $this->ignoringId;
-        $mpesa->ignore(MpesaTransaction::query()->findOrFail($this->ignoringId), Auth::user(), $this->reason);
+        if ($this->unlessDealtWith($this->ignoringId, fn () => $mpesa->ignore(MpesaTransaction::query()->findOrFail($this->ignoringId), Auth::user(), $this->reason) ?? true) === null) {
+            return;
+        }
         $this->reset('ignoringId', 'reason');
         $this->openNext($done);
         $this->dispatch('toast', type: 'success', message: 'Marked as not a customer payment.');
     }
 
+    public ?int $correctingId = null;
+
+    public string $correctedAmount = '';
+
+    public function keepAsRecorded(int $transactionId, MpesaPayments $mpesa): void
+    {
+        if ($this->unlessDealtWith($transactionId, fn () => $mpesa->keepAsRecorded(MpesaTransaction::query()->findOrFail($transactionId), Auth::user())) === null) {
+            return;
+        }
+        $this->dispatch('toast', type: 'success', message: 'Kept as recorded.');
+    }
+
+    public function startCorrect(int $transactionId): void
+    {
+        $this->reset('assigningId', 'ignoringId', 'splittingId', 'parts', 'reason', 'correctedAmount');
+        $this->resetValidation();
+        $this->correctingId = MpesaTransaction::query()->findOrFail($transactionId)->id;
+    }
+
+    public function correctAmount(MpesaPayments $mpesa): void
+    {
+        if ($this->unlessDealtWith($this->correctingId, fn () => $mpesa->correctAmount(MpesaTransaction::query()->findOrFail($this->correctingId), $this->correctedAmount, Auth::user(), $this->reason)) === null) {
+            return;
+        }
+        $this->reset('correctingId', 'correctedAmount', 'reason');
+        $this->dispatch('toast', type: 'success', message: 'Receipt amount corrected.');
+    }
+
+    /**
+     * Run an action on a receipt; when another administrator dealt with it meanwhile, its form row has left the
+     * queue and the refusal drawn there was never seen: close the form and say so instead. Null when refused so.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $action
+     * @return T|null
+     */
+    private function unlessDealtWith(?int $transactionId, callable $action): mixed
+    {
+        try {
+            return $action();
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $row = $transactionId !== null ? MpesaTransaction::query()->find($transactionId) : null;
+            if ($row !== null && ! in_array($row->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
+                $this->cancel();
+                $this->dispatch('toast', type: 'error', message: 'M-Pesa '.$row->trans_id.' was dealt with by someone else meanwhile: nothing changed. See Recently dealt with.');
+
+                return null;
+            }
+            throw $exception;
+        }
+    }
+
     public function cancel(): void
     {
+        $this->reset('correctingId', 'correctedAmount');
         $this->reset('assigningId', 'ignoringId', 'splittingId', 'parts', 'customerId', 'customerSearch', 'target', 'reason');
         $this->resetValidation();
     }
@@ -222,11 +310,14 @@ new #[Title('M-Pesa payments')] class extends Component
             'import' => $import,
             'matched' => $import?->transactions()->where('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->get() ?? collect(),
             'others' => $import?->transactions()->whereNot('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->limit(200)->get() ?? collect(),
+            // Matched statement rows that were never confirmed are listed too (they were shown only while their
+            // statement was open, so leaving the page lost them), except the statement on screen now.
             'queue' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])
-                ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhere('source', 'C2B'))
+                ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhere('source', 'C2B')
+                    ->orWhere(fn ($q) => $q->whereNotNull('import_id')->when($import !== null, fn ($q) => $q->where('import_id', '!=', $import->id))))
                 ->with('customer:id,name,customer_number')->orderBy('paid_at')->paginate(25, pageName: 'queuePage'),
             'recent' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::RECORDED, MpesaTransaction::IGNORED])
-                ->with(['customer:id,name,customer_number', 'payment:id,payment_number'])->latest('resolved_at')->limit(15)->get(),
+                ->with(['customer:id,name,customer_number', 'payment:id,payment_number,amount'])->latest('resolved_at')->limit(15)->get(),
             'imports' => MpesaImport::query()->with('uploader:id,name')->latest('id')->limit(5)->get(),
             'found' => $this->assigningId !== null && mb_strlen(trim($this->customerSearch)) >= 2 ? $directory->quickSearch($this->customerSearch, 8) : collect(),
             'chosen' => $chosen,
@@ -257,7 +348,7 @@ new #[Title('M-Pesa payments')] class extends Component
 
     {{-- 1. Upload --}}
     @if (! $import)
-        <form wire:submit="upload" class="space-y-3 rounded-xl border p-5">
+        <form wire:submit="readStatement" class="space-y-3 rounded-xl border p-5">
             <flux:heading size="lg">Upload a Paybill statement</flux:heading>
             <flux:text>Download the statement of the collection account (KCB, or the M-Pesa portal) for the period and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Each payment is matched by the account reference the payer typed (e.g. 8104670#CUS-0042) or their phone number; the rest wait below with suggested customers. Payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
             <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />
@@ -279,6 +370,11 @@ new #[Title('M-Pesa payments')] class extends Component
                         {{ number_format($s['ALREADY_RECORDED'] ?? 0) }} already recorded ·
                         {{ number_format($s['seen_before'] ?? 0) }} in an earlier statement
                     </flux:text>
+                    @if (! empty($s['reversed_but_recorded']))
+                        <x-ui.notice variant="error">M-Pesa reversed {{ count($s['reversed_but_recorded']) > 1 ? 'these receipts' : 'this receipt' }} on the statement, but {{ count($s['reversed_but_recorded']) > 1 ? 'they are' : 'it is' }} recorded as a payment: {{ implode(', ', $s['reversed_but_recorded']) }}. Search the code under Record payment and reverse the payment.</x-ui.notice>
+                    @elseif (! empty($s['reversed']))
+                        <flux:text class="text-xs">{{ $s['reversed'] }} reversed {{ \Illuminate\Support\Str::plural('receipt', $s['reversed']) }} set aside: no money was received.</flux:text>
+                    @endif
                     @if (! empty($s['skipped']))
                         <flux:text class="text-xs">Left out: @foreach ($s['skipped'] as $why => $n){{ $n }} {{ $why }}@if (! $loop->last), @endif @endforeach.</flux:text>
                     @endif
@@ -315,7 +411,7 @@ new #[Title('M-Pesa payments')] class extends Component
                     <flux:button variant="primary" icon="banknotes">Record {{ number_format($toRecord->count()) }} {{ Str::plural('payment', $toRecord->count()) }}</flux:button>
                 </flux:modal.trigger>
                 <x-ui.confirm name="confirm-record-statement" title="Record these M-Pesa payments?" action="recordStatement" confirmLabel="Record payments">
-                    <p>{{ number_format($toRecord->count()) }} payments totalling <x-ui.money :amount="$toRecord->reduce(fn ($sum, $row) => Decimal::add($sum, (string) $row->amount), '0.00')" />, each for the customer shown and settling their oldest charges first. Each customer gets the usual receipt text.</p>
+                    <p>{{ number_format($toRecord->count()) }} {{ \Illuminate\Support\Str::plural('payment', $toRecord->count()) }} totalling <x-ui.money :amount="$toRecord->reduce(fn ($sum, $row) => Decimal::add($sum, (string) $row->amount), '0.00')" />, each for the customer shown and settling their oldest charges first. Each customer gets the usual receipt text, except for a receipt from a month already closed: that is recorded today, with its M-Pesa time in the note, and no text.</p>
                     @if (count($hold))<p>{{ count($hold) }} held back for you to assign by hand.</p>@endif
                 </x-ui.confirm>
             @else
@@ -344,6 +440,13 @@ new #[Title('M-Pesa payments')] class extends Component
     {{-- 3. Needs attention --}}
     <section class="space-y-3" aria-labelledby="queue-heading">
         <flux:heading id="queue-heading" size="lg">Needs attention · {{ number_format($queue->total()) }}</flux:heading>
+        {{-- Refusals from the one-click actions (Assign to…, Keep as recorded) used to be drawn only inside an open form. --}}
+        @if (! $assigningId && ! $ignoringId && ! $splittingId && ! $correctingId)
+            @error('assign')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+            @error('customer')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+
+            @error('correctedAmount')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+        @endif
         <flux:text>Payments whose account number matched no customer, payments held back, and (once automatic) payments waiting to be confirmed. Choose the customer and, if they said what it is for, the charge.</flux:text>
         <div class="overflow-x-auto rounded-xl border">
             <table class="min-w-full text-left text-sm">
@@ -358,8 +461,9 @@ new #[Title('M-Pesa payments')] class extends Component
                             <td class="p-3 text-zinc-600">
                                 {{ $row->status === 'MATCHED' ? 'Matched '.$row->customer?->name.'; confirm to record.' : $row->note }}
                                 @if ($row->status === 'NEEDS_REVIEW')
-                                    @foreach ($mpesa->suggestions($row) as $suggested)
-                                        <button type="button" class="mt-1 block text-left text-xs text-teal-700 underline" wire:click="assignTo({{ $row->id }}, {{ $suggested->id }})" wire:confirm="Record KES {{ $row->amount }} for {{ $suggested->name }} ({{ $suggested->customer_number }}), oldest charge first?">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
+                                    {{-- No one-click suggestion while the whole receipt is already recorded. --}}
+                                    @foreach (\App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), (string) $row->amount) >= 0 ? [] : $mpesa->suggestions($row) as $suggested)
+                                        <button type="button" class="mt-1 block text-left text-xs text-teal-700 underline" wire:click="assignTo({{ $row->id }}, {{ $suggested->id }})" wire:confirm="Record KES {{ \App\Support\Decimal::format(\App\Support\Decimal::subtract((string) $row->amount, \App\Mpesa\MpesaPayments::liveTotal($row->trans_id))) }} for {{ $suggested->name }} ({{ $suggested->customer_number }}), oldest charge first?">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
                                     @endforeach
                                 @endif
                             </td>
@@ -367,6 +471,18 @@ new #[Title('M-Pesa payments')] class extends Component
                                 <flux:button size="sm" wire:click="startAssign({{ $row->id }})">Assign</flux:button>
                                 <flux:button size="sm" variant="ghost" wire:click="startSplit({{ $row->id }})">Split</flux:button>
                                 <button type="button" class="text-xs underline" wire:click="startIgnore({{ $row->id }})">Not a customer payment</button>
+                                {{-- A receipt that came back with another amount while its money is recorded. --}}
+                                {{-- Keep: only a receipt recorded in full. Correct: only one in review. --}}
+                                @php($recordedLive = \App\Mpesa\MpesaPayments::liveTotal($row->trans_id))
+                                @php($canKeep = \App\Support\Decimal::compare($recordedLive, (string) $row->amount) === 0)
+                                @php($canCorrect = $row->status === 'NEEDS_REVIEW' && $row->mpesa_reversed_at === null)
+                                @if ($canKeep || $canCorrect)
+                                    <span class="block mt-1">
+                                        @if ($canKeep)<button type="button" class="text-xs underline" wire:click="keepAsRecorded({{ $row->id }})" wire:confirm="Keep KES {{ \App\Support\Decimal::format($recordedLive) }} as the right amount for {{ $row->trans_id }}?">Keep as recorded</button>@endif
+                                        @if ($canKeep && $canCorrect) · @endif
+                                        @if ($canCorrect)<button type="button" class="text-xs underline" wire:click="startCorrect({{ $row->id }})">Correct the amount</button>@endif
+                                    </span>
+                                @endif
                             </td>
                         </tr>
                         @if ($assigningId === $row->id)
@@ -393,7 +509,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                             @endforeach
                                         </ul>
                                     @endif
-                                    @foreach (['customerId', 'reason', 'target', 'amount', 'assign', 'transactionReference', 'operationKey'] as $field)
+                                    @foreach (['customerId', 'customer', 'reason', 'target', 'amount', 'assign', 'transactionReference', 'operationKey', 'paidAt', 'payment'] as $field)
                                         @error($field)<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     @endforeach
                                     <div class="flex gap-2">
@@ -414,14 +530,24 @@ new #[Title('M-Pesa payments')] class extends Component
                                         </div>
                                     @endforeach
                                     @php($entered = collect($parts)->sum(fn ($p) => is_numeric(preg_replace('/[,\s]|KES/i', '', $p['amount'] ?? '')) ? (float) preg_replace('/[,\s]|KES/i', '', $p['amount']) : 0))
-                                    <flux:text class="text-xs">Entered KES {{ number_format($entered, 2) }} of {{ number_format((float) $row->amount, 2) }}.</flux:text>
+                                    <flux:text class="text-xs">Entered KES {{ number_format($entered, 2) }} of {{ \App\Support\Decimal::format(\App\Support\Decimal::subtract((string) $row->amount, \App\Mpesa\MpesaPayments::liveTotal($row->trans_id))) }} left to place.</flux:text>
                                     @error('split')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                                    @error('customer')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     @error('transactionReference')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     <div class="flex gap-2">
                                         <flux:button type="button" size="sm" variant="ghost" wire:click="addPart">Add a customer</flux:button>
                                         <flux:button type="submit" size="sm" variant="primary">Record split</flux:button>
                                         <flux:button type="button" size="sm" variant="ghost" wire:click="cancel">Cancel</flux:button>
                                     </div>
+                                </form>
+                            </td></tr>
+                        @elseif ($correctingId === $row->id)
+                            <tr wire:key="correct-{{ $row->id }}"><td colspan="6" class="bg-zinc-50 p-4">
+                                <form wire:submit="correctAmount" class="flex flex-wrap items-end gap-2">
+                                    <flux:input wire:model="correctedAmount" label="Right amount for {{ $row->trans_id }} (KES)" class="w-48" />
+                                    <flux:input wire:model="reason" label="How you checked it" placeholder="e.g. M-Pesa statement line" class="w-72" />
+                                    <flux:button type="submit" size="sm">Correct</flux:button>
+                                    <flux:button type="button" variant="ghost" size="sm" wire:click="cancel">Cancel</flux:button>
                                 </form>
                             </td></tr>
                         @elseif ($ignoringId === $row->id)
@@ -431,6 +557,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                     <flux:button type="submit" size="sm">Confirm</flux:button>
                                     <flux:button type="button" variant="ghost" size="sm" wire:click="cancel">Cancel</flux:button>
                                     @error('reason')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
+                                    @error('assign')<flux:text class="w-full text-red-600">{{ $message }}</flux:text>@enderror
                                 </form>
                             </td></tr>
                         @endif
@@ -452,6 +579,10 @@ new #[Title('M-Pesa payments')] class extends Component
                     <li class="p-3" wire:key="recent-{{ $row->id }}">
                         {{ $row->trans_id }} · <x-ui.money :amount="(string) $row->amount" /> ·
                         @if ($row->status === 'RECORDED')
+                            {{-- The payment's own amount when only part of the receipt was recorded here (the rest after a hand entry). --}}
+                            @if ($row->payment && \App\Support\Decimal::compare((string) $row->payment->amount, (string) $row->amount) !== 0)
+                                KES {{ \App\Support\Decimal::format((string) $row->payment->amount) }} of it (the rest recorded separately)
+                            @endif
                             recorded for <a class="underline" href="{{ route('admin.billing.accounts.show', $row->customer_id) }}" wire:navigate>{{ $row->customer?->name }}</a> as {{ $row->payment?->payment_number }}
                         @else
                             not a customer payment: {{ $row->note }}

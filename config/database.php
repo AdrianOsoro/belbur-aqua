@@ -97,6 +97,9 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // Times are written as UTC without an offset: the session must read them as UTC too, whatever the
+            // database server's own timezone (a Melbourne or Nairobi server shifted every stored time).
+            'timezone' => env('DB_TIMEZONE', 'UTC'),
         ],
 
         'sqlsrv' => [

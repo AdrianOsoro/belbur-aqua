@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Customer;
+use App\Models\CutoverEvent;
 use App\Models\MeterInstallation;
 use App\Queries\CutoverChecklist;
 use App\Services\CutoverService;
@@ -45,6 +46,9 @@ new class extends Component
     /** @var array<int|string, string> keyed by customer id; negative = credit */
     public array $openingBalances = [];
 
+    /** @var array<int, string> why a confirmed balance differs from the spreadsheet, by customer id */
+    public array $balanceReasons = [];
+
     /** The spreadsheet's arrears total as the administrator has it, checked against the imported total. */
     public string $expectedTotal = '';
 
@@ -70,25 +74,120 @@ new class extends Component
         $this->resetPage('cutoverPage');
     }
 
-    public function verifyReading(int $installationId, CutoverService $cutover): void
+    /** The meter whose opening-reading error is shown on its own row (not on every verified row). */
+    public ?int $errorInstallationId = null;
+
+    /** @param  string|null  $seen  for a correction, the verified reading the page showed */
+    public function verifyReading(int $installationId, ?string $seen = null, bool $firstVerify = false): void
     {
         $this->resetValidation();
+        $this->errorInstallationId = $installationId;
         $installation = MeterInstallation::query()->whereNull('removed_at')
             ->whereHas('connection.customer', fn ($query) => $query->whereNotNull('legacy_customer_id'))->findOrFail($installationId);
-        $cutover->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null);
+        try {
+            $event = app(CutoverService::class)->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null, $seen, $firstVerify);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // (Also as a toast: when the other admin's verify finished the customer, the row left the list and the
+            // refusal had nowhere to show; the admin thought their reading was saved.)
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+            throw $e;
+        }
         unset($this->batchFailures[$installation->connection->customer_id]);
-        $this->dispatch('toast', message: 'Opening reading verified.', type: 'success');
+        // (The correction box closes once saved: it stayed open with the value and reason.)
+        unset($this->readingReasons[$installationId]);
+        $this->dispatch('reading-saved', id: $installationId);
+        $this->dispatch('toast', message: $seen !== null ? 'Opening reading corrected to '.$event->confirmed_value.'.' : 'Opening reading verified.', type: 'success');
+    }
+
+    /** @var array<int, string> per customer: the hand adjustment that is the opening balance (its id), or 'none' */
+    public array $handChoice = [];
+
+    public ?int $askNotOpening = null;
+
+    public ?int $refusedRow = null;
+
+    /** The go-live source note and balance date, as every balance confirmation needs them. */
+    private function validateBalanceDate(): void
+    {
+        $this->validate([
+            'balanceSource' => ['required', 'string', 'max:500'],
+            'balanceAsOf' => ['bail', 'required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
+                // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
+                if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
+                    $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
+                } elseif (BusinessDate::isLongAgo(Carbon::parse((string) $value))) {
+                    $fail('The opening balance date '.BusinessDate::LONG_AGO_MESSAGE);
+                }
+            }],
+        ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.', 'balanceAsOf.before_or_equal' => 'The opening balance date cannot be in the future.']);
     }
 
     public function confirmBalance(int $customerId, CutoverService $cutover): void
     {
         $this->resetValidation();
-        $this->validate([
-            'balanceSource' => ['required', 'string', 'max:500'],
-            'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
-        ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
+        try {
+            $this->validateBalanceDate();
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // (Shown under the date at the top of the page too: confirming a row far down, nothing seemed to happen.)
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+            throw $e;
+        }
+
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
-        $cutover->confirmOpeningBalance($customer, trim((string) ($this->openingBalances[$customerId] ?? '')), Carbon::parse($this->balanceAsOf), Auth::user(), $this->balanceSource);
+        // Confirmed by another administrator meanwhile: said first (with a different amount typed, the "say why" refusal
+        // came first and had nowhere to show on the now-confirmed row, so the admin's amount was dropped in silence).
+        if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+            $this->askNotOpening = null;
+            unset($this->batchFailures[$customerId]);
+            $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
+
+            return;
+        }
+        // A balance other than the spreadsheet's needs a reason on the row, as a changed reading does: a sign typed
+        // the wrong way turned an 800 debt into an 800 refundable credit with nothing to show for it.
+        try {
+            $typedBalance = self::plainBalance((string) ($this->openingBalances[$customerId] ?? ''));
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->refusedRow = $customerId;
+            throw $e;
+        }
+        $sheet = app(CutoverChecklist::class)->sheetArrears($customer);
+        $differs = $this->differsFromSheet($sheet, $typedBalance);
+        if ($differs && mb_strlen(trim((string) ($this->balanceReasons[$customerId] ?? ''))) < 5) {
+            // (Checked again here: confirmed by the other admin a moment ago, the row is gone and this refusal had
+            // nowhere to show.)
+            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+                $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
+
+                return;
+            }
+            $this->refusedRow = $customerId;
+            throw \Illuminate\Validation\ValidationException::withMessages(['openingBalance' => 'This differs from the spreadsheet (KES '.Decimal::format($sheet).'): say why in the box below, then confirm.']);
+        }
+        try {
+            // The choice counts only while it is on screen for this customer (a hidden one stayed set).
+            $shown = $this->askNotOpening === $customerId || str_contains(implode(' ', (array) ($this->batchFailures[$customerId] ?? [])), CutoverService::HAND_QUESTION)
+                || $this->asksWhichAdjustment($customerId);
+            $choice = $shown ? (string) ($this->handChoice[$customerId] ?? '') : '';
+            $cutover->confirmOpeningBalance($customer, $typedBalance, Carbon::parse($this->balanceAsOf), Auth::user(),
+                $differs ? $this->balanceSource.' — differs from the spreadsheet (KES '.Decimal::format((string) $sheet).'): '.trim((string) $this->balanceReasons[$customerId]) : $this->balanceSource,
+                postOverHandAdjustments: $choice === 'none', linkAdjustmentId: ctype_digit($choice) ? (int) $choice : null);
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            // Confirmed by another administrator meanwhile: the row is gone, so its refusal ended up under the table
+            // without the customer's name.
+            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+                $this->askNotOpening = null;
+                unset($this->batchFailures[$customerId]);
+                $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
+
+                return;
+            }
+            // The "none of these" box shows on this customer's row when the refusal is about hand adjustments.
+            $this->askNotOpening = str_starts_with((string) collect($exception->errors())->flatten()->first(), CutoverService::HAND_QUESTION) ? $customerId : null;
+            $this->refusedRow = $customerId; // the refusal is shown on this row, not below the table
+            throw $exception;
+        }
+        $this->askNotOpening = null;
         unset($this->batchFailures[$customer->id]);
         $this->dispatch('toast', message: 'Opening balance confirmed for '.$customer->name.'.', type: 'success');
     }
@@ -106,10 +205,8 @@ new class extends Component
             throw ValidationException::withMessages(['bulk' => 'The checklist changed since you reviewed it. Check the summary again, then confirm.']);
         }
         if ($review['balances'] !== []) {
-            $this->validate([
-                'balanceSource' => ['required', 'string', 'max:500'],
-                'balanceAsOf' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
-            ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
+            // (The same checks as one row's: a date over a year back failed every balance row instead of the field.)
+            $this->validateBalanceDate();
             if (! $this->totalAgrees($review['importedTotal'])) {
                 throw ValidationException::withMessages(['expectedTotal' => 'Enter the spreadsheet\'s arrears total; it must equal the imported total before balances can be confirmed in bulk.']);
             }
@@ -118,12 +215,18 @@ new class extends Component
         @set_time_limit(300);
         $actor = Auth::user();
         $failures = [];
+        // Steps another administrator confirmed while this ran (two bulk confirms at once): done, not failed.
+        $byOthers = 0;
         $installations = MeterInstallation::query()->whereKey(array_keys($review['readings']))->get()->keyBy('id');
         foreach ($review['readings'] as $installationId => $reading) {
             try {
                 $cutover->verifyOpeningReading($installations[$installationId], $reading['value'], $actor);
             } catch (ValidationException $exception) {
-                $failures[$reading['customer_id']][] = 'Opening reading: '.collect($exception->errors())->flatten()->first();
+                if (CutoverEvent::query()->where('meter_installation_id', $installationId)->where('type', CutoverEvent::OPENING_READING)->exists()) {
+                    $byOthers++;
+                } else {
+                    $failures[$reading['customer_id']][] = 'Opening reading: '.collect($exception->errors())->flatten()->first();
+                }
             }
         }
         $customers = Customer::query()->whereKey(array_keys($review['balances']))->get()->keyBy('id');
@@ -132,17 +235,22 @@ new class extends Component
             try {
                 $cutover->confirmOpeningBalance($customers[$customerId], $amount, $asOf, $actor, $this->balanceSource);
             } catch (ValidationException $exception) {
-                $failures[$customerId][] = 'Opening balance: '.collect($exception->errors())->flatten()->first();
+                if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+                    $byOthers++;
+                } else {
+                    $failures[$customerId][] = 'Opening balance: '.collect($exception->errors())->flatten()->first();
+                }
             }
         }
 
         $this->batchFailures = $failures + $this->batchFailures;
         $failedSteps = array_sum(array_map('count', $failures));
-        $done = count($review['readings']) + count($review['balances']) - $failedSteps;
+        $done = count($review['readings']) + count($review['balances']) - $failedSteps - $byOthers;
+        $others = $byOthers > 0 ? " {$byOthers} ".($byOthers === 1 ? 'was' : 'were').' already confirmed by another administrator meanwhile.' : '';
         Flux::modal('confirm-bulk')->close();
         $this->dispatch('toast', type: $failures === [] ? 'success' : 'warning', message: $failures === []
-            ? "Confirmed {$done} go-live steps."
-            : "Confirmed {$done} go-live steps; {$failedSteps} could not be confirmed and are listed under Needs attention.");
+            ? "Confirmed {$done} go-live steps.".$others
+            : "Confirmed {$done} go-live steps; {$failedSteps} could not be confirmed and are listed under Needs attention.".$others);
         if ($failures !== []) {
             $this->show = 'attention';
             $this->resetPage('cutoverPage');
@@ -158,6 +266,53 @@ new class extends Component
         } catch (\InvalidArgumentException) {
             return false;
         }
+    }
+
+    /**
+     * The typed balance as the confirmation will read it: thousands commas only in their groups ("1,200,50" was
+     * read as 120050), and dropped once for the check and the confirmation alike.
+     */
+    public static function plainBalance(string $typed): string
+    {
+        $typed = trim($typed);
+        if (str_contains($typed, ',')) {
+            if (preg_match('/\A[+-]?\d{1,3}(,\d{3})+(\.\d*)?\z/', $typed) !== 1) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['openingBalance' => 'Enter the opening balance as a plain amount, negative for credit (commas only between thousands).']);
+            }
+            $typed = str_replace(',', '', $typed);
+        }
+
+        return $typed;
+    }
+
+    /**
+     * Whether the amount, read as the confirmation will read it (a leading "+", a trailing "." and so on), is other
+     * than the spreadsheet's: matched against a pattern instead, "+800" against a sheet of -800 was confirmed with
+     * no reason. Not an amount at all: left for the confirmation's own message.
+     */
+    public function differsFromSheet(?string $sheet, string $typed): bool
+    {
+        if ($sheet === null || preg_match('/\.\d{3,}\s*\z/', $typed) === 1) {
+            return false;
+        }
+        try {
+            return Decimal::compare(Decimal::normalize($typed, 2), $sheet) !== 0;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+    }
+
+    /** The account's hand adjustments need staff to say which, if any, is the opening balance (shown after a reload too). */
+    private function asksWhichAdjustment(int $customerId): bool
+    {
+        $amount = trim((string) ($this->openingBalances[$customerId] ?? ''));
+        try {
+            $amount = Decimal::normalize($amount, 2);
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+
+        return str_starts_with((string) CutoverService::handRefusal(CutoverService::handAdjustments($customerId), $amount), CutoverService::HAND_QUESTION);
     }
 
     public function with(CutoverChecklist $checklist): array
@@ -313,7 +468,9 @@ new class extends Component
                         <td class="p-3">
                             <div class="font-medium">{{ $customer->name }}</div>
                             <div class="text-zinc-500">{{ $customer->customer_number }} · ID {{ $customer->legacy_customer_id }}</div>
+                            {{-- (Not the opening-balance note when the refusal is shown on this row already: it was said twice.) --}}
                             @foreach ($review['attention'][$customer->id] ?? [] as $reason)
+                                @continue($refusedRow === $customer->id && $errors->has('openingBalance') && str_starts_with($reason, 'Opening balance:'))
                                 <div class="mt-1 text-xs text-amber-700">{{ $reason }}</div>
                             @endforeach
                         </td>
@@ -323,42 +480,85 @@ new class extends Component
                                 <div wire:key="reading-{{ $installation->id }}" class="space-y-1">
                                     <div class="text-xs text-zinc-500">Meter {{ $installation->meter?->meter_number }}</div>
                                     @if (in_array($installation->id, $customer->verified_installation_ids, true))
-                                        <flux:badge color="green" size="sm">Verified · {{ $installation->initial_reading }}</flux:badge>
+                                        {{-- Correctable until a reading depends on it (a typo confirmed in bulk). --}}
+                                        <div x-data="{ correcting: false }" x-on:reading-saved.window="if ($event.detail.id === {{ $installation->id }}) correcting = false" class="space-y-1">
+                                            <div class="flex items-center gap-2">
+                                                <flux:badge color="green" size="sm">Verified · {{ $installation->initial_reading }}</flux:badge>
+                                                @if ($installation->readings_exists)
+                                                    {{-- Readings depend on it now: the checklist would refuse; say where to go instead. --}}
+                                                    <a href="{{ route('admin.readings.corrections', ['search' => $installation->meter?->meter_number]) }}" class="ba-tap text-xs underline" wire:navigate>Reading Corrections</a>
+                                                @else
+                                                    <button type="button" class="ba-tap text-xs underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
+                                                @endif
+                                            </div>
+                                            <div x-show="correcting" x-cloak class="flex flex-wrap items-start gap-2">
+                                                <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-36" aria-label="Corrected opening reading" />
+                                                <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the correction" class="w-64" />
+                                                <flux:button size="sm" wire:click="verifyReading({{ $installation->id }}, {{ \Illuminate\Support\Js::from((string) $installation->initial_reading) }})">Save correction</flux:button>
+                                            </div>
+                                            @if ($errorInstallationId === $installation->id)
+                                                @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                            @endif
+                                        </div>
                                     @else
                                         <div class="flex flex-wrap items-start gap-2">
-                                            <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-36" aria-label="Opening reading" />
-                                            <flux:button size="sm" wire:click="verifyReading({{ $installation->id }})">Verify</flux:button>
+                                            <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-44 min-w-44" aria-label="Opening reading" />
+                                            <flux:button size="sm" wire:click="verifyReading({{ $installation->id }}, null, true)">Verify</flux:button>
                                         </div>
                                         @if (($openingReadings[$installation->id] ?? (string) $installation->initial_reading) !== (string) $installation->initial_reading)
                                             <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the change" class="w-72" />
                                         @endif
+                                        {{-- (On the row: it was printed only below the table, off-screen.) --}}
+                                        @if ($errorInstallationId === $installation->id)
+                                            @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                        @endif
                                     @endif
                                 </div>
                             @empty
-                                <flux:text>No meter installed.</flux:text>
+                                {{-- Replacement meters were fitted by staff with their own starting reading. --}}
+                                <flux:text>{{ $customer->has_replacement_meter ? 'Replacement meter: nothing to verify.' : 'No meter installed.' }}</flux:text>
                             @endforelse
                         </td>
                         <td class="p-3 space-y-1">
                             @if ($customer->opening_balance_event)
                                 <flux:badge color="green" size="sm">Confirmed · {{ number_format((float) $customer->opening_balance_event->confirmed_value, 2) }}</flux:badge>
+                                @if ($customer->source_arrears !== null && (float) $customer->opening_balance_event->confirmed_value !== (float) $customer->source_arrears)
+                                    <div class="text-xs text-amber-700">Spreadsheet: {{ number_format((float) $customer->source_arrears, 2) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') ? \Illuminate\Support\Str::after(\Illuminate\Support\Str::after((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet ('), '): ') : '' }}</div>
+                                @endif
                             @else
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
+                                    @if ($refusedRow === $customer->id)@error('openingBalance')<flux:text class="mt-1 max-w-[calc(100vw-4rem)] text-sm text-red-600 sm:max-w-sm">{{ $message }}</flux:text>@enderror @endif
+                                    {{-- Which hand adjustment is the sheet's balance (linked), or none (the amount is posted). Also
+                                         for a row a bulk confirm left here for that reason. --}}
+                                    @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($review['attention'][$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))
+                                        <flux:select wire:model="handChoice.{{ $customer->id }}" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" aria-label="Which adjustment is the opening balance">
+                                            <flux:select.option value="">Which adjustment is the opening balance?</flux:select.option>
+                                            @foreach (\App\Services\CutoverService::handAdjustments($customer->id) as $hand)
+                                                <flux:select.option :value="$hand->id">{{ $hand->type === 'CREDIT_ADJUSTMENT' ? 'Credit' : 'Debit' }} KES {{ \App\Support\Decimal::format((string) $hand->amount) }} · {{ $hand->adjustment_date->format('j M') }} · {{ \Illuminate\Support\Str::limit($hand->reason, 30) }}</flux:select.option>
+                                            @endforeach
+                                            <flux:select.option value="none">None of these is the opening balance</flux:select.option>
+                                        </flux:select>
+                                    @endif
                                 </div>
-                                <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : 'not given' }}</div>
+                                @if ($customer->source_arrears !== null && $this->differsFromSheet(\App\Support\Decimal::normalize((string) $customer->source_arrears, 2), str_replace(',', '', trim((string) ($openingBalances[$customer->id] ?? '')))))
+                                    <flux:input wire:model="balanceReasons.{{ $customer->id }}" placeholder="Why it differs from the spreadsheet" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" />
+                                @endif
+                                <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
                             @endif
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="3" class="p-4 text-zinc-500">{{ match ($show) { 'pending' => 'Every imported customer is ready for go-live.', 'attention' => 'Nothing needs attention.', default => 'No imported customers.' } }}</td></tr>
+                    <tr><td colspan="3" class="p-4 text-zinc-500">{{ trim($search) !== '' ? 'No customer matches “'.trim($search).'” here.' : match ($show) { 'pending' => 'Every imported customer is ready for go-live.', 'attention' => 'Nothing needs attention.', default => 'No imported customers.' } }}</td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
     {{ $customers->links() }}
 
-    @error('openingReading')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
-    @error('openingBalance')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+    @if ($errorInstallationId === null)@error('openingReading')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror @endif
+    {{-- (Only when no row shows it: it was printed twice, the second time off-screen.) --}}
+    @if ($refusedRow === null)@error('openingBalance')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror @endif
     @error('balanceSource')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
 </div>

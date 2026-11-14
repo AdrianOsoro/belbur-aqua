@@ -11,6 +11,12 @@
         <flux:input wire:model="name" label="Customer name" autocomplete="off" />
         <flux:input wire:model="phone" label="Phone" placeholder="e.g. 0720 550 358" inputmode="tel"
             description="Bills, receipts and reminders are texted to this number." />
+        @error('confirmDuplicate')
+            <div class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+                <p>{{ $message }}</p>
+                <flux:checkbox wire:model="confirmDuplicate" label="Add a new customer anyway" />
+            </div>
+        @enderror
 
         <details class="rounded-lg border border-zinc-200 p-3" @if ($details['id_number'] || $details['alt_phone'] || $details['email'] || $details['landlord_name']) open @endif>
             <summary class="cursor-pointer text-sm font-medium">More details (optional)</summary>

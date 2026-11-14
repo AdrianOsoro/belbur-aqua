@@ -12,7 +12,9 @@ use App\Models\TariffSchedule;
 use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -37,8 +39,10 @@ class BillingService
                     ->orWhereDate('effective_to', '>=', $billingPeriod);
             })
             ->orderByDesc('effective_from');
+        // A share lock: bill writers for different customers read the same tariff side by side (an exclusive
+        // lock queued every bill behind the last one); a supersession (FOR UPDATE) still waits for them.
         if (DB::transactionLevel() > 0) {
-            $query->lockForUpdate();
+            $query->sharedLock();
         }
         $tariff = $query->first();
         // READ COMMITTED may recheck a closed predecessor after a lock wait;
@@ -77,29 +81,40 @@ class BillingService
         return $bracket;
     }
 
-    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, due_date: string} */
+    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, due_date: string} */
     public function calculate(
         CarbonInterface $billingPeriod,
         string $previousReading,
         string $currentReading,
         string $category = 'DOMESTIC',
+        int $months = 1,
     ): array {
         $tariff = $this->findTariff($billingPeriod, $category);
 
         // Due the tariff's days after the bill is issued (decided 2026-11-13). Counting from the 1st of the
         // billing month made a bill issued on the 26th already overdue the day it was made.
-        return $this->calculateForTariff($tariff, $previousReading, $currentReading) + [
+        return $this->calculateForTariff($tariff, $previousReading, $currentReading, null, $months) + [
             'due_date' => BusinessDate::today()->addDays($tariff->due_days)->toDateString(),
         ];
     }
 
-    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string} */
+    /**
+     * The charges for water used between two readings. When the readings are more than a month apart (a
+     * missed reading), the rate band comes from the average use per month and a standing fee is charged for
+     * each month (owner's decision, 13 Nov 2026): the customer pays what monthly bills would have charged,
+     * not the top band for two months' water at once (about 40% more).
+     *
+     * @param  string|null  $standingFee  the standing fee per month (default: the tariff's)
+     * @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int}
+     */
     public function calculateForTariff(
         TariffSchedule $tariff,
         string $previous,
         string $current,
         ?string $standingFee = null,
+        int $months = 1,
     ): array {
+        $months = max(1, $months);
         $previousReading = $this->nonNegativeDecimal($previous, 4);
         $currentReading = $this->nonNegativeDecimal($current, 4);
 
@@ -108,9 +123,10 @@ class BillingService
         }
 
         $consumption = Decimal::subtract($currentReading, $previousReading, 4);
-        $bracket = $this->findBracket($tariff, $consumption);
+        // Truncated, not rounded: 27.9999 m³ over two months is 13.99995 a month, inside the band ending at 13.9999.
+        $bracket = $this->findBracket($tariff, $months > 1 ? bcdiv($consumption, (string) $months, 4) : $consumption);
         $rate = $this->nonNegativeDecimal((string) $bracket->rate_per_m3, 2);
-        $standingFee = $this->nonNegativeDecimal($standingFee ?? (string) $tariff->standing_fee, 2);
+        $standingFee = $this->nonNegativeDecimal(Decimal::multiply($this->nonNegativeDecimal($standingFee ?? (string) $tariff->standing_fee, 2), (string) $months), 2);
         $consumptionCharge = $this->nonNegativeDecimal(Decimal::multiply($consumption, $rate), 2);
         $totalCharges = $this->nonNegativeDecimal(Decimal::add($consumptionCharge, $standingFee), 2);
 
@@ -123,7 +139,82 @@ class BillingService
             'consumption_charge' => $consumptionCharge,
             'standing_fee' => $standingFee,
             'total_charges' => $totalCharges,
+            'months_covered' => $months,
         ];
+    }
+
+    /**
+     * The months a new bill for this reading covers: from the month after the connection's previous billing
+     * reading (on any of its meters) to this one, counting only months in which the connection was connected
+     * for at least part of the month (no standing fee while disconnected). A first bill covers one month.
+     */
+    public function monthsCovered(Connection $connection, CarbonInterface $billingPeriod): int
+    {
+        $period = CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth();
+        $previous = MeterReading::query()->where('reading_purpose', 'BILLING')
+            ->whereIn('meter_installation_id', MeterInstallation::query()->where('connection_id', $connection->id)->select('id'))
+            ->where('billing_period', '<', $period->toDateString())->max('billing_period');
+        $from = $previous !== null ? CarbonImmutable::parse((string) $previous)->startOfMonth()->addMonth() : $this->firstBillableMonth($connection);
+        if ($from === null) {
+            return 1;
+        }
+        // The status history once, not once per month (a long gap ran a query for every month).
+        $events = $this->statusEvents($connection, $period);
+        $months = 0;
+        for ($month = $from; $month->lessThanOrEqualTo($period); $month = $month->addMonth()) {
+            $this->disconnectedAllMonth($connection, $month, $events) || $months++;
+        }
+
+        return max(1, $months);
+    }
+
+    /**
+     * The first month a connection's first bill covers: from when its meter's starting reading was taken in
+     * the app (fitted, or entered), never before the connection's billing start. A new meter missed on its
+     * first round was billed as one month at the band for all its water, and the missed month stayed
+     * "missing" for good. Null when there is no meter.
+     */
+    public function firstBillableMonth(Connection $connection): ?CarbonImmutable
+    {
+        $installation = MeterInstallation::query()->where('connection_id', $connection->id)->orderBy('installed_at')->orderBy('id')->first(['installed_at', 'created_at']);
+        if ($installation === null) {
+            return null;
+        }
+        $months = array_filter([
+            $installation->installed_at->format('Y-m'),
+            // The starting reading is the one entered then (an imported meter's is the spreadsheet's last, and a
+            // connection added by hand for an existing customer starts from the reading entered that day).
+            $installation->created_at?->timezone(BusinessDate::timezone())->format('Y-m'),
+            $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->format('Y-m') : null,
+        ]);
+
+        return CarbonImmutable::createFromFormat('!Y-m', max($months)) ?: null;
+    }
+
+    /** @return Collection<int, \stdClass> */
+    private function statusEvents(Connection $connection, CarbonInterface $until): Collection
+    {
+        return DB::table('connection_status_events')->where('connection_id', $connection->id)
+            ->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])->whereDate('effective_date', '<=', CarbonImmutable::parse($until->toDateString())->endOfMonth()->toDateString())
+            ->orderBy('effective_date')->orderBy('id')->get(['event_type', 'effective_date']);
+    }
+
+    /**
+     * Whether the connection had no supply for the whole month: disconnected on or before the 1st and not
+     * reconnected during it. Such a month has no water and no standing fee to bill.
+     *
+     * @param  Collection<int, \stdClass>|null  $events  the connection's status history, when already loaded
+     */
+    public function disconnectedAllMonth(Connection $connection, CarbonInterface $month, ?Collection $events = null): bool
+    {
+        $start = CarbonImmutable::parse($month->toDateString())->startOfMonth();
+        $events = ($events ?? $this->statusEvents($connection, $start))
+            ->filter(fn ($e) => substr((string) $e->effective_date, 0, 10) <= $start->endOfMonth()->toDateString());
+        // A disconnection that takes effect on the 1st leaves the whole month without water.
+        $before = $events->filter(fn ($e) => substr((string) $e->effective_date, 0, 10) <= $start->toDateString())->last();
+
+        return $before !== null && $before->event_type === 'DISCONNECTION'
+            && $events->filter(fn ($e) => $e->event_type === 'RECONNECTION' && substr((string) $e->effective_date, 0, 10) > $start->toDateString())->isEmpty();
     }
 
     /** @return numeric-string */
@@ -177,6 +268,7 @@ class BillingService
                 $persistedPrevious,
                 $reading->reading_value,
                 (string) ($connection->tariff_category ?? 'DOMESTIC'),
+                $this->monthsCovered($connection, $reading->billing_period),
             );
 
             $bill = Bill::create([
@@ -196,6 +288,7 @@ class BillingService
                 'consumption_charge' => $result['consumption_charge'],
                 'standing_fee' => $result['standing_fee'],
                 'total_charges' => $result['total_charges'],
+                'months_covered' => $result['months_covered'],
 
                 'due_date' => $result['due_date'],
                 'status' => Decimal::compare($result['total_charges'], '0.00') === 0 ? 'PAID' : 'UNPAID',

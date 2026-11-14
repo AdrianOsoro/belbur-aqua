@@ -82,7 +82,15 @@ new #[Title('Interruptions')] class extends Component
             $this->notify, Auth::user(), $this->wholeNetwork);
         Flux::modal('confirm-interruption')->close();
         $this->showForm = false;
-        $this->dispatch('toast', message: $this->notify ? 'Interruption logged. '.number_format($this->recipients).' affected '.Str::plural('customer', $this->recipients).' are being texted.' : 'Interruption logged.', type: 'success');
+        // Said plainly when texts are held (customers were thought warned while sending was paused).
+        $hold = \App\Sms\SendingControls::holdReason();
+        // Interruption notices switched off in Settings: nobody is texted (it said they were).
+        if ($this->notify && ! config('sms.send.interruption_notice', true)) {
+            $hold = 'Held: interruption notices are switched off in Settings.';
+        }
+        $this->dispatch('toast', message: ! $this->notify ? 'Interruption logged.' : ($hold === null
+            ? 'Interruption logged. '.number_format($this->recipients).' affected '.Str::plural('customer', $this->recipients).' '.($this->recipients === 1 ? 'is' : 'are').' being texted.'
+            : 'Interruption logged, but texts are not going out: '.lcfirst(Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.'), type: $hold === null || ! $this->notify ? 'success' : 'warning');
     }
 
     public function startEnd(int $id): void
@@ -144,7 +152,8 @@ new #[Title('Interruptions')] class extends Component
                 @unless ($wholeNetwork)
                     <div class="grid gap-1 sm:grid-cols-3">
                         @foreach ($zoneOptions as $option)
-                            <flux:checkbox wire:model="zones" :value="$option" :label="$option" />
+                            {{-- Plain boxes: each Flux checkbox repeated the zones error under itself. --}}
+                            <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-4 rounded border-zinc-300 text-teal-700"> {{ $option }}</label>
                         @endforeach
                     </div>
                 @endunless

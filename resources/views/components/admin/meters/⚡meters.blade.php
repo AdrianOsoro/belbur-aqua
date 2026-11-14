@@ -71,12 +71,21 @@ new #[Title('Meters')] class extends Component
     /** An installed meter that is not working: raise a job to replace it. */
     public function reportFault(int $installationId, WorkOrderService $jobs): void
     {
-        $installation = \App\Models\MeterInstallation::query()->with('meter')->whereNull('removed_at')->findOrFail($installationId);
-        $job = $jobs->raise('meter-fault:'.$installation->connection_id, [
-            'type' => 'METER_FAULT', 'connection_id' => $installation->connection_id,
+        $installation = \App\Models\MeterInstallation::query()->with('meter')->whereNull('removed_at')->find($installationId);
+        if ($installation === null) {
+            // The page was opened before the meter came off (connection closed, meter replaced).
+            $this->dispatch('toast', message: 'This meter is no longer on a connection: nothing to report. The list has been refreshed.', type: 'error');
+
+            return;
+        }
+        $job = $jobs->raiseMeterFault($installation->connection_id, [
             'title' => 'Meter '.$installation->meter->meter_number.' faulty – replace or repair',
         ], Auth::user());
-        $this->dispatch('toast', message: $job->number().' raised to replace the meter.', type: 'success');
+        $this->dispatch('toast', message: match (true) {
+            ! $job->isOpen() => 'Fault recorded as '.$job->number().', but no crew is sent: the customer is inactive. It reopens if they are reactivated.',
+            $job->wasRecentlyCreated => $job->number().' raised to replace the meter.',
+            default => $job->number().' is already open for this meter: no second job raised.',
+        }, type: $job->wasRecentlyCreated || ! $job->isOpen() ? 'success' : 'info');
     }
 
     public function with(): array
@@ -96,7 +105,7 @@ new #[Title('Meters')] class extends Component
             ->when($this->status !== '', fn ($q) => $q->where('m.status', $this->status))
             ->when(trim($this->search) !== '', function ($q) {
                 $like = '%'.addcslashes(trim($this->search), '%_\\').'%';
-                $q->where(fn ($q) => $q->where('m.meter_number', 'ilike', $like)->orWhere('cur.customer_name', 'ilike', $like)
+                $q->where(fn ($q) => $q->where('m.meter_number', 'ilike', $like)->orWhere('m.meter_number', 'ilike', '%'.addcslashes(\App\Models\Meter::clean($this->search), '%_\\').'%')->orWhere('cur.customer_name', 'ilike', $like)
                     ->orWhere('cur.customer_number', 'ilike', $like)->orWhere('cur.connection_number', 'ilike', $like)->orWhere('cur.zone', 'ilike', $like));
             })
             ->select('m.id', 'm.meter_number', 'm.status', 'm.notes', 'cur.installation_id', 'cur.connection_number', 'cur.zone', 'cur.connection_status', 'cur.customer_id', 'cur.customer_name',

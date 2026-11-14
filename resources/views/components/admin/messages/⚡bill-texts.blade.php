@@ -51,6 +51,25 @@ new #[Title('Bill texts to approve')] class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
+    /**
+     * Open on the latest bill month waiting, not "All months": with every month showing, "Send all" once
+     * offered June to September together, several bill texts to one phone at once.
+     */
+    public function mount(): void
+    {
+        // Texts that can no longer go (the bill's due date passed while they waited) leave the list, as the
+        // dashboard already leaves them out: they offered "Send" and were skipped one by one.
+        \App\Sms\Messenger::skipPastDueHeld();
+        if ($this->month === '' && ! request()->query->has('month')) {
+            $latest = SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
+                ->join('bills', fn ($join) => $join->on(DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                    // (Corrected-bill texts too: one for an older month was never offered.)
+                    ->orOn('sms_messages.subject', 'like', DB::raw("CONCAT('bill:', bills.id, ':corrected:%')")))
+                ->max('bills.billing_period');
+            $this->month = $latest !== null ? substr((string) $latest, 0, 7) : '';
+        }
+    }
+
     public function updated(string $property): void
     {
         if (in_array($property, ['month', 'zone', 'search', 'flagged'], true)) {
@@ -64,36 +83,102 @@ new #[Title('Bill texts to approve')] class extends Component
         return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD);
     }
 
+    /** @var array<int, true> edited texts the admin was told are out of date and chose to send as they are */
+    #[\Livewire\Attributes\Locked]
+    public array $sendAsItIs = [];
+
     public function sendOne(int $id, Messenger $messenger): void
     {
         Staff::admin(Auth::user());
-        $sent = $messenger->release($this->held()->whereKey($id)->get());
+        // (An edited text the account has moved on from still shows the old figures: sent on its own without a word,
+        // a customer who had paid was told to pay the whole bill. Said first; a second Send sends it as it is.)
+        $held = $this->held()->find($id);
+        if ($held !== null && $held->edited_at !== null && $held->customer_id !== null && ! isset($this->sendAsItIs[$id])
+            && \App\Queries\BillTextInbox::accountChangedSince((int) $held->customer_id, $held->edited_at)) {
+            $this->sendAsItIs[$id] = true;
+            $this->dispatch('toast', type: 'warning', message: 'The customer paid or the account changed since this text was edited: it still shows the old figures. Edit it to see today\'s, or press Send again to send it as it is.');
+
+            return;
+        }
+        unset($this->sendAsItIs[$id]);
+        $sent = $messenger->release($this->held()->whereKey($id)->get(), oneByOne: true);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
-        $this->dispatch('toast', type: 'success', message: $sent === 1 ? 'Bill text approved and sent.' : 'That text was already dealt with.');
+        // What happens next is known now, not from the text's status (the send job has not run yet).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $phone = (string) SmsMessage::query()->whereKey($id)->value('phone');
+        $this->dispatch('toast', type: $sent === 1 ? 'success' : 'warning', message: match (true) {
+            $sent === 1 && $hold !== null => 'Bill text approved; it is not sent yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
+            $sent === 1 && \App\Sms\SendingControls::blockedByTestMode($phone, 'bill_issued') => 'Bill text approved and logged: test mode sends only to the test numbers.',
+            $sent === 1 && (config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key'))) => 'Bill text approved and logged: texts are not connected to Africa\'s Talking yet, so it was not sent.',
+            $sent === 1 => 'Bill text approved and sent.',
+            $messenger->backForReview > 0 => 'Not sent. '.SmsMessage::query()->whereKey($id)->value('error'),
+            $messenger->skipped > 0 => 'Not sent: that text is out of date. See Messages for why.',
+            default => 'That text was already dealt with.',
+        });
     }
 
     public function skip(int $id): void
     {
         $actor = Staff::admin(Auth::user());
-        $this->held()->findOrFail($id)->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: skipped by '.$actor->name.' when approving bill texts.']);
+        // Dealt with by the other administrator meanwhile: said in words (it showed a bare "404 Not Found").
+        $done = $this->held()->whereKey($id)->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: skipped by '.$actor->name.' when approving bill texts.']);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
+        $done === 0 && $this->alreadyDealtWith();
     }
+
+    /** The text as the edit dialog loaded it. */
+    #[\Livewire\Attributes\Locked]
+    public string $editingOriginal = '';
+
+    /** When the edit box loaded the figures: the edit is dated then, so a payment while it was open is noticed. */
+    #[\Livewire\Attributes\Locked]
+    public string $editingOpenedAt = '';
 
     public function edit(int $id): void
     {
-        $message = $this->held()->findOrFail($id);
+        $message = $this->held()->find($id);
+        if ($message === null) {
+            $this->alreadyDealtWith();
+
+            return;
+        }
         $this->editingId = $message->id;
-        $this->editBody = $message->body;
+        $messenger = app(Messenger::class);
+        $this->editBody = $messenger->refreshHeldBillText($message);
+        if ($messenger->editReset) {
+            $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
+        }
+        // (A new edit is new wording: a warning given about the old one no longer stands.)
+        unset($this->sendAsItIs[$message->id]);
+        $this->editingOriginal = $this->editBody;
+        $this->editingOpenedAt = now()->toIso8601String();
         Flux::modal('edit-bill-text')->show();
     }
 
     public function saveEdit(): void
     {
         Staff::admin(Auth::user());
-        $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH]]);
-        $this->held()->findOrFail($this->editingId)->update(['body' => trim($this->editBody), 'edited_at' => now()]);
-        $this->reset('editingId', 'editBody');
+        if ($this->editingId !== null) {
+            unset($this->sendAsItIs[$this->editingId]);
+        }
+        $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule()]]);
+        // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
+        // Only over the text as it was when the dialog opened: a reading corrected meanwhile rebuilt it, and saving
+        // put the old reading and amount back (and they were sent).
+        $saved = $this->held()->whereKey($this->editingId)->where('body', $this->editingOriginal)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => $this->editingOpenedAt !== '' ? \Carbon\CarbonImmutable::parse($this->editingOpenedAt) : now()]);
+        $stillHeld = $this->held()->whereKey($this->editingId)->exists();
+        $this->reset('editingId', 'editBody', 'editingOriginal', 'editingOpenedAt');
         Flux::modal('edit-bill-text')->close();
+        if ($saved === 0) {
+            $stillHeld
+                ? $this->dispatch('toast', type: 'warning', message: 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.')
+                : $this->alreadyDealtWith();
+        }
+    }
+
+    private function alreadyDealtWith(): void
+    {
+        $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped). The list is up to date now.');
     }
 
     public function selectPage(array $ids): void
@@ -109,22 +194,54 @@ new #[Title('Bill texts to approve')] class extends Component
             return;
         }
         $this->sending = in_array($what, ['selected', 'normal', 'all'], true) ? $what : 'selected';
-        Flux::modal('confirm-send-bill-texts')->show();
-    }
-
-    public function send(Messenger $messenger, BillTextInbox $inbox): void
-    {
-        Staff::admin(Auth::user());
-        $ids = match ($this->sending) {
+        // The texts the dialog counts, fixed now: ones arriving while it is open (an agent's new readings) were
+        // sent too, unseen.
+        $inbox = app(BillTextInbox::class);
+        $this->sendIds = match ($this->sending) {
             'normal' => $inbox->normalIds($this->month, $this->zone, $this->search),
             'all' => $inbox->ids($this->month, $this->zone, $this->search),
             default => array_map('intval', $this->selected),
         };
+        Flux::modal('confirm-send-bill-texts')->show();
+    }
+
+    /** @var list<int> the held texts the open send dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $sendIds = [];
+
+    public function send(Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        $ids = $this->sendIds;
+        $this->sendIds = [];
         $sent = $messenger->release($this->held()->whereIn('id', $ids)->orderBy('id')->get());
         $this->selected = [];
-        $this->sending = '';
         Flux::modal('confirm-send-bill-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' approved and sent.');
+        $this->sending = '';
+        // What happens next, as for a single text: approved is not always sent (paused, test week).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $outcome = match (true) {
+            $hold !== null => 'approved; not sent yet: '.lcfirst(Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
+            (bool) config('sms.test_mode') => 'approved; test mode sends only to the test numbers, the others are logged.',
+            config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key')) => 'approved and logged: texts are not connected to Africa\'s Talking yet.',
+            default => 'approved and sent.',
+        };
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' '.$outcome.$messenger->leftOutNote());
+    }
+
+    /** Bill texts approved while texts were only logged (test week), sent now that texts are live. */
+    public function sendLogged(Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        $sent = $messenger->sendLogged($this->logged()->orderBy('id')->get());
+        $this->dispatch('toast', type: 'success', message: $sent.' logged bill '.Str::plural('text', $sent).' sent.'
+            .$messenger->leftOutNote());
+    }
+
+    private function logged(): \Illuminate\Database\Eloquent\Builder
+    {
+        return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::LOGGED)
+            ->whereIn('subject', \Illuminate\Support\Facades\DB::table('bills')->where('due_date', '>=', \App\Support\BusinessDate::today()->toDateString())->selectRaw("CONCAT('bill:', id)"));
     }
 
     public function with(BillTextInbox $inbox): array
@@ -140,9 +257,12 @@ new #[Title('Bill texts to approve')] class extends Component
             'total' => $this->held()->count(),
             'inView' => count($inbox->ids($this->month, $this->zone, $this->search)),
             'normal' => count($inbox->normalIds($this->month, $this->zone, $this->search)),
+            'loggedWaiting' => Messenger::isLive() ? $this->logged()->count() : 0,
             'months' => SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
-                ->join('bills', DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
-                ->selectRaw("DISTINCT TO_CHAR(bills.billing_period, 'YYYY-MM') AS month")->orderBy('month')->pluck('month')->all(),
+                ->join('bills', fn ($join) => $join->on(DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
+                    // (Corrected-bill texts too: one for an older month was never offered.)
+                    ->orOn('sms_messages.subject', 'like', DB::raw("CONCAT('bill:', bills.id, ':corrected:%')")))
+                ->selectRaw("TO_CHAR(bills.billing_period, 'YYYY-MM') AS month, COUNT(*) AS waiting")->groupByRaw("TO_CHAR(bills.billing_period, 'YYYY-MM')")->orderBy('month')->pluck('waiting', 'month')->map(fn ($n) => (int) $n)->all(),
             'zones' => Zone::names(),
         ];
     }
@@ -165,6 +285,14 @@ new #[Title('Bill texts to approve')] class extends Component
         @endif
     </x-ui.page-header>
 
+    @if ($loggedWaiting > 0)
+        {{-- Approved in test week, so only logged: they never reached the customers. --}}
+        <x-ui.notice variant="warning">
+            {{ number_format($loggedWaiting) }} bill {{ Str::plural('text', $loggedWaiting) }} approved while texts were only being logged {{ $loggedWaiting === 1 ? 'has' : 'have' }} not reached {{ $loggedWaiting === 1 ? 'the customer' : 'customers' }}.
+            <flux:button size="sm" class="ml-2" wire:click="sendLogged" wire:confirm="Send {{ $loggedWaiting }} logged bill texts now, each with today's figures?">Send logged bill texts</flux:button>
+        </x-ui.notice>
+    @endif
+
     @if (! config('sms.bill_review'))
         <x-ui.notice variant="warning">Bill texts are currently sent straight away without approval. Turn on <strong>Hold bill texts for review</strong> on Settings → Text messages to approve them here first.</x-ui.notice>
     @endif
@@ -174,8 +302,13 @@ new #[Title('Bill texts to approve')] class extends Component
         @if (count($months) > 1)
             <flux:select wire:model.live="month" label="Bill month" class="w-44">
                 <flux:select.option value="">All months</flux:select.option>
-                @foreach ($months as $value)<flux:select.option :value="$value">{{ \Carbon\Carbon::parse($value.'-01')->format('F Y') }}</flux:select.option>@endforeach
+                @foreach ($months as $value => $waiting)<flux:select.option :value="$value">{{ \Carbon\Carbon::parse($value.'-01')->format('F Y') }} ({{ $waiting }})</flux:select.option>@endforeach
             </flux:select>
+        @endif
+        {{-- Texts waiting in other months are said, not only hidden in the list (the dashboard counted them). --}}
+        @php($elsewhere = $month !== '' ? array_sum(array_diff_key($months, [$month => 0])) : 0)
+        @if ($elsewhere > 0)
+            <flux:text class="pb-2 text-amber-700">{{ $elsewhere }} more waiting in other months: choose them under Bill month.</flux:text>
         @endif
         @if ($zones !== [])
             <flux:select wire:model.live="zone" label="Zone" class="w-44">
@@ -219,11 +352,12 @@ new #[Title('Bill texts to approve')] class extends Component
                     @forelse ($texts as $text)
                         <tr wire:key="bill-text-{{ $text->id }}" @class(['bg-amber-50/60' => $text->warning])>
                             <td><input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $text->id }}" aria-label="Tick {{ $text->customer_name }}"></td>
-                            <td data-label="Customer">
+                            {{-- (Customer and reading wrap too: with them on one line each, Send and the menu were off-screen at 1440px.) --}}
+                            <td data-label="Customer" class="min-w-44 !whitespace-normal">
                                 <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $text->customer_id) }}" wire:navigate>{{ $text->customer_name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $text->customer_number }} · {{ $text->connection_number }}@if ($text->zone) · {{ $text->zone }}@endif</span>
                             </td>
-                            <td data-label="Reading" class="whitespace-nowrap">
+                            <td data-label="Reading" class="min-w-40 !whitespace-normal">
                                 {{ Decimal::format((string) $text->previous_reading, 2) }} → <strong>{{ Decimal::format((string) $text->current_reading, 2) }}</strong>
                                 <span class="block text-xs text-zinc-500">Meter {{ $text->meter_number }} · {{ \Carbon\Carbon::parse($text->reading_date)->format('j M') }}@if ($text->read_by) · {{ $text->read_by }}@endif</span>
                                 @if ($text->photo_path)<a class="text-xs text-teal-700 underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
@@ -233,7 +367,8 @@ new #[Title('Bill texts to approve')] class extends Component
                                 <span class="block text-xs text-zinc-500">{{ $text->usual !== null ? 'usually '.Decimal::format((string) $text->usual, 1) : 'no history' }}</span>
                             </td>
                             <td data-label="Bill" class="whitespace-nowrap text-right"><x-ui.money :amount="(string) $text->total_charges" /><span class="block text-xs text-zinc-500">{{ \Carbon\Carbon::parse($text->billing_period)->format('M Y') }}</span></td>
-                            <td data-label="Check">
+                            {{-- (Wraps: one long check kept the row's Send and menu off-screen at desktop width.) --}}
+                            <td data-label="Check" class="min-w-56 max-w-80 !whitespace-normal">
                                 @if ($text->warning)
                                     <span class="text-xs font-medium text-amber-800">{{ $text->warning }}</span>
                                 @else
@@ -246,7 +381,7 @@ new #[Title('Bill texts to approve')] class extends Component
                                 </details>
                             </td>
                             <td class="ba-table-actions whitespace-nowrap text-right">
-                                <flux:button size="sm" variant="primary" wire:click="sendOne({{ $text->id }})">Send</flux:button>
+                                <flux:button size="sm" variant="primary" wire:click="sendOne({{ $text->id }})" :wire:confirm="$text->warning ? 'Send this text although: '.$text->warning : null">Send</flux:button>
                                 <flux:dropdown align="end">
                                     <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $text->customer_name }}" />
                                     <flux:menu>
@@ -268,7 +403,7 @@ new #[Title('Bill texts to approve')] class extends Component
 
     <flux:modal name="confirm-send-bill-texts" class="w-full max-w-md">
         <div class="space-y-4">
-            <flux:heading size="lg">Send {{ number_format($countFor[$sending] ?? 0) }} bill {{ Str::plural('text', $countFor[$sending] ?? 0) }}?</flux:heading>
+            <flux:heading size="lg">Send {{ number_format(count($sendIds)) }} bill {{ Str::plural('text', count($sendIds)) }}?</flux:heading>
             <flux:text>
                 @if ($sending === 'normal')
                     Only the texts whose reading looks normal. Those marked to check stay here.
@@ -277,7 +412,7 @@ new #[Title('Bill texts to approve')] class extends Component
                 @else
                     The texts you ticked.
                 @endif
-                Each shows the account as it stands when sent.
+                Each shows the account as it stands when sent. Out-of-date texts are skipped, not sent: a bill with a later bill after it, past its due date, or issued more than {{ \App\Sms\Messenger::BILL_TEXT_MAX_AGE_DAYS }} days ago.
             </flux:text>
             <div class="flex justify-end gap-2">
                 <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>

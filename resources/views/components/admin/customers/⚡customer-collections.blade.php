@@ -82,23 +82,49 @@ new class extends Component
     public function cancelPlan(int $planId, CollectionAgreementService $service): void
     {
         $plan = PaymentArrangement::query()->where('customer_id', $this->customerId)->findOrFail($planId);
-        $service->cancelPlan($plan, Auth::user(), $this->endReason);
+        try {
+            $service->cancelPlan($plan, Auth::user(), $this->endReason);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // Ended by another administrator meanwhile: the dialog had nothing left to show the refusal in.
+            if ($plan->fresh()?->status !== PaymentArrangement::ACTIVE) {
+                $this->reset('endReason');
+                Flux::modal('collections-end-plan')->close();
+                $this->dispatch('toast', message: 'This plan was already ended (perhaps by another administrator): nothing changed.', type: 'error');
+                $this->dispatch('account-adjustment-recorded');
+
+                return;
+            }
+            throw $e;
+        }
         $this->reset('endReason');
         Flux::modal('collections-end-plan')->close();
+        $this->dispatch('toast', message: 'Payment plan ended. Collections resume for this customer.', type: 'success');
         $this->dispatch('account-adjustment-recorded');
+    }
+
+    /** The hold the page showed when it was last drawn (none: null). */
+    #[\Livewire\Attributes\Locked]
+    public ?int $seenHoldId = null;
+
+    public function rendering(): void
+    {
+        $this->seenHoldId = app(CollectionAgreementService::class)->activeHolds()->where('customer_id', $this->customerId)->latest('id')->value('id');
     }
 
     public function createHold(CollectionAgreementService $service): void
     {
         $this->validate(['holdUntil' => ['required', 'date'], 'holdReason' => ['required', 'string', 'max:500']]);
-        $service->hold(Customer::query()->findOrFail($this->customerId), Carbon::parse($this->holdUntil), $this->holdReason, Auth::user());
+        $service->hold(Customer::query()->findOrFail($this->customerId), Carbon::parse($this->holdUntil), $this->holdReason, Auth::user(), $this->seenHoldId);
         Flux::modal('collections-hold')->close();
+        $this->dispatch('toast', type: 'success', message: 'Collections paused until '.Carbon::parse($this->holdUntil)->format('j M Y').'.');
         $this->dispatch('account-adjustment-recorded');
     }
 
     public function releaseHold(int $holdId, CollectionAgreementService $service): void
     {
-        $service->releaseHold(CollectionHold::query()->where('customer_id', $this->customerId)->findOrFail($holdId), Auth::user());
+        $lifted = $service->releaseHold(CollectionHold::query()->where('customer_id', $this->customerId)->findOrFail($holdId), Auth::user());
+        $this->dispatch('toast', message: $lifted ? 'Hold lifted. Collections resume for this customer.' : 'This hold had already ended (perhaps lifted by another administrator): nothing changed.',
+            type: $lifted ? 'success' : 'error');
         $this->dispatch('account-adjustment-recorded');
     }
 
@@ -115,7 +141,7 @@ new class extends Component
             'plan' => $plan,
             'progress' => $plan ? $service->progress($plan) : null,
             'lastPlan' => $lastPlan,
-            'hold' => $service->activeHolds()->where('customer_id', $this->customerId)->latest('id')->first(),
+            'hold' => $hold = $service->activeHolds()->where('customer_id', $this->customerId)->latest('id')->first(),
             'preview' => $this->preview(),
         ];
     }
@@ -177,14 +203,14 @@ new class extends Component
                     </details>
                     <flux:modal.trigger name="collections-end-plan"><button type="button" class="text-xs text-red-700 hover:underline">End plan</button></flux:modal.trigger>
                 </div>
-            @elseif ($lastPlan)
+            @elseif ($lastPlan && $lastPlan->status === 'BROKEN')
                 <p class="text-sm text-amber-800">The payment plan broke on {{ $lastPlan->ended_at->timezone(BusinessDate::timezone())->format('j M Y') }} ({{ $lastPlan->end_reason }}). Normal collections apply again.</p>
             @endif
 
             @if ($hold)
                 <div class="space-y-1 text-sm">
                     <p><span class="font-medium">On hold until {{ $hold->until->format('j M Y') }}</span>: {{ $hold->reason }}</p>
-                    <button type="button" class="text-xs text-teal-700 hover:underline" wire:click="releaseHold({{ $hold->id }})">Lift hold now</button>
+                    <button type="button" class="text-xs text-teal-700 hover:underline" wire:click="releaseHold({{ $hold->id }})" wire:confirm="Lift the hold now? Collections resume: reminders, warnings and the field list apply to this customer again.">Lift hold now</button>
                 </div>
             @endif
         </section>

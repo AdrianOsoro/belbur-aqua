@@ -11,6 +11,7 @@ use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -130,9 +131,17 @@ new #[Title('Jobs')] class extends Component
         $service->update(WorkOrder::query()->findOrFail($this->openId), ['status' => $status], Auth::user());
     }
 
-    public function saveDetails(string $assignee, string $dueOn, string $priority, WorkOrderService $service): void
+    /** @param  array<string, string>|null  $seen  the job's details as the panel showed them */
+    public function saveDetails(string $assignee, string $dueOn, string $priority, ?array $seen = null): void
     {
-        $service->update(WorkOrder::query()->findOrFail($this->openId), ['assignee' => trim($assignee) ?: null, 'due_on' => $dueOn ?: null, 'priority' => $priority], Auth::user());
+        try {
+            app(WorkOrderService::class)->update(WorkOrder::query()->findOrFail($this->openId), ['assignee' => trim($assignee) ?: null, 'due_on' => $dueOn ?: null, 'priority' => $priority], Auth::user(), $seen);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // (The details row has no place for a field message: a refusal showed nothing, or an error page.)
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+
+            return;
+        }
         $this->dispatch('toast', message: 'Job updated.', type: 'success');
     }
 
@@ -142,7 +151,7 @@ new #[Title('Jobs')] class extends Component
         $this->validate(['photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192']]);
         $path = $this->photo ? $this->photo->store('jobs/'.now()->format('Y/m'), 'reading-photos') : null;
         try {
-            $service->complete(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user(), $path);
+            $this->sayIfClosedMeanwhile(fn () => $service->complete(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user(), $path));
             $path = null;
             $this->reset('outcome', 'photo');
             $this->advance($queue, 'Job done.');
@@ -157,14 +166,35 @@ new #[Title('Jobs')] class extends Component
     public function cancel(WorkOrderService $service): void
     {
         $queue = $this->queue();
-        $service->cancel(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user());
+        $this->sayIfClosedMeanwhile(fn () => $service->cancel(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user()));
         $this->reset('outcome');
         $this->advance($queue, 'Job cancelled.');
     }
 
     public function reopen(WorkOrderService $service): void
     {
-        $service->reopen(WorkOrder::query()->findOrFail($this->openId), Auth::user());
+        try {
+            $service->reopen(WorkOrder::query()->findOrFail($this->openId), Auth::user());
+            $this->dispatch('toast', message: 'Job reopened.', type: 'success');
+        } catch (ValidationException $e) {
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+        }
+    }
+
+    /**
+     * A job closed by another administrator meanwhile: its outcome box is gone, so the refusal beside it was never
+     * seen. Say it as a toast.
+     */
+    private function sayIfClosedMeanwhile(callable $action): void
+    {
+        try {
+            $action();
+        } catch (ValidationException $e) {
+            if (! (WorkOrder::query()->find($this->openId)?->isOpen() ?? false)) {
+                $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first().' Another administrator closed it meanwhile.', type: 'error');
+            }
+            throw $e;
+        }
     }
 
     /** @return \Illuminate\Database\Eloquent\Builder<WorkOrder> the jobs listed, in list order */
@@ -346,7 +376,7 @@ new #[Title('Jobs')] class extends Component
                     <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$jobPosition >= count($jobQueue) - 1">Next</flux:button>
                 </div>
             @endif
-            <div class="space-y-4" aria-label="Job {{ $selected->number() }}" x-data="{ assignee: @js((string) $selected->assignee), dueOn: @js((string) $selected->due_on?->toDateString()), priority: @js($selected->priority) }">
+            <div class="space-y-4" aria-label="Job {{ $selected->number() }}" x-data="{ assignee: @js((string) $selected->assignee), dueOn: @js((string) $selected->due_on?->toDateString()), priority: @js($selected->priority), dueBad: false }">
                 <div class="flex items-start justify-between gap-2">
                     <div>
                         <flux:heading size="lg">{{ $selected->title }}</flux:heading>
@@ -355,7 +385,7 @@ new #[Title('Jobs')] class extends Component
                 </div>
                 @if ($selected->customer)
                     <p class="text-sm"><a class="font-medium text-teal-700 hover:underline" href="{{ route('admin.billing.accounts.show', $selected->customer_id) }}" wire:navigate>{{ $selected->customer->name }} · {{ $selected->customer->customer_number }}</a>
-                        @if ($selected->connection)<span class="block text-zinc-500">{{ $selected->connection->connection_number }}@if ($selected->connection->address) · {{ $selected->connection->address }}@endif @if ($selected->zone) · {{ $selected->zone }}@endif</span>@endif
+                        @if ($selected->connection)<span class="block text-zinc-500">{{ $selected->connection->connection_number }}@if ($address = \App\Models\Connection::usableAddress($selected->connection->address)) · {{ $address }}@endif @if ($selected->zone) · {{ $selected->zone }}@endif</span>@endif
                         @if ($selected->customer->phone)<a class="block text-zinc-600" href="tel:{{ $selected->customer->phone }}">{{ $selected->customer->phone }}</a>@endif
                     </p>
                 @endif
@@ -373,11 +403,12 @@ new #[Title('Jobs')] class extends Component
                 @if ($selected->isOpen())
                     <div class="grid gap-3 sm:grid-cols-2">
                         <flux:input x-model="assignee" label="Who" size="sm" placeholder="Name of staff or plumber" />
-                        <flux:input x-model="dueOn" type="date" label="Do by" size="sm" />
+                        {{-- (A day the browser cannot read, 30/02 typed in, left the value empty: Save wiped the date with "Job updated.") --}}
+                        <flux:input x-model="dueOn" type="date" label="Do by" size="sm" x-on:input="dueBad = $event.target.validity?.badInput === true" x-on:change="dueBad = $event.target.validity?.badInput === true" />
                         <flux:select x-model="priority" label="Priority" size="sm">
                             @foreach (WorkOrder::PRIORITIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
                         </flux:select>
-                        <div class="flex items-end"><flux:button size="sm" x-on:click="$wire.saveDetails(assignee, dueOn, priority)">Save</flux:button></div>
+                        <div class="flex items-end"><flux:button size="sm" x-on:click="if (dueBad) { window.baToast('Enter a real date, with a four-figure year.', 'error'); return; } $wire.saveDetails(assignee, dueOn, priority, @js(['assignee' => (string) $selected->assignee, 'due_on' => (string) $selected->due_on?->toDateString(), 'priority' => (string) $selected->priority]))">Save</flux:button></div>
                     </div>
                     @if ($selected->status === 'OPEN')
                         <flux:button size="sm" variant="ghost" wire:click="setStatus('IN_PROGRESS')">Mark in progress</flux:button>
@@ -397,7 +428,9 @@ new #[Title('Jobs')] class extends Component
                         <p class="text-zinc-700">{{ $selected->outcome }}</p>
                         @if ($selected->photo_path)<a class="text-teal-700 underline" href="{{ route('admin.jobs.photo', $selected) }}" target="_blank">Photo</a>@endif
                     </div>
-                    <flux:button size="sm" variant="ghost" wire:click="reopen">Reopen</flux:button>
+                    @unless ($selected->connection?->status === 'CLOSED')
+                        <flux:button size="sm" variant="ghost" wire:click="reopen">Reopen</flux:button>
+                    @endunless
                     <flux:error name="status" />
                 @endif
             </div>

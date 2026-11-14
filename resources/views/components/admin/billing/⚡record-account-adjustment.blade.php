@@ -33,6 +33,9 @@ new class extends Component
 
     public string $reason = '';
 
+    /** Ticked to record an adjustment the same as one made for this customer a few minutes ago. */
+    public bool $confirmRepeat = false;
+
 
     public function mount(): void
     {
@@ -55,6 +58,7 @@ new class extends Component
                 'required',
                 'numeric',
                 'gt:0',
+                'decimal:0,2', // cents only: 100.005 was rounded quietly
             ],
 
             'adjustmentDate' => [
@@ -66,6 +70,8 @@ new class extends Component
                 'nullable',
                 'string',
                 'max:255',
+                // Kept for the statement's Undo and Waive fee links (they mark a credit that cancels one charge).
+                'not_regex:/^\s*(UNDO-ADJ-|WAIVE-FEE-|CUTOVER-)/i',
             ],
 
             'reason' => [
@@ -76,6 +82,12 @@ new class extends Component
         ]);
 
 
+        // One opening balance per customer: a second one doubled the debt the account started with.
+        if ($validated['type'] === 'OPENING_BALANCE' && \App\Models\AccountAdjustment::query()->where('customer_id', $this->customerId)->where('type', 'OPENING_BALANCE')->exists()) {
+            $this->addError('type', 'This customer already has an opening balance. Use a debit or credit adjustment to change it.');
+
+            return;
+        }
         try {
             $customer = Customer::findOrFail($this->customerId);
             $service->record(
@@ -87,6 +99,7 @@ new class extends Component
                 reason: $validated['reason'],
                 reference: filled($validated['reference'] ?? null) ? $validated['reference'] : null,
                 operationKey: $this->operationKey,
+                askIfRepeated: ! $this->confirmRepeat,
             );
         } catch (ValidationException|AuthorizationException $e) {
             throw $e;
@@ -102,13 +115,15 @@ new class extends Component
         $this->reset(
             'amount',
             'reference',
-            'reason'
+            'reason',
+            'confirmRepeat'
         );
 
 
         $this->dispatch(
             'account-adjustment-recorded'
         );
+        $this->dispatch('toast', type: 'success', message: 'Adjustment of KES '.\App\Support\Decimal::format((string) $validated['amount']).' recorded.');
     }
 };
 
@@ -195,12 +210,15 @@ new class extends Component
         />
 
 
+        @error('confirmRepeat')<div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><flux:checkbox wire:model="confirmRepeat" label="This is another adjustment" /></div>@enderror
         <div class="flex justify-end">
 
+            {{-- Checked before it goes on the account: a mistyped amount (5,000,000) went straight on with no word. --}}
             <flux:button
                 type="submit"
                 variant="primary"
                 wire:loading.attr="disabled"
+                x-on:click="if (! confirm('Record ' + ({OPENING_BALANCE: 'an opening balance', DEBIT_ADJUSTMENT: 'a debit (the customer owes more)', CREDIT_ADJUSTMENT: 'a credit (the customer owes less)'}[$wire.type] ?? 'an adjustment') + ' of KES ' + Number($wire.amount || 0).toLocaleString('en-KE', {minimumFractionDigits: 2}) + '?')) { $event.preventDefault(); }"
             >
                 Record adjustment
             </flux:button>

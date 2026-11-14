@@ -1,9 +1,12 @@
 <?php
 
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
+use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\ConnectionStatusService;
@@ -54,13 +57,21 @@ it('raises a meter fault job once when an agent reports a broken meter, and clos
     $missed->report($this->installation, Carbon::parse('2026-11-01'), 'METER_BROKEN', $this->agent);
     $missed->report($this->installation, Carbon::parse('2026-11-01'), 'METER_MISSING', $this->agent);
 
-    expect(WorkOrder::query()->where('type', 'METER_FAULT')->open()->count())->toBe(1);
+    expect(WorkOrder::query()->where('type', 'METER_FAULT')->open()->count())->toBe(1)
+        ->and(WorkOrder::query()->where('type', 'METER_FAULT')->value('title'))->toBe('Meter broken or stopped – replace or repair');
 
     expect($this->service->closeFor($this->connection->id, 'METER_FAULT', 'Meter replaced.', $this->admin))->toBe(1)
         ->and(WorkOrder::query()->open()->count())->toBe(0);
 });
 
 it('sends a disconnection to the field and closes the job when it is recorded', function () {
+    config(['billing.collections.disconnect_after_days' => 30, 'billing.collections.disconnect_min_arrears' => '1000.00']);
+    $reading = MeterReading::create(['meter_installation_id' => $this->installation->id, 'billing_period' => '2026-09-01', 'reading_date' => '2026-09-05', 'reading_value' => '10', 'recorded_by' => $this->admin->id]);
+    Bill::create(['bill_number' => 'JOB-B1', 'connection_id' => $this->connection->id, 'meter_reading_id' => $reading->id,
+        'tariff_schedule_id' => TariffSchedule::create(['name' => 'T', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id])->id,
+        'billing_period' => '2026-09-01', 'previous_reading' => '0', 'current_reading' => '10', 'consumption' => '10', 'rate_per_m3' => '300',
+        'consumption_charge' => '3000', 'standing_fee' => '0', 'total_charges' => '3000', 'due_date' => '2026-09-16', 'status' => 'UNPAID']);
+
     Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id)->assertSee('JOB-');
     Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id);
     expect(WorkOrder::query()->where('type', 'DISCONNECTION')->count())->toBe(1);

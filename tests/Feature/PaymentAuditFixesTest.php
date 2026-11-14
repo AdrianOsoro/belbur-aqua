@@ -157,5 +157,5 @@ it('warns in the reversal dialog that a split share reverses every share', funct
     $aliceShare = Payment::query()->where('customer_id', $this->alice->id)->where('transaction_reference', 'QK00000012')->firstOrFail();
 
     Livewire::test('admin.billing.account-payments', ['customerId' => $this->alice->id])->call('start', $aliceShare->id, 'reverse')
-        ->assertSeeText('This M-Pesa receipt was split between 2 customers.')->assertSee('Payer CUS-0002');
+        ->assertSeeText('This M-Pesa receipt was recorded in 2 parts for 2 customers.')->assertSee('Payer CUS-0002');
 });

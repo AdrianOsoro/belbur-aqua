@@ -62,10 +62,11 @@ final class MessageAudience
     public function count(string $audience, array $options = []): array
     {
         $ids = $this->query($audience, $options);
-        $row = DB::table('customers')->whereIn('id', $ids)
-            ->selectRaw("COUNT(*) FILTER (WHERE LENGTH(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g')) >= 9) AS reachable, COUNT(*) AS total")->first();
+        // The same rule as sending (PhoneNumber::kenyan): a landline or a short number was counted and then skipped.
+        $phones = DB::table('customers')->whereIn('id', $ids)->pluck('phone');
+        $reachable = $phones->filter(fn (?string $phone) => PhoneNumber::kenyan($phone) !== null)->count();
 
-        return ['recipients' => (int) $row->reachable, 'without_phone' => (int) $row->total - (int) $row->reachable];
+        return ['recipients' => $reachable, 'without_phone' => $phones->count() - $reachable];
     }
 
     /** @param  array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>}  $options */

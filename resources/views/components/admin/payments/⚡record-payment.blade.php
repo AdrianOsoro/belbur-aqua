@@ -62,6 +62,9 @@ new class extends Component
     /** The administrator confirmed a repeated (non-M-Pesa) reference is a different payment. */
     public bool $differentPayment = false;
 
+    /** Ticked to record a payment the same as one recorded for this customer a few minutes ago. */
+    public bool $confirmRepeat = false;
+
     /** Date and time as staff read it on the business clock (Africa/Nairobi by default). */
     public string $paidAt = '';
 
@@ -193,11 +196,14 @@ new class extends Component
                 accountAdjustment: $adjustment,
                 serviceFee: $serviceFee,
                 allowRepeatedReference: $this->differentPayment,
+                askIfRepeated: ! $this->confirmRepeat,
             );
             $this->operationKey = (string) Str::uuid();
             $this->differentPayment = false;
+            $this->confirmRepeat = false;
             $this->receiptPaymentId = $payment->id;
-            $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.';
+            $this->successMessage = 'Payment of KES '.Decimal::format((string) $payment->amount).' recorded for '.$customer->name.'.'
+                .(str_contains((string) $payment->notes, 'was closed, so it is recorded today') ? ' Its month is closed, so it is dated today; the M-Pesa time is kept in the note.' : '');
             $this->automaticAllocation();
             $this->amount = '';
             $this->transactionReference = '';
@@ -244,9 +250,17 @@ new class extends Component
             }],
             'method' => ['required', Rule::in(Payment::METHODS)],
             'transactionReference' => [Rule::requiredIf(in_array($this->method, ['MPESA', 'BANK'], true)), 'nullable', 'string', 'max:100'],
-            'paidAt' => ['required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
+            'paidAt' => ['bail', 'required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
                 if (BusinessDate::isFuture(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
                     $fail('The payment date cannot be in the future.');
+                } elseif ($this->method !== 'MPESA' && app(\App\Services\BillingPeriodService::class)->isClosed(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
+                    // (Not an M-Pesa receipt typed in for a missed callback: it is recorded today with its time in the note,
+                    // as callbacks and statements are; the review says so.)
+                    // Not into a month already with the accountant (its cash-up and journal changed afterwards).
+                    $fail(CarbonImmutable::parse((string) $value)->format('F Y').' is closed: date the payment in an open month (today, usually), or reopen the month.');
+                } elseif (BusinessDate::isLongAgo(CarbonImmutable::parse((string) $value, BusinessDate::timezone()))) {
+                    // (M-Pesa too when typed in: 1926 for 2026 put a receipt received today into 1926's journal.)
+                    $fail('The payment date '.BusinessDate::LONG_AGO_MESSAGE);
                 }
             }],
         ], [
@@ -267,6 +281,12 @@ new class extends Component
 
             return false;
         }
+        if ($existing !== null && isset($existing['message']) && ($existing['confirm'] === null || ! $this->differentPayment)) {
+            // (The notice under the field already explains it.)
+            $this->addError('transactionReference', $existing['confirm'] === null ? 'This receipt cannot be recorded.' : 'Tick the box below to confirm, or change the reference.');
+
+            return false;
+        }
         if ($existing !== null && ! $this->differentPayment) {
             $this->addError('transactionReference', $this->method === 'MPESA'
                 ? 'This M-Pesa code is already recorded ('.$existing['label'].'). If one payment is being split between customers, tick the box below.'
@@ -284,7 +304,6 @@ new class extends Component
 
             return false;
         }
-
         return true;
     }
 
@@ -300,9 +319,42 @@ new class extends Component
             return null;
         }
         // A reversed payment no longer uses its code: "reverse, then record correctly" must work.
-        $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')
+        $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', $this->method)
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
         if ($existing->isEmpty()) {
+            // A bank or cash reference that is a known M-Pesa receipt code: confirm it is a different payment
+            // (the server asks; the screen offered no way to confirm).
+            if ($this->method !== 'MPESA' && (\App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])->exists()
+                || Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->exists())) {
+                return ['label' => 'the M-Pesa receipt '.$key, 'same_customer' => false,
+                    'message' => $key.' is an M-Pesa receipt code. If this money came by M-Pesa, choose M-Pesa; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa code already recorded as a bank or cash payment: most likely the same money (the server
+            // asks to confirm; the screen offered no box, so a different payment could never be recorded).
+            if ($this->method === 'MPESA' && ($other = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+                ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->first()) !== null) {
+                return ['label' => $other->payment_number, 'same_customer' => false,
+                    'message' => $key.' is already recorded as a '.strtolower((string) $other->method).' payment ('.$other->payment_number.' for '.$other->customer?->customer_number.'). If that was this M-Pesa money, it is recorded already; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa receipt waiting on the M-Pesa page for another customer: recording it here for this one
+            // put the money on the wrong account unseen.
+            if ($this->method === 'MPESA' && ($row = \App\Models\MpesaTransaction::query()->with('customer:id,customer_number')->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->whereIn('status', [\App\Models\MpesaTransaction::MATCHED])->whereNotNull('customer_id')->where('customer_id', '!=', $this->selectedCustomerId)->first()) !== null) {
+                return ['label' => $key, 'same_customer' => false,
+                    'message' => 'M-Pesa '.$key.' is waiting on the M-Pesa page, matched to '.$row->customer?->customer_number.' (the account number the payer typed). If it really is this customer\'s, tick the box below.',
+                    'confirm' => 'This really is this customer\'s payment'];
+            }
+            // An M-Pesa receipt set aside on the M-Pesa page as not a customer payment: recorded only once confirmed.
+            if ($this->method === 'MPESA' && ($ignored = \App\Models\MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->where(fn ($q) => $q->where('status', \App\Models\MpesaTransaction::IGNORED)->orWhereNotNull('mpesa_reversed_at'))->orderByRaw('mpesa_reversed_at IS NULL')->orderByDesc('id')->first()) !== null) {
+                return $ignored->mpesa_reversed_at !== null
+                    ? ['label' => 'M-Pesa reversed '.$key, 'same_customer' => false, 'message' => 'M-Pesa reversed '.$key.': no money was received for it, so it cannot be recorded as a payment.', 'confirm' => null]
+                    : ['label' => 'M-Pesa '.$key, 'same_customer' => false, 'message' => 'M-Pesa '.$key.' was marked as not a customer payment ('.trim((string) $ignored->note).'). If it really is this customer\'s payment, tick the box below.',
+                        'confirm' => 'This really is this customer\'s payment'];
+            }
+
             return null;
         }
         $first = $existing->first();
@@ -336,8 +388,9 @@ new class extends Component
     {
         $start = \App\Support\BusinessDate::today()->startOfDay()->utc();
         $payments = fn () => \App\Models\Payment::query()->where('paid_at', '>=', $start);
-        $received = fn ($query) => $query->whereNull('transferred_from_payment_id')
-            ->where(fn ($q) => $q->whereNull('reversed_at')->orWhereNotNull('transferred_to_payment_id'));
+        // Live payments only: a moved payment's copy keeps its date (so it counts once), and one moved and then
+        // reversed no longer counts at all (it did, through the original).
+        $received = fn ($query) => $query->whereNull('reversed_at');
 
         return [
             'today' => $payments()->with('customer:id,name,customer_number')->latest('paid_at')->latest('id')->limit(15)->get(),
@@ -387,6 +440,9 @@ new class extends Component
             'otherChargesTotal' => $otherCharges->reduce(fn (string $sum, $charge) => Decimal::add($sum, $charge->outstanding), '0.00'),
             'balanceAfter' => $amountParsed !== null ? Decimal::subtract($balance, $amountParsed) : null,
             'amountParsed' => $amountParsed,
+            // Far more than is owed (and over KES 10,000): most likely a typo or the wrong customer. A warning, not a refusal.
+            'muchMoreThanOwed' => $amountParsed !== null && Decimal::compare($amountParsed, '10000.00') > 0
+                && Decimal::compare($amountParsed, Decimal::multiply(Decimal::compare($balance, '0') > 0 ? $balance : '0.00', '3')) > 0,
             'targetLabel' => $this->targetLabel($bills, $otherCharges),
             'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
             'referenceInUse' => $this->paymentWithReference(),
@@ -545,7 +601,7 @@ new class extends Component
                     @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
                     <span>
                         <span class="block font-medium text-zinc-900">Oldest charges first</span>
-                        <span class="block text-sm text-zinc-500">Recommended for ordinary payments</span>
+                        <span class="block text-sm text-zinc-500">Recommended for ordinary payments. A new-service fee is paid only when chosen below.</span>
                     </span>
                     @unless ($targeted)<flux:icon.check-circle class="size-5 text-teal-600" />@endunless
                 </button>
@@ -620,6 +676,7 @@ new class extends Component
             <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
                 <flux:heading id="payment-details" size="lg">Payment details</flux:heading>
                 <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
+                @error('confirmRepeat')<div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><flux:checkbox wire:model="confirmRepeat" label="This is another payment" /></div>@enderror
                 <flux:select wire:model="method" label="Method">
                     @foreach ($methodLabels as $value => $label)
                         <flux:select.option :value="$value">{{ $label }}</flux:select.option>
@@ -628,8 +685,14 @@ new class extends Component
                 <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
                 @if ($referenceInUse)
                     <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                        @if (isset($referenceInUse['message']))
+                            {{ $referenceInUse['message'] }}
+                            @if ($referenceInUse['confirm'])<flux:checkbox wire:model="differentPayment" :label="$referenceInUse['confirm']" class="mt-2" />@endif
+                        @else
                         This reference is already recorded: {{ $referenceInUse['label'] }}.
-                        @if ($method === 'MPESA' && $referenceInUse['same_customer'])
+                        @endif
+                        @if (isset($referenceInUse['message']))
+                        @elseif ($method === 'MPESA' && $referenceInUse['same_customer'])
                             It is already on this customer's account: record one payment for the full amount instead.
                         @elseif ($method === 'MPESA')
                             <flux:checkbox wire:model="differentPayment" label="This M-Pesa payment is being split between customers (e.g. one payment for several meters)" class="mt-2" />
@@ -656,12 +719,19 @@ new class extends Component
                 <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedCustomer->name }} · {{ $selectedCustomer->customer_number }}</dd>
                 <dt class="text-zinc-500">Amount</dt><dd class="font-semibold text-zinc-900">@if ($amountParsed !== null)<x-ui.money :amount="$amountParsed" />@else — @endif</dd>
                 <dt class="text-zinc-500">Method</dt><dd>{{ $methodLabels[$method] ?? $method }}@if ($transactionReference) · {{ $transactionReference }}@endif</dd>
-                <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i') : '—' }}</dd>
+                <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? rescue(fn () => \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i'), $paidAt, false) : '—' }}
+                    {{-- (Said here: the review showed the receipt's date and a different one was saved.) --}}
+                    @if ($method === 'MPESA' && $paidAt && rescue(fn () => app(\App\Services\BillingPeriodService::class)->isClosed(\Carbon\CarbonImmutable::parse($paidAt)), false, false))
+                        <span class="block text-xs text-amber-800">{{ \Carbon\CarbonImmutable::parse($paidAt)->format('F Y') }} is closed: it is recorded today, with this M-Pesa time in the note.</span>
+                    @endif</dd>
                 <dt class="text-zinc-500">Pays</dt><dd>{{ $targetLabel }}</dd>
                 @if ($balanceAfter !== null)
                     <dt class="text-zinc-500">Balance after</dt><dd><x-ui.money :amount="$balanceAfter" balance /></dd>
                 @endif
             </dl>
+            @if ($muchMoreThanOwed)
+                <x-ui.notice variant="warning">This is much more than {{ $selectedCustomer->name }} owes (<x-ui.money :amount="$summary['account_balance'] ?? '0.00'" balance />). Check the amount and the customer before recording it.</x-ui.notice>
+            @endif
         </x-ui.confirm>
     @endif
 </div>

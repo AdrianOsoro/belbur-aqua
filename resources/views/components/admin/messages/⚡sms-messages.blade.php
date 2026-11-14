@@ -4,9 +4,9 @@ use App\Models\SmsMessage;
 use App\Sms\Messenger;
 use App\Sms\SendingControls;
 use App\Support\Staff;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -38,16 +38,60 @@ new #[Title('Messages')] class extends Component
     public function retry(int $messageId, Messenger $messenger): void
     {
         Staff::admin(Auth::user());
-        $queued = $messenger->retry(SmsMessage::query()->findOrFail($messageId));
-        $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
+        $message = SmsMessage::query()->findOrFail($messageId);
+        // Not while sending is paused (it was parked, said "queued", and a failed warning stopped counting for the
+        // field list), and not one already sent again from another page or by the morning run.
+        // (A staff alert goes even then: it may be about why texts are held.)
+        if ($message->kind !== 'system_alert' && SendingControls::holdReason() !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
+
+            return;
+        }
+        if (in_array($message->status, [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED, SmsMessage::PAUSED], true)) {
+            $this->dispatch('toast', type: 'warning', message: $message->status === SmsMessage::PAUSED ? 'Already waiting to go (held by the pause or daily limit): it goes with "Send paused texts".'
+                : 'Already sent again (by another administrator, or by the morning run).');
+
+            return;
+        }
+        $queued = $messenger->retry($message);
+        // Skipped as out of date on the way: say why, not just "cannot be sent".
+        $skipped = $message->fresh()?->status === SmsMessage::SKIPPED ? $message->fresh()?->error : null;
+        $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: match (true) {
+            $queued => 'Message queued to send again.',
+            $skipped !== null => (string) $skipped,
+            $messenger->backForReview > 0 => 'Back on Bill texts to check. '.$message->fresh()?->error,
+            // (Sent again by another administrator a moment ago.)
+            $message->status === SmsMessage::FAILED && $message->fresh()?->status !== SmsMessage::FAILED => 'Already sent again by another administrator.',
+            default => 'This message cannot be sent again from here.',
+        });
     }
 
     /** Re-send a text that may already have reached the customer, after the administrator has checked. */
     public function sendAnyway(int $messageId, Messenger $messenger): void
     {
         $user = Staff::admin(Auth::user());
-        $queued = $messenger->retry(SmsMessage::query()->findOrFail($messageId), $user);
+        $message = SmsMessage::query()->findOrFail($messageId);
+        // Not while sending is paused or the daily limit is reached (it was parked and said "queued", and a warning
+        // that may have reached the customer stopped counting for the field list).
+        if ($message->kind !== 'system_alert' && SendingControls::holdReason() !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
+
+            return;
+        }
+        $queued = $messenger->retry($message, $user);
         $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
+    }
+
+    public function retryFailed(Messenger $messenger): void
+    {
+        Staff::admin(Auth::user());
+        if (SendingControls::holdReason() !== null) {
+            $this->dispatch('toast', type: 'warning', message: 'Sending is still paused or today\'s limit is reached. Change that on Settings first.');
+
+            return;
+        }
+        $queued = $messenger->retryFailed();
+        $this->dispatch('toast', type: 'success', message: $queued.' failed '.Str::plural('text', $queued).' queued to send again.'.$messenger->leftOutNote());
     }
 
     public function resumePaused(Messenger $messenger): void
@@ -59,7 +103,7 @@ new #[Title('Messages')] class extends Component
             return;
         }
         $resumed = $messenger->resumePaused();
-        $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.');
+        $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.'.$messenger->leftOutNote());
     }
 
     public function with(): array
@@ -81,6 +125,7 @@ new #[Title('Messages')] class extends Component
             'sending' => config('sms.driver') === 'africastalking' && filled(config('sms.africastalking.api_key')),
             'counts' => SmsMessage::query()->where('created_at', '>=', now()->subDays(30))->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status'),
             'paused' => SmsMessage::query()->where('status', SmsMessage::PAUSED)->count(),
+            'recentlyFailed' => Messenger::retryableFailed()->count(), // what the button would try again
             'holdReason' => SendingControls::holdReason(),
             'testMode' => (bool) config('sms.test_mode'),
             'testNumbers' => SendingControls::testNumbers(),
@@ -113,10 +158,18 @@ new #[Title('Messages')] class extends Component
         </x-ui.notice>
     @endif
 
+    @if ($recentlyFailed > 1 && $holdReason === null)
+        {{-- A whole batch failed (wrong sender ID, key or credit at go-live): one click, not one per text. --}}
+        <x-ui.notice variant="warning">
+            {{ number_format($recentlyFailed) }} texts failed in the last 3 days and can be tried again. Once the cause is fixed (Africa's Talking credit, key or sender ID), send them again together; numbers the network refuses for good are left out.
+            <flux:button size="sm" class="ml-2" wire:click="retryFailed" wire:confirm="Try the failed texts of the last 3 days again?">Try failed texts again</flux:button>
+        </x-ui.notice>
+    @endif
+
     @if ($holdReason !== null || $paused > 0)
         <x-ui.notice :variant="$holdReason !== null ? 'warning' : 'info'">
             @if ($holdReason !== null)
-                <strong>Texts are not going out.</strong> {{ Str::after($holdReason, 'Held: ') }}
+                <strong>Texts are not going out.</strong> {{ Str::ucfirst(Str::after($holdReason, 'Held: ')) }}
             @endif
             @if ($paused > 0)
                 {{ number_format($paused) }} paused {{ Str::plural('text', $paused) }} waiting.
@@ -172,7 +225,8 @@ new #[Title('Messages')] class extends Component
                             @elseif ($maybeSent)
                                 <div class="mt-1 text-xs text-zinc-600">Sending was interrupted, so this text may have reached the customer. Check the Africa's Talking dashboard before sending it again.</div>
                             @endif
-                            @if ($message->status === 'FAILED' && $message->phone)
+                            {{-- A bill text approved while texts were only logged can be sent once they are live. --}}
+                            @if ($message->phone && ($message->status === 'FAILED' || ($message->status === 'LOGGED' && $message->kind === 'bill_issued' && \App\Sms\Messenger::isLive())))
                                 <button type="button" class="mt-1 block text-xs underline" wire:click="retry({{ $message->id }})">Try again</button>
                             @elseif ($maybeSent && $message->phone)
                                 <button type="button" class="mt-1 block text-xs underline" wire:click="sendAnyway({{ $message->id }})"

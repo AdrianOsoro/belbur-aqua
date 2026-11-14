@@ -165,8 +165,10 @@ new class extends Component
             $this->forgetPlan();
             $counts = $task->counts ?? [];
             $message = sprintf(
-                'Import finished: %d customers created, %d existing customers given a connection, %d skipped, %d failed.',
-                $counts['created'] ?? 0, $counts['service_added'] ?? 0, $counts['skipped'] ?? 0, $counts['failed'] ?? 0,
+                'Import finished: %d %s created, %d existing %s given a connection, %d skipped, %d failed.',
+                $counts['created'] ?? 0, \Illuminate\Support\Str::plural('customer', $counts['created'] ?? 0),
+                $counts['service_added'] ?? 0, \Illuminate\Support\Str::plural('customer', $counts['service_added'] ?? 0),
+                $counts['skipped'] ?? 0, $counts['failed'] ?? 0,
             );
             $this->dispatch('toast', message: $message, type: ($counts['failed'] ?? 0) > 0 ? 'warning' : 'success');
             session()->flash('import-finished', $message);
@@ -340,7 +342,7 @@ new class extends Component
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <flux:heading id="import-review" size="lg">2. Review and import</flux:heading>
-                    <flux:text class="mt-1 break-all">{{ $batch->source_name }} · uploaded {{ $batch->created_at?->format('j M Y H:i') }}</flux:text>
+                    <flux:text class="mt-1 break-all">{{ $batch->source_name }} · uploaded {{ $batch->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</flux:text>
                 </div>
                 <flux:button size="sm" variant="ghost" wire:click="clearBatch">Close</flux:button>
             </div>
@@ -353,15 +355,15 @@ new class extends Component
                 <div class="grid gap-3 sm:grid-cols-3">
                     <button type="button" wire:click="$set('actionFilter', 'CREATE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'CREATE' ? 'ring-2 ring-green-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['CREATE']) }}</span>
-                        <span class="text-sm text-zinc-500">new customers will be created</span>
+                        <span class="text-sm text-zinc-500">{{ $counts['CREATE'] === 1 ? 'new customer' : 'new customers' }} will be created</span>
                     </button>
                     <button type="button" wire:click="$set('actionFilter', 'ADD_SERVICE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'ADD_SERVICE' ? 'ring-2 ring-teal-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['ADD_SERVICE']) }}</span>
-                        <span class="text-sm text-zinc-500">existing customers will get their connection</span>
+                        <span class="text-sm text-zinc-500">{{ $counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection' }}</span>
                     </button>
                     <button type="button" wire:click="$set('actionFilter', 'SKIP')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'SKIP' ? 'ring-2 ring-zinc-500' : '' }}">
                         <span class="block text-2xl font-semibold">{{ number_format($counts['SKIP']) }}</span>
-                        <span class="text-sm text-zinc-500">rows will be skipped (see notes)</span>
+                        <span class="text-sm text-zinc-500">{{ $counts['SKIP'] === 1 ? 'row' : 'rows' }} will be skipped (see notes)</span>
                     </button>
                 </div>
 
@@ -466,7 +468,7 @@ new class extends Component
                 <div>
                     <flux:heading id="import-results" size="lg">Last import of this file</flux:heading>
                     <flux:text class="mt-1">
-                        {{ $results->first()->created_at?->format('j M Y H:i') }} ·
+                        {{ $results->first()->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} ·
                         {{ $resultCounts['CREATED'] ?? 0 }} created ·
                         {{ $resultCounts['SERVICE_ADDED'] ?? 0 }} connections added ·
                         {{ $resultCounts['SKIPPED'] ?? 0 }} skipped ·
@@ -510,7 +512,7 @@ new class extends Component
                     <div class="min-w-0">
                         <p class="break-all font-medium">{{ $recent->source_name }}</p>
                         <p class="text-sm text-zinc-500">
-                            {{ $recent->created_at?->format('j M Y H:i') }} ·
+                            {{ $recent->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} ·
                             {{ $recent->status === 'PREVIEWED' ? number_format((int) ($recent->summary['total'] ?? 0)).' rows' : 'Could not be read' }}
                         </p>
                     </div>

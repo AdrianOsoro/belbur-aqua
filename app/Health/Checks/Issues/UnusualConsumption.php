@@ -37,8 +37,10 @@ final class UnusualConsumption extends Check
         $since = BusinessDate::today()->startOfMonth()->subMonths((int) config('data-health.recent_months', 3))->toDateString();
         $window = 'OVER (PARTITION BY r.meter_installation_id ORDER BY b.billing_period ROWS BETWEEN CAST(? AS INTEGER) PRECEDING AND 1 PRECEDING)';
         $bills = DB::table('bills as b')->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
-            ->select('b.id', 'b.bill_number', 'b.billing_period', 'b.consumption', 'b.connection_id', 'r.id as reading_id')
-            ->selectRaw("AVG(b.consumption) {$window} AS average, COUNT(*) {$window} AS history", [$history, $history]);
+            ->select('b.id', 'b.bill_number', 'b.billing_period', 'b.connection_id', 'r.id as reading_id')
+            // Per month: a bill for two missed months is not a spike for having twice the water.
+            ->selectRaw('b.consumption / GREATEST(b.months_covered, 1) AS consumption')
+            ->selectRaw("AVG(b.consumption / GREATEST(b.months_covered, 1)) {$window} AS average, COUNT(*) {$window} AS history", [$history, $history]);
         $query = DB::query()->fromSub($bills, 'x')
             ->join('connections as c', 'c.id', '=', 'x.connection_id')
             ->join('customers as customer', 'customer.id', '=', 'c.customer_id')
@@ -46,6 +48,6 @@ final class UnusualConsumption extends Check
             ->whereRaw('x.consumption >= x.average * ? AND x.consumption - x.average >= ?', [$factor, $minimum]);
 
         return $this->columns($query, 'x.id', 'x.bill_number', 'x.reading_id', 'Water use far above this meter\'s recent average.',
-            "CONCAT('About ', ROUND(x.average, 1), ' m³ (recent average)')", "CONCAT(ROUND(x.consumption, 1), ' m³')");
+            "CONCAT('About ', ROUND(x.average, 1), ' m³ (recent average)')", "CONCAT(ROUND(x.consumption, 1), ' m³ a month')");
     }
 }

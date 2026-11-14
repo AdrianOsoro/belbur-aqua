@@ -378,7 +378,7 @@ it('fingerprints every adjustment input', function (string $field) {
         'customer' => Customer::create(['customer_number' => 'ADJ-PAYLOAD-CUSTOMER', 'name' => 'Other', 'status' => 'ACTIVE']),
         'connection' => Connection::create(['connection_number' => 'ADJ-PAYLOAD-CONNECTION', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE']),
         'createdBy' => User::factory()->create(['role' => 'ADMIN', 'active' => true]),
-        'adjustmentDate' => $arguments['adjustmentDate']->copy()->addDay(),
+        'adjustmentDate' => $arguments['adjustmentDate']->copy()->subDay(), // (a different date that is not in the future)
         'type' => 'CREDIT_ADJUSTMENT',
         'reference' => 'OTHER-REF',
     };

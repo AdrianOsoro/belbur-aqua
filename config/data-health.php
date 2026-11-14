@@ -16,7 +16,7 @@ return [
     // Flag an active, metered connection with no bill for this many completed months.
     'unbilled_months' => 2,
 
-    // A finished month should be closed this many days into the next month.
+    // A month should be closed this many days after its reading round is done (the reading day of the next month).
     'close_grace_days' => 10,
 
     // Months ahead (including this one) that must have a tariff.

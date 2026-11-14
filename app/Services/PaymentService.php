@@ -6,11 +6,14 @@ use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\MpesaTransaction;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
+use App\Models\PaymentAllocationAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Models\User;
+use App\Mpesa\MpesaPayments;
 use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
@@ -66,8 +69,19 @@ class PaymentService
         foreach ($targets as [$table, $column, $date, $amount]) {
             $allocated = DB::table('payment_allocations')->selectRaw('COALESCE(SUM(amount), 0)')
                 ->whereColumn($column, $table.'.id');
-            $query = DB::table($table)->selectRaw("$table.id, '$column' AS target_type, $date AS charge_date, $amount AS charge_amount")
-                ->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
+            // A bill not yet due is paid after everything else that is owed now. A customer reconnecting pays
+            // the overdue water and the fee; that money used to go to the newer bill first (it is dated by
+            // its billing month), leaving the fee short and the reconnection refused.
+            $query = DB::table($table)->selectRaw("$table.id, '$column' AS target_type, $date AS charge_date, $amount AS charge_amount");
+            // A reconnection fee an administrator excused (approved unpaid) comes after everything: paid first,
+            // it turned the water payments that followed into "overdue water" and reminders about it.
+            match ($table) {
+                'bills' => $query->selectRaw('CASE WHEN bills.due_date > ? THEN 1 ELSE 0 END AS not_yet_due', [BusinessDate::today()->toDateString()]),
+                // Only an exception still in force: the latest approval, on a request still approved or done.
+                'reconnection_requests' => $query->selectRaw("CASE WHEN reconnection_requests.status IN ('APPROVED', 'CONFIRMED') AND (SELECT ra.allow_unpaid_fee FROM reconnection_approvals ra WHERE ra.reconnection_request_id = reconnection_requests.id ORDER BY ra.id DESC LIMIT 1) THEN 2 ELSE 0 END AS not_yet_due"),
+                default => $query->selectRaw('0 AS not_yet_due'),
+            };
+            $query->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
             if ($table === 'bills') {
                 $query->whereIn('connection_id', Connection::query()->where('customer_id', $customer->id)->select('id'));
                 $query->where('status', '!=', 'VOID');
@@ -75,7 +89,9 @@ class PaymentService
                 $query->where('customer_id', $customer->id);
             }
             if ($table === 'account_adjustments') {
-                $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT']);
+                $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+                    // Not an undone debit: payments went to it while the water bills stayed overdue.
+                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments undone WHERE undone.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id))");
             }
             $union = $union === null ? $query : $union->unionAll($query);
         }
@@ -85,12 +101,60 @@ class PaymentService
             $union->unionAll(DB::table('service_fees')
                 ->join('connections', 'connections.id', '=', 'service_fees.connection_id')
                 ->where('connections.customer_id', $customer->id)
-                ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount")
+                ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount, 0 AS not_yet_due")
                 ->selectSub($allocated, 'allocated_amount')
-                ->where($charge, '>', $allocated));
+                ->where($charge, '>', $allocated)
+                // Not a waived fee: it took payments meant for water bills, which then stayed overdue.
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as waived')
+                    ->whereRaw("waived.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id)")));
         }
 
-        return DB::query()->fromSub($union, 'eligible_charges')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
+        return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
+    }
+
+    /**
+     * Spread the customer's payments over their charges again, oldest first, as if each had been applied in
+     * order. Used after money leaves the account (a payment reversed or moved): only the freed money used to
+     * be re-applied, so later payments stayed on newer bills, an older bill looked unpaid, and the customer
+     * could land on the disconnection list for a debt oldest-first would have cleared. Allocations an
+     * administrator aimed at a particular charge stay where they are. Every change keeps an audit row.
+     */
+    public function reallocateOldestFirst(Customer $customer, User $actor, string $reason): void
+    {
+        DB::transaction(function () use ($customer, $actor, $reason) {
+            $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+            $automatic = PaymentAllocation::query()
+                ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+                ->where('payments.customer_id', $customer->id)->whereNull('payments.reversed_at')
+                ->where('payment_allocations.amount', '>', 0)
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('payment_allocation_operations as o')
+                    ->whereColumn('o.payment_allocation_id', 'payment_allocations.id')->where('o.allocation_mode', 'ADMIN_TARGET'))
+                // A reconnection that went ahead keeps its fee paid: re-spreading took money off it (a bill is dated
+                // by its billing month, before the fee) and hid that much overdue water from collections.
+                ->where(fn ($q) => $q->whereNull('payment_allocations.reconnection_request_id')
+                    ->orWhereNotIn('payment_allocations.reconnection_request_id', DB::table('reconnection_requests')->where('status', 'CONFIRMED')->select('id')))
+                ->orderBy('payment_allocations.id')->lockForUpdate()->get(['payment_allocations.*']);
+            $billIds = [];
+            foreach ($automatic as $allocation) {
+                PaymentAllocationAdjustment::create([
+                    'payment_allocation_id' => $allocation->id, 'previous_amount' => (string) $allocation->amount, 'new_amount' => '0.00',
+                    'reason' => 'Re-applied oldest first: '.$reason, 'adjusted_by' => $actor->id,
+                ]);
+                $allocation->update(['amount' => '0.00']);
+                if ($allocation->bill_id !== null) {
+                    $billIds[] = $allocation->bill_id;
+                }
+            }
+            foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', 'VOID')->orderBy('id')->lockForUpdate()->get() as $bill) {
+                $allocated = (string) $bill->paymentAllocations()->sum('amount');
+                $bill->update(['status' => match (true) {
+                    Decimal::compare($allocated, (string) $bill->total_charges) >= 0 => 'PAID',
+                    Decimal::compare($allocated, '0') > 0 => 'PARTIALLY_PAID',
+                    default => 'UNPAID',
+                }]);
+            }
+            $this->applyCustomerCredit($customer);
+        });
     }
 
     /** Customer lock precedes charge/payment locks; all targets consume the same receipt pool. */
@@ -214,6 +278,9 @@ class PaymentService
             $connectionId = ServiceFee::query()->whereKey($target->id)->value('connection_id');
             $connection = Connection::query()->whereKey($connectionId)->lockForUpdate()->firstOrFail();
             $fee = ServiceFee::query()->lockForUpdate()->findOrFail($target->id);
+            if ($fee->isWaived()) {
+                throw ValidationException::withMessages(['amount' => 'This new-service fee was waived: nothing more is owed on it.']);
+            }
             if ($connection->customer_id !== $customer->id || $fee->connection_id !== $connection->id) {
                 throw ValidationException::withMessages(['amount' => 'Service fee ownership changed while recording the payment. Please retry.']);
             }
@@ -331,20 +398,61 @@ class PaymentService
      *
      * @return bool whether the reference is a confirmed share of an earlier payment's
      */
-    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer): bool
+    private function assertReferenceUnused(string $method, ?string $reference, bool $allowRepeated, Customer $customer, string $amount = '0.00', bool $receiptRemainder = false): bool
     {
         if ($reference === null) {
             return false;
         }
-        // A reversed payment no longer holds its reference: the money can be recorded again correctly.
-        $existing = Payment::query()->with('customer:id,customer_number,name')->whereNull('reversed_at')
+        // A known M-Pesa receipt never pays out more than it brought in, whichever screen records it (a split
+        // receipt of 1,000 took another 500 through Record payment with "confirm the split" ticked).
+        if ($method === 'MPESA' && ($received = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->max('amount')) !== null) {
+            $recorded = MpesaPayments::liveTotal($reference);
+            if (Decimal::compare(Decimal::add($recorded, $amount), Decimal::normalize((string) $received)) > 0) {
+                throw ValidationException::withMessages(['transactionReference' => 'M-Pesa '.strtoupper(trim($reference)).' brought in KES '.Decimal::format(Decimal::normalize((string) $received))
+                    .' and KES '.Decimal::format($recorded).' of it is already recorded: at most KES '.Decimal::format(Decimal::subtract(Decimal::normalize((string) $received), $recorded)).' is left.']);
+            }
+        }
+        // A receipt M-Pesa reversed brought in nothing (the "pay, reverse, show the SMS" trick); one marked "not a
+        // customer payment" is recorded only once confirmed.
+        if ($method === 'MPESA' && MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->whereNotNull('mpesa_reversed_at')->exists()) {
+            throw ValidationException::withMessages(['transactionReference' => 'M-Pesa reversed '.strtoupper(trim($reference)).': no money was received for it, so it cannot be recorded as a payment.']);
+        }
+        if ($method === 'MPESA' && ($ignored = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])
+            ->where('status', MpesaTransaction::IGNORED)->orderByDesc('id')->first()) !== null) {
+            if ($ignored->mpesa_reversed_at !== null) {
+                throw ValidationException::withMessages(['transactionReference' => 'M-Pesa reversed '.strtoupper(trim($reference)).': no money was received for it, so it cannot be recorded as a payment.']);
+            }
+            if (! $allowRepeated) {
+                throw ValidationException::withMessages(['transactionReference' => 'M-Pesa '.strtoupper(trim($reference)).' was marked as not a customer payment ('.trim((string) $ignored->note)
+                    .'). If it really is this customer\'s payment, confirm it and save again.']);
+            }
+        }
+        // The other way round: an M-Pesa code already recorded as a bank or cash payment (KCB paybill money typed
+        // as Bank) is most likely the same money: confirm it first.
+        if ($method === 'MPESA' && ! $allowRepeated && ($other = Payment::query()->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->first()) !== null) {
+            throw ValidationException::withMessages(['transactionReference' => strtoupper(trim($reference)).' is already recorded as a '.strtolower((string) $other->method).' payment ('.$other->payment_number
+                .'). If that was this M-Pesa money, it is recorded already; if it really is a different payment, confirm it and save again.']);
+        }
+        // A bank or cash reference that is a known M-Pesa receipt code is most likely that M-Pesa payment keyed
+        // under the wrong method (its notification would then be recorded a second time): confirm it first.
+        // (Also one already recorded as an M-Pesa payment, with no receipt row yet: the receipt paid twice.)
+        if ($method !== 'MPESA' && ! $allowRepeated && (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim($reference))])->exists()
+            || Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->exists())) {
+            throw ValidationException::withMessages(['transactionReference' => strtoupper(trim($reference)).' is an M-Pesa receipt code. If this payment came by M-Pesa, choose M-Pesa; if it really is a different payment with the same reference, confirm it and save again.']);
+        }
+        // A reversed payment no longer holds its reference: the money can be recorded again correctly. Only the
+        // same kind of payment counts: a bank slip number can equal an unrelated M-Pesa code.
+        $existing = Payment::query()->with('customer:id,customer_number,name')->whereNull('reversed_at')->where('method', $method)
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [strtoupper(trim($reference))])->orderBy('id')->get();
         if ($existing->isEmpty()) {
             return false;
         }
         $first = $existing->first();
         $where = $first->payment_number.' for '.$first->customer->customer_number.' on '.$first->paid_at->format('j M Y');
-        if ($method === 'MPESA' && $existing->contains('customer_id', $customer->id)) {
+        // (Unless recording the rest of a receipt from the M-Pesa page, e.g. after its amount was corrected: the
+        // receipt cap above still holds.)
+        if ($method === 'MPESA' && ! $receiptRemainder && $existing->contains('customer_id', $customer->id)) {
             throw ValidationException::withMessages(['transactionReference' => "This M-Pesa code is already recorded for this customer ({$where}). Record one payment for the full amount instead."]);
         }
         if (! $allowRepeated) {
@@ -356,7 +464,8 @@ class PaymentService
         return true;
     }
 
-    private function lockReference(?string $reference): void
+    /** The receipt's lock: taken before any customer lock, by every path that records or moves a payment. */
+    public function lockReference(?string $reference): void
     {
         if ($reference !== null) {
             DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['payment-reference:'.strtoupper(trim($reference))]);
@@ -378,6 +487,8 @@ class PaymentService
         ?AccountAdjustment $accountAdjustment = null,
         ?ServiceFee $serviceFee = null,
         bool $allowRepeatedReference = false,
+        bool $receiptRemainder = false,
+        bool $askIfRepeated = false,
     ): Payment {
         Idempotency::assertValidKey($operationKey);
         // Amounts are rounded to cents here (an established contract, see ServiceFeePaymentIdempotencyTest);
@@ -393,6 +504,10 @@ class PaymentService
         // A typo in the date must not put money on a future day (cash-up, statements, oldest-first order).
         if (BusinessDate::isFuture(CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone()))) {
             throw ValidationException::withMessages(['paidAt' => 'The payment date cannot be in the future.']);
+        }
+        // Nor decades back (1926 for 2026 left today's cash out of the cash-up). Not M-Pesa: its date is the receipt's.
+        if ($method !== 'MPESA' && BusinessDate::isLongAgo(CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone()))) {
+            throw ValidationException::withMessages(['paidAt' => 'The payment date '.BusinessDate::LONG_AGO_MESSAGE]);
         }
         if (! in_array($method, Payment::METHODS, true)) {
             throw ValidationException::withMessages(['method' => 'Invalid payment method.']);
@@ -417,21 +532,53 @@ class PaymentService
         $hash = Idempotency::hash($payload);
 
         try {
-            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference) {
+            return DB::transaction(function () use ($customer, $targets, $amount, $method, $paidAt, $recordedBy, $transactionReference, $notes, $operationKey, $hash, $allocationReason, $allowRepeatedReference, $receiptRemainder, $askIfRepeated) {
+                // Lock order everywhere: the receipt first, then customers. A split held the receipt and one
+                // customer and waited for a second customer that a manual entry held while waiting for the
+                // receipt: a database deadlock.
+                $this->lockReference($transactionReference);
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
                 $recordedBy = Staff::admin($recordedBy);
                 [$target, $column] = $targets === [] ? [null, null] : $this->lockTarget($customer, $targets[0]);
                 $connectionId = $target !== null
                     ? $target->connection_id
                     : $customer->connections()->where('status', 'ACTIVE')->orderBy('id')->lockForUpdate()->first()?->id;
-                // An exact receipt replay only returns the original receipt; it never reapplies credit.
-                // Lock the reference before the replay check, so a concurrent retry of this same payment waits
-                // here and then replays it, rather than being refused as a repeated reference.
-                $this->lockReference($transactionReference);
+                // An exact receipt replay only returns the original receipt; it never reapplies credit. The
+                // reference is locked (above) before the replay check, so a concurrent retry of this same payment
+                // waits and then replays it, rather than being refused as a repeated reference.
                 if ($existing = Idempotency::replay(Payment::query(), $operationKey, $hash)) {
                     return $existing;
                 }
-                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer);
+                // The same amount and method for this customer a few minutes ago, asked under the customer's lock (two
+                // admins at the desk at the same moment both recorded it, and the customer got two receipts).
+                if ($askIfRepeated && ($twin = Payment::query()->with('recordedBy:id,name')->where('customer_id', $customer->id)->where('method', $method)->whereNull('reversed_at')
+                    ->where('amount', $amount)->where('created_at', '>=', now()->subMinutes(10))
+                    // (Not the same M-Pesa code: that is refused below as already recorded, and "tick and save again"
+                    // led only to that refusal.)
+                    ->when($method === 'MPESA' && $transactionReference !== null, fn ($q) => $q->where(fn ($q) => $q->whereNull('transaction_reference')
+                        ->orWhereRaw('UPPER(TRIM(transaction_reference)) <> ?', [strtoupper(trim($transactionReference))])))
+                    ->latest('id')->first()) !== null) {
+                    throw ValidationException::withMessages(['confirmRepeat' => 'KES '.Decimal::format((string) $twin->amount).' '.(['MPESA' => 'M-Pesa', 'CASH' => 'cash', 'BANK' => 'bank', 'OTHER' => 'other'][$twin->method] ?? $twin->method).' was recorded for this customer at '
+                        .$twin->created_at?->timezone(BusinessDate::timezone())->format('H:i').($twin->recordedBy ? ' by '.$twin->recordedBy->name : '').' ('.$twin->payment_number.'). If this is another payment, tick "This is another payment" and save again.']);
+                }
+                // Not onto an inactive (closed) account: its credit sits where no list or total shows it.
+                if ($customer->status !== 'ACTIVE') {
+                    throw ValidationException::withMessages(['customer' => $customer->name.' is inactive. Reactivate the customer to take a payment, or record it for the customer who now has the connection.']);
+                }
+                $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer, $amount, $receiptRemainder);
+                // An M-Pesa receipt dated in a month already closed (a late statement, a callback missed then): recorded
+                // today, its own time kept in the note. Recorded on its own date, the closed month's figures changed
+                // after they went to the accountant (owner's decision, 14 Nov 2026). (The replay hash keeps the receipt's
+                // time, so a retry still matches.)
+                $receiptTime = CarbonImmutable::parse($paidAt->toIso8601String())->setTimezone(BusinessDate::timezone());
+                // (Not a payment moved to its real owner: a move is not a new receipt, and it keeps its date as a cash
+                // move does.)
+                $redated = false;
+                if ($method === 'MPESA' && ! str_starts_with((string) $operationKey, 'transfer:') && app(BillingPeriodService::class)->isClosed($receiptTime)) {
+                    $redated = true;
+                    $notes = ltrim(($notes !== null && trim($notes) !== '' ? trim($notes).' · ' : '').'M-Pesa time '.$receiptTime->format('j M Y H:i').': '.$receiptTime->format('F Y').' was closed, so it is recorded today.');
+                    $paidAt = now()->utc()->startOfSecond();
+                }
                 $payment = Payment::create([
                     'payment_number' => 'PAY-'.Str::uuid(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,
@@ -444,11 +591,43 @@ class PaymentService
                 if ($target !== null && $column !== null) {
                     $this->allocateToTarget($payment, $target, $column, $recordedBy, $allocationReason);
                 }
+                // A receipt set aside as "not a customer payment", now confirmed as this customer's: the M-Pesa page
+                // and data health no longer call it set aside.
+                // (Not for a payment the M-Pesa page records from the row itself: that row is settled there.)
+                if ($method === 'MPESA' && $transactionReference !== null && ! str_starts_with((string) $operationKey, 'mpesa:')) {
+                    $code = strtoupper(trim($transactionReference));
+                    $whole = fn (MpesaTransaction $row) => Decimal::compare(MpesaPayments::liveTotal($code), (string) $row->amount) === 0;
+                    foreach (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])->whereNull('mpesa_reversed_at')->whereNull('payment_id')
+                        ->whereIn('status', [MpesaTransaction::IGNORED, MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])->get() as $row) {
+                        if ($row->status === MpesaTransaction::IGNORED) {
+                            // Only part of it: the rest waits to be assigned (it dropped out of every list).
+                            $row->update($whole($row)
+                                ? ['status' => MpesaTransaction::RECORDED, 'payment_id' => $payment->id, 'customer_id' => $customer->id,
+                                    'note' => 'Set aside, then confirmed as '.$customer->customer_number.'\'s payment by '.$recordedBy->name.'.']
+                                : ['status' => MpesaTransaction::NEEDS_REVIEW, 'customer_id' => null,
+                                    'note' => 'Set aside, then KES '.Decimal::format(MpesaPayments::liveTotal($code)).' of it confirmed as a customer payment by '.$recordedBy->name.': assign the rest, or correct it.']);
+                        } elseif ($row->status === MpesaTransaction::MATCHED && $row->customer_id !== null && $row->customer_id !== $customer->id) {
+                            // Matched to the payer's account but typed in for another customer (confirmed on purpose):
+                            // to be checked, not left "matched, not recorded" for Record all.
+                            $row->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => 'Recorded by hand for '.$customer->customer_number
+                                .', but the account number points to another customer. Check who paid: move the payment if it is wrong, or keep it as recorded.']);
+                        } elseif ($whole($row) && ($row->customer_id === null || $row->customer_id === $customer->id)) {
+                            // Typed in by hand in full while it waited: it leaves Needs attention.
+                            $row->update(['status' => MpesaTransaction::ALREADY_RECORDED, 'customer_id' => $customer->id, 'note' => 'Recorded by hand for '.$customer->customer_number.'.',
+                                'resolved_by' => $recordedBy->id, 'resolved_at' => now()]);
+                        }
+                    }
+                }
                 $this->applyCustomerCredit($customer);
                 // Paid enough to stop being due: take them off the field list straight away.
                 app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
-                // Sent after commit, and never blocks the payment.
-                app(CustomerNotifications::class)->paymentReceived($payment);
+                // Sent after commit, and never blocks the payment. (Not for a receipt re-dated out of a closed month: it is
+                // weeks old, and the text would thank them for a payment on a day they did not pay.)
+                // (Nor a move of one, which carries the note: the new owner was thanked for a payment that day.)
+                $redated = $redated || str_contains((string) $notes, 'was closed, so it is recorded today');
+                if (! $redated) {
+                    app(CustomerNotifications::class)->paymentReceived($payment);
+                }
 
                 return $payment;
             });

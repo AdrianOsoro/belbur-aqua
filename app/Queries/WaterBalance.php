@@ -43,6 +43,9 @@ final class WaterBalance
     /** @var array<string, array<string, int>> meter code => [period => months its volume covers, when more than one] */
     private array $gaps = [];
 
+    /** @var array<string, array<string, true>> meter code => [period => true]: a first reading with no opening reading */
+    private array $startingPoints = [];
+
     /**
      * The water balance for each month from $from to $to, oldest first.
      *
@@ -61,6 +64,24 @@ final class WaterBalance
             ->mapWithKeys(fn ($m3, $period) => [CarbonImmutable::parse($period)->toDateString() => Decimal::normalize((string) $m3, 4)]);
         // A month with no bills has no billing data at all, which is not the same as zero use.
 
+        // Months whose household water sits in a bill covering several months (missed readings): that bill's
+        // water lands in its last month only, so neither month can be set against one month of pumping.
+        $spread = [];
+        // The span runs from the month after the previous billing reading to the bill's month (months_covered
+        // leaves out disconnected months, so it cannot be counted back).
+        DB::table('bills as b')->where('b.status', '<>', 'VOID')->where('b.months_covered', '>', 1)
+            ->where('b.billing_period', '>=', $from->toDateString())->where('b.billing_period', '<=', $to->addMonths(24)->toDateString())
+            ->select('b.billing_period', 'b.months_covered')
+            ->selectRaw("(SELECT MAX(r.billing_period) FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = b.connection_id AND r.reading_purpose = 'BILLING' AND r.billing_period < b.billing_period) AS previous")
+            ->get()
+            ->each(function ($bill) use (&$spread): void {
+                $last = CarbonImmutable::parse((string) $bill->billing_period)->startOfMonth();
+                $first = $bill->previous !== null ? CarbonImmutable::parse((string) $bill->previous)->startOfMonth()->addMonth() : $last->subMonths((int) $bill->months_covered - 1);
+                for ($month = $first; $month->lessThanOrEqualTo($last); $month = $month->addMonth()) {
+                    $spread[$month->toDateString()] = true;
+                }
+            });
+
         $months = [];
         for ($period = $from; $period->lessThanOrEqualTo($to); $period = $period->addMonth()) {
             $key = $period->toDateString();
@@ -71,6 +92,7 @@ final class WaterBalance
                 $volumes[SourceMeter::BULK_SUPPLY][$key] ?? null,
                 $billed[$key] ?? '0.0000',
                 $billed->has($key),
+                isset($spread[$key]),
             );
         }
 
@@ -168,8 +190,8 @@ final class WaterBalance
      */
     public function latestMonthWithData(): ?CarbonImmutable
     {
-        $today = BusinessDate::today()->startOfMonth();
-        $cap = (ReadingRound::isDone($today) ? $today : $today->subMonth())->toDateString();
+        $previous = BusinessDate::today()->startOfMonth()->subMonth();
+        $cap = (ReadingRound::isDone($previous) ? $previous : $previous->subMonth())->toDateString();
         $latest = DB::query()->fromSub(
             DB::table('bills')->where('status', '<>', 'VOID')->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
                 ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period')),
@@ -190,13 +212,24 @@ final class WaterBalance
         $meters = SourceMeter::query()->with(['readings' => fn ($query) => $query->whereDate('period', '<=', $to->toDateString())->orderBy('period')])->get();
         $volumes = [];
         $this->gaps = [];
+        $this->startingPoints = [];
         foreach ($meters as $meter) {
             $previous = (string) $meter->opening_reading;
             $previousPeriod = null;
+            // No opening reading was ever set (0, no install date): the first month counts everything the meter
+            // ever measured. For the borehole that put its lifetime total into one month (48,250 m³, "98% lost").
+            $unknownStart = $meter->installed_on === null && Decimal::compare((string) $meter->opening_reading, '0', 4) === 0;
             foreach ($meter->readings as $reading) {
+                if ($unknownStart && $previousPeriod === null) {
+                    $this->startingPoints[$meter->code][$reading->period->toDateString()] = true;
+                }
                 $volumes[$meter->code][$reading->period->toDateString()] = Decimal::subtract((string) $reading->reading_value, $previous, 4);
                 // A month without a reading puts its pumping into the next reading's volume: say so.
-                $span = $previousPeriod === null ? 1 : (int) round(CarbonImmutable::parse($previousPeriod)->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth()));
+                // The first reading covers the months since the meter was fitted (its opening reading).
+                $span = $previousPeriod === null
+                    ? ($meter->installed_on !== null && $meter->installed_on->format('Y-m') < $reading->period->format('Y-m')
+                        ? (int) round(CarbonImmutable::parse($meter->installed_on->toDateString())->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth())) + 1 : 1)
+                    : (int) round(CarbonImmutable::parse($previousPeriod)->startOfMonth()->diffInMonths($reading->period->copy()->startOfMonth()));
                 if ($span > 1) {
                     $this->gaps[$meter->code][$reading->period->toDateString()] = $span;
                 }
@@ -209,12 +242,19 @@ final class WaterBalance
     }
 
     /** @return Month */
-    private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, string $billed, bool $hasBills): array
+    private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, string $billed, bool $hasBills, bool $spread = false): array
     {
         $warnings = [];
+        $comparable = ! $spread;
+        if ($spread) {
+            $warnings[] = 'Some household bills cover several months (missed readings), so this month\'s billed water is not one month\'s use: no loss is worked out.';
+        }
         foreach ([SourceMeter::EXTRACTION => 'borehole', SourceMeter::DOMESTIC => 'domestic homestead', SourceMeter::BULK_SUPPLY => 'bulk supply'] as $code => $label) {
+            if (isset($this->startingPoints[$code][$period->toDateString()])) {
+                $warnings[] = 'The '.$label.' meter has no opening reading, so this first month counts everything it ever measured. Set its opening reading on Source readings.';
+            }
             if (($span = $this->gaps[$code][$period->toDateString()] ?? 1) > 1) {
-                $warnings[] = 'The '.$label.' meter has no reading for '.$period->subMonth()->format('F Y').", so this month's figure covers {$span} months of water.";
+                $warnings[] = 'The '.$label.' meter\'s reading covers '.$span.' months of water (no reading for '.$period->subMonth()->format('F Y').' or since it was fitted), so no loss is worked out for this month.';
             }
         }
         $used = $domestic ?? '0.0000';
@@ -222,10 +262,16 @@ final class WaterBalance
             $warnings[] = 'The domestic homestead meter was not read, so its use counts as zero.';
         }
 
-        $transmission = $extracted !== null && $bulk !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $bulk, 4) : null;
-        $distribution = $bulk !== null ? Decimal::subtract($bulk, $billed, 4) : null;
-        $total = $extracted !== null ? Decimal::subtract(Decimal::subtract($extracted, $used, 4), $billed, 4) : null;
-        $nrw = $extracted !== null && Decimal::compare($extracted, '0', 4) > 0 && $total !== null
+        // A meter's first month without an opening reading is its lifetime total: no loss can be worked out from
+        // it (it showed thousands of m³ "lost"), and none from a month with no bills issued yet (all of it "lost").
+        // Nor from a reading covering several months: that pumping set against one month's bills looked like a loss.
+        $unknown = fn (string $code) => isset($this->startingPoints[$code][$period->toDateString()]) || ($this->gaps[$code][$period->toDateString()] ?? 1) > 1;
+        $extractedKnown = $extracted !== null && ! $unknown(SourceMeter::EXTRACTION) && ! $unknown(SourceMeter::DOMESTIC);
+        $bulkKnown = $bulk !== null && ! $unknown(SourceMeter::BULK_SUPPLY);
+        $transmission = $extractedKnown && $bulkKnown ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), (string) $bulk, 4) : null;
+        $distribution = $bulkKnown && $hasBills && $comparable ? Decimal::subtract((string) $bulk, $billed, 4) : null;
+        $total = $extractedKnown && $hasBills && $comparable ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), $billed, 4) : null;
+        $nrw = $extractedKnown && Decimal::compare((string) $extracted, '0', 4) > 0 && $total !== null
             ? round((float) $total / (float) $extracted * 100, 1)   // a display percentage, never money
             : null;
 
@@ -235,7 +281,7 @@ final class WaterBalance
             }
         }
         // Without a bulk meter the two losses above are unknown, so check the whole balance too.
-        if ($total !== null && $hasBills && Decimal::compare($total, '0', 4) < 0 && ($transmission === null || $distribution === null)) {
+        if ($total !== null && Decimal::compare($total, '0', 4) < 0 && ($transmission === null || $distribution === null)) {
             $warnings[] = 'More water was billed than was pumped (after the homestead\'s use): check the borehole and homestead readings, and any estimated bills.';
         }
 

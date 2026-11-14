@@ -22,6 +22,9 @@ abstract class CustomerEditingComponent extends Component
 
     public ?int $editingCustomerId = null;
 
+    /** When the customer being edited was last changed, as the form loaded it. */
+    public ?string $editingVersion = null;
+
     public string $name = '';
 
     public string $phone = '';
@@ -30,6 +33,9 @@ abstract class CustomerEditingComponent extends Component
 
     /** Customers can ask not to receive announcements; account texts still go out. */
     public bool $smsOptOut = false;
+
+    /** Ticked to add a customer although one with the same name and phone exists. */
+    public bool $confirmDuplicate = false;
 
     /**
      * More about who the customer is (optional). Keys match customers columns.
@@ -56,6 +62,7 @@ abstract class CustomerEditingComponent extends Component
         $customer = Customer::findOrFail($customerId);
         $this->resetForm();
         $this->editingCustomerId = $customer->id;
+        $this->editingVersion = $customer->updated_at?->toIso8601ZuluString('microsecond');
         $this->name = $customer->name;
         $this->phone = $customer->phone ?? '';
         $this->status = $customer->status;
@@ -89,12 +96,21 @@ abstract class CustomerEditingComponent extends Component
         ]);
 
         $editing = $this->editingCustomerId !== null;
+        // Saved by someone else since this form opened: saving it would put back what they changed (a corrected
+        // phone was lost when a second admin saved only a new name).
+        if ($editing && Customer::query()->whereKey($this->editingCustomerId)->first()?->updated_at?->toIso8601ZuluString('microsecond') !== $this->editingVersion) {
+            $this->addError('name', 'Someone else changed this customer since you opened the form. Close it and open Edit details again to see their changes.');
+
+            return;
+        }
+        // Someone already on file with the same name and phone: most likely the same person. Added again, they
+        // got a second account, and payment search showed two of them with the same phone.
         $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer($this->editingCustomerId, [
             'name' => trim($validated['name']),
             'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
             'status' => $validated['status'],
             'sms_opt_out' => $this->smsOptOut,
-        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user());
+        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user(), $editing ? $this->editingVersion : null, refuseTwin: ! $editing && ! $this->confirmDuplicate);
 
         $this->resetForm();
         $this->announceCustomerChange($customer, $editing ? 'Customer details saved.' : "{$customer->name} added as {$customer->customer_number}.");
@@ -167,6 +183,7 @@ abstract class CustomerEditingComponent extends Component
 
     protected function resetForm(): void
     {
+        $this->confirmDuplicate = false;
         $this->showForm = false;
         $this->editingCustomerId = null;
         $this->name = '';

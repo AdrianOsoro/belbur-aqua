@@ -67,7 +67,8 @@ it('drops written-off debt and refunded credit from aged debt, and does not coun
         ->and(app(FinancialReports::class)->agedDebtTotals()['total'])->toBe('2000.00');
 
     $november = collect(app(FinancialReports::class)->billingAndCollections(1))->last();
-    expect($november['adjustments'])->toBe('0.00');
+    // The refund is not billing; the goodwill credit is a billing correction and takes 1,000 off.
+    expect($november['adjustments'])->toBe('-1000.00');
 });
 
 it('caps the customer page overdue figure at what is owed, and agrees with the Disconnections list', function () {

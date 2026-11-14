@@ -89,7 +89,7 @@ it('records matched payments oldest charge first, holds what the admin wants to 
     $import = $this->mpesa->stageStatement(($this->statement)(), $this->admin);
     $bobRow = MpesaTransaction::query()->where('trans_id', 'QK00000002')->sole();
 
-    expect($this->mpesa->recordImport($import, $this->admin, [$bobRow->id]))->toBe(['recorded' => 1, 'review' => 1]);
+    expect($this->mpesa->recordImport($import, $this->admin, [$bobRow->id]))->toBe(['recorded' => 1, 'already' => 0, 'review' => 1]);
 
     $payment = Payment::query()->where('transaction_reference', 'QK00000001')->sole();
     $september = Bill::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $this->alice->id))->orderBy('billing_period')->first();
@@ -97,7 +97,8 @@ it('records matched payments oldest charge first, holds what the admin wants to 
         ->and($payment->amount)->toBe('600.00')
         ->and($september->fresh()->status)->toBe('PAID') // 500.00 September first, then 100.00 to October
         ->and($bobRow->fresh()->status)->toBe('NEEDS_REVIEW')
-        ->and(SmsMessage::query()->where('kind', 'payment_received')->where('customer_id', $this->alice->id)->exists())->toBeTrue();
+        // Paid 19 days before the statement was read: too late for a "thank you" text.
+        ->and(SmsMessage::query()->where('kind', 'payment_received')->where('customer_id', $this->alice->id)->exists())->toBeFalse();
 
     $again = $this->mpesa->stageStatement(($this->statement)(), $this->admin);
     expect($again->summary['seen_before'])->toBe(4)->and($again->transactions()->count())->toBe(0);
@@ -136,7 +137,7 @@ it('runs the whole flow from the M-Pesa page', function () {
     $this->travelBack();
     $this->actingAs($this->admin);
     $page = Livewire::test('admin.payments.mpesa')
-        ->set('statement', new File('statement.csv', fopen(($this->statementPath)(), 'r')))->call('upload')->assertHasNoErrors()
+        ->set('statement', new File('statement.csv', fopen(($this->statementPath)(), 'r')))->call('readStatement')->assertHasNoErrors()
         ->assertSee('2 matched')->assertSee('Record 2 payments');
     $bobRow = MpesaTransaction::query()->where('trans_id', 'QK00000002')->sole();
 

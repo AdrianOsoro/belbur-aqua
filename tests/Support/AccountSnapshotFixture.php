@@ -3,6 +3,7 @@
 namespace Tests\Support;
 
 use App\Models\Customer;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -164,7 +165,9 @@ final class AccountSnapshotFixture
         foreach (DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->where('connections.customer_id', $customer->id)->select('bills.*', 'connections.connection_number')->get() as $bill) {
             $entries[] = [
-                'date' => $bill->billing_period, 'type' => 'BILL', 'reference' => $bill->bill_number,
+                // The Nairobi day the bill was issued (created_at holds UTC wall-clock time).
+                'date' => $bill->created_at === null ? $bill->billing_period : CarbonImmutable::parse($bill->created_at, 'UTC')->setTimezone(BusinessDate::timezone())->toDateString(),
+                'type' => 'BILL', 'reference' => $bill->bill_number,
                 'connection' => $bill->connection_number, 'debit' => (string) $bill->total_charges, 'credit' => '0.00',
                 'time' => $bill->created_at, 'order' => 1, 'id' => (int) $bill->id,
             ];
@@ -172,7 +175,7 @@ final class AccountSnapshotFixture
         foreach (DB::table('payments')->leftJoin('connections', 'connections.id', '=', 'payments.connection_id')
             ->where('payments.customer_id', $customer->id)->select('payments.*', 'connections.connection_number')->get() as $payment) {
             $entries[] = [
-                'date' => CarbonImmutable::parse($payment->paid_at, 'UTC')->utc()->toDateString(), 'type' => 'PAYMENT',
+                'date' => CarbonImmutable::parse($payment->paid_at, 'UTC')->setTimezone(BusinessDate::timezone())->toDateString(), 'type' => 'PAYMENT',
                 'reference' => $payment->transaction_reference ?? $payment->payment_number,
                 'connection' => $payment->connection_number, 'debit' => '0.00', 'credit' => (string) $payment->amount,
                 'time' => $payment->paid_at, 'order' => 2, 'id' => (int) $payment->id,

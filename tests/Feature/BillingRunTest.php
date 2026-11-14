@@ -18,7 +18,7 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 beforeEach(function () {
-    $this->travelTo(Carbon::parse('2026-10-20 12:00:00'));
+    $this->travelTo(Carbon::parse('2026-10-26 12:00:00'));
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $tariff = TariffSchedule::create([
         'name' => 'Run tariff', 'effective_from' => '2026-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $this->admin->id,

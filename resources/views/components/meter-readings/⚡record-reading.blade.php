@@ -35,26 +35,38 @@ new class extends Component
     public string $billingPeriod = '';
     public string $readingDate = '';
     public ?string $successMessage = null;
+
+    /** What was just done, shown above the search list once the meter's form has closed. */
+    public ?string $listMessage = null;
     public string $readingPurpose = 'BILLING';
     public ?string $billNumber = null;
     public string $missedReason = '';
+
+    /** Ticked to save a reading far above the meter's usual use (a 10× typo was billed with one tap). */
+    public bool $confirmHighUse = false;
     /** After saving a reading, open the next meter on the walk list. */
     public bool $nextAfterSave = true;
     public string $missedNotes = '';
     #[Locked]
     public array $pendingConfirmation = [];
 
+    /** m³ a month above which a meter's first bill is checked before saving (no usual use to compare with yet). */
+    private const FIRST_BILL_CEILING = 30;
+
     public function mount(): void
     {
-        $this->billingPeriod = \App\Support\BusinessDate::today()->startOfMonth()->toDateString();
+        $this->billingPeriod = \App\Support\ReadingRound::openMonth()->toDateString();
         $this->readingDate = \App\Support\BusinessDate::today()->toDateString();
 
         $query = request()->query();
         $connectionId = $query['connection'] ?? null;
         if (is_string($connectionId) && ctype_digit($connectionId)
             && filter_var($connectionId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false) {
+            // As selectConnection(): an agent opens only active connections (a link to a disconnected one
+            // opened its form); an administrator may open one to record a final bill.
             $connection = Connection::query()
                 ->whereHas('meterInstallations', fn ($query) => $query->whereNull('removed_at'))
+                ->when(! \App\Support\Staff::permits(auth()->user(), 'manage'), fn ($query) => $query->where('status', 'ACTIVE'))
                 ->find((int) $connectionId);
             $this->selectedConnectionId = $connection?->id;
             $this->selectedInstallationId = $connection?->meterInstallations()->whereNull('removed_at')->value('id');
@@ -63,7 +75,7 @@ new class extends Component
         $readingDate = $this->queryDate($query['readingDate'] ?? null);
         if ($readingDate !== null) {
             $this->readingDate = $readingDate;
-            $this->billingPeriod = Carbon::parse($readingDate)->startOfMonth()->toDateString();
+            $this->billingPeriod = \App\Support\ReadingRound::monthFor(Carbon::parse($readingDate))->toDateString();
         }
 
         $billingPeriod = $this->queryDate($query['billingPeriod'] ?? null);
@@ -95,14 +107,16 @@ new class extends Component
     private function walkList(): array
     {
         return array_values(array_map(fn ($row) => (int) $row->id,
-            app(BillingRun::class)->missingReadings(BusinessDate::today(), 500, 'walkQueue')->items()));
+            app(BillingRun::class)->missingReadings(\App\Support\ReadingRound::openMonth(), 500, 'walkQueue')->items()));
     }
 
     /** Open the next meter on the walk list after $connectionId (or the first). */
     private function openNextAfter(?int $connectionId, array $walk): bool
     {
         $index = $connectionId === null ? false : array_search($connectionId, $walk, true);
-        $next = $index === false ? ($walk[0] ?? null) : ($walk[$index + 1] ?? null);
+        // (After the last on the list, back to the first still unread: "All done" was said with 159 meters left
+        // when the meter read was found by search and came last in walking order.)
+        $next = $index === false ? ($walk[0] ?? null) : ($walk[$index + 1] ?? (array_values(array_filter($walk, fn ($id) => $id !== $connectionId))[0] ?? null));
         if ($next === null) {
             return false;
         }
@@ -124,10 +138,16 @@ new class extends Component
     public function selectConnection(int $connectionId): void
     {
         $this->cancelConfirmation();
+        $this->confirmHighUse = false;
+        $this->photo = null;
         $this->successMessage = null;
+        $this->listMessage = null;
         $this->billNumber = null;
+        $connection = Connection::query()->findOrFail($connectionId);
+        // The agent's search only lists active connections; a crafted request for another is refused too.
+        abort_unless(Gate::allows('manage') || $connection->status === 'ACTIVE', 404);
         $this->selectedConnectionId = $connectionId;
-        $this->selectedInstallationId = Connection::findOrFail($connectionId)->meterInstallations()->whereNull('removed_at')->value('id');
+        $this->selectedInstallationId = $connection->meterInstallations()->whereNull('removed_at')->value('id');
         $this->currentReading = '';
         $this->operationalContext = '';
         $this->notes = '';
@@ -136,6 +156,8 @@ new class extends Component
     public function clearSelection(): void
     {
         $this->cancelConfirmation();
+        $this->confirmHighUse = false;
+        $this->photo = null;
         $this->successMessage = null;
         $this->billNumber = null;
         $this->selectedConnectionId = null;
@@ -184,10 +206,10 @@ new class extends Component
         if (Gate::allows('manage')) {
             return;
         }
-        $today = \App\Support\BusinessDate::today();
+        // The month being read now (early next month bills the previous month), the same as the billing run.
         $this->readingPurpose = 'BILLING';
-        $this->billingPeriod = $today->startOfMonth()->toDateString();
-        $this->readingDate = $today->toDateString();
+        $this->billingPeriod = \App\Support\ReadingRound::openMonth()->toDateString();
+        $this->readingDate = \App\Support\BusinessDate::today()->toDateString();
         $this->operationalContext = '';
     }
 
@@ -217,7 +239,54 @@ new class extends Component
             return;
         }
 
+        // Far above this meter's usual use: most likely a misread or a typo (42.0 for 4.20 became a KES 8,705
+        // bill). It is saved only once someone has checked the dial and ticked the box.
+        // A meter with no bills yet has no usual use: compare with a ceiling per month instead (400 m³ typed on a
+        // new meter became a KES 90,200 bill with no question asked).
+        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
+            // (A usual use of 0, a vacant house, is no measure either: it got no question at all.)
+            && (float) (app(\App\Queries\MeterReadings::class)->typicalConsumption($installation) ?? 0) <= 0) {
+            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
+                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+            $used = (float) $this->currentReading - (float) $previous;
+            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
+            $ceiling = self::FIRST_BILL_CEILING * $months;
+            if ($used > $ceiling) {
+                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ on this meter\'s first bill, more than '.$ceiling
+                    .' m³. Check the dial and the starting reading ('.\App\Support\Decimal::format($previous, 2).'). If the number is right, tick "I have checked the reading" and save again.');
+
+                return;
+            }
+        }
+        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
+            && ($typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation)) !== null && (float) $typical > 0) {
+            // The reading before this month (an estimate for this month itself would be replaced, not added to).
+            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
+                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+            $used = (float) $this->currentReading - (float) $previous;
+            // A reading after missed months covers all of them: compare with the usual use for that many months.
+            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
+            $usual = (float) $typical * $months;
+            if ($used >= 5 && $used > 3 * $usual) {
+                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³, more than three times the usual '.\App\Support\Decimal::format((string) round($usual, 2), 2)
+                    .' m³'.($months > 1 ? ' for '.$months.' months' : '').'. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+
+                return;
+            }
+        }
+
         $walk = $this->readingPurpose === 'BILLING' && $this->nextAfterSave ? $this->walkList() : [];
+
+        // A replacement meter fitted after the round's month: the agent (who cannot pick the month) takes its first
+        // reading for the month it went on, which bills the months between. (Refused for the round's month, the
+        // agent was told to do what they had just done.)
+        if ($this->readingPurpose === 'BILLING' && ! \App\Support\Staff::permits(Auth::user(), 'manage')
+            && $installation->installed_at->format('Y-m') > \Carbon\Carbon::parse($this->billingPeriod)->format('Y-m')
+            && \App\Models\MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists()
+            // (Only when the round's month is still unbilled: one billed on the old meter is refused as already billed.)
+            && ! \App\Models\Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())->where('status', '<>', 'VOID')->exists()) {
+            $this->billingPeriod = $installation->installed_at->copy()->startOfMonth()->toDateString();
+        }
 
         // Stored before saving so the reading row records it; removed again if the reading is refused.
         $photoPath = $this->photo ? $this->photo->store(now()->format('Y/m'), 'reading-photos') : null;
@@ -237,6 +306,7 @@ new class extends Component
             );
             $photoPath = null;
             $this->photo = null;
+            $this->confirmHighUse = false;
             if ($bill && ! Gate::allows('manage')) {
                 // Meter agents never see customers' money: only that the bill was made.
                 $this->successMessage = 'Reading saved and the '.$bill->billing_period->format('F Y').' bill issued.';
@@ -323,10 +393,12 @@ new class extends Component
                 Storage::disk('reading-photos')->delete($photoPath);
             }
         }
-        $this->dispatch('toast', message: 'Reported: '.\App\Models\MissedReading::label($this->missedReason).'.', type: 'success');
+        $done = 'Reported '.($installation->connection?->connection_number ?? 'the meter').' not read: '.\App\Models\MissedReading::label($this->missedReason).'.';
+        $this->dispatch('toast', message: $done, type: 'success');
         $this->reset('missedReason', 'missedNotes');
-        // Back to the walk list for the next meter.
+        // Back to the walk list for the next meter, saying what was done (a toast is easy to miss outdoors).
         $this->clearSelection();
+        $this->listMessage = $done;
     }
 
     public function with(ConnectionSearch $search, MeterReadings $readings, BillingRun $billingRun): array
@@ -347,23 +419,36 @@ new class extends Component
         $activeInstallation = $selectedConnection?->meterInstallations->firstWhere('id', $this->selectedInstallationId);
         $lastBilling = $activeInstallation?->readings()->where('reading_purpose', 'BILLING')
             ->orderByDesc('billing_period')->orderByDesc('id')->first(['billing_period', 'reading_value', 'is_estimated', 'estimate_basis']);
+        // For the live "used since last bill" check: the reading before this month. When this month was billed on an
+        // estimate the reading replaces it, so the estimate is not the one to compare with.
+        // (Usually the last billing reading itself: a second read only when that one is for this month.)
+        $thisMonth = $this->billingPeriod !== '' ? Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString() : null;
+        $beforeThisMonth = $lastBilling === null || $thisMonth === null || $lastBilling->billing_period->toDateString() < $thisMonth
+            ? $lastBilling?->reading_value
+            : $activeInstallation?->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $thisMonth)
+                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value');
 
         return [
             'missedReport' => $activeInstallation && $this->billingPeriod !== ''
                 ? \App\Models\MissedReading::query()->with('reporter:id,name')->where('meter_installation_id', $activeInstallation->id)->whereDate('billing_period', Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())->first()
                 : null,
             'connections' => $connections,
+            // An agent searching for a disconnected customer used to see "No matching connections" and thought
+            // the customer was missing: say it is disconnected instead.
+            'inactiveMatches' => ! $this->selectedConnectionId && $connections->isEmpty() && ! Gate::allows('manage') && strlen(trim($this->search)) >= 2
+                ? $search->find($this->search, status: null, limit: 3, with: ['customer'], matchMeters: true, requireTerm: true)->where('status', '!=', 'ACTIVE')
+                : collect(),
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
             // One query gives the baseline and whether that last bill was estimated.
-            'previousReading' => $activeInstallation ? (string) ($lastBilling?->reading_value ?? $activeInstallation->initial_reading) : null,
+            'previousReading' => $activeInstallation ? (string) ($beforeThisMonth ?? $activeInstallation->initial_reading) : null,
             'lastEstimate' => $lastBilling,
             'recentReadings' => $activeInstallation ? $readings->recent($activeInstallation) : collect(),
             'typicalUse' => $activeInstallation ? $readings->typicalConsumption($activeInstallation) : null,
             // The walk list: this month's meters still to read, in zone and connection order.
-            'routeMonth' => BusinessDate::today()->startOfMonth(),
+            'routeMonth' => \App\Support\ReadingRound::openMonth(),
             'stillToRead' => $selectedConnection === null && strlen(trim($this->search)) < 2
-                ? $billingRun->missingReadings(BusinessDate::today(), 15, 'routePage')
+                ? $billingRun->missingReadings(\App\Support\ReadingRound::openMonth(), 15, 'routePage')
                 : null,
         ];
     }
@@ -389,6 +474,9 @@ new class extends Component
     @endif
 
     @if (! $selectedConnection)
+        @if ($listMessage)
+            <x-ui.notice>{{ $listMessage }}</x-ui.notice>
+        @endif
 
         <flux:input
             wire:model.live.debounce.300ms="search"
@@ -433,10 +521,17 @@ new class extends Component
 
                 @empty
 
-                    <div class="ba-empty">
-                        <strong>No matching connections</strong>
-                        <span>Try a different name, customer number, connection or meter.</span>
-                    </div>
+                    @if ($inactiveMatches->isNotEmpty())
+                        <div class="ba-empty">
+                            <strong>Not on the reading round</strong>
+                            <span>{{ $inactiveMatches->map(fn ($c) => $c->customer->name.' ('.$c->connection_number.')')->join(', ') }}: {{ $inactiveMatches->count() === 1 ? 'this connection is' : 'these connections are' }} disconnected, so there is no meter to read. If water is flowing there, tell the office.</span>
+                        </div>
+                    @else
+                        <div class="ba-empty">
+                            <strong>No matching connections</strong>
+                            <span>Try a different name, customer number, connection or meter.</span>
+                        </div>
+                    @endif
 
                 @endforelse
 
@@ -585,7 +680,7 @@ new class extends Component
 
     @cannot('manage')
         {{-- Agents always record this month's billing reading, read today (enforced on save). --}}
-        <flux:text>Monthly bill for <strong>{{ \App\Support\BusinessDate::today()->format('F Y') }}</strong> · read today, {{ \App\Support\BusinessDate::today()->format('j M') }}</flux:text>
+        <flux:text>Monthly bill for <strong>{{ \App\Support\ReadingRound::openMonth()->format('F Y') }}</strong> · read today, {{ \App\Support\BusinessDate::today()->format('j M') }}</flux:text>
     @else
     <flux:radio.group wire:model.live="readingPurpose" label="What is this reading for?" variant="segmented">
         <flux:radio value="BILLING" label="Monthly bill" />
@@ -651,9 +746,12 @@ new class extends Component
         <p x-show="used !== null && used < 0" class="rounded-lg bg-red-50 px-3 py-2 text-red-800">
             This is lower than the last reading ({{ $previousReading ?? '—' }}). Check the number, or report a replaced or faulty meter.
         </p>
-        <p x-show="used !== null && used >= 0 && typical !== null && typical > 0 && used > typical * 3" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-            That is more than three times this meter's usual <span x-text="typical"></span> m³. Check the number before saving.
+        {{-- The same rule as on saving (at least 5 m³ and three times usual), and not while saving has asked already. --}}
+        @unless ($errors->has('confirmHighUse'))
+        <p x-show="used !== null && used >= 5 && typical !== null && typical > 0 && used > typical * 3" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+            That is more than three times this meter's usual <span x-text="Number(typical).toFixed(2)"></span> m³. Check the number before saving.
         </p>
+        @endunless
         <p x-show="used === 0" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">No water used since the last bill. Check the meter is working.</p>
     </div>
 
@@ -674,7 +772,8 @@ new class extends Component
     />
 
     {{-- The photo is shrunk in the browser first (resources/js/app.js), so it uploads quickly over mobile data. --}}
-    <div class="space-y-2" x-data="{ uploading: false, failed: false }">
+    {{-- Keyed by meter: the browser kept the last file name in the field on the next meter, though nothing was attached. --}}
+    <div class="space-y-2" x-data="{ uploading: false, failed: false }" wire:key="photo-{{ $selectedConnectionId }}">
         <flux:input type="file" accept="image/*" capture="environment" label="Photo of the meter (optional)" description="Shows the dial clearly; kept with the reading in case it is questioned."
             x-on:change="
                 const file = $event.target.files[0];
@@ -701,6 +800,12 @@ new class extends Component
         </div>
     @endif
 
+    @error('confirmHighUse')
+        <div class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+            {{-- (The checkbox shows the message under itself: it was printed twice.) --}}
+            <flux:checkbox wire:model="confirmHighUse" label="I have checked the reading" />
+        </div>
+    @enderror
     @if (! $pendingConfirmation && $readingPurpose === 'BILLING')
         <flux:checkbox wire:model="nextAfterSave" label="Then open the next meter on the list" />
     @endif
@@ -764,7 +869,8 @@ new class extends Component
                             @else
                                 {{ $reading->bill->bill_number }}
                             @endif
-                            <x-ui.status-badge :status="$reading->bill->status" />
+                            {{-- Whether a customer has paid is money: the meter agent does not see it. --}}
+                            @can('manage')<x-ui.status-badge :status="$reading->bill->status" />@endcan
                         @else
                             {{ $reading->reading_purpose === 'MONITORING' ? 'Not billed' : 'No bill linked' }}
                         @endif

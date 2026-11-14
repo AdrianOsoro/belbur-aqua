@@ -12,6 +12,7 @@ use App\Mpesa\DarajaClient;
 use App\Queries\CollectionsWorklist;
 use App\Services\CollectionAgreementService;
 use App\Services\PaymentService;
+use App\Services\ReconnectionService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
@@ -69,15 +70,28 @@ Artisan::command('payments:apply-credit {--apply : Apply the credit; without it,
 // meet the disconnection rule (config/billing.php → collections). Messages are only logged until an
 // SMS provider is configured (config/sms.php).
 Artisan::command('sms:collections', function (CollectionsWorklist $worklist, CustomerNotifications $notify) {
-    $reminders = 0;
-    foreach ($worklist->dueForReminder() as $row) {
-        $notify->overdueReminder(Bill::query()->whereKey(data_get($row, 'id'))->firstOrFail(), (string) data_get($row, 'outstanding'));
-        $reminders++;
-    }
     $warnings = 0;
+    $warned = [];
     foreach ($worklist->dueForDisconnection()->get() as $row) {
         $notify->disconnectionWarning(Customer::query()->whereKey($row->id)->firstOrFail(), (string) $row->overdue, CarbonImmutable::parse($row->since)->format('j M Y'));
-        $warnings++;
+        // (Only when warnings are on: switched off, these customers had no text at all before the field visit.)
+        if (config('sms.send.disconnection_warning', true)) {
+            $warned[(int) $row->id] = true;
+            $warnings++;
+        }
+    }
+    // A customer due for disconnection gets the warning only: a reminder the same morning for a different
+    // amount ("KES 1,480.97 unpaid" beside "KES 1,248.00 overdue") contradicted it.
+    $reminders = 0;
+    foreach ($worklist->dueForReminder() as $row) {
+        $bill = Bill::query()->with('connection:id,customer_id')->whereKey(data_get($row, 'id'))->firstOrFail();
+        if (isset($warned[(int) $bill->connection->customer_id])) {
+            continue;
+        }
+        if (config('sms.send.overdue_reminder', true)) {
+            $notify->overdueReminder($bill, (string) data_get($row, 'outstanding'));
+            $reminders++;
+        }
     }
     $this->info("Queued {$reminders} overdue reminders and checked {$warnings} customers due for disconnection.");
 
@@ -95,18 +109,32 @@ Artisan::command('collections:review-plans', function (CollectionAgreementServic
     $stale = $worklist->cancelStaleDisconnectionJobs();
     $this->info("Field-list disconnections no longer due: {$stale}.");
 
-    // Customers still due for disconnection some days after their warning go onto the field list.
+    // An approved reconnection can stop qualifying (a bill falls due, a charge is added): withdraw it
+    // before a crew turns the water on for something the app will then refuse to record.
+    if (($reviewer = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first()) !== null) {
+        $this->info('Reconnection approvals withdrawn: '.app(ReconnectionService::class)->withdrawAllIneligible($reviewer).'.');
+    }
+
+    return 0;
+})->purpose('Review payment plans, remind instalments and tidy disconnection jobs and approvals');
+
+// Customers still due for disconnection some days after their warning go onto the field list. A command of
+// its own, after the 09:00 warnings: run before them, a "7 days after the warning" job came on day 8; and the
+// plan review must run before the warnings, or a broken plan's customer was warned a day late.
+Artisan::command('collections:field-list', function (CollectionsWorklist $worklist) {
     $days = (int) config('billing.collections.auto_field_after_days', 0);
     $system = User::query()->where('role', Staff::ADMIN)->where('active', true)->orderBy('id')->first();
     if ($days > 0 && $system !== null) {
         $sent = 0;
         foreach ($worklist->dueForDisconnection()->get() as $row) {
             // Counted from the warning text; with warning texts switched off, from when the debt became due.
-            $from = config('sms.send.disconnection_warning', true) ? $row->warned_at : $row->since;
-            if ($row->connection_id && $from && CarbonImmutable::parse($from)->lte(now()->subDays($days))) {
+            $from = config('sms.send.disconnection_warning', true) ? ($row->warned_at ?? $row->unreachable_at) : $row->since;
+            // By business day, like the warning itself (to the minute, one sent in the evening came a day late).
+            $fromDay = $from ? CarbonImmutable::parse((string) $from, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->toDateString() : null;
+            if ($row->connection_id && $fromDay !== null && $fromDay <= BusinessDate::today()->subDays($days)->toDateString()) {
                 $job = app(WorkOrderService::class)->raise('disconnection:'.$row->connection_id, [
                     'type' => 'DISCONNECTION', 'connection_id' => (int) $row->connection_id,
-                    'title' => 'Disconnect for arrears ('.($row->warned_at ? 'warned '.CarbonImmutable::parse($row->warned_at)->format('j M') : 'overdue since '.CarbonImmutable::parse($row->since)->format('j M')).')',
+                    'title' => 'Disconnect for arrears ('.($row->warned_at ? 'warned '.CarbonImmutable::parse((string) $row->warned_at, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->format('j M') : ($row->unreachable_at ? 'could not be texted a warning: tell them in person' : 'overdue since '.CarbonImmutable::parse($row->since)->format('j M'))).')',
                     'description' => 'Added automatically: KES '.Decimal::format((string) $row->overdue).' overdue since '.CarbonImmutable::parse($row->since)->format('j M Y').'. Record the disconnection once the water is off.',
                 ], $system);
                 $job->wasRecentlyCreated && $sent++;
@@ -116,7 +144,7 @@ Artisan::command('collections:review-plans', function (CollectionAgreementServic
     }
 
     return 0;
-})->purpose('Review payment plans and remind customers of upcoming instalments');
+})->purpose('Put customers still due some days after their warning on the field list');
 
 // The account automatic M-Pesa payments are recorded as. It cannot be signed in to (unknown password,
 // undeliverable address) and is shown as "M-Pesa (automatic)" on payments and in the activity log.
@@ -181,6 +209,7 @@ Artisan::command('system:alert', function () {
     $batch = BusinessDate::today()->toDateString().':'.substr(md5(implode(',', $keys)), 0, 8);
     $body = Messenger::plain('Belbur Aqua needs attention, see '.route('admin.system.index').' - '.implode(' ', $problems));
     $sent = 0;
+    $failed = [];
     foreach ($phones as $phone) {
         try {
             $message = DB::transaction(fn () => SmsMessage::query()->create(['kind' => 'system_alert', 'subject' => 'alert:'.$batch.':'.$phone,
@@ -190,17 +219,34 @@ Artisan::command('system:alert', function () {
         }
         // Sent right here, not through the queue: the queue worker may be the thing that stopped.
         SendSms::dispatchSync($message->id);
-        $sent++;
+        $message->refresh();
+        if (in_array($message->status, [SmsMessage::SENT, SmsMessage::UNCONFIRMED], true)) {
+            $sent++;
+
+            continue;
+        }
+        // Not sent (a gateway error, a retry that cannot wait here): free today's slot so the next hourly
+        // check tries again, instead of reporting success and staying quiet for the rest of the day.
+        SmsMessage::query()->whereKey($message->id)->update([
+            'subject' => null, 'status' => $message->status === SmsMessage::QUEUED ? SmsMessage::FAILED : $message->status, 'updated_at' => now(),
+        ]);
+        $failed[] = $phone.': '.($message->error ?? $message->status);
     }
     $this->info($sent.' alert '.Str::plural('text', $sent).' sent.');
+    foreach ($failed as $line) {
+        $this->warn('Not sent to '.$line);
+    }
 
     return 0;
 })->purpose('Text the staff alert phones when something needs attention (errors, failed tasks, stopped worker)');
 
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+// Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
+// list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
 Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
 
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue
 // worker, and a text to the staff alert phones (at most once a day for the same problems).

@@ -1,11 +1,8 @@
 <?php
 
+use App\Models\Connection;
 use App\Queries\BillingDocuments;
 use App\Queries\BillingRun;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\StreamedResponse;
-use App\Models\Connection;
 use App\Services\BillingPeriodService;
 use App\Services\EstimationService;
 use App\Support\BusinessDate;
@@ -13,9 +10,12 @@ use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 new class extends Component
 {
@@ -58,13 +58,7 @@ new class extends Component
      */
     private function defaultMonth(): string
     {
-        $today = BusinessDate::today();
-        $previous = $today->startOfMonth()->subMonth();
-        if (! ReadingRound::isDone($today) && \App\Models\BillingPeriod::query()->whereDate('period', $previous->toDateString())->where('status', 'CLOSED')->doesntExist()) {
-            return $previous->format('Y-m');
-        }
-
-        return $today->format('Y-m');
+        return ReadingRound::openMonth()->format('Y-m');
     }
 
     public function updatedMonth(): void
@@ -86,34 +80,73 @@ new class extends Component
         $this->dispatch('toast', message: $this->period()->format('F Y').' is closed. Its bills can no longer change.', type: 'success');
     }
 
+    /** The text as the edit box loaded it. */
+    #[\Livewire\Attributes\Locked]
+    public string $textOriginal = '';
+
+    /** When the edit box loaded the figures: the edit is dated then, so a payment while it was open is noticed. */
+    #[\Livewire\Attributes\Locked]
+    public string $textOpenedAt = '';
+
     public function editText(int $messageId): void
     {
-        $message = $this->heldTexts()->findOrFail($messageId);
+        $message = $this->heldTexts()->find($messageId);
+        if ($message === null) {
+            $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
+
+            return;
+        }
         $this->editingTextId = $message->id;
-        $this->textBody = $message->body;
+        $messenger = app(\App\Sms\Messenger::class);
+        $this->textBody = $messenger->refreshHeldBillText($message);
+        if ($messenger->editReset) {
+            $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
+        }
+        $this->textOriginal = $this->textBody;
+        $this->textOpenedAt = now()->toIso8601String();
     }
 
     public function saveText(): void
     {
         \App\Support\Staff::admin(Auth::user());
-        $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH]]);
-        $this->heldTexts()->findOrFail($this->editingTextId)->update(['body' => trim($this->textBody), 'edited_at' => now()]);
-        $this->reset('editingTextId', 'textBody');
+        $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH, \App\Sms\Messenger::partsRule()]]);
+        // Only over the text as it was when the box opened (as on Bill texts): a reading corrected meanwhile
+        // rebuilt it, and saving put the old amounts back.
+        $saved = $this->heldTexts()->whereKey($this->editingTextId)->where('body', $this->textOriginal)
+            ->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => $this->textOpenedAt !== '' ? \Carbon\CarbonImmutable::parse($this->textOpenedAt) : now()]);
+        $stillHeld = $this->heldTexts()->whereKey($this->editingTextId)->exists();
+        $this->reset('editingTextId', 'textBody', 'textOriginal', 'textOpenedAt');
+        if ($saved === 0) {
+            $this->dispatch('toast', type: 'warning', message: $stillHeld
+                ? 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.'
+                : 'That text was already dealt with by someone else (sent or skipped).');
+        }
     }
 
     public function skipText(int $messageId): void
     {
         $actor = \App\Support\Staff::admin(Auth::user());
-        $this->heldTexts()->findOrFail($messageId)->update(['status' => 'SKIPPED', 'error' => 'Not sent: skipped by '.$actor->name.' when reviewing bill texts.']);
+        if ($this->heldTexts()->whereKey($messageId)->update(['status' => 'SKIPPED', 'error' => 'Not sent: skipped by '.$actor->name.' when reviewing bill texts.']) === 0) {
+            $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
+        }
     }
 
-    public function sendTexts(\App\Sms\Messenger $messenger): void
+    /** Up to the newest text the page showed: ones arriving while the dialog was open were sent too, unseen. */
+    public function sendTexts(\App\Sms\Messenger $messenger, ?int $upTo = null): void
     {
         \App\Support\Staff::admin(Auth::user());
-        $sent = $messenger->release($this->heldTexts()->orderBy('id')->get());
+        $sent = $messenger->release($this->heldTexts()->when($upTo !== null, fn ($q) => $q->where('id', '<=', $upTo))->orderBy('id')->get());
         $this->reset('editingTextId', 'textBody');
         Flux::modal('confirm-send-texts')->close();
-        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' sent for '.$this->period()->format('F Y').'.');
+        // What happened, as on Bill texts: approved is not always sent (paused, test week).
+        $hold = \App\Sms\SendingControls::holdReason();
+        $outcome = match (true) {
+            $hold !== null => 'approved; not sent yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
+            (bool) config('sms.test_mode') => 'approved; test mode sends only to the test numbers, the others are logged.',
+            config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key')) => 'approved and logged: texts are not connected to Africa\'s Talking yet.',
+            default => 'sent.',
+        };
+        $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' for '.$this->period()->format('F Y').' '.$outcome.$messenger->leftOutNote());
     }
 
     /** Bill texts for this month still waiting for review. */
@@ -152,7 +185,9 @@ new class extends Component
             $bill = $estimates->estimate(Connection::query()->findOrFail($connectionId), $this->period(), Auth::user());
         } catch (\Illuminate\Validation\ValidationException $exception) {
             // The row clicked may be far down the list: say why where the admin is looking, too.
-            $this->dispatch('toast', type: 'error', message: 'Not estimated: '.collect($exception->errors())->flatten()->first());
+            // (Billed meanwhile by another admin or a reading: said so, not the reading form's advice.)
+            $alreadyBilled = \App\Models\Bill::query()->where('connection_id', $connectionId)->where('status', '!=', 'VOID')->whereDate('billing_period', $this->period()->toDateString())->exists();
+            $this->dispatch('toast', type: 'error', message: $alreadyBilled ? 'Not estimated: this month was billed meanwhile (another admin, or a reading came in).' : 'Not estimated: '.collect($exception->errors())->flatten()->first());
             throw $exception;
         }
         $this->dispatch('toast', type: 'warning', message: 'Bill '.$bill->bill_number.' issued on an ESTIMATED reading. The next actual reading will settle the difference.');
@@ -183,11 +218,12 @@ new class extends Component
     {
         $period = $this->period();
         $summary = $run->summary($period);
-        $readingDate = CarbonImmutable::parse(min($period->endOfMonth()->toDateString(), BusinessDate::today()->toDateString()));
+        // The day it is actually read (today), for this month: a late reading used to be dated the month's last day.
+        $readingDate = CarbonImmutable::parse(min($period->endOfMonth()->addMonthNoOverflow()->toDateString(), BusinessDate::today()->toDateString()));
 
         return [
             'summary' => $summary,
-            'missing' => $run->missingReadings($period),
+            'missing' => $run->missingReadings($period, includeDisconnected: true),
             'estimatedBills' => $run->estimatedBills($period),
             'heldTexts' => $this->heldTexts()->with('customer:id,name,customer_number')->orderBy('id')->paginate(25, pageName: 'textsPage'),
             'zones' => DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
@@ -283,7 +319,7 @@ new class extends Component
         @if ($missing->total() === 0)
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
         @else
-            <flux:text>Active connections with a meter installed this month but no billing reading yet. Recording one issues its bill. A meter that cannot be read can be billed on an estimate (its recent average), clearly marked as estimated.</flux:text>
+            <flux:text>Active connections with no billing reading for this month yet. Recording one issues its bill. A meter that cannot be read can be billed on an estimate (its recent average), clearly marked as estimated.</flux:text>
             @if ($summary['status'] !== 'CLOSED' && ! $roundDone)
                 <x-ui.notice variant="info">{{ $roundNotice['estimate'] }}</x-ui.notice>
             @elseif ($summary['status'] !== 'CLOSED')
@@ -319,7 +355,7 @@ new class extends Component
                                 <td class="ba-table-actions p-2 text-right">
                                     @if ($summary['status'] !== 'CLOSED')
                                         <div class="flex flex-wrap justify-end gap-2">
-                                            <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id, 'readingDate' => $readingDate])">Record reading</flux:button>
+                                            <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id, 'readingDate' => $readingDate, 'billingPeriod' => $periodDate->toDateString()])">Record reading</flux:button>
                                             <flux:button size="sm" variant="ghost" wire:click="estimate({{ $connection->id }})" wire:confirm="Bill this connection on an ESTIMATED reading (its recent average)?">Estimate</flux:button>
                                         </div>
                                     @endif
@@ -345,7 +381,7 @@ new class extends Component
                     <flux:button variant="primary" icon="paper-airplane">Send all {{ number_format($heldTexts->total()) }}</flux:button>
                 </flux:modal.trigger>
             </div>
-            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill texts?" action="sendTexts" confirmLabel="Send texts">
+            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill {{ \Illuminate\Support\Str::plural('text', $heldTexts->total()) }}?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
                 <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
             </x-ui.confirm>
             <div class="overflow-x-auto rounded-lg border">
@@ -363,7 +399,10 @@ new class extends Component
                                         </form>
                                     @else
                                         <div class="whitespace-pre-line">{{ $text->body }}</div>
-                                        @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>@endif
+                                        @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>
+                                            {{-- (As Bill texts flags it: the old wording above no longer matches the account.) --}}
+                                            @if ($text->customer_id && \App\Queries\BillTextInbox::accountChangedSince((int) $text->customer_id, $text->edited_at))<div class="text-xs font-medium text-amber-800">The account changed since this was edited: Edit to see today's figures.</div>@endif
+                                        @endif
                                     @endif
                                 </td>
                                 <td data-label="Size" class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
@@ -407,7 +446,7 @@ new class extends Component
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="month-close">
         @if ($summary['status'] === 'CLOSED')
             <flux:heading id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
-            <flux:text>Closed {{ $summary['billing_period']?->closed_at?->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
+            <flux:text>Closed {{ $summary['billing_period']?->closed_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
             <flux:textarea wire:model="reason" label="Reason for reopening" rows="2" />
             <flux:modal.trigger name="confirm-reopen-month">
                 <flux:button variant="danger">Reopen month</flux:button>
@@ -451,7 +490,7 @@ new class extends Component
                 @foreach ($events as $event)
                     <li class="py-2" wire:key="event-{{ $event->id }}">
                         <span class="font-medium">{{ $event->action === 'CLOSE' ? 'Closed' : 'Reopened' }}</span>
-                        · {{ $event->created_at->format('j M Y H:i') }} · {{ $event->actedBy?->name }}
+                        · {{ $event->created_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ $event->actedBy?->name }}
                         @if ($event->reason) · {{ $event->reason }} @endif
                     </li>
                 @endforeach

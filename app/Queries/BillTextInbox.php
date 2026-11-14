@@ -23,7 +23,14 @@ final class BillTextInbox
     /** The same rules as warning(), in SQL, on the inbox subquery (factor 2, at least 5 m³ more). */
     private const FLAG_SQL = '(inbox.is_estimated OR inbox.usual IS NULL'
         .' OR (inbox.usual > 0 AND inbox.consumption >= inbox.usual * 2 AND inbox.consumption - inbox.usual >= 5)'
-        .' OR (inbox.consumption = 0 AND inbox.usual > 0))';
+        .' OR (inbox.consumption = 0 AND inbox.usual > 0)'
+        .' OR (inbox.edited_at IS NOT NULL AND (EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = inbox.customer_id AND (p.created_at > inbox.edited_at OR p.reversed_at > inbox.edited_at))'
+        .' OR EXISTS (SELECT 1 FROM account_adjustments a WHERE a.customer_id = inbox.customer_id AND a.created_at > inbox.edited_at)'
+        .' OR EXISTS (SELECT 1 FROM bill_revisions br JOIN bills rb ON rb.id = br.bill_id JOIN connections rc ON rc.id = rb.connection_id WHERE rc.customer_id = inbox.customer_id AND br.created_at > inbox.edited_at)'
+        // (The same new charges as accountChangedSince: the row warned, but "Check these first" left it out.)
+        .' OR EXISTS (SELECT 1 FROM service_fees sf JOIN connections fc ON fc.id = sf.connection_id WHERE fc.customer_id = inbox.customer_id AND sf.created_at > inbox.edited_at)'
+        .' OR EXISTS (SELECT 1 FROM reconnection_requests rr WHERE rr.customer_id = inbox.customer_id AND (rr.created_at > inbox.edited_at OR rr.cancelled_at > inbox.edited_at))'
+        .' OR EXISTS (SELECT 1 FROM bills nb JOIN connections nc ON nc.id = nb.connection_id WHERE nc.customer_id = inbox.customer_id AND nb.created_at > inbox.edited_at))))';
 
     /** Every held bill text with its bill, reading and the meter's average over its previous three bills. */
     public function query(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false): Builder
@@ -36,7 +43,9 @@ final class BillTextInbox
             ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption');
 
         $query = DB::table('sms_messages as m')
-            ->join('bills as b', DB::raw("CONCAT('bill:', b.id)"), '=', 'm.subject')
+            // A held corrected-bill text (bill:12:corrected:5) is reviewed here too.
+            ->join('bills as b', fn ($join) => $join->on(DB::raw("CONCAT('bill:', b.id)"), '=', 'm.subject')
+                ->orOn('m.subject', 'like', DB::raw("CONCAT('bill:', b.id, ':corrected:%')")))
             ->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
             ->join('meter_installations as i', 'i.id', '=', 'r.meter_installation_id')
             ->join('meters as mt', 'mt.id', '=', 'i.meter_id')
@@ -87,13 +96,38 @@ final class BillTextInbox
         return array_values(array_map('intval', DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->pluck('id')->all()));
     }
 
+    /**
+     * Whether anything in the text's TOTAL DUE changed after the moment given: a payment, reversal or adjustment, a
+     * reading correction, or a new charge (a new-service or reconnection fee, a bill on another connection: an edited
+     * text was sent asking for 805.61 when 3,305.61 was owed).
+     */
+    public static function accountChangedSince(int $customerId, mixed $since): bool
+    {
+        return DB::table('payments')->where('customer_id', $customerId)
+            ->where(fn ($q) => $q->where('created_at', '>', $since)->orWhere('reversed_at', '>', $since))->exists()
+            || DB::table('account_adjustments')->where('customer_id', $customerId)->where('created_at', '>', $since)->exists()
+            // A reading correction changes the bill itself.
+            || DB::table('bill_revisions')->join('bills', 'bills.id', '=', 'bill_revisions.bill_id')->join('connections', 'connections.id', '=', 'bills.connection_id')
+                ->where('connections.customer_id', $customerId)->where('bill_revisions.created_at', '>', $since)->exists()
+            || DB::table('service_fees')->join('connections', 'connections.id', '=', 'service_fees.connection_id')
+                ->where('connections.customer_id', $customerId)->where('service_fees.created_at', '>', $since)->exists()
+            // (Or cancelled since: its fee came off, and the edited text asked 1,000 more than was owed.)
+            || DB::table('reconnection_requests')->where('customer_id', $customerId)->where(fn ($q) => $q->where('created_at', '>', $since)->orWhere('cancelled_at', '>', $since))->exists()
+            || DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
+                ->where('connections.customer_id', $customerId)->where('bills.created_at', '>', $since)->exists();
+    }
+
     /** Why a reading should be checked before its bill is texted, or null when it looks normal. */
     public function warning(\stdClass $row): ?string
     {
         $used = (float) $row->consumption;
         $usual = $row->usual === null ? null : (float) $row->usual;
 
+        // An edited text keeps its wording, so its amounts are as they were when it was edited.
+        $changedSinceEdit = $row->edited_at !== null && self::accountChangedSince((int) $row->customer_id, $row->edited_at);
+
         return match (true) {
+            $changedSinceEdit => 'Edited before the account changed (a payment, a charge or a correction): the amounts in it may be out of date. Edit it again, or check before sending.',
             (bool) $row->is_estimated => 'Estimated: the meter was not read.',
             $usual !== null && $usual > 0 && $used >= $usual * self::SPIKE_FACTOR && $used - $usual >= self::SPIKE_MIN => 'Unusually high: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
             $used == 0.0 && $usual !== null && $usual > 0 => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.',

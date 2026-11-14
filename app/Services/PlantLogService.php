@@ -31,9 +31,21 @@ class PlantLogService
         if (BusinessDate::isFuture($date)) {
             throw ValidationException::withMessages(['loggedOn' => 'The date cannot be in the future.']);
         }
+        // (Nor a year typed wrong: 2016 for 2026 went into the water statistics.)
+        if (BusinessDate::isLongAgo($date)) {
+            throw ValidationException::withMessages(['loggedOn' => 'The date '.BusinessDate::LONG_AGO_MESSAGE]);
+        }
 
         return DB::transaction(function () use ($date, $measure, $value, $actor, $sourceMeterId, $notes) {
             $actor = Staff::admin($actor);
+            // The same entry from two admins at once (or twice in a row) counted the cost twice, with no way to
+            // remove it: the same day, measure, value and place within ten minutes is refused.
+            DB::select("SELECT pg_advisory_xact_lock(hashtext('belbur-plant-log'))");
+            $twin = PlantLogEntry::query()->where('logged_on', $date->toDateString())->where('measure', $measure)->where('value', $value)
+                ->where('source_meter_id', $sourceMeterId)->where('created_at', '>=', now()->subMinutes(10))->exists();
+            if ($twin) {
+                throw ValidationException::withMessages(['value' => 'The same entry was logged a moment ago (perhaps by another administrator). It is not added twice.']);
+            }
             $entry = PlantLogEntry::query()->create([
                 'logged_on' => $date->toDateString(), 'measure' => $measure, 'value' => $value,
                 'source_meter_id' => $sourceMeterId, 'notes' => filled($notes) ? mb_substr(trim((string) $notes), 0, 500) : null, 'recorded_by' => $actor->id,

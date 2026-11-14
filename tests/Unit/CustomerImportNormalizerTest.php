@@ -441,6 +441,8 @@ final class CustomerImportNormalizerTest extends TestCase
         yield ['OpeningArrears', '-.01', '-0.01'];
         yield ['OpeningArrears', '-9999999999.99', '-9999999999.99'];
         yield ['OpeningArrears', '9999999999.99', '9999999999.99'];
+        // Spaces typed around a number in the real workbook ("318.13 ").
+        yield ['OpeningArrears', ' 318.13 ', '318.13'];
     }
 
     #[DataProvider('numericDecimals')]
@@ -495,7 +497,7 @@ final class CustomerImportNormalizerTest extends TestCase
         yield ['OpeningArrears', '1.000000000000001E+2', 'number', 'DECIMAL_PRECISION'];
         yield ['OpeningReading', '1e2', 'text', 'INVALID_DECIMAL'];
         yield ['OpeningArrears', '1E+2', 'text', 'INVALID_DECIMAL'];
-        yield ['OpeningArrears', ' 1.00', 'text', 'INVALID_DECIMAL'];
+        yield ['OpeningArrears', '1 00', 'text', 'INVALID_DECIMAL'];
         yield ['OpeningReading', '1,000', 'text', 'INVALID_DECIMAL'];
         yield ['OpeningReading', 'NaN', 'number', 'INVALID_DECIMAL'];
         yield ['OpeningArrears', 'INF', 'number', 'INVALID_DECIMAL'];
@@ -602,5 +604,21 @@ final class CustomerImportNormalizerTest extends TestCase
     private function assertNoErrors(array $result): void
     {
         self::assertSame([], array_values(array_filter($result['issues'], static fn (array $issue): bool => $issue['severity'] === 'error')));
+    }
+
+    public function test_bracketed_arrears_are_imported_as_a_credit_with_a_note(): void
+    {
+        $result = $this->normalize(['OpeningArrears' => '(500)'], ['OpeningArrears' => 'text']);
+
+        self::assertSame('-500.00', $result['normalized']['OpeningArrears']);
+        self::assertContains('BRACKETED_CREDIT', array_column($result['issues'], 'code'));
+    }
+
+    public function test_a_currency_before_the_brackets_is_read_as_a_credit_too(): void
+    {
+        $result = $this->normalize(['OpeningArrears' => 'KES (300)'], ['OpeningArrears' => 'text']);
+
+        self::assertSame('-300.00', $result['normalized']['OpeningArrears']);
+        self::assertContains('BRACKETED_CREDIT', array_column($result['issues'], 'code'));
     }
 }

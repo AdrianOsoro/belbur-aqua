@@ -3,7 +3,9 @@
 namespace App\Queries;
 
 use App\Models\BillingPeriod;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -16,7 +18,7 @@ final class BillingRun
     /**
      * @return array{period: string, status: string, bills: int, total_charges: string, billed_connections: int, missing_readings: int, estimated: int, billing_period: BillingPeriod|null}
      */
-    public function summary(CarbonInterface $month): array
+    public function summary(CarbonInterface $month, bool $includeDisconnected = true): array
     {
         $period = $this->period($month);
         $bills = DB::table('bills')->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
@@ -32,7 +34,7 @@ final class BillingRun
             'bills' => (int) $bills->bills,
             'total_charges' => Decimal::normalize((string) $bills->total),
             'billed_connections' => (int) $bills->connections,
-            'missing_readings' => $this->missingReadingsQuery($period)->count(),
+            'missing_readings' => $this->missingReadingsQuery($period, $includeDisconnected)->count(),
             'estimated' => (int) $bills->estimated,
             'billing_period' => $billingPeriod,
         ];
@@ -54,17 +56,20 @@ final class BillingRun
             ->paginate($perPage, pageName: $pageName);
     }
 
-    /** @return LengthAwarePaginator<int, \stdClass> */
-    public function missingReadings(CarbonInterface $month, int $perPage = 25, string $pageName = 'missingPage'): LengthAwarePaginator
+    /**
+     * @param  bool  $includeDisconnected  also connections disconnected during or after the month (billing run only: the agent does not read them)
+     * @return LengthAwarePaginator<int, \stdClass>
+     */
+    public function missingReadings(CarbonInterface $month, int $perPage = 25, string $pageName = 'missingPage', bool $includeDisconnected = false): LengthAwarePaginator
     {
         $period = $this->period($month);
         // Why the meter was not read, when an agent reported it from the walk list.
         $missed = DB::table('missed_readings')->whereColumn('missed_readings.connection_id', 'connections.id')
             ->whereDate('missed_readings.billing_period', $period->toDateString())->latest('missed_readings.id')->limit(1);
 
-        return $this->missingReadingsQuery($period)
+        return $this->missingReadingsQuery($period, $includeDisconnected)
             ->join('customers', 'customers.id', '=', 'connections.customer_id')
-            ->select('connections.id', 'connections.connection_number', 'connections.zone', 'connections.address', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
+            ->select('connections.id', 'connections.connection_number', 'connections.status as connection_status', 'connections.zone', 'connections.address', 'customers.id as customer_id', 'customers.name as customer_name', 'customers.customer_number')
             // The installed meter's number: what the agent finds on the plot.
             ->selectSub(DB::table('meter_installations')->join('meters', 'meters.id', '=', 'meter_installations.meter_id')
                 ->whereColumn('meter_installations.connection_id', 'connections.id')->whereNull('meter_installations.removed_at')
@@ -86,16 +91,39 @@ final class BillingRun
      * Active connections of active customers that had a meter installed during the month but have
      * neither a billing reading nor a bill for it.
      */
-    private function missingReadingsQuery(CarbonImmutable $period): Builder
+    private function missingReadingsQuery(CarbonImmutable $period, bool $includeDisconnected = false): Builder
     {
         $start = $period->toDateString();
         $end = $period->endOfMonth()->toDateString();
 
         return DB::table('connections')
-            ->where('connections.status', 'ACTIVE')
+            // A connection disconnected during or after the month still used water in it: it needs a final bill
+            // (it used to drop off this list, so that water was never billed).
+            ->where(fn (Builder $query) => $query->where('connections.status', 'ACTIVE')
+                ->when($includeDisconnected, fn (Builder $query) => $query->orWhere(fn (Builder $query) => $query->where('connections.status', 'DISCONNECTED')
+                    ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('connection_status_events as e')
+                        ->whereColumn('e.connection_id', 'connections.id')->where('e.event_type', 'DISCONNECTION')->whereDate('e.effective_date', '>', $start)
+                        ->whereRaw('e.id = (SELECT MAX(e2.id) FROM connection_status_events e2 WHERE e2.connection_id = connections.id)')))))
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('customers')
                 ->whereColumn('customers.id', 'connections.customer_id')->where('customers.status', 'ACTIVE'))
+            // Not a month it spent disconnected from the 1st to the end (reconnected later): there is nothing to
+            // read or estimate for it, and an estimate used to bill water and a standing fee for it.
+            ->whereNot(fn (Builder $query) => $query->whereRaw(
+                "COALESCE((SELECT e.event_type FROM connection_status_events e WHERE e.connection_id = connections.id AND e.event_type IN ('DISCONNECTION', 'RECONNECTION')"
+                ." AND e.effective_date <= ? ORDER BY e.effective_date DESC, e.id DESC LIMIT 1), '') = 'DISCONNECTION'"
+                ." AND NOT EXISTS (SELECT 1 FROM connection_status_events r WHERE r.connection_id = connections.id AND r.event_type = 'RECONNECTION' AND r.effective_date > ? AND r.effective_date <= ?)",
+                [$start, $start, $end]))
             ->where(fn (Builder $query) => $query->whereNull('connections.connected_at')->orWhereDate('connections.connected_at', '<=', $end))
+            // Not a month before the round an imported connection's starting reading was imported in, while it has no
+            // billing reading yet:
+            // an imported meter's reading already counts that water, and the list led staff to enter readings that
+            // billed it again (ReadingService refuses them now).
+            ->where(fn (Builder $query) => $query->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('customer_import_results as ir')->whereColumn('ir.connection_id', 'connections.id'))
+                ->orWhereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_readings as fr')
+                    ->join('meter_installations as fmi', 'fmi.id', '=', 'fr.meter_installation_id')
+                    ->whereColumn('fmi.connection_id', 'connections.id')->where('fr.reading_purpose', 'BILLING'))
+                ->orWhereRaw('(SELECT MIN(smi.created_at) FROM meter_installations smi WHERE smi.connection_id = connections.id) < ?',
+                    [BusinessDate::instant(CarbonImmutable::parse($start, BusinessDate::timezone())->addMonth()->addDays(ReadingRound::cutoffDay() - 1))]))
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_installations')
                 ->whereColumn('meter_installations.connection_id', 'connections.id')
                 ->whereDate('meter_installations.installed_at', '<=', $end)
@@ -107,7 +135,21 @@ final class BillingRun
                 ->whereDate('meter_readings.billing_period', $start))
             ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('bills')
                 ->whereColumn('bills.connection_id', 'connections.id')
-                ->whereDate('bills.billing_period', $start));
+                ->whereDate('bills.billing_period', $start))
+            // Nor a month a later bill already covers (October not read, November's reading billed both): there is
+            // no billing reading from this month up to that bill, and the bill's span starts by this month (after
+            // an earlier reading, or the meter's first billable month). months_covered leaves out disconnected
+            // months, so it cannot be counted back as a span.
+            ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('bills')
+                ->whereColumn('bills.connection_id', 'connections.id')->where('bills.status', '<>', 'VOID')
+                ->whereDate('bills.billing_period', '>', $start)
+                ->whereRaw("NOT EXISTS (SELECT 1 FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = connections.id AND r.reading_purpose = 'BILLING' AND r.billing_period >= ? AND r.billing_period < bills.billing_period)", [$start])
+                ->whereRaw("(EXISTS (SELECT 1 FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = connections.id AND r.reading_purpose = 'BILLING' AND r.billing_period < ?)"
+                    // A first bill covers the months since the meter was fitted (imported meters billed from the
+                    // import still clear the months before it: they could never be read or estimated now).
+                    ." OR (SELECT GREATEST(date_trunc('month', mi.installed_at), date_trunc('month', COALESCE(connections.connected_at, mi.installed_at)))"
+                    .' FROM meter_installations mi WHERE mi.connection_id = connections.id ORDER BY mi.installed_at, mi.id LIMIT 1) <= CAST(? AS DATE))',
+                    [$start, $start]));
     }
 
     private function period(CarbonInterface $month): CarbonImmutable

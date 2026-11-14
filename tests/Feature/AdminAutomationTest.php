@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -28,7 +27,8 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-15 09:00:00', 'Africa/Nairobi'));
     config(['app.business_timezone' => 'Africa/Nairobi', 'sms.send.payment_received' => false, 'sms.send.missed_reading' => true,
-        'billing.collections.disconnect_after_days' => 30, 'billing.collections.disconnect_min_arrears' => '1000.00']);
+        'billing.collections.disconnect_after_days' => 30, 'billing.collections.disconnect_min_arrears' => '1000.00',
+        'billing.business.mpesa_paybill' => '522533', 'billing.business.mpesa_account' => '8104670', 'billing.business.phone' => '0720550358']);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $this->agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($this->admin);
@@ -47,7 +47,8 @@ it('lists what needs the admin today, most urgent first', function () {
     MpesaTransaction::query()->create(['source' => 'C2B', 'trans_id' => 'QK00000001', 'amount' => '100', 'paid_at' => now(), 'status' => MpesaTransaction::NEEDS_REVIEW]);
     app(WorkOrderService::class)->create(['type' => 'LEAK', 'priority' => 'URGENT'], $this->admin);
 
-    expect(($this->keys)())->toBe(['jobs', 'mpesa', 'disconnect']);
+    // September's round ended on 25 October and it is still open: close it.
+    expect(($this->keys)())->toBe(['jobs', 'mpesa', 'disconnect', 'close']);
     $this->get(route('dashboard'))->assertOk()->assertSee('Today')->assertSee('could not be matched');
 });
 
@@ -71,19 +72,18 @@ it('texts the customer when the agent could not reach the meter, but not for a b
 it('puts customers on the field list a set number of days after their warning, when switched on', function () {
     SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:x', 'phone' => '254712000111', 'body' => 'warn', 'status' => 'SENT', 'created_at' => CarbonImmutable::now()->subDays(8)]);
 
-    $this->artisan('collections:review-plans')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
     expect(WorkOrder::query()->count())->toBe(0);
 
     config(['billing.collections.auto_field_after_days' => 7]);
-    $this->artisan('collections:review-plans')->assertSuccessful();
-    $this->artisan('collections:review-plans')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
     expect(WorkOrder::query()->where('type', 'DISCONNECTION')->count())->toBe(1);
 });
 
 it('lists exactly who an alert is about, most urgent first, and links to a page filtered to them', function () {
     $other = Customer::create(['customer_number' => 'AU-2', 'name' => 'Smaller Debt', 'status' => 'ACTIVE']);
     $connection = Connection::create(['connection_number' => 'AU-CON-2', 'customer_id' => $other->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
-    AccountAdjustment::query()->create(['customer_id' => $other->id, 'connection_id' => $connection->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => '1200', 'adjustment_date' => '2026-08-01', 'reason' => 'x', 'created_by' => $this->admin->id]);
     $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'AU-M2', 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
     $reading = MeterReading::create(['meter_installation_id' => $installation->id, 'billing_period' => '2026-09-01', 'reading_date' => '2026-09-05', 'reading_value' => '6', 'recorded_by' => $this->admin->id]);
     Bill::create(['bill_number' => 'AU-B2', 'connection_id' => $connection->id, 'meter_reading_id' => $reading->id, 'tariff_schedule_id' => TariffSchedule::query()->value('id'),
@@ -124,7 +124,6 @@ it('works through the disconnection list without going back to it, or disconnect
     $make = function (string $n, string $amount) {
         $customer = Customer::create(['customer_number' => 'Q-'.$n, 'name' => 'Queue '.$n, 'status' => 'ACTIVE']);
         $connection = Connection::create(['connection_number' => 'Q-CON-'.$n, 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
-        AccountAdjustment::query()->create(['customer_id' => $customer->id, 'connection_id' => $connection->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => $amount, 'adjustment_date' => '2026-08-01', 'reason' => 'x', 'created_by' => $this->admin->id]);
         $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'Q-M-'.$n, 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
         $reading = MeterReading::create(['meter_installation_id' => $installation->id, 'billing_period' => '2026-09-01', 'reading_date' => '2026-09-05', 'reading_value' => '5', 'recorded_by' => $this->admin->id]);
         Bill::create(['bill_number' => 'Q-B-'.$n, 'connection_id' => $connection->id, 'meter_reading_id' => $reading->id, 'tariff_schedule_id' => TariffSchedule::query()->value('id'),
@@ -204,4 +203,16 @@ it('walks the customers whose payment plan broke from the customer page', functi
     $item = collect(app(TodayChecklist::class)->items())->firstWhere('key', 'plans');
     expect($item['rows'][0]['url'])->toContain('flag%5D=broken_plan')->and($item['url'])->toContain('flag=broken_plan');
     $this->get($item['rows'][0]['url'])->assertOk()->assertSee('Auto Customer');
+});
+
+it('goes back to the first meter still unread after reading the last one on the list', function () {
+    TariffSchedule::query()->first()->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
+    $second = Connection::create(['connection_number' => 'AU-CON-W', 'customer_id' => $this->customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+    MeterInstallation::create(['connection_id' => $second->id, 'meter_id' => Meter::create(['meter_number' => 'AU-MW', 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-01-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
+    $this->actingAs($this->agent);
+
+    // The last meter on the list, opened by search: the first one is still unread.
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $second->id)
+        ->set('currentReading', '15')->call('recordReading')->assertHasNoErrors()
+        ->assertDontSee('All done')->assertSet('selectedConnectionId', $this->connection->id);
 });

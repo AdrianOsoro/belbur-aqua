@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\Bill;
 use App\Models\Connection;
+use App\Models\ConnectionStatusEvent;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
 use App\Models\User;
 use App\Queries\BillingRun;
 use App\Support\BusinessDate;
@@ -37,50 +39,206 @@ class EstimationService
         if ($installation === null) {
             return ['error' => 'No meter is installed.'];
         }
-        $billing = $installation->readings()->where('reading_purpose', 'BILLING')
+        // (A month before the meter on now was fitted: the preview offered an estimate, then saving refused it with
+        // "the reading date cannot be before the meter installation date".)
+        if ($month->format('Y-m') < $installation->installed_at->format('Y-m')) {
+            return ['error' => 'The meter fitted now went on in '.$installation->installed_at->format('F Y').': '.$month->format('F Y').' is billed with its first reading.'];
+        }
+        // The premises: every meter on this connection and on the connections it took over by a change of owner,
+        // whatever was replaced or handed over in which order (a replacement next to a handover lost the history,
+        // and a new owner was estimated at zero for two months).
+        $premises = $this->premises($connection);
+        // (The meter's own last value for where the estimate starts.)
+        $billing = MeterReading::query()->whereIn('meter_installation_id', $this->handoverChain($installation))->where('reading_purpose', 'BILLING')
             ->where('billing_period', '<', $month->toDateString())
             ->orderByDesc('billing_period')->orderByDesc('id');
+        // Counted in months of water, not estimate bills (owner's decision, 13 Nov 2026): one estimate for a
+        // four-month gap was "one estimate" and passed a limit of two. (Over the premises: a meter replaced with
+        // its estimate as the final reading started the count again, and four months went unread.)
         $streak = 0;
-        foreach ((clone $billing)->limit(24)->get(['is_estimated']) as $reading) {
+        foreach (MeterReading::query()->whereIn('meter_installation_id', $premises)->where('reading_purpose', 'BILLING')
+            ->where('billing_period', '<', $month->toDateString())->orderByDesc('billing_period')->orderByDesc('id')
+            ->with('bill:id,meter_reading_id,months_covered')->limit(24)->get(['id', 'is_estimated']) as $reading) {
             if (! $reading->is_estimated) {
                 break;
             }
-            $streak++;
+            $streak += max(1, (int) ($reading->bill->months_covered ?? 1));
         }
         $limit = (int) config('billing.estimation.max_consecutive', 2);
-        if ($streak >= $limit) {
-            return ['error' => "Already estimated {$streak} months in a row: the meter must be read."];
+        $wouldCover = app(BillingService::class)->monthsCovered($connection, $month);
+        if ($streak + $wouldCover > $limit) {
+            return ['error' => $streak > 0
+                ? "Already estimated {$streak} ".($streak === 1 ? 'month' : 'months').' in a row; this would make '.($streak + $wouldCover).': the meter must be read.'
+                : "This estimate would cover {$wouldCover} months without an actual reading (the limit is {$limit}): the meter must be read."];
         }
 
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
-        $usage = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
-            ->where('r.meter_installation_id', $installation->id)->where('r.is_estimated', false)
-            ->where('bills.billing_period', '<', $month->toDateString())
-            ->orderByDesc('bills.billing_period')->limit($history)->get(['bills.consumption', 'bills.billing_period']);
+        // Bills up to the last actual reading, estimates before it included: once read, an estimate (lowered or
+        // not) and the bill that settled it together hold the real water. Left out, the settling bill's leftover
+        // (often 0) counted as a month and the next estimate ran a third low. Estimates since are left out.
+        $lastActual = Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
+            ->whereIn('r.meter_installation_id', $premises)->where('r.is_estimated', false)
+            ->where('bills.billing_period', '<', $month->toDateString())->max('bills.billing_period');
+        $usage = $lastActual === null ? collect() : Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
+            ->whereIn('r.meter_installation_id', $premises)->where('bills.status', '!=', 'VOID')
+            ->where('bills.billing_period', '<=', $lastActual)
+            ->orderByDesc('bills.billing_period')->orderByDesc('bills.id')->limit($history)
+            ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'bills.connection_id', 'r.reading_date', 'r.meter_installation_id']);
+        // ... and never cut through a run of estimates: while the oldest bill followed an estimate, that estimate
+        // comes in too, so a run and the actual bill that settled it are always averaged together (cut through,
+        // the settling bill's leftover counted as a month and the next estimates ran a third low or high).
+        for ($i = 0; $i < 24 && $usage->isNotEmpty(); $i++) {
+            $before = MeterReading::query()->whereIn('meter_installation_id', $premises)->where('reading_purpose', 'BILLING')
+                ->where('billing_period', '<', $usage->last()->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->first(['id', 'is_estimated']);
+            $estimateBill = $before?->is_estimated ? Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')->where('bills.meter_reading_id', $before->id)
+                ->where('bills.status', '!=', 'VOID')->first(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'bills.connection_id', 'r.reading_date', 'r.meter_installation_id']) : null;
+            if ($estimateBill === null) {
+                break;
+            }
+            $usage->push($estimateBill);
+        }
         if ($usage->isEmpty()) {
             return ['error' => 'No bill from an actual reading yet, so there is nothing to base an estimate on.'];
         }
-        // An average per MONTH: a bill after months without a reading covers all of them (40 m³ over five
-        // months is 8 a month, not 40). Each bill spans the months since the meter's previous billing reading;
-        // a meter's first bill counts as one month (its starting reading may be the last spreadsheet reading,
-        // not one taken at installation).
+        // An average per MONTH by the days each bill was read over: an 8-day final bill counted as a month cut the
+        // average by a quarter (and a 0-day one made it zero), and a 49-day bill counted as one month raised it.
+        // A meter's very first bill counts as the months it charged (its starting reading may be the last
+        // spreadsheet reading, not one taken at fitting).
+        // (A bill read over a normal span counts as the months it charged, as before; only one read over clearly
+        // fewer or more days, under 20 or over 45 a month, counts by its days.)
         $total = '0.0000';
-        $months = 0;
+        $span = 0.0;
         foreach ($usage as $bill) {
             $total = Decimal::add($total, (string) $bill->consumption, 4);
-            $period = CarbonImmutable::parse($bill->billing_period)->startOfMonth();
-            $before = $installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $period->toDateString())->max('billing_period');
-            $months += $before === null ? 1 : max(1, (int) round(CarbonImmutable::parse($before)->startOfMonth()->diffInMonths($period)));
+            $charged = max(1, (int) ($bill->months_covered ?? 1));
+            $days = $this->daysRead($bill, $premises);
+            // Days the water was off in the span (disconnected, including a disconnection already in force when it
+            // began): a bill after a reconnection counts the days supplied. Counted whole, or with the months off,
+            // the first estimate after a reconnection came out at half the true rate and the next actual bill
+            // was then charged at a higher band.
+            $off = $days === null ? 0 : $this->daysOff((int) $bill->connection_id, CarbonImmutable::parse((string) $bill->getAttribute('reading_date'))->subDays((int) $days), CarbonImmutable::parse((string) $bill->getAttribute('reading_date')));
+            $span += match (true) {
+                $days === null => $charged,
+                $off > 0 => max(0, $days - $off) / self::DAYS_PER_MONTH,
+                $days >= self::MIN_DAYS * $charged && $days <= self::MAX_DAYS * $charged => $charged,
+                default => $days / self::DAYS_PER_MONTH,
+            };
         }
-        $average = Decimal::normalize(bcdiv($total, (string) $months, 8), 4);
+        if ($span * self::DAYS_PER_MONTH < self::MIN_DAYS) {
+            return ['error' => 'Only '.(int) round($span * self::DAYS_PER_MONTH).' days of readings since the meter was fitted: too few to estimate from. The meter must be read.'];
+        }
+        $average = Decimal::normalize(bcdiv($total, number_format($span, 8, '.', ''), 8), 4);
+        // (Shown to one decimal when not whole: rounded, 2.56 months printed as no months at all.)
+        $months = round($span, 1);
+        $monthsShown = ((float) $months === (float) (int) $months) ? (int) $months : $months;
         $previous = (string) ($billing->value('reading_value') ?? $installation->initial_reading);
         $bills = $usage->count().' '.($usage->count() === 1 ? 'bill' : 'bills');
+        // This estimate's bill covers every month since the last billing reading (BillingService::monthsCovered):
+        // one month's use for two months billed the band and both standing fees on half the water.
+        $covered = app(BillingService::class)->monthsCovered($connection, $month);
 
         return [
             'installation' => $installation,
-            'value' => Decimal::add($previous, $average, 4),
-            'basis' => 'Average of the last '.$bills.($months !== $usage->count() ? ' ('.$months.' months)' : '').': '.Decimal::normalize($average, 2).' m³'.($months !== $usage->count() ? ' a month' : ''),
+            'value' => Decimal::add($previous, Decimal::multiply($average, (string) $covered, 4), 4),
+            'basis' => 'Average of the last '.$bills.($monthsShown !== $usage->count() ? ' ('.$monthsShown.' '.($monthsShown === 1 ? 'month' : 'months').')' : '').': '.Decimal::normalize($average, 2).' m³'
+                .($monthsShown !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
+    }
+
+    /** Days in [$from, $to) the connection was disconnected, from its status events. */
+    private function daysOff(int $connectionId, CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        $events = ConnectionStatusEvent::query()->where('connection_id', $connectionId)->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])
+            ->where('effective_date', '<', $to->toDateString())->orderBy('effective_date')->orderBy('id')->get(['event_type', 'effective_date']);
+        $off = 0;
+        $offSince = null;
+        foreach ($events as $event) {
+            $date = CarbonImmutable::parse((string) $event->effective_date->toDateString());
+            if ($event->event_type === 'DISCONNECTION') {
+                $offSince ??= $date;
+            } elseif ($offSince !== null) {
+                $start = $offSince->max($from);
+                $off += $date->gt($start) ? (int) $start->diffInDays($date) : 0;
+                $offSince = null;
+            }
+        }
+        if ($offSince !== null) {
+            $start = $offSince->max($from);
+            $off += $to->gt($start) ? (int) $start->diffInDays($to) : 0;
+        }
+
+        return $off;
+    }
+
+    /** Fewer days of readings than this are too few to estimate from. */
+    private const MIN_DAYS = 20;
+
+    private const MAX_DAYS = 45;
+
+    private const DAYS_PER_MONTH = 30.4375;
+
+    /**
+     * Days between a bill's reading and the billing reading before it at the premises; null for the first one.
+     *
+     * @param  list<int>  $premises
+     */
+    private function daysRead(Bill $bill, array $premises): ?float
+    {
+        // (reading_date comes from the joined reading.)
+        $previous = MeterReading::query()->whereIn('meter_installation_id', $premises)->where('reading_purpose', 'BILLING')
+            ->where('billing_period', '<', $bill->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->value('reading_date');
+
+        return $previous === null ? null : (float) CarbonImmutable::parse((string) $previous)->diffInDays(CarbonImmutable::parse((string) $bill->getAttribute('reading_date')));
+    }
+
+    /**
+     * Every installation at the premises: this connection's, and those of the connections it took over by a change
+     * of owner (found through each installation's handover predecessor), until nothing new is found.
+     *
+     * @return list<int>
+     */
+    private function premises(Connection $connection): array
+    {
+        $connections = [$connection->id];
+        $installations = [];
+        for ($i = 0; $i < 12; $i++) {
+            $installations = MeterInstallation::query()->whereIn('connection_id', $connections)->get();
+            $before = $installations->map(fn (MeterInstallation $installation) => MeterInstallation::query()->where('meter_id', $installation->meter_id)
+                ->whereDate('removed_at', $installation->installed_at->toDateString())->where('removal_reason', 'like', 'Change of owner to %')
+                ->where('final_reading', $installation->initial_reading)->whereNotIn('connection_id', $connections)->value('connection_id'))
+                ->filter()->unique()->values()->all();
+            if ($before === []) {
+                break;
+            }
+            $connections = [...$connections, ...$before];
+        }
+
+        return array_values(array_map('intval', $installations->modelKeys()));
+    }
+
+    /**
+     * This installation and the ones before it on the same meter through changes of owner: a new owner's first
+     * months on a meter reported broken could not be estimated (no bill of their own yet), and the water went
+     * unbilled. The same meter at the same premises: its history is the meter's, not the owner's.
+     *
+     * @return list<int>
+     */
+    private function handoverChain(MeterInstallation $installation): array
+    {
+        $ids = [$installation->id];
+        $current = $installation;
+        while (count($ids) < 12) {
+            $previous = MeterInstallation::query()->where('meter_id', $current->meter_id)->whereKeyNot($ids)
+                ->whereDate('removed_at', $current->installed_at->toDateString())->where('removal_reason', 'like', 'Change of owner to %')
+                ->where('final_reading', $current->initial_reading)->orderByDesc('id')->first();
+            if ($previous === null) {
+                break;
+            }
+            $ids[] = $previous->id;
+            $current = $previous;
+        }
+
+        return $ids;
     }
 
     public function estimate(Connection $connection, CarbonInterface $month, User $actor): Bill
@@ -94,6 +252,11 @@ class EstimationService
         // Calendar dates, not instants: between midnight and 3 am on the 1st, Nairobi's "today" is earlier
         // than the month's last moment in UTC, and the estimate was dated in the next month.
         $readingDate = CarbonImmutable::parse(min($month->endOfMonth()->toDateString(), BusinessDate::today()->toDateString()));
+        // Not before a reading already taken (the month before read late, on the 2nd): the estimate was refused.
+        $lastDate = $preview['installation']->readings()->where('reading_purpose', 'BILLING')->max('reading_date');
+        if ($lastDate !== null && $readingDate->toDateString() < substr((string) $lastDate, 0, 10)) {
+            $readingDate = CarbonImmutable::parse(substr((string) $lastDate, 0, 10));
+        }
 
         $bill = $this->readings->record($preview['installation'], $month, $readingDate, $preview['value'], $actor,
             notes: 'Estimated reading. '.$preview['basis'].'.', expectedConnectionId: $connection->id,

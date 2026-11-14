@@ -10,7 +10,9 @@ use App\Models\MeterReading;
 use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use App\Support\Staff;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -73,8 +75,21 @@ class ReadingService
             )) {
                 throw ValidationException::withMessages(['operationalContext' => 'Operational readings require an administrator, Monitoring purpose, a valid context and a reason.']);
             }
-            if ($connection->status !== 'ACTIVE' && ($readingPurpose !== 'MONITORING' || $operationalContext === null)) {
-                throw ValidationException::withMessages(['readingPurpose' => 'Non-active connections require an explicit administrator operational monitoring reading with a reason.']);
+            // Water used before a disconnection is billed: an administrator may record a billing reading for a
+            // disconnected connection for any month up to the one it was disconnected in (a final bill).
+            $finalBill = $connection->status === 'DISCONNECTED' && $readingPurpose === 'BILLING' && Staff::permits($recordedBy, 'manage')
+                && ($disconnectedOn = $connection->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('id')->value('effective_date')) !== null
+                && CarbonImmutable::parse((string) $disconnectedOn)->startOfMonth()->greaterThanOrEqualTo(CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth())
+                && CarbonImmutable::parse((string) $disconnectedOn)->greaterThan(CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth());
+            if ($connection->status !== 'ACTIVE' && ! $finalBill && ($readingPurpose !== 'MONITORING' || $operationalContext === null)) {
+                // In plain words, and on the reading itself (the agent's form has no purpose field, and saved nothing
+                // with no message).
+                $why = $connection->status === 'CLOSED' ? 'This connection was closed by the office: it no longer needs a reading.'
+                    : 'This connection is '.strtolower((string) $connection->status).': only an administrator can record a check reading for it, with a reason.';
+                throw ValidationException::withMessages(['readingPurpose' => $why, 'currentReading' => $why]);
+            }
+            if ($readingPurpose === 'BILLING' && $this->billingService->disconnectedAllMonth($connection, $billingPeriod)) {
+                throw ValidationException::withMessages(['billingPeriod' => 'This connection was disconnected for the whole of '.$billingPeriod->format('F Y').': there is no water or standing fee to bill for it.']);
             }
             if ($installation->removed_at !== null) {
                 throw ValidationException::withMessages(['currentReading' => 'The selected meter has been retired or replaced. Reselect the connection and enter the reading for that meter.']);
@@ -87,30 +102,83 @@ class ReadingService
             if ($readingDate->toDateString() < $installation->installed_at->toDateString()) {
                 throw ValidationException::withMessages(['readingDate' => 'The reading date cannot be before the meter installation date.']);
             }
+            // Billing starts with the connection's own first month: after a change of owner the new owner's
+            // connection starts the next month (the outgoing owner's final bill covers the month of the change).
+            if ($readingPurpose === 'BILLING' && $connection->connected_at !== null && $billingPeriod->format('Y-m') < CarbonImmutable::parse((string) $connection->connected_at)->format('Y-m')) {
+                throw ValidationException::withMessages(['billingPeriod' => 'Billing for this connection starts in '.CarbonImmutable::parse((string) $connection->connected_at)->format('F Y').': '.$billingPeriod->format('F Y').' is billed to the previous owner.']);
+            }
             if ($readingPurpose === 'BILLING' && $billingPeriod->format('Y-m') < $installation->installed_at->format('Y-m')) {
-                throw ValidationException::withMessages(['billingPeriod' => 'This meter was installed in '.$installation->installed_at->format('F Y').': there is nothing to bill for '.$billingPeriod->format('F Y').'.']);
+                // (After a replacement the earlier month is not settled: the new meter's first reading bills it. "Nothing
+                // to bill" made it look settled, against what the estimate screen said.)
+                $replaced = MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists();
+                // (A month already billed on the old meter is settled: "billed with its first reading" said otherwise.)
+                if (Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->where('status', '<>', 'VOID')->exists()) {
+                    throw ValidationException::withMessages(['billingPeriod' => $billingPeriod->format('F Y').' is already billed (on the earlier meter).']);
+                }
+                throw ValidationException::withMessages(['billingPeriod' => $replaced
+                    ? 'The meter fitted now went on in '.$installation->installed_at->format('F Y').': '.$billingPeriod->format('F Y').' is billed with its first reading.'
+                    : 'This meter was installed in '.$installation->installed_at->format('F Y').': there is nothing to bill for '.$billingPeriod->format('F Y').'.']);
+            }
+            // An imported connection's first bill is for the round its starting reading was imported in, at the
+            // earliest: that reading (and the opening arrears) already counts the water before it. A first reading for
+            // an earlier month billed those months again, with a standing fee for each one in between.
+            if ($readingPurpose === 'BILLING' && $installation->created_at !== null
+                && DB::table('customer_import_results')->where('connection_id', $connection->id)->exists()
+                && ! MeterReading::query()->where('reading_purpose', 'BILLING')->whereIn('meter_installation_id', MeterInstallation::query()->where('connection_id', $connection->id)->select('id'))->exists()) {
+                // (From the connection's first meter, as the missing list counts it: a replacement's own date said November
+                // for a connection imported in October's round. And by the reading day only, not whether a month was
+                // closed since, which changed the answer and put this refusal in place of the closed-month one.)
+                $imported = CarbonImmutable::parse((string) MeterInstallation::query()->where('connection_id', $connection->id)->min('created_at'))->timezone(BusinessDate::timezone());
+                $firstRound = $imported->day < ReadingRound::cutoffDay() ? $imported->startOfMonth()->subMonth() : $imported->startOfMonth();
+                if ($billingPeriod->format('Y-m') < $firstRound->format('Y-m')) {
+                    throw ValidationException::withMessages(['billingPeriod' => 'This meter\'s starting reading was entered for '.$firstRound->format('F Y').': its first bill is for that month or later, not '.$billingPeriod->format('F Y').'.']);
+                }
             }
             // A month's reading is taken in that month or later (a late reading), never before it starts.
             if ($readingPurpose === 'BILLING' && $readingDate->toDateString() < $billingPeriod->copy()->startOfMonth()->toDateString()) {
                 throw ValidationException::withMessages(['readingDate' => 'The date read cannot be before '.$billingPeriod->format('F Y').' starts.']);
             }
 
+            // Months are read in order on the dial: checked before the estimate-replacing path too (it skipped it).
+            $earlier = $installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $billingPeriod->toDateString())
+                ->orderByDesc('billing_period')->orderByDesc('id')->first(['reading_date', 'billing_period']);
+            if ($readingPurpose === 'BILLING' && $earlier !== null && $readingDate->toDateString() < $earlier->reading_date->toDateString()) {
+                throw ValidationException::withMessages(['readingDate' => $earlier->billing_period->format('F Y').'\'s reading was taken on '.$earlier->reading_date->format('j M Y').': this one cannot be dated before it.']);
+            }
+            // The meter was read after all for a month billed on an estimate (the gate was open on a second visit):
+            // the actual reading replaces the estimate. It used to be refused as "already has a billing reading".
+            if ($readingPurpose === 'BILLING' && $estimateBasis === null
+                && ($estimate = $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())
+                    ->where('is_estimated', true)->first()) !== null) {
+                // Earlier months estimated too (two estimates in a row): lowered first, as on the normal path.
+                $this->trueUpEstimates($installation, $billingPeriod, $readingValue, $recordedBy);
+                $this->corrections->replaceEstimate($estimate, $readingValue, $recordedBy, $readingDate, $photoPath);
+
+                return Bill::query()->where('meter_reading_id', $estimate->id)->first();
+            }
             if ($readingPurpose === 'BILLING' && (
                 Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->exists()
                 || $installation->readings()->where('reading_purpose', 'BILLING')->whereDate('billing_period', $billingPeriod->toDateString())->exists()
             )) {
-                throw ValidationException::withMessages(['billingPeriod' => 'This month already has a billing reading or bill. Save this as Monitoring only, or use Reading Corrections to amend the existing billing reading.']);
+                // A meter agent has neither option: say what to do instead.
+                throw ValidationException::withMessages(['billingPeriod' => Staff::permits($recordedBy, 'manage')
+                    ? 'This month already has a billing reading or bill. Save it as "Check only (no bill)", or use Reading Corrections to amend the existing billing reading.'
+                    : $billingPeriod->format('F Y').' is already read for this meter. Nothing was saved: go on to the next meter, and tell the office if your number is different.']);
             }
 
             if ($readingPurpose === 'BILLING' && $estimateBasis === null) {
                 $this->trueUpEstimates($installation, $billingPeriod, $readingValue, $recordedBy);
             }
 
-            $previousReading = $installation->readings()
+            $previous = $installation->readings()
                 ->where('reading_purpose', 'BILLING')
                 ->where('billing_period', '<', $billingPeriod->toDateString())
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value')
-                ?? $installation->initial_reading;
+                ->orderByDesc('billing_period')->orderByDesc('id')->first(['reading_value', 'reading_date', 'billing_period']);
+            $previousReading = $previous->reading_value ?? $installation->initial_reading;
+            // Months are read in order on the dial too: September's reading cannot be taken before August's.
+            if ($readingPurpose === 'BILLING' && $previous !== null && $readingDate->toDateString() < $previous->reading_date->toDateString()) {
+                throw ValidationException::withMessages(['readingDate' => $previous->billing_period->format('F Y').'\'s reading was taken on '.$previous->reading_date->format('j M Y').': this one cannot be dated before it.']);
+            }
 
             $minimumReading = $readingPurpose === 'BILLING' ? $previousReading : $installation->initial_reading;
             if (Decimal::compare($readingValue, (string) $minimumReading, 4) < 0) {
@@ -158,7 +226,7 @@ class ReadingService
      * charged for more water than was really used. A higher actual reading needs nothing: this month's
      * bill charges the difference.
      */
-    private function trueUpEstimates(MeterInstallation $installation, CarbonInterface $billingPeriod, string $actual, User $recordedBy): void
+    public function trueUpEstimates(MeterInstallation $installation, CarbonInterface $billingPeriod, string $actual, User $recordedBy): void
     {
         $estimates = [];
         $earlier = $installation->readings()->where('reading_purpose', 'BILLING')

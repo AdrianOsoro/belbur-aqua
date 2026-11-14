@@ -53,7 +53,7 @@ final class PaymentTimezonePersistenceTest extends AccountSnapshotTestCase
 
             $entry = $this->service->ledger($this->fixture->customer)->firstWhere('type', 'PAYMENT');
             self::assertSame($expectedDate, $entry['date']->toDateString());
-            self::assertSame($expectedUtc.'+00:00', $entry['date']->format('Y-m-d H:i:sP'));
+            self::assertSame($expectedUtc.'+00:00', $entry['date']->copy()->utc()->format('Y-m-d H:i:sP'));
             self::assertSame('9.70', $entry['balance']);
             $page = $this->page($this->fixture->customer, 2, 1);
             self::assertSame(2, $page->total());
@@ -70,7 +70,8 @@ final class PaymentTimezonePersistenceTest extends AccountSnapshotTestCase
     {
         return [
             'positive offset just after UTC midnight' => ['Africa/Nairobi', '2026-01-02 03:00:00.987654+03:00', '2026-01-02 00:00:00', '2026-01-02'],
-            'negative offset just before UTC midnight' => ['America/New_York', '2026-01-01 18:59:59.987654-05:00', '2026-01-01 23:59:59', '2026-01-01'],
+            // The statement day is the Nairobi business day: 23:59:59 UTC is 02:59 on 2 Jan in Nairobi.
+            'negative offset just before UTC midnight' => ['America/New_York', '2026-01-01 18:59:59.987654-05:00', '2026-01-01 23:59:59', '2026-01-02'],
         ];
     }
 

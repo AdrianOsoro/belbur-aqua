@@ -41,7 +41,8 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->month = BusinessDate::today()->format('Y-m');
+        // The month being read, as for customer meters: in early November the source meters close October.
+        $this->month = \App\Support\ReadingRound::openMonth()->format('Y-m');
         $this->readOn = BusinessDate::today()->toDateString();
         $this->values = SourceMeter::query()->pluck('code')->mapWithKeys(fn ($code) => [$code => ''])->all();
     }

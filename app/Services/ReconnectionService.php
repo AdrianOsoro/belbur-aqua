@@ -5,13 +5,16 @@ namespace App\Services;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
+use App\Models\PaymentAllocationAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
 use App\Support\ActivityLog;
+use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
 use App\Support\Staff;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -51,7 +54,7 @@ class ReconnectionService
             }
             $this->disconnected($connection);
             $existing = ReconnectionRequest::query()->where('connection_id', $connection->id)
-                ->where('status', '!=', 'CONFIRMED')->lockForUpdate()->first();
+                ->whereIn('status', ['PENDING', 'APPROVED'])->lockForUpdate()->first(); // a cancelled request does not block a new one
             if ($existing) {
                 $this->ownership($existing, $customer);
                 $this->currentCycle($existing, $connection);
@@ -66,7 +69,7 @@ class ReconnectionService
             }
             $request = ReconnectionRequest::create([
                 'request_number' => 'REC-'.Str::uuid(), 'customer_id' => $customer->id,
-                'connection_id' => $connection->id, 'fee_amount' => $fee, 'assessed_at' => today(),
+                'connection_id' => $connection->id, 'fee_amount' => $fee, 'assessed_at' => BusinessDate::today(),
                 'requested_by' => $actor->id, 'notes' => $notes, 'status' => 'PENDING',
                 'disconnection_event_id' => $expectedDisconnectionId,
                 'operation_key' => $operationKey ?? (string) Str::uuid(),
@@ -87,6 +90,11 @@ class ReconnectionService
             $this->lifecycle->assertActiveCustomer($customer);
             if ($request->status === 'CONFIRMED') {
                 throw ValidationException::withMessages(['request' => 'This request is already confirmed.']);
+            }
+            // A cancelled request (another admin, or a stale screen) is not approved: water went back on with
+            // no fee and no reason.
+            if (! in_array($request->status, ['PENDING', 'APPROVED'], true) || $request->cancelled_at !== null) {
+                throw ValidationException::withMessages(['request' => 'This request was cancelled. Start a new request to reconnect.']);
             }
             $reason = $reason === null ? null : trim($reason);
             if (($allowWaterArrears || $allowUnpaidFee) && ! filled($reason)) {
@@ -117,6 +125,9 @@ class ReconnectionService
             $actor = Staff::admin($actor);
             $this->lifecycle->assertActiveCustomer($customer);
             $this->currentCycle($request, $connection);
+            if ($request->status === 'CANCELLED' || $request->cancelled_at !== null) {
+                throw ValidationException::withMessages(['request' => 'This request was cancelled. Start a new request to reconnect.']);
+            }
             if ($request->status === 'CONFIRMED') {
                 $this->currentConfirmation($request, $connection);
                 $event = ConnectionStatusEvent::query()->findOrFail($request->status_event_id);
@@ -134,6 +145,13 @@ class ReconnectionService
             $approval = $request->approvals()->orderByDesc('id')->firstOrFail();
             $this->eligible($this->accounts->overdueWaterArrears($customer), $this->feeOutstanding($request), $approval->allow_water_arrears, $approval->allow_unpaid_fee);
             $this->lifecycle->validateEffectiveDate($connection, $effectiveDate);
+            // Not in a month already closed: dated back into months closed as off all month, those months were billed
+            // a standing fee each and came back on the missing-readings list. (Recording it after the crew restored the
+            // water, in an open month, is fine.)
+            // (Nor before one: dated into an open January, a closed February off all month was billed all the same.)
+            if (($closed = app(BillingPeriodService::class)->closedFrom($effectiveDate)) !== null) {
+                throw ValidationException::withMessages(['effective_date' => $closed->format('F Y').' is closed: date the reconnection after it, in an open month.']);
+            }
             $connection->update(['status' => 'ACTIVE']);
             $event = ConnectionStatusEvent::create([
                 'connection_id' => $connection->id, 'event_type' => 'RECONNECTION',
@@ -173,7 +191,7 @@ class ReconnectionService
                 // No longer eligible: withdraw below.
             }
             $request->update(['status' => 'PENDING']);
-            app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Approval withdrawn ('.$why.'): do not reconnect.', $actor);
+            app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Approval withdrawn ('.$why.'): do not reconnect.', $actor, 'CANCELLED');
             ActivityLog::record('approval withdrawn', $request, ['status' => ['APPROVED', 'PENDING']], 'Reconnection approval withdrawn: '.$why.'. Approve it again once it qualifies.');
             $withdrawn++;
         }
@@ -181,11 +199,81 @@ class ReconnectionService
         return $withdrawn;
     }
 
+    /**
+     * What is still to pay on the fee. Credit on the account counts too: credit adjustments (an opening credit,
+     * a write-off) are never allocated to anything, so a customer who owed nothing at all was refused and told
+     * to pay the fee again. The fee is capped at what the customer owes beyond bills not yet due.
+     */
     public function feeOutstanding(ReconnectionRequest $request): string
     {
+        if ($request->status === 'CANCELLED') {
+            return '0.00';
+        }
         $remaining = Decimal::subtract((string) $request->fee_amount, (string) $request->paymentAllocations()->sum('amount'));
+        if (Decimal::compare($remaining, '0') <= 0) {
+            return '0.00';
+        }
+        $customer = Customer::query()->findOrFail($request->customer_id);
+        $accounts = app(AccountService::class);
+        $owedNow = Decimal::subtract($accounts->accountBalance($customer), $accounts->notYetDue($customer));
 
-        return Decimal::compare($remaining, '0') > 0 ? $remaining : '0.00';
+        return Decimal::compare($owedNow, '0') <= 0 ? '0.00' : (Decimal::compare($owedNow, $remaining) < 0 ? $owedNow : $remaining);
+    }
+
+    /**
+     * Cancel a request that will not go ahead (the customer changed their mind, the connection is closing).
+     * The fee is not charged: anything paid towards it becomes credit and is applied to what they owe.
+     */
+    public function cancel(ReconnectionRequest $request, User $actor, string $reason): ReconnectionRequest
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < 3) {
+            throw ValidationException::withMessages(['reason' => 'Say why the request is cancelled (at least 3 characters).']);
+        }
+
+        return $this->locked($request, function (ReconnectionRequest $request, Connection $connection, Customer $customer) use ($actor, $reason) {
+            $actor = Staff::admin($actor);
+            if (! in_array($request->status, ['PENDING', 'APPROVED'], true)) {
+                throw ValidationException::withMessages(['request' => 'Only a pending or approved request can be cancelled.']);
+            }
+            $this->cancelLocked($request, $customer, $actor, $reason);
+
+            return $request;
+        });
+    }
+
+    /** Cancel with the customer locked (also used when a connection is closed). */
+    public function cancelLocked(ReconnectionRequest $request, Customer $customer, User $actor, string $reason): void
+    {
+        $fee = (string) $request->fee_amount;
+        foreach ($request->paymentAllocations()->where('amount', '>', 0)->lockForUpdate()->get() as $allocation) {
+            PaymentAllocationAdjustment::create([
+                'payment_allocation_id' => $allocation->id, 'previous_amount' => (string) $allocation->amount, 'new_amount' => '0.00',
+                'reason' => 'Reconnection '.$request->request_number.' cancelled: '.$reason, 'adjusted_by' => $actor->id,
+            ]);
+            $allocation->update(['amount' => '0.00']);
+        }
+        $request->forceFill(['status' => 'CANCELLED', 'cancelled_at' => now(), 'fee_amount' => '0.00'])->save();
+        app(WorkOrderService::class)->closeFor($request->connection_id, 'RECONNECTION', 'Reconnection cancelled: '.$reason, $actor, 'CANCELLED');
+        ActivityLog::record('cancelled', $request, ['fee_amount' => [$fee, '0.00']],
+            'Reconnection cancelled ('.$reason.'). The KES '.Decimal::format($fee).' fee is not charged.');
+        app(PaymentService::class)->reallocateOldestFirst($customer, $actor, 'reconnection '.$request->request_number.' cancelled');
+    }
+
+    /** Re-check every approved reconnection (the daily review): bills fall due and charges are added after approval. */
+    public function withdrawAllIneligible(User $actor): int
+    {
+        $withdrawn = 0;
+        $ids = ReconnectionRequest::query()->where('status', 'APPROVED')->distinct()->pluck('customer_id')->map(fn ($id): int => (int) $id);
+        foreach ($ids as $customerId) {
+            $withdrawn += DB::transaction(function () use ($customerId, $actor): int {
+                $customer = Customer::query()->lockForUpdate()->whereKey($customerId)->first();
+
+                return $customer === null ? 0 : $this->withdrawIneligibleApprovals($customer, $actor, 'it no longer qualifies');
+            });
+        }
+
+        return $withdrawn;
     }
 
     private function locked(ReconnectionRequest $request, callable $operation): mixed

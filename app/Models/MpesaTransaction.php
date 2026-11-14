@@ -45,7 +45,7 @@ class MpesaTransaction extends Model
 
     protected function casts(): array
     {
-        return ['amount' => 'decimal:2', 'paid_at' => 'datetime', 'raw' => 'array', 'resolved_at' => 'datetime'];
+        return ['amount' => 'decimal:2', 'paid_at' => 'datetime', 'raw' => 'array', 'resolved_at' => 'datetime', 'mpesa_reversed_at' => 'datetime'];
     }
 
     /** @return BelongsTo<Customer, $this> */

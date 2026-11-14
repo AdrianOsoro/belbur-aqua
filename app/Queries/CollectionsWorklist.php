@@ -3,11 +3,14 @@
 namespace App\Queries;
 
 use App\Models\Bill;
+use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
+use App\Sms\Messenger;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -24,16 +27,16 @@ final class CollectionsWorklist
      * disconnection threshold and add up to at least the minimum: overdue amount, oldest due date,
      * one active connection to act on, and when they were last warned.
      */
-    public function dueForDisconnection(): Builder
+    /**
+     * @param  array<int, int>|null  $customerIds  only these customers (a decision about one account works out
+     *                                             only that account, not every overdue one)
+     */
+    public function dueForDisconnection(?array $customerIds = null): Builder
     {
         $cutoff = BusinessDate::today()->subDays((int) config('billing.collections.disconnect_after_days', 30))->toDateString();
-        $overdue = DB::table('bills as b')
-            ->join('connections as c', 'c.id', '=', 'b.connection_id')
-            // Overdue by the setting's days or more: due on the cutoff day is exactly that many days overdue.
-            ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<=', $cutoff)
-            ->groupBy('c.customer_id')->select('c.customer_id')
-            ->selectRaw('SUM(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0)) AS overdue')
-            ->selectRaw('MIN(b.due_date) AS since');
+        // Overdue by the setting's days or more (due on the cutoff day is exactly that many days overdue):
+        // water bills and unpaid opening or debit balances alike (AccountService::overdueChargesQuery).
+        $overdue = app(AccountService::class)->overdueChargesQuery($cutoff, customerIds: $customerIds);
 
         $min = (string) config('billing.collections.disconnect_min_arrears', '1000.00');
         // Overdue bills count only as far as the customer really owes for water: credit adjustments (an
@@ -42,22 +45,131 @@ final class CollectionsWorklist
         $owed = 'LEAST(o.overdue, COALESCE(arrears.arrears, 0))';
 
         // Balances only for customers with overdue bills, not every account (keeps the dashboard fast).
-        $candidates = array_map('intval', (clone $overdue)->pluck('c.customer_id')->all());
+        $candidates = array_map('intval', (clone $overdue)->pluck('customer_id')->all());
 
         return DB::query()->fromSub($overdue, 'o')
             ->join('customers', 'customers.id', '=', 'o.customer_id')
-            ->leftJoinSub(app(AccountService::class)->waterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'o.customer_id')
+            ->leftJoinSub(app(AccountService::class)->overdueWaterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'o.customer_id')
             ->where('customers.status', 'ACTIVE')
             ->whereRaw("{$owed} >= ?", [$min])
             ->select('customers.id', 'customers.name', 'customers.customer_number', 'customers.phone', 'o.since')
             ->selectRaw("{$owed} AS overdue")
             ->selectSub(DB::table('connections')->select('id')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE')->orderBy('id')->limit(1), 'connection_id')
-            // Only a warning about this debt counts: one sent before its oldest bill fell due was about an earlier debt.
-            ->selectSub(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
-                ->whereColumn('created_at', '>=', 'o.since'), 'warned_at')
+            // Only a warning about this debt counts: one sent before its oldest bill fell due was about an earlier
+            // debt. And only one that can have reached the customer: a skipped (no mobile number) or failed
+            // warning used to count, and the field job then said "warned" when nobody was.
+            ->selectSub($this->standingWarnings(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
+                // Paused, held or only logged (texts not live yet) has not reached anyone either.
+                ->where(fn ($q) => self::whereReached($q))), 'warned_at')
+            // A warning that could never reach them (no mobile number, or one the network refuses for good): the
+            // field countdown runs from that attempt, or such a customer never reached the field list.
+            // (Counted like a warning sent: about this debt, since collections resumed, and still standing. From the
+            // debt's start only, a payment reversed weeks later sent the crew out that morning with no new attempt.)
+            ->selectSub($this->standingWarnings(self::whereUnreachable(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')
+                ->where('kind', 'disconnection_warning'))), 'unreachable_at')
             ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
             // Customers on an agreed payment plan or a collections hold are left alone on purpose.
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));
+    }
+
+    /** Statuses of a warning that can have reached the customer. */
+    public const REACHED_STATUSES = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED];
+
+    /**
+     * Texts that can have reached the customer: those statuses, and one sent before and parked again by a pause or
+     * the daily limit after being sent again on purpose (it stopped counting and the field visit slipped).
+     *
+     * @param  Builder|\Illuminate\Database\Eloquent\Builder<SmsMessage>  $query
+     */
+    public static function whereReached(Builder|\Illuminate\Database\Eloquent\Builder $query): void
+    {
+        // (A send the gateway took, sent_at set; not one that failed and was parked, which reached nobody.)
+        // (Nor a failed re-send of one the gateway had taken, when the failure is worth retrying, such as no credit; a
+        // delivery report saying it was not delivered, such as a phone that was off, or a number refused for good,
+        // counts as unreachable instead: the crew is told to say it in person, and a corrected phone is warned.)
+        $query->where(fn ($q) => $q->whereIn('status', self::REACHED_STATUSES)->orWhere(fn ($q) => $q->where('status', SmsMessage::PAUSED)->whereNotNull('sent_at'))
+            ->orWhere(fn ($q) => Messenger::whereMaybeReachedFailure($q)));
+    }
+
+    /**
+     * Warnings that could never reach the customer: no mobile number, or a number the network refuses for good.
+     *
+     * @template T of \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder
+     *
+     * @param  T  $query
+     * @return T
+     */
+    public static function whereUnreachable($query)
+    {
+        return $query->where(fn ($q) => $q->where(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'No valid mobile number%'))
+            // Failed and not worth sending again: refused for good, or taken and not delivered (phone off, dead
+            // SIM). Counting neither, a phone that was off got the warning every day and never reached the field list.
+            ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->whereNot(fn ($q) => Messenger::whereRetryableFailure($q))));
+    }
+
+    /** Warnings that count for the debt in the outer query (o.since): about it, since collections resumed, still standing. */
+    private function standingWarnings(Builder $query): Builder
+    {
+        return $query
+                // Sent once this debt was itself due for disconnection: a warning about an earlier debt, paid
+                // since, counted for the next one and the customer went on the field list unwarned about it.
+                // (from business-day midnight of the day it became due: a warning sent the day before, about a debt
+                // one day older that was then paid, counted for this one and the field job said "warned")
+            ->whereRaw("created_at >= ((o.since + ?::int)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')",
+                [(int) config('billing.collections.disconnect_after_days', 30), BusinessDate::timezone()])
+                // ... and after any plan or hold that paused collections ended (a warning from before a plan that then
+                // broke sent the crew out the morning it broke, with no new text).
+            ->whereRaw('('.self::RESUMED_SQL.' IS NULL OR sms_messages.created_at >= '.self::RESUMED_SQL.')', [...self::resumedBindings(), ...self::resumedBindings()])
+                // ... and still standing: one from weeks ago (paid, then the payment reversed five weeks later) sent
+                // the crew out that morning with no new text.
+            ->where('created_at', '>=', self::standingSince());
+    }
+
+    /**
+     * When collections last resumed for customers.id: a broken or cancelled plan ended, or a hold ran out or was lifted.
+     * Takes resumedBindings(): a hold ends at business-day midnight (it counted from UTC midnight, three hours
+     * late, and a warning sent in between never counted), and today's date on the app clock, not the database's.
+     */
+    public const RESUMED_SQL = "(SELECT MAX(r) FROM (SELECT pa.ended_at AS r FROM payment_arrangements pa WHERE pa.customer_id = customers.id AND pa.status IN ('BROKEN', 'CANCELLED', 'COMPLETED') "
+        ."UNION ALL SELECT COALESCE(ch.released_at, ((ch.until + 1)::timestamp AT TIME ZONE ?) AT TIME ZONE current_setting('TimeZone')) FROM collection_holds ch WHERE ch.customer_id = customers.id AND (ch.released_at IS NOT NULL OR ch.until < ?::date) "
+        // (A confirmed reconnection too: reconnected with water still owed, the customer went back on the field list the
+        // next morning on a warning from before the disconnection, with no new text or countdown.)
+        ."UNION ALL SELECT rr.confirmed_at FROM reconnection_requests rr WHERE rr.customer_id = customers.id AND rr.status = 'CONFIRMED' AND rr.confirmed_at IS NOT NULL) resumed)";
+
+    /**
+     * Bindings for RESUMED_SQL: the business time zone (hold ends) and today's business date.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function resumedBindings(): array
+    {
+        return [BusinessDate::timezone(), BusinessDate::today()->toDateString()];
+    }
+
+    /**
+     * How many days a disconnection warning stands: the re-warn period, but never shorter than the field-list
+     * delay (or a customer was warned again every 30 days and never reached a 45-day field list).
+     */
+    public static function warningLastsDays(): int
+    {
+        return max((int) config('billing.collections.rewarn_after_days', 30), (int) config('billing.collections.auto_field_after_days', 0) + 1);
+    }
+
+    /**
+     * The earliest moment a warning still standing today was sent: from business-day midnight, the same for every
+     * check of the day. Counted to the minute, the 09:00 sender still saw a 30-day-old warning as recent while the
+     * 09:30 field list no longer did, and the customer went a day with no warning standing.
+     */
+    public static function standingSince(): CarbonImmutable
+    {
+        return BusinessDate::today()->subDays(self::warningLastsDays() - 1)->startOfDay()->setTimezone((string) config('app.timezone'));
+    }
+
+    /** The first moment a warning can be about a debt overdue since $since: business-day midnight once it is due for disconnection. */
+    public static function warnableFrom(string $since): CarbonImmutable
+    {
+        return CarbonImmutable::parse($since, BusinessDate::timezone())->startOfDay()
+            ->addDays((int) config('billing.collections.disconnect_after_days', 30))->setTimezone((string) config('app.timezone'));
     }
 
     /**
@@ -106,7 +218,7 @@ final class CollectionsWorklist
     /** Whether a customer currently meets the disconnection rule (and is not on a plan or hold). */
     public function isDue(int $customerId): bool
     {
-        return DB::query()->fromSub($this->dueForDisconnection(), 'due')->where('id', $customerId)->exists();
+        return DB::query()->fromSub($this->dueForDisconnection([$customerId]), 'due')->where('id', $customerId)->exists();
     }
 
     /**
@@ -172,17 +284,38 @@ final class CollectionsWorklist
             ->join('connections as c', 'c.id', '=', 'b.connection_id')
             ->join('customers', 'customers.id', '=', 'c.customer_id')
             ->where('customers.status', 'ACTIVE')
+            // Only while the water is on: "pay to avoid disconnection" went to a customer already cut off.
+            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections as on_c')->whereColumn('on_c.customer_id', 'customers.id')->where('on_c.status', 'ACTIVE'))
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q))
-            // Nobody is reminded who owes nothing overall (credit adjustments do not settle bills).
-            ->joinSub(app(AccountService::class)->balanceQuery(array_map('intval', DB::table('bills as cb')->join('connections as cc', 'cc.id', '=', 'cb.connection_id')
+            // Nobody is reminded who owes nothing overdue: credit adjustments do not settle bills, so a written-off
+            // or credit-covered bill still looks unpaid. Capped at overdue water arrears (bills not yet due excluded).
+            ->joinSub(app(AccountService::class)->overdueWaterArrearsQuery(array_map('intval', DB::table('bills as cb')->join('connections as cc', 'cc.id', '=', 'cb.connection_id')
                 ->whereIn('cb.status', Bill::OPEN_STATUSES)->where('cb.due_date', '<=', $cutoff)->where('cb.due_date', '>', $oldest)->distinct()->pluck('cc.customer_id')->all())), 'bal', 'bal.customer_id', '=', 'customers.id')
-            ->where('bal.balance', '>', 0)
+            // And not for a few shillings left over (a text once threatened disconnection over KES 0.51).
+            ->where('bal.arrears', '>=', (string) config('billing.collections.reminder_min_amount', '100.00'))
             ->whereIn('b.status', Bill::OPEN_STATUSES)->where('b.due_date', '<=', $cutoff)->where('b.due_date', '>', $oldest)
+            ->whereRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) >= ?',
+                [(string) config('billing.collections.reminder_min_amount', '100.00')])
+            // One reminder per bill, but one that never reached the customer (only logged before texts went live,
+            // or failed) is tried again (Messenger::queue).
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')
-                ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)"))
+                ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)")
+                // Same as Messenger::queue's retry: also skipped for no phone, or as out of date while paused.
+                // (A failure worth retrying only: not a phone that was off, which got the reminder every day.)
+                ->where('m.status', '!=', SmsMessage::LOGGED)->whereNot(fn (Builder $q) => Messenger::whereRetryableUnreached($q, 'm.'))
+                // (... nor a failure on a number corrected since: the reminder goes to the new one)
+                ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::FAILED)
+                    ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(m.phone, ''), '[^0-9]', '', 'g'), 9) <> RIGHT(REGEXP_REPLACE(COALESCE(customers.phone, ''), '[^0-9]', '', 'g'), 9)"))
+                ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)
+                    ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%')
+                        // (or skipped while a plan or hold covered it, which has ended with the bill still unpaid)
+                        ->orWhere('m.error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%')
+                        ->orWhere('m.error', 'like', 'Not sent: the customer no longer owes%')
+                        ->orWhere('m.error', 'like', 'Not sent: this kind of text was switched off%')
+                        ->orWhere('m.error', 'like', 'Not sent: the customer has a disconnection warning%'))))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
-            ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.balance) AS outstanding')
+            ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')
             ->orderBy('b.id')->get();
     }
 }

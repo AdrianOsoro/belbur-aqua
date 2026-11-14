@@ -12,6 +12,7 @@ final class DataHealth
     /** @var list<class-string<Check>> */
     public const CHECKS = [
         Issues\DuplicatePaymentReference::class,
+        Issues\IgnoredReceiptRecorded::class,
         Issues\UnbilledConnection::class,
         Issues\MissingTariff::class,
         Issues\UnusualConsumption::class,

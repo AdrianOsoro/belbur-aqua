@@ -1,15 +1,15 @@
 <?php
 
-use Illuminate\Support\Facades\Gate;
-use App\Queries\ConnectionSearch;
-use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\Connection;
 use App\Models\ReconnectionRequest;
+use App\Queries\ConnectionSearch;
 use App\Services\AccountService;
 use App\Services\ReconnectionService;
 use Carbon\Carbon;
 use Flux\Flux;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -22,11 +22,14 @@ new class extends Component
 
     #[\Livewire\Attributes\Url]
     public string $search = '';
+
     /** all | ready (paid up, nothing started) | started (fee assessed or approved) */
     #[\Livewire\Attributes\Url]
     public string $show = 'all';
+
     /** The review window is open. */
     public bool $showDetail = false;
+
     /** What was just done, shown as a green banner (in the window, or on the page once the list is finished). */
     public ?string $doneMessage = null;
 
@@ -56,19 +59,29 @@ new class extends Component
         }
         $this->dispatch('toast', message: $this->doneMessage, type: 'success');
     }
+
     #[Locked]
     public ?int $selectedConnectionId = null;
+
     #[Locked]
     public ?int $selectedRequestId = null;
+
     #[Locked]
     public ?int $selectedDisconnectionId = null;
+
     #[Locked]
     public ?string $requestOperationKey = null;
+
     public string $effectiveDate = '';
+
     public string $notes = '';
+
     public bool $allowWaterArrears = false;
+
     public bool $allowUnpaidFee = false;
+
     public string $approvalReason = '';
+
     public ?string $successMessage = null;
 
     public function mount(): void
@@ -166,6 +179,21 @@ new class extends Component
         });
     }
 
+    /** The customer withdrew, or it was requested by mistake: the fee is dropped, anything paid becomes credit. */
+    public function cancelRequest(ReconnectionService $service): void
+    {
+        $this->validate(['notes' => ['required', 'string', 'max:500']], ['notes.required' => 'Write in Notes why the request is cancelled.']);
+        $this->perform(function () use ($service) {
+            $service->cancel($this->selectedRequest(), Auth::user(), $this->notes);
+            Flux::modal('confirm-cancel-reconnection')->close();
+            // A new request can be started from here: with the old retry key it came back as the cancelled one.
+            $this->notes = '';
+            $this->selectedRequestId = null;
+            $this->requestOperationKey = (string) Str::uuid();
+            $this->successMessage = 'Request cancelled. The fee is no longer charged; anything paid towards it is now credit on the account.';
+        });
+    }
+
     public function confirm(ReconnectionService $service): void
     {
         $this->validate(['effectiveDate' => ['required', 'date']]);
@@ -187,7 +215,13 @@ new class extends Component
 
     private function selectedRequest(): ReconnectionRequest
     {
-        return ReconnectionRequest::query()->where('connection_id', $this->selectedConnectionId)->findOrFail($this->selectedRequestId);
+        // Only an open request: one cancelled meanwhile by another admin is not acted on from a stale screen.
+        $request = ReconnectionRequest::query()->where('connection_id', $this->selectedConnectionId)->findOrFail($this->selectedRequestId);
+        if (! in_array($request->status, ['PENDING', 'APPROVED'], true)) {
+            throw ValidationException::withMessages(['request' => 'This request was '.strtolower($request->status).' meanwhile. Reopen the customer to see where it stands.']);
+        }
+
+        return $request;
     }
 
     private function perform(callable $action): void
@@ -241,7 +275,6 @@ new class extends Component
             default => $connections,
         };
 
-
         return [$filtered, $counts];
     }
 
@@ -289,6 +322,8 @@ new class extends Component
             'request' => $request,
             'waterArrears' => $selectedConnection ? app(AccountService::class)->overdueWaterArrears($selectedConnection->customer) : '0.00',
             'feeOutstanding' => $request ? app(ReconnectionService::class)->feeOutstanding($request) : null,
+            // Credit on the account pays the fee: staff asked why "outstanding" was lower than the fee.
+            'accountBalance' => $selectedConnection ? app(AccountService::class)->accountBalance($selectedConnection->customer) : '0.00',
             'onPlan' => $selectedConnection !== null && \App\Models\PaymentArrangement::query()
                 ->where('customer_id', $selectedConnection->customer_id)->where('status', 'ACTIVE')->exists(),
         ];
@@ -391,17 +426,24 @@ new class extends Component
                         <dt class="text-zinc-500">Reason</dt><dd>{{ $lastDisconnection->reason }}@if ($lastDisconnection->notes)<span class="block text-zinc-500">{{ $lastDisconnection->notes }}</span>@endif</dd>
                     @endif
                     <dt class="text-zinc-500">Overdue water bills</dt><dd><x-ui.money :amount="$waterArrears" /></dd>
+                    @if (\App\Support\Decimal::compare($accountBalance, '0') < 0)
+                        <dt class="text-zinc-500">Account credit</dt><dd class="text-green-700"><x-ui.money :amount="ltrim($accountBalance, '-')" /> (pays charges first)</dd>
+                    @endif
                     @if ($request)
                         <dt class="text-zinc-500">Request</dt><dd class="flex flex-wrap items-center gap-2">{{ $request->request_number }} <x-ui.status-badge :status="$request->status" /></dd>
                         <dt class="text-zinc-500">Fee required</dt><dd><x-ui.money :amount="$request->fee_amount" /></dd>
                         <dt class="text-zinc-500">Fee paid</dt><dd><x-ui.money :amount="$request->payment_allocations_sum_amount ?? '0.00'" /></dd>
+                        @php($byCredit = \App\Support\Decimal::subtract(\App\Support\Decimal::subtract((string) $request->fee_amount, (string) ($request->payment_allocations_sum_amount ?? '0.00')), (string) $feeOutstanding))
+                        @if (\App\Support\Decimal::compare($byCredit, '0') > 0)
+                            <dt class="text-zinc-500">Covered by account credit</dt><dd class="text-green-700"><x-ui.money :amount="$byCredit" /></dd>
+                        @endif
                         <dt class="text-zinc-500">Fee outstanding</dt><dd class="font-semibold"><x-ui.money :amount="$feeOutstanding" /></dd>
                     @endif
                 </dl>
 
                 @if ($approval = $request?->latestApproval)
                     <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm">
-                        <div class="font-medium text-zinc-900">Approved by {{ $approval->approvedBy?->name ?? $approval->approved_by }} on {{ $approval->approved_at?->format('d M Y, H:i') }}</div>
+                        <div class="font-medium text-zinc-900">Approved by {{ $approval->approvedBy?->name ?? $approval->approved_by }} on {{ $approval->approved_at?->timezone(\App\Support\BusinessDate::timezone())->format('d M Y, H:i') }}</div>
                         <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
                             <dt class="text-zinc-500">Water bills owed then</dt><dd><x-ui.money :amount="$approval->water_arrears" /></dd>
                             <dt class="text-zinc-500">Fee outstanding then</dt><dd><x-ui.money :amount="$approval->fee_outstanding" /></dd>
@@ -420,11 +462,11 @@ new class extends Component
                         </flux:modal.trigger>
                         <x-ui.confirm name="confirm-reconnection-fee" title="Charge the reconnection fee?" action="requestFee" confirmLabel="Charge {{ 'KES '.\App\Support\Decimal::format((string) config('billing.reconnection_fee')) }}">
                             <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is charged <strong><x-ui.money :amount="(string) config('billing.reconnection_fee')" /></strong> now. Any credit on the account pays it straight away.</p>
-                            <p>Water stays off. Taking the charge back later needs an account adjustment.</p>
+                            <p>Water stays off. If the customer changes their mind, Cancel request drops the fee.</p>
                         </x-ui.confirm>
                     @endif
 
-                    <flux:textarea wire:model="notes" label="Notes" rows="2" />
+                    <flux:textarea wire:model.live.blur="notes" label="Notes" rows="2" />
 
                     @if ($request?->status === 'PENDING')
                         <flux:text>Step 2. Approve once the fee is paid and water bills are settled, or record an exception below.</flux:text>
@@ -436,7 +478,7 @@ new class extends Component
                         <flux:textarea wire:model="approvalReason" label="Reason for the exception" rows="2" />
                         <flux:button wire:click="reviewApproval" wire:loading.attr="disabled" variant="primary">Approve — service stays off</flux:button>
                         <x-ui.confirm name="confirm-approval" title="Approve reconnection?" action="approve" confirmLabel="Approve">
-                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is approved for reconnection. Water stays off until you confirm it is flowing.</p>
+                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} will be approved for reconnection. Water stays off until you confirm it is flowing.</p>
                             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                                 <dt class="text-zinc-500">Overdue water bills</dt>
                                 <dd><x-ui.money :amount="$waterArrears" />@if ($allowWaterArrears && \App\Support\Decimal::compare($waterArrears, '0') > 0) <strong class="text-amber-700">— reconnecting anyway</strong>@endif</dd>
@@ -458,6 +500,18 @@ new class extends Component
                         <x-ui.confirm name="confirm-reconnection" title="Turn service back on?" action="confirm" confirmLabel="Confirm reconnection">
                             <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} becomes active from the restoration date you entered.</p>
                             <p>This does not pay the fee or clear water bills.</p>
+                        </x-ui.confirm>
+                    @endif
+
+                    @if (in_array($request?->status, ['PENDING', 'APPROVED'], true))
+                        <div class="border-t border-zinc-100 pt-4">
+                            <flux:modal.trigger name="confirm-cancel-reconnection">
+                                <flux:button variant="ghost" size="sm">Cancel request</flux:button>
+                            </flux:modal.trigger>
+                        </div>
+                        <x-ui.confirm name="confirm-cancel-reconnection" title="Cancel this reconnection request?" action="cancelRequest" confirmLabel="Cancel request" danger>
+                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} stays disconnected. The {{ 'KES '.\App\Support\Decimal::format((string) $request->fee_amount) }} fee is dropped, and anything paid towards it becomes credit on the account.</p>
+                            <p>Reason (from Notes): {{ $notes ?: 'write it in Notes first' }}</p>
                         </x-ui.confirm>
                     @endif
                 </div>

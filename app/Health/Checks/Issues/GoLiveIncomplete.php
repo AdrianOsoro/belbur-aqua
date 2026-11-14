@@ -3,6 +3,7 @@
 namespace App\Health\Checks\Issues;
 
 use App\Health\Check;
+use App\Queries\CutoverChecklist;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -35,8 +36,13 @@ final class GoLiveIncomplete extends Check
         $unverified = fn (Builder $q) => $q->selectRaw('1')->from('meter_installations as i')
             ->join('connections as c', 'c.id', '=', 'i.connection_id')
             ->whereColumn('c.customer_id', 'customer.id')->whereNull('i.removed_at')
+            // A meter fitted to replace another was set up by staff after go-live, not imported: nothing to verify.
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('meter_installations as replaced')
+                ->whereColumn('replaced.connection_id', 'i.connection_id')->whereNotNull('replaced.removed_at'))
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('cutover_events as e')
-                ->whereColumn('e.meter_installation_id', 'i.id')->where('e.type', 'OPENING_READING'));
+                ->whereColumn('e.meter_installation_id', 'i.id')->where('e.type', 'OPENING_READING'))
+            // Only connections the import created, as on the checklist (staff-added ones can never be verified).
+            ->tap(fn (Builder $q) => CutoverChecklist::onlyImportedConnections($q, 'i'));
         $query = DB::table('customers as customer')->whereNotNull('customer.legacy_customer_id')
             ->where(fn (Builder $q) => $q->whereNotExists($balance)->orWhereExists($unverified));
         $balanceDone = "EXISTS (SELECT 1 FROM cutover_events e WHERE e.customer_id = customer.id AND e.type = 'OPENING_BALANCE')";

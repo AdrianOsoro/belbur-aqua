@@ -17,6 +17,32 @@ use Illuminate\Support\Facades\DB;
 final class CashUp
 {
     /**
+     * The lowest cash on hand at the end of any day from $from to now, every cash movement counted on its
+     * Nairobi day (cash received, cash reversals, cash refunds, deposits). A deposit dated $from lowers every
+     * later day too, so it must fit under this. Checking only some days missed a refund in between.
+     */
+    public function lowestCashOnHandFrom(CarbonInterface $from): string
+    {
+        $tz = BusinessDate::timezone();
+        $day = $from->toDateString();
+        $movements = DB::table('payments')->whereNull('transferred_from_payment_id')->where('method', 'CASH')
+            ->selectRaw('CAST(paid_at AT TIME ZONE ? AS DATE) AS day, amount', [$tz])
+            ->unionAll(DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('method', 'CASH')
+                ->selectRaw('CAST(reversed_at AT TIME ZONE ? AS DATE) AS day, -amount AS amount', [$tz]))
+            ->unionAll(DB::table('account_adjustments')->where('category', 'REFUND')->where('refund_method', 'CASH')
+                ->selectRaw('CAST(adjustment_date AS DATE) AS day, -amount AS amount'))
+            ->unionAll(DB::table('cash_deposits')->selectRaw('CAST(deposited_on AS DATE) AS day, -amount AS amount'));
+        $daily = DB::query()->fromSub($movements, 'm')->groupBy('day')->selectRaw('day, SUM(amount) AS amount');
+        $running = DB::query()->fromSub($daily, 'd')->selectRaw('day, SUM(amount) OVER (ORDER BY day) AS balance');
+        $atStart = (string) DB::query()->fromSub($daily, 'd')->where('day', '<=', $day)->sum('amount');
+        $later = DB::query()->fromSub($running, 'r')->where('day', '>', $day)->min('balance');
+
+        $lowest = Decimal::normalize($atStart);
+
+        return $later !== null && Decimal::compare(Decimal::normalize((string) $later), $lowest) < 0 ? Decimal::normalize((string) $later) : $lowest;
+    }
+
+    /**
      * A closed day never changes afterwards: payments count on the day they were received, and a reversal
      * is taken off on the day it is made (as the customer statement does). Moving a payment to the right
      * customer is not money in or out, so neither side of a transfer counts.
@@ -47,10 +73,11 @@ final class CashUp
             ->get(['cash_deposits.id', 'cash_deposits.amount', 'cash_deposits.bank_reference', 'cash_deposits.notes', 'users.name AS by']);
 
         // Cash on hand as at the end of the day.
-        $cashReceived = Decimal::subtract(
+        $cashReceived = Decimal::subtract(Decimal::subtract(
             (string) DB::table('payments')->whereNull('transferred_from_payment_id')->where('method', 'CASH')->where('paid_at', '<', $to)->sum('amount'),
             (string) DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('method', 'CASH')->where('reversed_at', '<', $to)->sum('amount'),
-        );
+        ), // Refunds paid out of the drawer leave it too.
+            (string) DB::table('account_adjustments')->where('category', 'REFUND')->where('refund_method', 'CASH')->whereDate('adjustment_date', '<=', $day->toDateString())->sum('amount'));
         $cashBanked = (string) DB::table('cash_deposits')->where('deposited_on', '<=', $day->toDateString())->sum('amount');
 
         return [
@@ -80,15 +107,20 @@ final class CashUp
         $to = $from->endOfMonth();
         $tz = BusinessDate::timezone();
         $rows = collect()
-            ->concat(DB::table('bills')->where('status', '<>', 'VOID')->whereBetween('billing_period', [$from->toDateString(), $to->toDateString()])
-                ->groupBy('billing_period')->selectRaw("billing_period::date AS date, 'Water billed' AS kind, SUM(total_charges) AS amount")->get())
+            // By the Nairobi day each bill was issued, as the finance report and statements: by billing month, a
+            // month's journal changed when last month's bills were issued after it was sent to the accountant.
+            ->concat(DB::table('bills')->where('status', '<>', 'VOID')
+                ->where('created_at', '>=', CarbonImmutable::parse($from->toDateString().' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
+                ->where('created_at', '<', CarbonImmutable::parse($to->addDay()->toDateString().' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
+                ->groupByRaw('1')->selectRaw("CAST((created_at AT TIME ZONE 'UTC') AT TIME ZONE ? AS DATE) AS date, 'Water billed' AS kind, SUM(total_charges) AS amount", [$tz])->get())
             ->concat(DB::table('reconnection_requests')->whereBetween('assessed_at', [$from->toDateString(), $to->toDateString()])
                 ->groupBy('assessed_at')->selectRaw("assessed_at::date AS date, 'Reconnection fees' AS kind, SUM(fee_amount) AS amount")->get())
             ->concat(DB::table('service_fees')->whereBetween('assessed_at', [$from->toDateString(), $to->toDateString()])
                 ->groupBy('assessed_at')->selectRaw("assessed_at::date AS date, 'New service fees' AS kind, SUM(standard_fee + piping_fee) AS amount")->get())
             ->concat(DB::table('account_adjustments')->whereBetween('adjustment_date', [$from->toDateString(), $to->toDateString()])
-                ->groupByRaw('adjustment_date, COALESCE(category, type)')
-                ->selectRaw("adjustment_date::date AS date, CASE COALESCE(category, type) WHEN 'OPENING_BALANCE' THEN 'Opening balances' WHEN 'DEBIT_ADJUSTMENT' THEN 'Debit adjustments' WHEN 'CREDIT_ADJUSTMENT' THEN 'Credit adjustments' WHEN 'REFUND' THEN 'Credit refunded' WHEN 'WRITE_OFF' THEN 'Debt written off' END AS kind, SUM(amount) AS amount")->get())
+                // Go-live opening credits (customers' prepayments, CUTOVER-…) apart from billing corrections.
+                ->groupByRaw("adjustment_date, COALESCE(category, type), COALESCE(type = 'CREDIT_ADJUSTMENT' AND reference LIKE 'CUTOVER-%', false)") // (a null reference made a second line)
+                ->selectRaw("adjustment_date::date AS date, CASE WHEN COALESCE(type = 'CREDIT_ADJUSTMENT' AND reference LIKE 'CUTOVER-%', false) THEN 'Opening balances (credit)' ELSE CASE COALESCE(category, type) WHEN 'OPENING_BALANCE' THEN 'Opening balances' WHEN 'DEBIT_ADJUSTMENT' THEN 'Debit adjustments' WHEN 'CREDIT_ADJUSTMENT' THEN 'Credit adjustments' WHEN 'REFUND' THEN 'Credit refunded' WHEN 'WRITE_OFF' THEN 'Debt written off' END END AS kind, SUM(amount) AS amount")->get())
             // The local date is computed once in a subquery, so the time zone is bound a single time.
             ->concat(DB::query()->fromSub(DB::table('payments')->whereNull('transferred_from_payment_id')
                 ->selectRaw('(paid_at AT TIME ZONE ?)::date AS local_date, method, amount', [$tz]), 'p')

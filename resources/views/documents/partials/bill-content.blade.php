@@ -13,7 +13,8 @@
         <div>
             <div class="label">Connection</div>
             <div>{{ $bill->connection->connection_number }}@if ($bill->connection->zone) · {{ $bill->connection->zone }}@endif</div>
-            @if ($bill->connection->address)<div class="muted">{{ $bill->connection->address }}</div>@endif
+            {{-- An empty cell Excel saved as a number ("0", "0.0") is kept as imported, but not printed. --}}
+            @if (\App\Models\Connection::usableAddress($bill->connection->address))<div class="muted">{{ $bill->connection->address }}</div>@endif
             <div class="muted">Meter {{ $bill->meterReading?->meterInstallation?->meter?->meter_number ?? '—' }}</div>
         </div>
         <div>
@@ -39,9 +40,12 @@
         <thead><tr><th>Charges</th><th class="num">Amount</th></tr></thead>
         <tbody>
             <tr><td>Water: {{ \App\Support\Decimal::format((string) $bill->consumption, 4) }} m³ × {{ $money((string) $bill->rate_per_m3) }}/m³</td><td class="num">{{ $money((string) $bill->consumption_charge) }}</td></tr>
-            <tr><td>Standing fee</td><td class="num">{{ $money((string) $bill->standing_fee) }}</td></tr>
+            <tr><td>Standing fee{{ (int) $bill->months_covered > 1 ? ' ('.$bill->months_covered.' months: no reading for '.($bill->months_covered - 1).' '.\Illuminate\Support\Str::plural('month', $bill->months_covered - 1).')' : '' }}</td><td class="num">{{ $money((string) $bill->standing_fee) }}</td></tr>
             <tr class="total"><td>Bill total</td><td class="num">{{ $money((string) $bill->total_charges) }}</td></tr>
             <tr><td>Paid towards this bill</td><td class="num">{{ $money($paid) }}</td></tr>
+            @if (\App\Support\Decimal::compare($creditCovers ?? '0', '0') > 0)
+                <tr><td>Covered by credit on your account</td><td class="num">{{ $money($creditCovers) }}</td></tr>
+            @endif
             <tr class="total"><td>Amount due on this bill</td><td class="num">{{ $money($outstanding) }}</td></tr>
         </tbody>
     </table>
