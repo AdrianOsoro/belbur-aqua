@@ -167,7 +167,7 @@ it('counts steps another administrator confirmed during the batch as done, not a
             parent::__construct($adjustments);
         }
 
-        public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null): CutoverEvent
+        public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null, ?string $seen = null): CutoverEvent
         {
             if (! $this->raced) {
                 // The other admin's bulk confirm gets to this customer first.
@@ -176,7 +176,7 @@ it('counts steps another administrator confirmed during the batch as done, not a
                 parent::confirmOpeningBalance($this->owes, '1500.25', now(), $this->other, 'Other admin');
             }
 
-            return parent::verifyOpeningReading($installation, $reading, $actor, $reason);
+            return parent::verifyOpeningReading($installation, $reading, $actor, $reason, $seen);
         }
     });
 

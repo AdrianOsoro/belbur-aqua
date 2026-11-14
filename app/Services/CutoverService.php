@@ -29,7 +29,7 @@ class CutoverService
      * Confirm the installation's opening reading, correcting it if it is still unused. Once any
      * reading has been recorded against the meter, the baseline can only be confirmed as-is.
      */
-    public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null): CutoverEvent
+    public function verifyOpeningReading(MeterInstallation $installation, string $reading, User $actor, ?string $reason = null, ?string $seen = null): CutoverEvent
     {
         try {
             $reading = Decimal::nonNegative($reading, 4);
@@ -37,7 +37,7 @@ class CutoverService
             throw ValidationException::withMessages(['openingReading' => 'Enter a valid non-negative meter reading below 100,000,000.']);
         }
 
-        return DB::transaction(function () use ($installation, $reading, $actor, $reason) {
+        return DB::transaction(function () use ($installation, $reading, $actor, $reason, $seen) {
             $connectionId = MeterInstallation::query()->whereKey($installation->id)->value('connection_id');
             $customer = Customer::query()->whereHas('connections', fn ($query) => $query->whereKey($connectionId))->lockForUpdate()->firstOrFail();
             $actor = Staff::admin($actor);
@@ -54,6 +54,11 @@ class CutoverService
             }
             $verified = CutoverEvent::query()->where('meter_installation_id', $installation->id)->where('type', CutoverEvent::OPENING_READING)->lockForUpdate()->first();
             if ($verified !== null) {
+                // (Corrected from a page showing another value: two admins correcting at once, the second silently
+                // replaced the first with a value they never saw.)
+                if ($seen !== null && Decimal::compare((string) $installation->initial_reading, $seen, 4) !== 0) {
+                    throw ValidationException::withMessages(['openingReading' => 'Another administrator corrected this meter\'s opening reading to '.$installation->initial_reading.' meanwhile. Check it, then correct it again if it is still wrong.']);
+                }
                 // A verified opening reading can still be corrected while nothing has been read against it: a typo
                 // confirmed in bulk otherwise blocked the meter for good (too high) or overbilled it (too low).
                 if (Decimal::compare((string) $installation->initial_reading, $reading, 4) === 0 || $installation->readings()->exists()) {

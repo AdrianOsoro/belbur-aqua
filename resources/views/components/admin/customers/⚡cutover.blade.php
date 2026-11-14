@@ -77,15 +77,16 @@ new class extends Component
     /** The meter whose opening-reading error is shown on its own row (not on every verified row). */
     public ?int $errorInstallationId = null;
 
-    public function verifyReading(int $installationId, CutoverService $cutover): void
+    /** @param  string|null  $seen  for a correction, the verified reading the page showed */
+    public function verifyReading(int $installationId, ?string $seen = null): void
     {
         $this->resetValidation();
         $this->errorInstallationId = $installationId;
         $installation = MeterInstallation::query()->whereNull('removed_at')
             ->whereHas('connection.customer', fn ($query) => $query->whereNotNull('legacy_customer_id'))->findOrFail($installationId);
-        $cutover->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null);
+        $event = app(CutoverService::class)->verifyOpeningReading($installation, (string) ($this->openingReadings[$installationId] ?? ''), Auth::user(), $this->readingReasons[$installationId] ?? null, $seen);
         unset($this->batchFailures[$installation->connection->customer_id]);
-        $this->dispatch('toast', message: 'Opening reading verified.', type: 'success');
+        $this->dispatch('toast', message: $seen !== null ? 'Opening reading corrected to '.$event->confirmed_value.'.' : 'Opening reading verified.', type: 'success');
     }
 
     /** @var array<int, string> per customer: the hand adjustment that is the opening balance (its id), or 'none' */
@@ -95,9 +96,9 @@ new class extends Component
 
     public ?int $refusedRow = null;
 
-    public function confirmBalance(int $customerId, CutoverService $cutover): void
+    /** The go-live source note and balance date, as every balance confirmation needs them. */
+    private function validateBalanceDate(): void
     {
-        $this->resetValidation();
         $this->validate([
             'balanceSource' => ['required', 'string', 'max:500'],
             'balanceAsOf' => ['bail', 'required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
@@ -107,6 +108,19 @@ new class extends Component
                 }
             }],
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
+    }
+
+    public function confirmBalance(int $customerId, CutoverService $cutover): void
+    {
+        $this->resetValidation();
+        try {
+            $this->validateBalanceDate();
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // (Shown under the date at the top of the page too: confirming a row far down, nothing seemed to happen.)
+            $this->dispatch('toast', message: (string) collect($e->errors())->flatten()->first(), type: 'error');
+            throw $e;
+        }
+
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         // A balance other than the spreadsheet's needs a reason on the row, as a changed reading does: a sign typed
         // the wrong way turned an 800 debt into an 800 refundable credit with nothing to show for it.
@@ -166,11 +180,11 @@ new class extends Component
             $this->validate([
                 'balanceSource' => ['required', 'string', 'max:500'],
                 'balanceAsOf' => ['bail', 'required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString(), function (string $attribute, mixed $value, \Closure $fail): void {
-                // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
-                if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
-                    $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
-                }
-            }],
+                    // (Checked here, where the date is: refused later under another field, nothing showed on the page.)
+                    if (app(\App\Services\BillingPeriodService::class)->isClosed(Carbon::parse((string) $value))) {
+                        $fail(Carbon::parse((string) $value)->format('F Y').' is closed: date the opening balances in an open month.');
+                    }
+                }],
             ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.']);
             if (! $this->totalAgrees($review['importedTotal'])) {
                 throw ValidationException::withMessages(['expectedTotal' => 'Enter the spreadsheet\'s arrears total; it must equal the imported total before balances can be confirmed in bulk.']);
@@ -459,7 +473,7 @@ new class extends Component
                                             <div x-show="correcting" x-cloak class="flex flex-wrap items-start gap-2">
                                                 <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-36" aria-label="Corrected opening reading" />
                                                 <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the correction" class="w-64" />
-                                                <flux:button size="sm" wire:click="verifyReading({{ $installation->id }})">Save correction</flux:button>
+                                                <flux:button size="sm" wire:click="verifyReading({{ $installation->id }}, {{ \Illuminate\Support\Js::from((string) $installation->initial_reading) }})">Save correction</flux:button>
                                             </div>
                                             @if ($errorInstallationId === $installation->id)
                                                 @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror

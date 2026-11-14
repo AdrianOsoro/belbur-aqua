@@ -17,6 +17,7 @@ use App\Services\CutoverService;
 use App\Support\BusinessDate;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -102,6 +103,10 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
         // An opening balance date in a closed month is refused where the date is (nothing showed before).
         ->tap(fn () => BillingPeriod::query()->updateOrCreate(['period' => '2026-09-01'], ['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => $this->admin->id]))
         ->set('balanceSource', 'LIVE workbook')->set('balanceAsOf', '2026-09-30')->call('confirmBalance', $this->customer->id)->assertHasErrors('balanceAsOf')
+        // (Also as a toast: confirming a row far down the page, the message at the top went unseen.)
+        ->assertDispatched('toast', type: 'error', message: 'September 2026 is closed: date the opening balances in an open month.')
+        // One keystroke too many in the year ("20266") read as a date in 2006: refused, not saved twenty years back.
+        ->set('balanceAsOf', '20266-05-20')->call('confirmBalance', $this->customer->id)->assertHasErrors('balanceAsOf')
         ->tap(fn () => BillingPeriod::query()->where('period', '2026-09-01')->delete())
         ->set('balanceAsOf', now()->toDateString())
         // A balance other than the sheet's (here the sign typed the wrong way) needs a reason on the row.
@@ -144,3 +149,23 @@ it('corrects a verified opening reading while nothing has been read against the 
         ->and($event->previous_value)->toBe('1041.4256')
         ->and(CutoverEvent::query()->where('type', 'OPENING_READING')->count())->toBe(1);
 });
+
+it('refuses a correction of a verified opening reading made from a page showing an older value', function () {
+    $this->cutover->verifyOpeningReading($this->installation, '41.4256', $this->admin);
+    // Another administrator corrects it first; this page still shows 41.4256.
+    $this->cutover->verifyOpeningReading($this->installation, '320', $this->admin, 'Site visit', '41.4256');
+
+    expect(fn () => $this->cutover->verifyOpeningReading($this->installation, '310', $this->admin, 'Typo', '41.4256'))
+        ->toThrow(ValidationException::class, 'Another administrator corrected this meter\'s opening reading to 320.0000 meanwhile');
+    expect($this->installation->fresh()->initial_reading)->toBe('320.0000');
+
+    $this->actingAs($this->admin);
+    Livewire::test('admin.customers.cutover')
+        ->set('openingReadings.'.$this->installation->id, '330')->set('readingReasons.'.$this->installation->id, 'Checked again')
+        ->call('verifyReading', $this->installation->id, '320.0000')
+        ->assertHasNoErrors()->assertDispatched('toast', type: 'success', message: 'Opening reading corrected to 330.0000.');
+});
+
+it('refuses a date whose year has a figure too many or too few', function (string $value, bool $passes) {
+    expect(Validator::make(['d' => $value], ['d' => 'required|date'])->passes())->toBe($passes);
+})->with([['2026-05-20', true], ['2026-11-14T10:00', true], ['20266-05-20', false], ['0026-05-20', false], ['226-05-20', false]]);
