@@ -1895,3 +1895,28 @@ it('sends no thank-you text for an M-Pesa receipt re-dated out of a closed month
     expect($moved->paid_at->timezone('Africa/Nairobi')->toDateString())->toBe('2026-10-21')
         ->and((string) $moved->notes)->not->toContain('was closed');
 });
+
+it('treats a new charge after a bill text was edited as an account change', function () {
+    $installation = ($this->installation)();
+    $customer = $installation->connection->customer;
+    $edited = now()->copy();
+    $this->travel(1)->hours();
+    $application = app(ConnectionChangeService::class)->apply($customer, null, 'Plot 12', $this->admin);
+    app(ServiceFeeService::class)->create($application, '2500', '0', now(), $this->admin);
+
+    expect(BillTextInbox::accountChangedSince($customer->id, $edited))->toBeTrue();
+});
+
+it('asks an instalment reminder for what is still to pay on it, with today\'s figures', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '15', '2026-10-02'); // 1700
+    $customer = $installation->connection->customer;
+    $this->travel(1)->minutes();
+    $plan = app(CollectionAgreementService::class)->createPlan($customer, '1700', 2, now()->addDays(7), 'WEEKLY', $this->admin, notify: false);
+    $this->travel(1)->minutes();
+    // The first instalment and half the second paid: 425 is still to pay on the second.
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1275.00', 'CASH', now(), $this->admin, 'R37-PART');
+    $second = $plan->instalments()->orderBy('due_date')->get()[1];
+
+    expect(app(CustomerNotifications::class)->instalmentReminderBody($customer, $second->fresh()))->toContain('425.00')->not->toContain('850.00');
+});

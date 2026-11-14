@@ -12,6 +12,7 @@ use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
+use App\Services\CollectionAgreementService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\PaymentInstructions;
@@ -269,18 +270,36 @@ final class CustomerNotifications
         });
     }
 
+    /**
+     * An instalment reminder with today's figures: what is still to pay on it (part may be paid already), and at most
+     * what is owed (a credit since the plan left less than an instalment, and the text asked for it all).
+     */
+    public function instalmentReminderBody(Customer $customer, PaymentArrangementInstalment $instalment): string
+    {
+        $amount = Decimal::normalize((string) $instalment->amount);
+        $plan = $instalment->arrangement;
+        if ($plan !== null) {
+            $progress = app(CollectionAgreementService::class)->progress($plan);
+            if ($progress['nextDue']?->id === $instalment->id && $progress['nextDueAmount'] !== null && Decimal::compare($progress['nextDueAmount'], $amount) < 0) {
+                $amount = $progress['nextDueAmount'];
+            }
+        }
+        $owed = app(AccountService::class)->accountBalance($customer);
+        if (Decimal::compare($owed, $amount) < 0 && Decimal::compare($owed, '0') > 0) {
+            $amount = $owed;
+        }
+
+        return $this->render('instalment_reminder', $customer, [
+            '{amount}' => Decimal::format($amount), '{due}' => $instalment->due_date->format('j M Y'),
+        ]);
+    }
+
     /** @return SmsMessage|null the reminder (null when switched off, failed to queue, or already sent) */
     public function instalmentReminder(Customer $customer, PaymentArrangementInstalment $instalment): ?SmsMessage
     {
         $message = null;
         $this->safely('instalment_reminder', function () use ($customer, $instalment, &$message) {
-            // (At most what is owed: a credit since the plan left less than an instalment, and the text asked for it all.)
-            $owed = app(AccountService::class)->accountBalance($customer);
-            $amount = Decimal::compare($owed, (string) $instalment->amount) < 0 && Decimal::compare($owed, '0') > 0 ? $owed : (string) $instalment->amount;
-            $body = $this->render('instalment_reminder', $customer, [
-                '{amount}' => Decimal::format($amount), '{due}' => $instalment->due_date->format('j M Y'),
-            ]);
-            $message = $this->messenger->queue($customer, 'instalment_reminder', $body, 'instalment:'.$instalment->id);
+            $message = $this->messenger->queue($customer, 'instalment_reminder', $this->instalmentReminderBody($customer, $instalment), 'instalment:'.$instalment->id);
         });
 
         return $message?->fresh();

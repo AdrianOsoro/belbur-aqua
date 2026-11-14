@@ -683,6 +683,10 @@ final class Messenger
                 || app(CollectionAgreementService::class)->progress($plan)['nextDue']?->id !== $instalment->id) {
                 return 'Not sent: that instalment is paid, or the plan is no longer active.';
             }
+            // Written again with today's figures when it waited (paused: it asked for an amount a credit had since cut).
+            if ($from !== SmsMessage::QUEUED && $customer !== null && $message->edited_at === null) {
+                $this->freshBodies[$message->id] = app(CustomerNotifications::class)->instalmentReminderBody($customer, $instalment);
+            }
         }
         // A "could not read your meter" text after the meter was read and billed after all.
         if ($message->kind === 'missed_reading' && preg_match('/\Amissed:(\d+):(\d{4}-\d{2})/', (string) $message->subject, $m) === 1

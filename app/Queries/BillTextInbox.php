@@ -92,7 +92,11 @@ final class BillTextInbox
         return array_values(array_map('intval', DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->pluck('id')->all()));
     }
 
-    /** Whether a payment, reversal or adjustment touched the customer's account after the moment given. */
+    /**
+     * Whether anything in the text's TOTAL DUE changed after the moment given: a payment, reversal or adjustment, a
+     * reading correction, or a new charge (a new-service or reconnection fee, a bill on another connection: an edited
+     * text was sent asking for 805.61 when 3,305.61 was owed).
+     */
     public static function accountChangedSince(int $customerId, mixed $since): bool
     {
         return DB::table('payments')->where('customer_id', $customerId)
@@ -100,7 +104,12 @@ final class BillTextInbox
             || DB::table('account_adjustments')->where('customer_id', $customerId)->where('created_at', '>', $since)->exists()
             // A reading correction changes the bill itself.
             || DB::table('bill_revisions')->join('bills', 'bills.id', '=', 'bill_revisions.bill_id')->join('connections', 'connections.id', '=', 'bills.connection_id')
-                ->where('connections.customer_id', $customerId)->where('bill_revisions.created_at', '>', $since)->exists();
+                ->where('connections.customer_id', $customerId)->where('bill_revisions.created_at', '>', $since)->exists()
+            || DB::table('service_fees')->join('connections', 'connections.id', '=', 'service_fees.connection_id')
+                ->where('connections.customer_id', $customerId)->where('service_fees.created_at', '>', $since)->exists()
+            || DB::table('reconnection_requests')->where('customer_id', $customerId)->where('created_at', '>', $since)->exists()
+            || DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
+                ->where('connections.customer_id', $customerId)->where('bills.created_at', '>', $since)->exists();
     }
 
     /** Why a reading should be checked before its bill is texted, or null when it looks normal. */

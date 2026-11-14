@@ -144,7 +144,7 @@ class CollectionAgreementService
     /**
      * Where a plan stands today.
      *
-     * @return array{paid: string, expected: string, required: string, newBills: string, nextDue: ?PaymentArrangementInstalment, onTrack: bool, complete: bool, shortfall: string}
+     * @return array{paid: string, expected: string, required: string, newBills: string, nextDue: ?PaymentArrangementInstalment, nextDueAmount: ?string, onTrack: bool, complete: bool, shortfall: string}
      */
     public function progress(PaymentArrangement $plan, ?CarbonInterface $on = null): array
     {
@@ -265,10 +265,14 @@ class CollectionAgreementService
         }
         $running = '0.00';
         $next = null;
+        $nextAmount = null;
         foreach ($instalments as $instalment) {
             $running = Decimal::add($running, (string) $instalment->amount);
             if (Decimal::compare($covered, $running) < 0) {
                 $next = $instalment;
+                // What is still to pay on it: part of it may be paid already.
+                $left = Decimal::subtract($running, $covered);
+                $nextAmount = Decimal::compare($left, (string) $instalment->amount) < 0 ? $left : Decimal::normalize((string) $instalment->amount);
                 break;
             }
         }
@@ -279,6 +283,7 @@ class CollectionAgreementService
             'required' => $required,
             'newBills' => Decimal::normalize($newBillsTotal),
             'nextDue' => $next,
+            'nextDueAmount' => $nextAmount,
             'onTrack' => Decimal::compare($shortfall, '0') <= 0,
             'complete' => Decimal::compare($paid, $required) >= 0,
             'shortfall' => Decimal::compare($shortfall, '0') > 0 ? $shortfall : '0.00',
