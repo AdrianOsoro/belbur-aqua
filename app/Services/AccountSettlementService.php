@@ -160,6 +160,11 @@ class AccountSettlementService
         // (From the second of the write-off: timestamps are to the second, and a payment in that second was
         // treated as written-off money.)
         $paidSince = Decimal::normalize((string) Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('created_at', '>=', $lastWriteOff)->sum('amount'));
+        // A payment from before the write-off, corrected since (reversed and recorded again, moved away and
+        // back, an M-Pesa receipt reversed and assigned again), comes back as a new row dated now. That money
+        // was already counted before the write-off: without this the written-off debt became refundable.
+        $paidSince = Decimal::subtract($paidSince, Decimal::normalize((string) Payment::query()->where('customer_id', $customer->id)
+            ->where('created_at', '<', $lastWriteOff)->where('reversed_at', '>=', $lastWriteOff)->sum('amount')));
         // ... less what has gone out of it since: refunds and other debits, new bills and fees. Without this a
         // payment refunded once counted again, and the written-off debt was paid out as cash.
         $chargedSince = Decimal::add(Decimal::add(

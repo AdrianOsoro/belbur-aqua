@@ -28,6 +28,7 @@ use App\Services\CutoverService;
 use App\Services\EstimationService;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\MeterStockService;
+use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use App\Services\ServiceFeeService;
@@ -676,6 +677,33 @@ it('does not refund a payment after a write-off that went on a new charge', func
 
     expect(AccountSettlementService::refundableCredit($customer, '500.00'))->toBe('0.00');
 });
+
+it('does not make written-off debt refundable when a payment from before the write-off is corrected', function (string $how) {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-10-01', '5', '2026-11-02'); // 700
+    $customer = $installation->connection->customer;
+    $payment = app(PaymentService::class)->recordAndAllocate($customer, null, '300.00', 'CASH', now(), $this->admin, 'R18-1');
+    $this->travel(1)->hours();
+    $settle = app(AccountSettlementService::class);
+    $settle->writeOff($customer, '400', 'Hardship case agreed by the office', $this->admin);
+    AccountAdjustment::query()->create(['customer_id' => $customer->id, 'type' => 'CREDIT_ADJUSTMENT', 'amount' => '200.00', 'adjustment_date' => now()->toDateString(),
+        'reason' => 'Bill corrected', 'created_by' => $this->admin->id]);
+    expect(AccountSettlementService::refundableCredit($customer, '200.00'))->toBe('0.00');
+    $this->travel(1)->hours();
+
+    $reversals = app(PaymentReversalService::class);
+    match ($how) {
+        're-recorded' => [$reversals->reverse($payment, $this->admin, 'Wrong receipt number typed'),
+            app(PaymentService::class)->recordAndAllocate($customer, null, '300.00', 'CASH', now(), $this->admin, 'R18-1B')],
+        'moved away and back' => $reversals->transfer(
+            $reversals->transfer($payment, Customer::create(['customer_number' => 'R18-O', 'name' => 'Other', 'status' => 'ACTIVE']), $this->admin, 'Recorded on the wrong account'),
+            $customer, $this->admin, 'Moved back: it was right'),
+    };
+
+    expect(app(AccountService::class)->accountBalance($customer))->toBe('-200.00')
+        ->and(AccountSettlementService::refundableCredit($customer, '200.00'))->toBe('0.00')
+        ->and(fn () => $settle->refundCredit($customer, '200', 'cash', '', 'Moving out', $this->admin))->toThrow(ValidationException::class);
+})->with(['re-recorded', 'moved away and back']);
 
 it('moves one meter-fault job on a change of owner when a second was made by hand', function () {
     $installation = ($this->installation)();
