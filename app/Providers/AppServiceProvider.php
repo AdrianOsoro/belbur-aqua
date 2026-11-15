@@ -11,10 +11,12 @@ use App\Sms\SmsGateway;
 use App\Support\BusinessDate;
 use App\Support\Settings;
 use App\Support\Staff;
+use App\Support\SystemHealth;
 use App\Validation\Validator;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Foundation\Events\DiagnosingHealth;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
@@ -75,6 +77,9 @@ class AppServiceProvider extends ServiceProvider
 
         // Last sign-in on the Staff page (password, two-factor and passkey sign-ins all fire Login). A
         // query update with an explicit offset: no activity-log entry, no session-timezone ambiguity.
+        // /up fails when the database, the scheduler or the disk does (SystemHealth::diagnose).
+        Event::listen(DiagnosingHealth::class, fn () => SystemHealth::diagnose());
+
         Event::listen(Login::class, function (Login $event): void {
             if ($event->user instanceof User) {
                 User::query()->whereKey($event->user->getKey())->update(['last_login_at' => BusinessDate::instant(now())]);

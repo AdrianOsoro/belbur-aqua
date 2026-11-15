@@ -430,21 +430,32 @@ Artisan::command('system:alert', function () {
 })->purpose('Text the staff alert phones when something needs attention (errors, failed tasks, stopped worker)');
 
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
-Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+// Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
+// lasts a day and the next run of that task is skipped.
+Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
-Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('sms:retry-failed')->dailyAt('08:45')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('sms:recover')->everyFifteenMinutes()->withoutOverlapping();
-Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('billing:month-end')->dailyAt('06:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('reconnections:advance')->everyTenMinutes()->withoutOverlapping();
-Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('sms:retry-failed')->dailyAt('08:45')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('sms:recover')->everyFifteenMinutes()->withoutOverlapping(10);
+Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('billing:month-end')->dailyAt('06:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('reconnections:advance')->everyTenMinutes()->withoutOverlapping(10);
+Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue
 // worker, and a text to the staff alert phones (at most once a day for the same problems).
 Schedule::call(fn () => SystemHealth::beat('scheduler'))->everyFiveMinutes()->name('scheduler-heartbeat');
 Schedule::job(new QueueHeartbeat)->everyFiveMinutes();
-Schedule::command('system:alert')->hourly()->between('7:00', '21:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('system:alert')->hourly()->between('7:00', '21:00')->timezone(BusinessDate::timezone())->withoutOverlapping(50);
+
+// Housekeeping: rows nothing else removes. The database cache deletes an expired key only when it is read
+// again, and many keys never are (inbound text limits, early delivery reports, abandoned import plans).
+Schedule::call(function () {
+    DB::table((string) (config('cache.stores.database.table') ?: 'cache'))->where('expiration', '<', now()->getTimestamp())->delete();
+    DB::table((string) (config('cache.stores.database.lock_table') ?: 'cache_locks'))->where('expiration', '<', now()->getTimestamp())->delete();
+})->dailyAt('03:00')->timezone(BusinessDate::timezone())->name('prune-expired-cache')->withoutOverlapping(60);
+Schedule::command('queue:prune-failed --hours=720')->dailyAt('03:10')->timezone(BusinessDate::timezone());
+Schedule::command('auth:clear-resets')->dailyAt('03:15')->timezone(BusinessDate::timezone());

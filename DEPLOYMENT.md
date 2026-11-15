@@ -9,7 +9,7 @@ A single Ubuntu 24.04 EC2 instance running nginx, PHP-FPM, PostgreSQL, a queue w
 | PHP 8.4 + nginx | the web app | 2, 5 |
 | PostgreSQL 16+ with `pg_trgm` and `btree_gist` | all data; fast customer search; tariff periods per category | 3 |
 | **Queue worker** (Supervisor) | customer imports, data health re-runs, text messages | 6 |
-| **Scheduler** (cron) | nightly data health scan (02:00), daily SMS reminders and disconnection warnings (09:00) | 7 |
+| **Scheduler** (cron) | month-end estimates, payment plans, reminders and warnings, reconnections, health checks (full list in §7) | 7 |
 | **Backups** | the database and the private files (meter photos, import uploads) | 8 |
 
 If the queue worker or the scheduler is not running, nothing breaks loudly: imports stay queued, messages are not sent and the data health page goes stale. Check both after every deploy (section 10).
@@ -32,12 +32,19 @@ sudo add-apt-repository -y ppa:ondrej/php && sudo apt update
 sudo apt -y install php8.4-fpm php8.4-cli php8.4-pgsql php8.4-bcmath php8.4-mbstring php8.4-xml \
   php8.4-curl php8.4-zip php8.4-intl php8.4-gd
 curl -sS https://getcomposer.org/installer | php && sudo mv composer.phar /usr/local/bin/composer
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt -y install nodejs
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt -y install nodejs
 sudo ufw allow OpenSSH && sudo ufw allow 'Nginx Full' && sudo ufw enable
 sudo dpkg-reconfigure -plow unattended-upgrades
+# 2 GB of swap, so a busy moment slows the server down instead of the kernel killing PostgreSQL.
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab && echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swap.conf
 ```
 
-Uploads: customer imports go up to 5 MB and meter photos up to 8 MB. In `/etc/php/8.4/fpm/php.ini` set `upload_max_filesize = 10M`, `post_max_size = 12M`, `memory_limit = 512M`, then `sudo systemctl restart php8.4-fpm`.
+**Security updates.** Ubuntu's automatic updates skip the PHP packages (they come from the `ondrej/php` PPA) and never restart the server, so kernel fixes wait for a reboot nobody does. In `/etc/apt/apt.conf.d/50unattended-upgrades` add `"origin=LP-PPA-ondrej-php";` to `Unattended-Upgrade::Origins-Pattern`, and set `Unattended-Upgrade::Automatic-Reboot "true";` with `Unattended-Upgrade::Automatic-Reboot-Time "01:00";` (UTC: 04:00 in Nairobi, after the backup and the data health scan). Check `systemctl is-enabled nginx php8.4-fpm postgresql supervisor cron` says `enabled` for each, so everything comes back after the reboot.
+
+**PHP.** Customer imports go up to 5 MB and meter photos up to 8 MB. In `/etc/php/8.4/fpm/php.ini` set `upload_max_filesize = 10M`, `post_max_size = 12M`, `memory_limit = 256M`. In `/etc/php/8.4/fpm/pool.d/www.conf` set `user = belbur` and `group = www-data` (keep `listen.owner = www-data`), `pm.max_children = 4` and `request_terminate_timeout = 310`. The web app then runs as the same user as the queue worker and the scheduler: otherwise whichever writes the day's log file first locks the other out of it, and errors are lost. Then `sudo systemctl restart php8.4-fpm`.
+
+**PostgreSQL** on a 2 GB server: in `/etc/postgresql/16/main/postgresql.conf` (your version number) set `shared_buffers = 256MB` and `log_min_duration_statement = 500ms` (slow queries go to the PostgreSQL log), then `sudo systemctl restart postgresql`.
 
 ## 3. PostgreSQL
 
@@ -63,7 +70,7 @@ git clone https://github.com/<your-account>/belbur-aqua.git /var/www/belbur-aqua
 cd /var/www/belbur-aqua
 composer install --no-dev --optimize-autoloader
 npm ci && npm run build
-cp .env.example .env && php artisan key:generate
+cp .env.example .env && chmod 640 .env && php artisan key:generate
 ```
 
 Edit `.env`:
@@ -117,8 +124,9 @@ Then:
 php artisan migrate --force
 php artisan db:seed --class=AdminUserSeeder --force
 php artisan storage:link
-php artisan config:cache && php artisan route:cache && php artisan view:cache
+php artisan optimize
 chmod -R ug+rwX storage bootstrap/cache && sudo chgrp -R www-data storage bootstrap/cache
+chmod 640 .env bootstrap/cache/config.php   # both hold every secret
 ```
 
 Sign in as the administrator and add the rest of the staff under **Administration → Staff**. Remove `BELBUR_ADMIN_PASSWORD` from `.env` afterwards.
@@ -128,12 +136,19 @@ Sign in as the administrator and add the rest of the staff under **Administratio
 `/etc/nginx/sites-available/belbur-aqua`:
 
 ```nginx
+# The callback URLs carry their secret token in the path: keep them out of the access log.
+map $request_uri $belbur_loggable {
+    ~^/(mpesa|sms|backups/report)/  0;
+    default                         1;
+}
+
 server {
     listen 80;
     server_name billing.example.co.ke;
     root /var/www/belbur-aqua/public;
     index index.php;
     client_max_body_size 12M;
+    access_log /var/log/nginx/access.log combined if=$belbur_loggable;
 
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
@@ -145,7 +160,9 @@ server {
     location ~ \.php$ {
         include snippets/fastcgi-php.conf;
         fastcgi_pass unix:/run/php/php8.4-fpm.sock;
-        fastcgi_read_timeout 120;
+        # A little above the longest page action (300 s, e.g. confirming opening balances): a shorter limit
+        # shows the administrator an error while the work carries on, inviting a second run.
+        fastcgi_read_timeout 310;
     }
     location ~ /\.(?!well-known) { deny all; }
 }
@@ -165,7 +182,7 @@ Certbot installs automatic renewal.
 
 ```ini
 [program:belbur-queue]
-command=php /var/www/belbur-aqua/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+command=php -d memory_limit=512M /var/www/belbur-aqua/artisan queue:work --sleep=3 --tries=3 --max-time=3600 --memory=256
 user=belbur
 numprocs=1
 autostart=true
@@ -183,7 +200,23 @@ sudo supervisorctl reread && sudo supervisorctl update && sudo supervisorctl sta
 
 ## 7. Scheduler (cron)
 
-The scheduler runs, each day (Nairobi time): `data-health:scan` at 02:00, `collections:review-plans` at 08:30 (payment plans kept or broken, instalment reminders, stale disconnection jobs and reconnection approvals), `sms:collections` at 09:00 (overdue reminders and disconnection warnings), and `collections:field-list` at 09:30 (when `BILLING_AUTO_FIELD_AFTER_DAYS` or the matching setting is above 0, adding warned customers to the field job list).
+The scheduler runs (Nairobi time; AUTOMATION.md explains each):
+
+| When | Task |
+|---|---|
+| 02:00 | `data-health:scan` |
+| 03:00, 03:10, 03:15 | housekeeping: expired cache rows, failed jobs older than 30 days, used password-reset links |
+| 06:00 | `billing:month-end` (estimates unread meters, closes the month) |
+| 06:30 | `jobs:recurring` |
+| 07:30 | `admin:digest` |
+| 08:30 | `collections:review-plans` |
+| 08:45 | `sms:retry-failed` |
+| 09:00 | `sms:collections` (overdue reminders and disconnection warnings) |
+| 09:30 | `collections:field-list` |
+| every 10 min | `reconnections:advance` |
+| every 15 min | `sms:recover` |
+| every 5 min | the scheduler and queue heartbeats |
+| hourly 07:00–21:00 | `system:alert` |
 
 ```sh
 sudo -iu belbur crontab -e
@@ -191,7 +224,7 @@ sudo -iu belbur crontab -e
 * * * * * cd /var/www/belbur-aqua && php artisan schedule:run >> /dev/null 2>&1
 ```
 
-Check with `php artisan schedule:list`: it shows `data-health:scan` at 02:00 and `sms:collections` at 09:00 Nairobi time (23:00 and 06:00 UTC).
+Check with `php artisan schedule:list`: it shows every row of the table above, in UTC (three hours earlier: `data-health:scan` at 23:00, `sms:collections` at 06:00).
 
 ## 8. Backups
 
@@ -228,6 +261,7 @@ sudo install -o root -g belbur -m 640 deploy/backup/backup.env.example /etc/belb
 sudo install -d -o belbur -g belbur -m 700 /var/backups/belbur
 sudo install -o belbur -g adm -m 640 /dev/null /var/log/belbur-backup.log
 sudo install -o root -g root -m 644 deploy/backup/belbur-backup.cron /etc/cron.d/belbur-backup
+printf '/var/log/belbur-backup.log {\n  weekly\n  rotate 8\n  compress\n  missingok\n  notifempty\n  create 640 belbur adm\n}\n' | sudo tee /etc/logrotate.d/belbur-backup
 ```
 
 Re-run the `install` lines for the scripts after a release that changes them.
@@ -247,23 +281,31 @@ Also keep **EBS snapshots** of the volume daily via Amazon Data Lifecycle Manage
 ## 9. Deploying an update
 
 ```sh
-cd /var/www/belbur-aqua
-php artisan down --retry=60
-git pull
-composer install --no-dev --optimize-autoloader
-npm ci && npm run build
-php artisan migrate --force
-php artisan config:cache && php artisan route:cache && php artisan view:cache
-php artisan queue:restart
-php artisan up
+sudo -iu belbur /var/www/belbur-aqua/deploy/deploy.sh          # the latest main
+sudo -iu belbur /var/www/belbur-aqua/deploy/deploy.sh v1.4.0   # or a tag or commit
 ```
 
-`queue:restart` makes the worker load the new code once its current job finishes. **Take a database backup before any release with migrations**; some (for example dropping retired tables) cannot be undone from the app.
+The script (`deploy/deploy.sh`) stops at the first failed step and prints how to go back to the previous release. It:
+
+1. puts the site in maintenance mode;
+2. stops the queue worker, which waits for a running import to finish instead of changing the database under it;
+3. checks out the release and installs dependencies and assets;
+4. **backs up the database** (§8) when the release has migrations, then migrates;
+5. rebuilds the caches, keeps `.env` and the cached config readable by the app only, starts the worker, leaves maintenance mode, and checks `/up`.
+
+Once, as root, let `belbur` stop and start the worker (`sudo visudo -f /etc/sudoers.d/belbur`):
+
+```text
+belbur ALL=(root) NOPASSWD: /usr/bin/supervisorctl stop belbur-queue, /usr/bin/supervisorctl start belbur-queue
+```
+
+Deploy outside 01:30–02:30 (backup and data health scan) and 08:30–09:45 (the morning texts). While the site is down, text delivery reports and M-Pesa callbacks get 503 and are sent again by the provider.
 
 ## 10. After every deploy, check
 
 - `sudo supervisorctl status belbur-queue` shows RUNNING.
-- `php artisan schedule:list` lists both scheduled commands.
+- `php artisan schedule:list` lists every task in the §7 table.
+- `curl -fsS https://<your site>/up` answers (the script checks this too).
 - **Reports → Data health → Re-run checks** finishes within a minute (proves the worker runs). System integrity should be all passed.
 - **Administration → Messages** shows messages as *Sent* once Africa's Talking is configured (or *Logged* if intentionally not).
 - `storage/logs/laravel-*.log` has no new errors.
@@ -292,7 +334,11 @@ MPESA_CONSUMER_KEY=...from the Daraja app...
 MPESA_CONSUMER_SECRET=...
 MPESA_CALLBACK_TOKEN=a-random-secret-of-at-least-32-characters
 MPESA_C2B_ENABLED=true
+# Safaricom's callback addresses (ask Safaricom or Daraja support for the current list), comma separated.
+MPESA_ALLOWED_IPS=...
 ```
+
+Matched payments are recorded automatically (*Settings → Automation*) **only when `MPESA_ALLOWED_IPS` is set**. With the URL token alone, anyone who saw the callback URL could post a payment that clears a debt and reconnects the water; until the list is set, matched payments wait on *M-Pesa payments* for an administrator.
 
 ```sh
 php artisan config:cache
@@ -312,7 +358,7 @@ Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer
 
 **Delivery reports.** In the Africa's Talking dashboard set the delivery-reports callback to `https://<your site>/sms/delivery/<SMS_INBOUND_TOKEN>` (the same secret). Each text then shows *Delivered*, or *Failed* with the reason in plain words (phone off, blocked promotional texts, no credit), and texts that did not arrive this week appear on the dashboard's Today list. The dashboard also warns when the credit falls below `SMS_LOW_BALANCE` (default KES 500, also on Settings → Text messages).
 
-**Bill texts wait for approval.** With `SMS_BILL_REVIEW=true` (the default) no bill is texted until an administrator approves it on *Messages → Bill texts to approve*, which shows each reading next to the meter's usual use and marks the ones to check. Correcting a reading updates its waiting text.
+**Bill texts that look wrong wait for approval.** Bill texts are sent when the bill is issued. With `SMS_BILL_REVIEW=true` (the default) and the owner's policy of 15 Nov 2026 (only flagged texts held), a text waits on *Messages → Bill texts to approve* when its reading looks unusual: no photo, or well above the meter's usual use. That page shows each reading next to the usual use. Correcting a reading updates its waiting text.
 
 **Customers texting in.** Set `SMS_INBOUND_TOKEN` to a random secret of at least 32 characters and, in the Africa's Talking dashboard, set the incoming-messages callback to `https://<your site>/sms/inbound/<that token>`. A customer who texts `BAL` gets their balance and payment details back; any other text gets a short help reply. One reply per number every ten minutes; numbers on no account get no reply.
 
@@ -324,7 +370,7 @@ Belbur already has an Africa's Talking account: put its username and API key in 
 
 - **Alert texts.** Put the staff phones to text in *Settings → Text messages → Staff phones for system alerts*. Between 07:00 and 21:00 the scheduler checks every hour, and texts those phones when something needs attention. It texts at most once a day for the same problems; a new problem texts again. The text is sent directly, not through the queue, so it still goes out when the queue worker is what stopped. It follows the text-message switches: in test mode only the test phones get it, and while texts are paused it waits as Paused.
 - **Stopped worker or scheduler.** Both leave a sign of life every 5 minutes. After 15 minutes without one, it is reported. This needs the scheduler cron line (§7) and Supervisor (§6). It is checked in production only; set `MONITORING_EXPECTED=true` to check elsewhere.
-- **The whole site down.** Nothing on the server can report that, so add a free outside check. In UptimeRobot (or a similar service), create an HTTPS monitor for `https://<your site>/up` every 5 minutes. Point its alerts at the phone app or email of whoever looks after the server.
+- **The whole site down.** Nothing on the server can report that, so add a free outside check. In UptimeRobot (or a similar service), create an HTTPS monitor for `https://<your site>/up` every 5 minutes. Point its alerts at the phone app or email of whoever looks after the server. `/up` fails (500) not only when the site is down but also when the database cannot be reached, the scheduler has stopped for 15 minutes (production only), or less than 10% of the disk is free (`MONITORING_MIN_FREE_DISK_PERCENT`): the alert text cannot report those, since it needs all three.
 - **Optional.** For full error details with stack traces, connect an error-reporting service such as Sentry. Server errors are still kept on the System health page and in `storage/logs/laravel.log`.
 
 ## 15. Administrator sign-in

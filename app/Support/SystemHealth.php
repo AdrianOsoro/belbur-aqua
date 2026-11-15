@@ -8,6 +8,7 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -54,6 +55,29 @@ final class SystemHealth
         $at = Cache::get('health:'.$what);
 
         return is_int($at) ? CarbonImmutable::createFromTimestamp($at) : null;
+    }
+
+    /**
+     * The /up check an outside monitor calls (DEPLOYMENT.md, UptimeRobot): throws, so /up answers 500, when the
+     * database cannot be reached, the scheduler has stopped (when expected), or the disk is nearly full. These
+     * are the failures the staff alert text cannot report, since it needs all three. The queue worker is left
+     * out: one long import can legitimately keep it quiet for 15 minutes.
+     */
+    public static function diagnose(): void
+    {
+        DB::select('select 1');
+        if ((bool) config('monitoring.expected')) {
+            $beat = self::lastBeat('scheduler');
+            if ($beat === null || $beat->lt(now()->subMinutes(max(5, (int) config('monitoring.heartbeat_minutes', 15))))) {
+                throw new RuntimeException('The scheduler has not run '.($beat ? 'since '.$beat->toIso8601String() : 'yet').'.');
+            }
+        }
+        $free = @disk_free_space(storage_path());
+        $total = @disk_total_space(storage_path());
+        $minimum = (float) config('monitoring.min_free_disk_percent', 10);
+        if ($free !== false && $total !== false && $total > 0 && $free / $total * 100 < $minimum) {
+            throw new RuntimeException('Less than '.$minimum.'% of the disk is free.');
+        }
     }
 
     /**
