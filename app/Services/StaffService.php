@@ -41,6 +41,7 @@ class StaffService
         return DB::transaction(function () use ($actor, $user, $name, $email, $role) {
             $actor = Staff::admin($actor);
             $user = $this->lockedAdmins($user);
+            $this->assertNotSystem($user);
             if ($user->is($actor) && $role !== Staff::ADMIN) {
                 throw ValidationException::withMessages(['role' => 'You cannot remove your own administrator role. Ask another administrator.']);
             }
@@ -63,6 +64,7 @@ class StaffService
         return DB::transaction(function () use ($actor, $user, $active) {
             $actor = Staff::admin($actor);
             $user = $this->lockedAdmins($user);
+            $this->assertNotSystem($user);
             if (! $active) {
                 if ($user->is($actor)) {
                     throw ValidationException::withMessages(['active' => 'You cannot deactivate your own account.']);
@@ -86,6 +88,7 @@ class StaffService
         DB::transaction(function () use ($actor, $user, $password) {
             Staff::admin($actor);
             $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            $this->assertNotSystem($user);
             $user->update(['password' => $password]);
             $this->endSessions($user);
             ActivityLog::record('password_reset', $user, description: 'Password reset by an administrator');
@@ -102,9 +105,18 @@ class StaffService
 
     private function assertAnotherActiveAdmin(User $user): void
     {
-        $others = User::query()->where('role', Staff::ADMIN)->where('active', true)->whereKeyNot($user->id)->exists();
+        // The automatic account is not a person who can administer anything.
+        $others = User::query()->where('role', Staff::ADMIN)->where('active', true)->where('is_system', false)->whereKeyNot($user->id)->exists();
         if (! $others) {
             throw ValidationException::withMessages(['role' => 'This is the only active administrator. Make someone else an administrator first.']);
+        }
+    }
+
+    /** The automatic account (Staff::automatic) is the system's own: nobody edits, deactivates or signs in as it. */
+    private function assertNotSystem(User $user): void
+    {
+        if ($user->is_system) {
+            throw ValidationException::withMessages(['email' => 'The automatic account is managed by the system and cannot be changed.']);
         }
     }
 

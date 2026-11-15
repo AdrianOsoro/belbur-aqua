@@ -177,9 +177,19 @@ describe('Safaricom notifications (Daraja C2B)', function () {
             ->and(Payment::query()->where('transaction_reference', 'RKTQDM7W6S')->exists())->toBeFalse();
     });
 
+    it('leaves matched payments for an administrator while callbacks are not limited to Safaricom', function () {
+        // Only the URL token guards the callback then: a leaked URL must not clear a debt and reconnect the water.
+        config(['mpesa.c2b.auto_record' => true, 'mpesa.c2b.allowed_ips' => []]);
+
+        ($this->notify)()->assertOk();
+
+        expect(MpesaTransaction::query()->sole()->status)->toBe('MATCHED')
+            ->and(Payment::query()->where('transaction_reference', 'RKTQDM7W6S')->exists())->toBeFalse();
+    });
+
     it('records matched payments straight away once automatic recording is set up', function () {
         $this->artisan('mpesa:system-user')->assertSuccessful();
-        config(['mpesa.c2b.auto_record' => true]);
+        config(['mpesa.c2b.auto_record' => true, 'mpesa.c2b.allowed_ips' => ['127.0.0.1']]);
 
         ($this->notify)()->assertOk();
 

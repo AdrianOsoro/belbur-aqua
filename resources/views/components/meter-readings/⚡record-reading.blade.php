@@ -26,6 +26,8 @@ new class extends Component
     public $photo = null;
 
     public string $search = '';
+    /** Set only on the server (selectConnection, mount), which allow agents active connections only. */
+    #[Locked]
     public ?int $selectedConnectionId = null;
     #[Locked]
     public ?int $selectedInstallationId = null;
