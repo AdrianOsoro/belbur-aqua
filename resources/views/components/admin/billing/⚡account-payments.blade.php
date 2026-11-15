@@ -140,7 +140,7 @@ new class extends Component
                             @endif
                         </td>
                         <td class="ba-table-actions text-right whitespace-nowrap">
-                            <a href="{{ route('admin.payments.receipt', $payment) }}" target="_blank" rel="noopener" class="text-sm font-medium text-teal-700 underline-offset-2 hover:underline ba-touch-link">Receipt</a>
+                            <a href="{{ route('admin.payments.receipt', $payment) }}" target="_blank" rel="noopener" class="text-sm font-medium text-accent underline-offset-2 hover:underline ba-touch-link">Receipt</a>
                             @if (! $payment->reversed_at)
                                 <flux:dropdown align="end">
                                     <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="Correct payment {{ $payment->payment_number }}" />
@@ -153,7 +153,7 @@ new class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="6" class="p-6 text-center text-zinc-500">No payments yet.</td></tr>
+                    <tr><td colspan="6" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="No payments yet">Payments recorded for this customer, by hand or from M-Pesa, are listed here.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -198,7 +198,7 @@ new class extends Component
 
                 @if ($mode === 'move')
                     @if ($transferTo)
-                        <div class="flex items-center justify-between rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm">
+                        <div class="flex items-center justify-between rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-sm">
                             <span><strong>{{ $transferTo->name }}</strong> · {{ $transferTo->customer_number }}</span>
                             <flux:button size="sm" variant="ghost" wire:click="$set('transferToId', null)">Change</flux:button>
                         </div>
@@ -207,7 +207,7 @@ new class extends Component
                         @if ($matches->isNotEmpty())
                             <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
                                 @foreach ($matches as $match)
-                                    <li><button type="button" wire:click="chooseCustomer({{ $match->id }})" class="w-full px-3 py-3 text-left text-sm hover:bg-teal-50 focus-visible:bg-teal-50">
+                                    <li><button type="button" wire:click="chooseCustomer({{ $match->id }})" class="w-full px-3 py-3 text-left text-sm hover:bg-accent-soft focus-visible:bg-accent-soft">
                                         <strong>{{ $match->name }}</strong> · {{ $match->customer_number }}@if ($match->phone) · {{ $match->phone }}@endif
                                     </button></li>
                                 @endforeach

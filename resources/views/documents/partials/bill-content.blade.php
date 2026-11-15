@@ -19,7 +19,7 @@
         </div>
         <div>
             <div class="label">Issued</div>
-            <div>{{ $bill->created_at?->format('j M Y') ?? '—' }}</div>
+            <div>{{ $bill->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') ?? '—' }}</div>
         </div>
         <div>
             <div class="label">Due date</div>
@@ -30,9 +30,9 @@
     <table>
         <thead><tr><th>Meter reading</th><th class="num">Value (m³)</th></tr></thead>
         <tbody>
-            <tr><td>Previous reading</td><td class="num">{{ \App\Support\Decimal::format((string) $bill->previous_reading, 4) }}</td></tr>
-            <tr><td>{{ $bill->meterReading?->is_estimated ? 'ESTIMATED reading' : 'Current reading' }}{{ $bill->meterReading?->reading_date ? ' ('.$bill->meterReading->reading_date->format('j M Y').')' : '' }}</td><td class="num">{{ \App\Support\Decimal::format((string) $bill->current_reading, 4) }}</td></tr>
-            <tr><td><strong>Water used</strong></td><td class="num"><strong>{{ \App\Support\Decimal::format((string) $bill->consumption, 4) }}</strong></td></tr>
+            <tr><td>Previous reading</td><td class="num"><x-ui.meter-register size="sm" :value="(string) $bill->previous_reading" :align-with="(string) $bill->current_reading" /></td></tr>
+            <tr><td>{{ $bill->meterReading?->is_estimated ? 'ESTIMATED reading' : 'Current reading' }}{{ $bill->meterReading?->reading_date ? ' ('.$bill->meterReading->reading_date->format('j M Y').')' : '' }}</td><td class="num"><x-ui.meter-register size="sm" :value="(string) $bill->current_reading" :align-with="(string) $bill->previous_reading" /></td></tr>
+            <tr><td><strong>Water used</strong></td><td class="num"><strong>{{ \App\Support\Decimal::quantity((string) $bill->consumption) }}</strong></td></tr>
         </tbody>
     </table>
 

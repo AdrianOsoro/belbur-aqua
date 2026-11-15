@@ -192,7 +192,7 @@ new class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="7" class="p-6 text-center text-zinc-500">No account activity yet.</td></tr>
+                    <tr><td colspan="7" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="No account activity yet">Bills, fees, payments and adjustments appear here in date order.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -215,7 +215,7 @@ new class extends Component
         :confirmLabel="$pendingLink ? 'Link credit' : ($pendingAction === 'undo' ? 'Undo debit' : 'Waive fee')">
         <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
             <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $customer->name }} · {{ $customer->customer_number }}</dd>
-            <dt class="text-zinc-500">{{ ucfirst($pendingWhat) }}</dt><dd><x-ui.money :amount="$pendingAmount" class="font-semibold text-zinc-900" />@if ($pendingCharge?->created_at) · {{ $pendingCharge->created_at->format('j M Y') }}@endif</dd>
+            <dt class="text-zinc-500">{{ ucfirst($pendingWhat) }}</dt><dd><x-ui.money :amount="$pendingAmount" class="font-semibold text-zinc-900" />@if ($pendingCharge?->created_at) · {{ $pendingCharge->created_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}@endif</dd>
             @if ($pendingLink)
                 <dt class="text-zinc-500">Credit</dt><dd>ADJ-{{ $pendingLink->id }} · <x-ui.money :amount="(string) $pendingLink->amount" /> · {{ $pendingLink->adjustment_date->format('j M Y') }}: {{ \Illuminate\Support\Str::limit($pendingLink->reason, 80) }}</dd>
             @endif

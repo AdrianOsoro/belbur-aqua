@@ -143,12 +143,12 @@ it('loads full open details and current recovery links without extra render quer
     $accountUrl = route('admin.billing.accounts.show', $this->connection->customer_id);
     $component->assertViewHas('billingUrl', $billingUrl)->assertViewHas('correctionUrl', $correctionUrl)
         ->assertViewHas('accountUrl', $accountUrl)->assertSee($correctionUrl)->assertSee($accountUrl)
-        ->assertSee('Reading Corrections')->assertSee('View Customer Account');
+        ->assertSee('Reading corrections')->assertSee('customer’s account');
 
     if ($hasMonthlyBill) {
-        $component->assertSee('This month already has a bill')->assertDontSee('Record Final Reading');
+        $component->assertSee('This month already has a bill')->assertDontSee('Record the final reading');
     } else {
-        $component->assertSee('Record Final Reading')->assertSee($billingUrl);
+        $component->assertSee('Record the final reading')->assertSee($billingUrl);
     }
 })->with([false, true]);
 
@@ -167,7 +167,7 @@ it('uses the installation starting value when no billing readings exist', functi
         'meter_installations' => 2, 'connections' => 2, 'meters' => 1, 'bills' => 1, 'meter_readings' => 2, // the bills read names meter_readings (is the bill an estimate?)
     ]);
     $component->assertViewHas('lastBilledReading', '100.0000')->assertViewHas('hasMonthlyBill', false)
-        ->assertSee('100.0000')->assertSee('Record Final Reading');
+        ->assertSee('Last billed reading: 100')->assertSee('Record the final reading');
 })->with([false, true]);
 
 it('returns to minimal reads on cancel and rechecks removal status', function (bool $removedWhileOpen) {

@@ -528,7 +528,7 @@ new class extends Component
                         @foreach ($stillToRead as $stop)
                             @if ($stop->zone !== $lastZone)
                                 {{-- A heading each time the zone changes, so the agent sees where one area ends. --}}
-                                <li class="bg-zinc-50 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-600" role="presentation">{{ $stop->zone ?: 'No zone' }}</li>
+                                <li class="bg-zinc-50 px-4 py-1.5 text-xs font-semibold text-zinc-600" role="presentation">{{ $stop->zone ?: 'No zone' }}</li>
                                 @php($lastZone = $stop->zone)
                             @endif
                             <li>
@@ -570,7 +570,7 @@ new class extends Component
                     @endif
                     @if ($selectedConnection->customer->phone)
                         {{-- One tap to ask the customer to open the gate or point out the meter. --}}
-                        <a href="tel:{{ preg_replace('/[^0-9+]/', '', $selectedConnection->customer->phone) }}" class="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-zinc-200 px-3 text-sm font-medium text-teal-700">
+                        <a href="tel:{{ preg_replace('/[^0-9+]/', '', $selectedConnection->customer->phone) }}" class="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-zinc-200 px-3 text-sm font-medium text-accent">
                             <flux:icon name="phone" variant="mini" class="size-4" /> Call {{ $selectedConnection->customer->phone }}
                         </a>
                     @endif
@@ -623,8 +623,8 @@ new class extends Component
                         Previous billing reading
                     </div>
 
-                    <div class="font-medium">
-                        {{ $previousReading ?? '—' }}
+                    <div class="mt-1">
+                        <x-ui.meter-register size="sm" :value="$previousReading" />
                     </div>
                 </div>
 
@@ -712,6 +712,22 @@ new class extends Component
         :description="$previousReading !== null ? 'Last billing reading: '.$previousReading : null"
         placeholder="Number shown on the meter"
     />
+    </div>
+
+    {{-- The typed number drawn like the meter's window, under the last bill's and the same width, so each
+         digit can be checked against the dial (a 10× typo was billed with one tap). $wire.currentReading is
+         the box's own value, so a draft restored after an expired session shows here too. --}}
+    <div class="space-y-1.5" x-data x-show="$wire.currentReading !== '' && $wire.currentReading !== null" x-cloak>
+        @if ($previousReading !== null)
+            <div class="flex items-center justify-between gap-3">
+                <span class="whitespace-nowrap text-sm text-zinc-600">Last bill</span>
+                <x-ui.meter-register :live="\Illuminate\Support\Js::from((string) $previousReading)" live-align-with="$wire.currentReading" />
+            </div>
+        @endif
+        <div class="flex items-center justify-between gap-3">
+            <span class="whitespace-nowrap text-sm font-medium text-zinc-900">This reading</span>
+            <x-ui.meter-register live="$wire.currentReading" :live-align-with="\Illuminate\Support\Js::from($previousReading !== null ? (string) $previousReading : null)" />
+        </div>
     </div>
 
     {{-- Live check while typing: water used since the last bill, and a warning for unlikely numbers.
@@ -882,7 +898,7 @@ new class extends Component
                     </div>
                 </div>
                 @if ($reading->photo_path)
-                    <a class="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 px-3 font-medium text-teal-700" href="{{ route('readings.photo', $reading) }}" target="_blank" rel="noopener"><flux:icon name="photo" variant="mini" class="size-4" /> View photo</a>
+                    <a class="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 px-3 font-medium text-accent" href="{{ route('readings.photo', $reading) }}" target="_blank" rel="noopener"><flux:icon name="photo" variant="mini" class="size-4" /> View photo</a>
                 @endif
             </li>
         @empty

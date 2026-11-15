@@ -111,7 +111,7 @@ new class extends Component
                 @php($typedAmount = \App\Support\Decimal::fromMoneyInput($amount) ?? '0.00')
                 @php($balanceAfter = $mode === 'writeoff' ? \App\Support\Decimal::subtract($openedBalance ?: '0', $typedAmount) : \App\Support\Decimal::add($openedBalance ?: '0', $typedAmount))
                 @php($describe = fn (string $b) => \App\Support\Decimal::compare($b, '0') < 0 ? 'KES '.\App\Support\Decimal::format(ltrim($b, '-')).' credit' : 'KES '.\App\Support\Decimal::format($b).' owed')
-                <div class="rounded-lg bg-zinc-50 px-3 py-2 text-sm" aria-live="polite">
+                <div class="rounded-lg bg-surface-subtle px-3 py-2 text-sm" aria-live="polite">
                     <div class="font-medium text-zinc-900">{{ $settlementCustomer?->name }} · {{ $settlementCustomer?->customer_number }}</div>
                     <div class="text-zinc-600">Now: {{ $describe($openedBalance ?: '0') }} → after: {{ $describe($balanceAfter) }}</div>
                 </div>

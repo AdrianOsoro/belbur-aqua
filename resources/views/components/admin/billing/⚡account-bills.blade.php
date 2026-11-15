@@ -74,11 +74,11 @@ new class extends Component
                         <td data-label="Still due" @class(['text-right', 'font-semibold text-amber-700' => $overdue, 'font-semibold text-zinc-900' => ! $overdue && Decimal::compare($outstanding, '0') > 0])><x-ui.money :amount="$outstanding" /></td>
                         <td data-label="Status" class="whitespace-nowrap"><x-ui.status-badge :status="$bill->status" />@if ($overdue) <flux:badge size="sm" color="amber">Overdue</flux:badge>@endif @if ($bill->meterReading?->is_estimated)<flux:badge size="sm" color="amber" title="{{ $bill->meterReading->estimate_basis }}">Estimated</flux:badge>@endif</td>
                         <td class="ba-table-actions text-right">
-                            <a href="{{ route('admin.billing.bills.print', $bill) }}" target="_blank" rel="noopener" class="text-sm font-medium text-teal-700 underline-offset-2 hover:underline ba-touch-link">Print bill</a>
+                            <a href="{{ route('admin.billing.bills.print', $bill) }}" target="_blank" rel="noopener" class="text-sm font-medium text-accent underline-offset-2 hover:underline ba-touch-link">Print bill</a>
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="8" class="p-6 text-center text-zinc-500">No bills yet.</td></tr>
+                    <tr><td colspan="8" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="No bills yet">A bill is issued when a billing reading is recorded for one of this customer's connections.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>

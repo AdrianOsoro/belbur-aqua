@@ -106,7 +106,7 @@ new #[Title('Activity log')] class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="4" class="p-0"><div class="ba-empty"><strong>No activity found.</strong><span>Changes appear here as staff make them.</span></div></td></tr>
+                    <tr><td colspan="4" class="p-0"><x-ui.empty title="No activity found.">Changes appear here as staff make them.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>

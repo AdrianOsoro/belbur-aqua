@@ -297,32 +297,15 @@ new class extends Component
     </x-ui.page-header>
 
     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <div class="rounded-xl border p-4">
-            <div class="text-sm text-zinc-500">Status</div>
-            <div class="mt-1">
-                <flux:badge :color="$summary['status'] === 'CLOSED' ? 'zinc' : 'green'">{{ $summary['status'] === 'CLOSED' ? 'Closed' : 'Open' }}</flux:badge>
-            </div>
-        </div>
-        <div class="rounded-xl border p-4">
-            <div class="text-sm text-zinc-500">Bills issued</div>
-            <div class="mt-1 text-xl font-semibold">{{ number_format($summary['bills']) }}</div>
-        </div>
-        <div class="rounded-xl border p-4">
-            <div class="text-sm text-zinc-500">Total billed</div>
-            <div class="mt-1 text-xl font-semibold"><x-ui.money :amount="(string) ($summary['total_charges'])" /></div>
-        </div>
-        <div class="rounded-xl border p-4">
-            <div class="text-sm text-zinc-500">Connections missing a reading</div>
-            <div class="mt-1 text-xl font-semibold {{ $summary['missing_readings'] > 0 ? 'text-amber-700' : '' }}">{{ number_format($summary['missing_readings']) }}</div>
-        </div>
-        <div @class(['rounded-xl border p-4', 'border-amber-300 bg-amber-50' => $summary['estimated'] > 0])>
-            <div class="text-sm text-zinc-500">Bills on estimated readings</div>
-            <div class="mt-1 text-xl font-semibold {{ $summary['estimated'] > 0 ? 'text-amber-700' : '' }}">{{ number_format($summary['estimated']) }}</div>
-        </div>
+        <x-ui.stat label="Status"><x-ui.status-badge :status="$summary['status'] === 'CLOSED' ? 'CLOSED' : 'OPEN'" /></x-ui.stat>
+        <x-ui.stat label="Bills issued">{{ number_format($summary['bills']) }}</x-ui.stat>
+        <x-ui.stat label="Total billed"><x-ui.money :amount="(string) ($summary['total_charges'])" /></x-ui.stat>
+        <x-ui.stat label="Connections missing a reading" :tone="$summary['missing_readings'] > 0 ? 'warning' : null">{{ number_format($summary['missing_readings']) }}</x-ui.stat>
+        <x-ui.stat label="Bills on estimated readings" :tone="$summary['estimated'] > 0 ? 'warning' : null" :highlight="$summary['estimated'] > 0">{{ number_format($summary['estimated']) }}</x-ui.stat>
     </div>
 
     @if ($summary['bills'] > 0)
-        <section class="flex flex-wrap items-end gap-3 rounded-xl border p-4" aria-label="Print or export this month's bills">
+        <section class="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-white p-4" aria-label="Print or export this month's bills">
             <flux:select wire:model.live="zone" label="Zone" class="w-56">
                 <flux:select.option value="">All zones</flux:select.option>
                 @foreach ($zones as $name)<flux:select.option :value="$name">{{ $name }}</flux:select.option>@endforeach
@@ -356,7 +339,7 @@ new class extends Component
         </x-ui.notice>
     @endif
 
-    <section class="space-y-3 rounded-xl border p-5" aria-labelledby="missing-readings">
+    <section class="space-y-3 rounded-xl border border-line bg-white p-5" aria-labelledby="missing-readings">
         <flux:heading level="2" id="missing-readings" size="lg">Missing billing readings · {{ $periodLabel }}</flux:heading>
         @if ($missing->total() === 0)
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
@@ -433,7 +416,7 @@ new class extends Component
                 <div>
                     <flux:heading level="2" id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
                     <flux:text class="mt-1">Check the wording, edit or skip any, then send. Texts you have not edited are refreshed with each account's latest balance when sent.
-                        <a class="font-medium text-teal-700 underline" href="{{ route('admin.messages.bills', ['month' => $month]) }}" wire:navigate>Open the approval inbox</a>, which shows each reading next to the meter's usual use and marks the ones to check.</flux:text>
+                        <a class="font-medium text-accent underline" href="{{ route('admin.messages.bills', ['month' => $month]) }}" wire:navigate>Open the approval inbox</a>, which shows each reading next to the meter's usual use and marks the ones to check.</flux:text>
                 </div>
                 <flux:modal.trigger name="confirm-send-texts">
                     <flux:button variant="primary" icon="paper-airplane">Send all {{ number_format($heldTexts->total()) }}</flux:button>
@@ -489,7 +472,7 @@ new class extends Component
                     <tbody>
                         @foreach ($estimatedBills as $bill)
                             <tr wire:key="estimated-{{ $bill->id }}">
-                                <td data-label="Customer"><a class="font-medium text-teal-700 underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
+                                <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
                                 <td data-label="Bill"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
                                 <td data-label="Connection" class="tabular-nums">{{ $bill->connection_number }}</td>
                                 <td data-label="Estimated use" class="tabular-nums">{{ \App\Support\Decimal::quantity((string) $bill->consumption) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
@@ -503,7 +486,7 @@ new class extends Component
         </section>
     @endif
 
-    <section class="space-y-3 rounded-xl border p-5" aria-labelledby="month-close">
+    <section class="space-y-3 rounded-xl border border-line bg-white p-5" aria-labelledby="month-close">
         @if ($summary['status'] === 'CLOSED')
             <flux:heading level="2" id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
             <flux:text>Closed {{ $summary['billing_period']?->closed_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
@@ -546,7 +529,7 @@ new class extends Component
     </section>
 
     @if ($events->isNotEmpty())
-        <section class="space-y-2 rounded-xl border p-5" aria-labelledby="month-history">
+        <section class="space-y-2 rounded-xl border border-line bg-white p-5" aria-labelledby="month-history">
             <flux:heading level="2" id="month-history" size="lg">History</flux:heading>
             <ul class="divide-y text-sm">
                 @foreach ($events as $event)

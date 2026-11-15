@@ -347,10 +347,10 @@ new class extends Component
         <div class="min-w-64 flex-1">
             <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, customer number, phone, connection or zone" />
         </div>
-        <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
+        <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Show">
             @foreach (['all' => 'All disconnected', 'ready' => 'Paid up, ready', 'started' => 'Reconnection started'] as $value => $label)
                 <button type="button" wire:click="$set('show', '{{ $value }}')" aria-pressed="{{ $show === $value ? 'true' : 'false' }}"
-                    @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-teal-700 text-white' => $show === $value, 'text-zinc-600 hover:bg-zinc-100' => $show !== $value])>{{ $label }} <span class="opacity-75">{{ $counts[$value] }}</span></button>
+                    @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === $value, 'text-zinc-600 hover:bg-zinc-100' => $show !== $value])>{{ $label }} <span class="opacity-75">{{ $counts[$value] }}</span></button>
             @endforeach
         </div>
     </div>
@@ -358,8 +358,8 @@ new class extends Component
     @if ($counts['all'] >= 5000)
         <x-ui.notice variant="warning">Showing the first 5,000 disconnected connections. Search to find others.</x-ui.notice>
     @endif
-    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
-        <table class="ba-table ba-table-stack w-full text-sm">
+    <div class="ba-tablewrap rounded-xl border border-line bg-white">
+        <table class="ba-table ba-table-stack">
             <caption class="sr-only">Disconnected connections</caption>
             <thead><tr><th scope="col">Customer</th><th scope="col">Connection</th><th scope="col">Off since</th><th scope="col">Reason</th><th scope="col" class="text-right">Overdue water bills</th><th scope="col">Reconnection</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
             <tbody>
@@ -385,7 +385,7 @@ new class extends Component
                         <td class="ba-table-actions text-right"><flux:button size="sm" wire:click.stop="selectConnection({{ $connection->id }})">Open</flux:button></td>
                     </tr>
                 @empty
-                    <tr><td colspan="7" class="p-6 text-center text-zinc-500">{{ trim($search) !== '' ? 'No disconnected connection matches.' : ($show === 'all' ? 'No disconnected connections.' : 'None in this list.') }}</td></tr>
+                    <tr><td colspan="7"><x-ui.empty :title="trim($search) !== '' ? 'No disconnected connection matches' : ($show === 'all' ? 'No disconnected connections' : 'None in this list')">{{ $show !== 'all' && trim($search) === '' ? 'Choose All disconnected to see everyone.' : '' }}</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -399,7 +399,7 @@ new class extends Component
             @endif
             @php($queuePosition = $selectedConnection ? $connections->search(fn ($c) => $c->id === $selectedConnection->id) : false)
             @if ($queuePosition !== false)
-                <div class="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                <div class="flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
                     <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$queuePosition === 0">Previous</flux:button>
                     <span class="font-medium">{{ $queuePosition + 1 }} of {{ $connections->count() }}</span>
                     <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$queuePosition >= $connections->count() - 1">Next</flux:button>
@@ -440,7 +440,7 @@ new class extends Component
                 </dl>
 
                 @if ($approval = $request?->latestApproval)
-                    <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm">
+                    <div class="rounded-lg border border-line bg-surface-subtle p-4 text-sm">
                         <div class="font-medium text-zinc-900">Approved by {{ $approval->approvedBy?->name ?? $approval->approved_by }} on {{ $approval->approved_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}</div>
                         <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
                             <dt class="text-zinc-500">Water bills owed then</dt><dd><x-ui.money :amount="$approval->water_arrears" /></dd>
@@ -452,7 +452,7 @@ new class extends Component
                     </div>
                 @endif
 
-                <div class="space-y-4 border-t border-zinc-100 pt-5">
+                <div class="space-y-4 border-t border-line pt-5">
                     @if (! $request)
                         <flux:text>Step 1. The reconnection fee is <x-ui.money :amount="(string) config('billing.reconnection_fee')" />. Assessing it does not turn service back on.</flux:text>
                         <flux:modal.trigger name="confirm-reconnection-fee">
@@ -502,13 +502,13 @@ new class extends Component
                     @endif
 
                     @if (in_array($request?->status, ['PENDING', 'APPROVED'], true))
-                        <div class="border-t border-zinc-100 pt-4">
+                        <div class="border-t border-line pt-4">
                             <flux:modal.trigger name="confirm-cancel-reconnection">
                                 <flux:button variant="ghost" size="sm">Cancel request</flux:button>
                             </flux:modal.trigger>
                         </div>
                         <x-ui.confirm name="confirm-cancel-reconnection" title="Cancel this reconnection request?" action="cancelRequest" confirmLabel="Cancel request" danger>
-                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} stays disconnected. The {{ 'KES '.\App\Support\Decimal::format((string) $request->fee_amount) }} fee is dropped, and anything paid towards it becomes credit on the account.</p>
+                            <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} stays disconnected. The <x-ui.money :amount="(string) $request->fee_amount" /> fee is dropped, and anything paid towards it becomes credit on the account.</p>
                             <p>Reason (from Notes): {{ $notes ?: 'write it in Notes first' }}</p>
                         </x-ui.confirm>
                     @endif

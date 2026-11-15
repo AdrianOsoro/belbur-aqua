@@ -76,13 +76,10 @@ new class extends Component
 
     <section class="rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="due-heading">
         <flux:heading level="2" id="due-heading" size="lg">Still due</flux:heading>
-        <dl class="mt-3 grid gap-3 sm:grid-cols-3">
+        <div class="mt-3 grid gap-3 sm:grid-cols-3">
             @foreach ($due as $label => $amount)
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">{{ $label }}</dt>
-                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$amount" /></dd>
-                </div>
+                <x-ui.stat :label="$label"><x-ui.money :amount="$amount" /></x-ui.stat>
             @endforeach
-        </dl>
+        </div>
     </section>
 </div>

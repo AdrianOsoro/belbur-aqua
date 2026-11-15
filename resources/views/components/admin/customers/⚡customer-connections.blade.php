@@ -322,7 +322,7 @@ new class extends Component
                     @if (($connection->tariff_category ?? 'DOMESTIC') !== 'DOMESTIC')
                         <flux:badge size="sm" color="violet">{{ \App\Models\TariffSchedule::CATEGORIES[$connection->tariff_category] }}</flux:badge>
                     @endif
-                    <button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" wire:click="editDetails({{ $connection->id }})">Edit zone, address or tariff</button>
+                    <button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" wire:click="editDetails({{ $connection->id }})">Edit zone, address or tariff</button>
                 </div>
                 @if (\App\Models\Connection::usableAddress($connection->address))
                     <div class="mt-2 text-sm">{{ $connection->address }}</div>
@@ -361,7 +361,7 @@ new class extends Component
             @if (in_array($connection->status, ['ACTIVE', 'DISCONNECTED', 'PENDING'], true))
                 <div class="mt-3 flex flex-wrap gap-4 text-xs">
                     @if ($connection->status === 'ACTIVE' && $activeInstallation)
-                        <button type="button" class="ba-tap font-medium text-teal-700 hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'owner', connection: {{ $connection->id }} })">Change of owner</button>
+                        <button type="button" class="ba-tap font-medium text-accent hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'owner', connection: {{ $connection->id }} })">Change of owner</button>
                     @endif
                     <button type="button" class="ba-tap font-medium text-red-700 hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'close', connection: {{ $connection->id }} })">Close connection</button>
                 </div>
@@ -398,9 +398,6 @@ new class extends Component
             @endif
         </div>
     @empty
-        <div class="ba-empty">
-            <strong>No water connections yet</strong>
-            <span>Use Add connection to connect and meter the premises, or New application if the meter is not fitted yet.</span>
-        </div>
+        <x-ui.empty title="No water connections yet">Use Add connection to connect and meter the premises, or New application if the meter is not fitted yet.</x-ui.empty>
     @endforelse
 </div>

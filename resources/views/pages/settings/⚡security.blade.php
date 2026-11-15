@@ -307,13 +307,7 @@ new #[Title('Security settings')] class extends Component {
                                 />
                             </div>
                         @empty
-                            <div class="p-8 text-center">
-                                <div class="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-zinc-100">
-                                    <flux:icon.key class="size-7 text-zinc-500" aria-hidden="true" />
-                                </div>
-                                <p class="font-medium">{{ __('No passkeys yet') }}</p>
-                                <flux:text class="mt-1">{{ __('Add one to sign in without typing a password.') }}</flux:text>
-                            </div>
+                            <x-ui.empty :title="__('No passkeys yet')" class="rounded-none border-0">{{ __('Add one to sign in without typing a password.') }}</x-ui.empty>
                         @endforelse
                     </div>
 

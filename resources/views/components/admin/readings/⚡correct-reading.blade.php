@@ -187,7 +187,7 @@ new class extends Component
         $reading = MeterReading::query()->findOrFail((int) $validated['readingId']);
         if ($this->reviewedValue !== '' && \App\Support\Decimal::compare((string) $reading->reading_value, $this->reviewedValue, 4) !== 0) {
             Flux::modal('confirm-correction')->close();
-            $this->errorMessage = 'Someone else corrected this reading to '.\App\Support\Decimal::format((string) $reading->reading_value, 4).' meanwhile. Nothing was changed: review it again.';
+            $this->errorMessage = 'Someone else corrected this reading to '.\App\Support\Decimal::quantity((string) $reading->reading_value).' meanwhile. Nothing was changed: review it again.';
             $this->reviewedValue = '';
 
             return;
@@ -309,7 +309,7 @@ new class extends Component
                 <div><dt class="text-sm text-zinc-500">Connection</dt><dd class="mt-1 font-medium">{{ $installation->connection->connection_number }}</dd></div>
                 <div><dt class="text-sm text-zinc-500">Meter</dt><dd class="mt-1 font-medium">{{ $installation->meter->meter_number }}</dd></div>
                 <div><dt class="text-sm text-zinc-500">Billing period</dt><dd class="mt-1 font-medium">{{ $selectedReading->billing_period->format('M Y') }}</dd></div>
-                <div><dt class="text-sm text-zinc-500">Current reading</dt><dd class="mt-1 font-medium tabular-nums">{{ \App\Support\Decimal::quantity((string) $selectedReading->reading_value) }} m³</dd></div>
+                <div><dt class="text-sm text-zinc-500">Current reading</dt><dd class="mt-1"><x-ui.meter-register size="sm" :value="$selectedReading->reading_value" /></dd></div>
             </dl>
 
             @if ($selectedReading->bill)
@@ -355,16 +355,18 @@ new class extends Component
                     $currentValue = (float) $selectedReading->reading_value;
                     $newValue = is_numeric($correctedValue) ? (float) $correctedValue : null;
                 @endphp
-                <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm" aria-live="polite">
-                    <span class="text-zinc-500">Current:</span>
-                    <span class="font-medium tabular-nums text-zinc-700">{{ \App\Support\Decimal::quantity((string) $selectedReading->reading_value) }}</span>
-                    <span class="mx-2 text-zinc-500" aria-hidden="true">→</span>
-                    <span class="text-zinc-500">Corrected:</span>
-                    <span class="font-semibold tabular-nums {{ $newValue !== null && $newValue < $currentValue ? 'text-red-700' : 'text-teal-700' }}">
-                        {{ $newValue !== null ? \App\Support\Decimal::quantity((string) $correctedValue) : '—' }}
-                    </span>
+                {{-- Both readings drawn like the meter's window and the same width, so the changed digits stand out. --}}
+                <div class="space-y-2 rounded-lg border border-line bg-surface-subtle p-3 text-sm" aria-live="polite">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-zinc-600">Current</span>
+                        <x-ui.meter-register :value="$selectedReading->reading_value" :align-with="$newValue !== null ? $correctedValue : null" />
+                    </div>
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="font-medium text-zinc-900">Corrected</span>
+                        <x-ui.meter-register :value="$newValue !== null ? $correctedValue : null" :align-with="$selectedReading->reading_value" />
+                    </div>
                     @if ($newValue !== null && $newValue < $currentValue)
-                        <span class="ml-2 text-xs text-red-700">(lower than current)</span>
+                        <p class="text-xs font-medium text-red-700">Lower than the current reading.</p>
                     @endif
                 </div>
 
@@ -390,18 +392,21 @@ new class extends Component
                     <p>This is a monitoring reading. No bill or payment changes.</p>
                 @else
                     @if ($billChanges !== [])
-                        <table class="w-full text-left">
-                            <thead class="text-zinc-500"><tr><th class="py-1 font-normal">Bill</th><th class="py-1 text-right font-normal">Now</th><th class="py-1 text-right font-normal">After</th></tr></thead>
+                        <div class="overflow-x-auto rounded-lg border border-line">
+                        <table class="ba-table ba-table-stack w-full text-sm">
+                            <caption class="sr-only">Bills this correction changes</caption>
+                            <thead><tr><th scope="col">Bill</th><th scope="col" class="text-right">Now</th><th scope="col" class="text-right">After</th></tr></thead>
                             <tbody>
                                 @foreach ($billChanges as $change)
                                     <tr>
-                                        <td class="py-1">{{ $change['month'] }} <span class="text-xs text-zinc-500">{{ $change['bill_number'] }}</span></td>
-                                        <td class="py-1 text-right"><x-ui.money :amount="$change['before']" /></td>
-                                        <td @class(['py-1 text-right font-semibold', 'text-amber-700' => \App\Support\Decimal::compare($change['after'], $change['before']) > 0, 'text-green-700' => \App\Support\Decimal::compare($change['after'], $change['before']) < 0])><x-ui.money :amount="$change['after']" /></td>
+                                        <td data-label="Bill">{{ $change['month'] }} <span class="text-xs text-zinc-500">{{ $change['bill_number'] }}</span></td>
+                                        <td data-label="Now" class="text-right"><x-ui.money :amount="$change['before']" /></td>
+                                        <td data-label="After" @class(['text-right font-semibold', 'text-amber-700' => \App\Support\Decimal::compare($change['after'], $change['before']) > 0, 'text-green-700' => \App\Support\Decimal::compare($change['after'], $change['before']) < 0])><x-ui.money :amount="$change['after']" /></td>
                                     </tr>
                                 @endforeach
                             </tbody>
                         </table>
+                        </div>
                     @endif
                     @if ($selectedReading->is_estimated)
                         <p class="font-medium text-amber-800">This reading was an estimate. The corrected value is recorded as an actual reading.</p>
@@ -531,7 +536,7 @@ new class extends Component
                                 </td>
                                 <td data-label="Bill">
                                     @if ($reading->bill)
-                                        <a href="{{ route('admin.billing.accounts.show', ['customer' => $connection->customer, 'tab' => 'bills']) }}" wire:navigate class="ba-touch-link font-medium text-teal-700 underline-offset-2 hover:underline" title="View bill in customer account">{{ $reading->bill->bill_number }}</a>
+                                        <a href="{{ route('admin.billing.accounts.show', ['customer' => $connection->customer, 'tab' => 'bills']) }}" wire:navigate class="ba-touch-link font-medium text-accent underline-offset-2 hover:underline" title="View bill in customer account">{{ $reading->bill->bill_number }}</a>
                                         <small><x-ui.money :amount="(string) $reading->bill->total_charges" /></small>
                                     @else
                                         <span class="text-zinc-500">{{ $isCheck ? 'No bill (check only)' : 'No bill' }}</span>
@@ -546,7 +551,7 @@ new class extends Component
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="5" class="p-0"><div class="ba-empty"><strong>No meter readings found.</strong><span>Try a different search, purpose or date range.</span></div></td>
+                                <td colspan="5" class="p-0"><x-ui.empty title="No meter readings found.">Try a different search, purpose or date range.</x-ui.empty></td>
                             </tr>
                         @endforelse
                     </tbody>

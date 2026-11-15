@@ -105,7 +105,7 @@ new class extends Component
 
     <ul class="space-y-2">
         @forelse ($notes as $note)
-            <li wire:key="note-{{ $note->id }}" @class(['group rounded-lg border p-3 text-sm', 'border-amber-200 bg-amber-50' => $note->pinned, 'border-zinc-200' => ! $note->pinned])>
+            <li wire:key="note-{{ $note->id }}" @class(['group rounded-lg border p-3 text-sm', 'border-amber-200 bg-amber-50' => $note->pinned, 'border-line' => ! $note->pinned])>
                 <p class="whitespace-pre-line text-zinc-800">{{ $note->body }}</p>
                 <div class="mt-2 flex items-center justify-between gap-2 text-xs text-zinc-500">
                     <span>@if ($note->pinned)<flux:icon name="bookmark" variant="micro" class="inline size-3.5 text-amber-600" /> @endif{{ $note->author?->name ?? 'Staff' }} · {{ $note->created_at->setTimezone($tz)->format('j M Y, H:i') }}</span>
@@ -116,17 +116,17 @@ new class extends Component
                 </div>
             </li>
         @empty
-            <li class="text-sm text-zinc-500">No notes yet.</li>
+            <li><x-ui.empty title="No notes yet">Write what was agreed on a call, or where the meter is.</x-ui.empty></li>
         @endforelse
     </ul>
     @if ($total > $notes->count())
-        <button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" wire:click="$set('showAll', true)">Show all {{ $total }} notes</button>
+        <button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" wire:click="$set('showAll', true)">Show all {{ $total }} notes</button>
     @endif
 
     @php($deletingNote = $deletingNoteId ? $notes->firstWhere('id', $deletingNoteId) : null)
     <x-ui.confirm :name="'confirm-delete-note-'.$customerId" title="Delete this note?" action="confirmDelete" confirmLabel="Delete note" danger>
         @if ($deletingNote)
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ \Illuminate\Support\Str::limit($deletingNote->body, 300) }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ \Illuminate\Support\Str::limit($deletingNote->body, 300) }}</p>
         @endif
         <p>The note is removed for everyone and cannot be brought back.</p>
     </x-ui.confirm>

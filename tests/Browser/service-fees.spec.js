@@ -22,7 +22,7 @@ async function assertSinglePayment(page, reference) {
 test('service-fee payments go through Record payment and a double-click or signed retry records money once', async ({ page, fixtures }) => {
     await page.goto('/admin/service-management/new-service-fees');
     await selectFeeConnection(page, fixtures);
-    await expect(page.getByText('No payments have been recorded yet.', { exact: true })).toBeVisible();
+    await expect(page.getByText('No payments yet', { exact: true })).toBeVisible();
 
     // The fee page hands over to the one payment screen with the fee already chosen.
     await page.locator('main').getByRole('link', { name: 'Record payment', exact: true }).click();

@@ -348,18 +348,9 @@ new class extends Component
     <x-ui.page-header title="Go-live checklist" description="For each customer migrated from the spreadsheet, verify the meter's opening reading (the baseline for the first bill) and confirm the reconciled opening balance. Each is recorded once." />
 
     <div class="grid gap-3 sm:grid-cols-3">
-        <div class="ba-card p-4">
-            <div class="text-sm text-zinc-500">Imported customers</div>
-            <div class="mt-1 text-xl font-semibold">{{ number_format($progress['customers']) }}</div>
-        </div>
-        <div class="ba-card p-4">
-            <div class="text-sm text-zinc-500">Opening readings verified</div>
-            <div class="mt-1 text-xl font-semibold">{{ number_format($progress['readings_verified']) }} / {{ number_format($progress['readings']) }}</div>
-        </div>
-        <div class="ba-card p-4">
-            <div class="text-sm text-zinc-500">Opening balances confirmed</div>
-            <div class="mt-1 text-xl font-semibold">{{ number_format($progress['balances_confirmed']) }} / {{ number_format($progress['customers']) }}</div>
-        </div>
+        <x-ui.stat label="Imported customers">{{ number_format($progress['customers']) }}</x-ui.stat>
+        <x-ui.stat label="Opening readings verified">{{ number_format($progress['readings_verified']) }} / {{ number_format($progress['readings']) }}</x-ui.stat>
+        <x-ui.stat label="Opening balances confirmed">{{ number_format($progress['balances_confirmed']) }} / {{ number_format($progress['customers']) }}</x-ui.stat>
     </div>
 
     <section class="grid gap-4 rounded-xl border p-5 md:grid-cols-[2fr_1fr]" aria-label="Balance reconciliation details">
@@ -380,26 +371,16 @@ new class extends Component
             <flux:text class="mt-1">Steps whose value is exactly what was imported can be confirmed together. Each is still recorded on its own, as if confirmed individually. Anything changed on this page, or missing from the spreadsheet, is left under <strong>Needs attention</strong>.</flux:text>
         </div>
 
-        <dl class="grid gap-3 sm:grid-cols-3">
-            <div class="rounded-lg bg-zinc-50 p-3">
-                <dt class="text-sm text-zinc-500">Opening readings to verify</dt>
-                <dd class="mt-1 text-lg font-semibold">{{ number_format($bulkReadings) }}</dd>
-            </div>
-            <div class="rounded-lg bg-zinc-50 p-3">
-                <dt class="text-sm text-zinc-500">Opening balances to confirm</dt>
-                <dd class="mt-1 text-lg font-semibold">{{ number_format($bulkBalances) }}</dd>
-                @if ($bulkBalances > 0)
-                    <dd class="text-xs text-zinc-500">Owed <x-ui.money :amount="$review['owed']" /> · credit <x-ui.money :amount="$review['credit']" /></dd>
-                @endif
-            </div>
-            <div class="rounded-lg bg-zinc-50 p-3">
-                <dt class="text-sm text-zinc-500">Need attention</dt>
-                <dd class="mt-1 text-lg font-semibold {{ $attentionCount > 0 ? 'text-amber-700' : '' }}">{{ number_format($attentionCount) }} {{ Str::plural('customer', $attentionCount) }}</dd>
-                @if ($attentionCount > 0)
-                    <dd><button type="button" class="ba-tap text-xs font-medium text-teal-700 underline" wire:click="$set('show', 'attention')">Show them</button></dd>
-                @endif
-            </div>
-        </dl>
+        <div class="grid gap-3 sm:grid-cols-3">
+            <x-ui.stat label="Opening readings to verify">{{ number_format($bulkReadings) }}</x-ui.stat>
+            <x-ui.stat label="Opening balances to confirm">{{ number_format($bulkBalances) }}</x-ui.stat>
+            {{-- A filter tile: shows the customers left out of the bulk confirm. --}}
+            <x-ui.stat label="Need attention" :hint="$attentionCount > 0 ? 'Select to show them below' : null" :tone="$attentionCount > 0 ? 'warning' : null"
+                :pressed="$show === 'attention'" wire:click="$set('show', 'attention')">{{ number_format($attentionCount) }} {{ Str::plural('customer', $attentionCount) }}</x-ui.stat>
+        </div>
+        @if ($bulkBalances > 0)
+            <flux:text>Balances to confirm: owed <x-ui.money :amount="$review['owed']" /> · credit <x-ui.money :amount="$review['credit']" /></flux:text>
+        @endif
 
         @if ($bulkBalances > 0)
             <div class="grid gap-3 md:grid-cols-[1fr_1fr] md:items-end">
@@ -437,7 +418,7 @@ new class extends Component
 
         @php($bulkRun = \App\Jobs\ConfirmGoLiveSteps::state())
         @if ($bulkRun !== null && $bulkRun['status'] === 'running')
-            <div wire:poll.3s="showBulkResult" role="status" class="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-700">
+            <div wire:poll.3s="showBulkResult" role="status" class="flex items-center gap-2 rounded-xl border border-line bg-surface-subtle p-4 text-sm text-zinc-700">
                 <flux:icon.loading class="size-4" /> Confirming the matching go-live steps in the background. This page shows the result when it is done.
             </div>
         @endif
@@ -496,9 +477,9 @@ new class extends Component
                                                 <flux:badge color="green" size="sm">Verified · {{ \App\Support\Decimal::quantity((string) $installation->initial_reading) }}</flux:badge>
                                                 @if ($installation->readings_exists)
                                                     {{-- Readings depend on it now: the checklist would refuse; say where to go instead. --}}
-                                                    <a href="{{ route('admin.readings.corrections', ['search' => $installation->meter?->meter_number]) }}" class="ba-tap text-xs font-medium text-teal-700 underline" wire:navigate>Reading Corrections</a>
+                                                    <a href="{{ route('admin.readings.corrections', ['search' => $installation->meter?->meter_number]) }}" class="ba-tap text-xs font-medium text-accent underline" wire:navigate>Reading Corrections</a>
                                                 @else
-                                                    <button type="button" class="ba-tap text-xs font-medium text-teal-700 underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
+                                                    <button type="button" class="ba-tap text-xs font-medium text-accent underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
                                                 @endif
                                             </div>
                                             <div x-show="correcting" x-cloak class="flex flex-wrap items-start gap-2">
@@ -560,7 +541,7 @@ new class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="3" class="text-zinc-500">{{ trim($search) !== '' ? 'No customer matches “'.trim($search).'” here.' : match ($show) { 'pending' => 'Every imported customer is ready for go-live.', 'attention' => 'Nothing needs attention.', default => 'No imported customers.' } }}</td></tr>
+                    <tr><td colspan="3"><x-ui.empty :title="trim($search) !== '' ? 'No customer matches “'.trim($search).'” here' : match ($show) { 'pending' => 'Every imported customer is ready for go-live', 'attention' => 'Nothing needs attention', default => 'No imported customers' }">{{ trim($search) !== '' ? 'Try a name, customer number or CustomerID.' : '' }}</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>

@@ -17,7 +17,7 @@ test('administrators can open the import page from the customer directory', asyn
     );
     const main = page.locator('main');
     await expectContentHeading(main, '1. Upload a file');
-    await expect(main.getByText('No uploads yet.', { exact: true })).toBeVisible();
+    await expect(main.getByText('No uploads yet', { exact: true })).toBeVisible();
     await expect(main).not.toContainText(/Phase 1|Stage A\.1|Stage A\.2a|migration hold/);
     await expect(main.getByLabel('Customer workbook or CSV', { exact: true })).toHaveAttribute('accept', '.xlsx,.csv');
     await expect(main.getByRole('button', { name: 'Upload and check', exact: true })).toBeVisible();
@@ -43,7 +43,7 @@ test('the real Livewire template download contains only the canonical header and
         chunks.push(chunk);
     }
     expect(Buffer.concat(chunks).toString('utf8')).toBe(`${templateHeaders.join(',')}\n`);
-    await expect(page.getByText('No uploads yet.', { exact: true })).toBeVisible();
+    await expect(page.getByText('No uploads yet', { exact: true })).toBeVisible();
 });
 
 test('guests cannot access the customer import workspace', async ({ browser }) => {

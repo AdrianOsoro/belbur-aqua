@@ -70,15 +70,11 @@ new #[Title('Plant log')] class extends Component
     <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Latest water tests">
         @foreach ($latestQuality as $measure => $entry)
             @php($def = PlantLogEntry::MEASURES[$measure])
-            <div @class(['ba-card p-3', 'border-red-300 bg-red-50' => $entry?->outOfRange()])>
-                <div class="text-xs text-zinc-500">{{ $def['label'] }}</div>
-                @if ($entry)
-                    <div @class(['text-lg font-semibold', 'text-red-700' => $entry->outOfRange()])>{{ Decimal::format((string) $entry->value, 2) }} {{ $def['unit'] }}</div>
-                    <div class="text-xs text-zinc-500">{{ $entry->logged_on->format('j M') }} · {{ $entry->outOfRange() ? 'out of range' : 'OK' }}</div>
-                @else
-                    <div class="text-sm text-zinc-500">Not tested yet</div>
-                @endif
-            </div>
+            @if ($entry)
+                <x-ui.stat :label="$def['label']" :hint="$entry->logged_on->format('j M').' · '.($entry->outOfRange() ? 'out of range' : 'OK')" :tone="$entry->outOfRange() ? 'danger' : null" :highlight="$entry->outOfRange()">{{ Decimal::format((string) $entry->value, 2) }} {{ $def['unit'] }}</x-ui.stat>
+            @else
+                <x-ui.stat :label="$def['label']" hint="Not tested yet">—</x-ui.stat>
+            @endif
         @endforeach
     </section>
 
@@ -140,16 +136,17 @@ new #[Title('Plant log')] class extends Component
                 <tbody>
                     @forelse ($entries as $entry)
                         @php($def = PlantLogEntry::MEASURES[$entry->measure] ?? ['label' => $entry->measure, 'unit' => ''])
-                        <tr @class(['bg-red-50' => $entry->outOfRange()])>
+                        <tr>
                             <td data-label="Date">{{ $entry->logged_on->format('j M Y') }}</td>
                             <td data-label="What">{{ $def['label'] }}</td>
-                            <td data-label="Value" class="text-right tabular-nums">@if ($def['unit'] === 'KES')<x-ui.money :amount="(string) $entry->value" />@else {{ Decimal::format((string) $entry->value, 2) }} {{ $def['unit'] }} @endif</td>
+                            <td data-label="Value" class="text-right tabular-nums">@if ($def['unit'] === 'KES')<x-ui.money :amount="(string) $entry->value" />@else {{ Decimal::format((string) $entry->value, 2) }} {{ $def['unit'] }} @endif
+                                @if ($entry->outOfRange())<flux:badge size="sm" color="red" class="ml-1">Out of range</flux:badge>@endif</td>
                             <td data-label="Where">{{ $entry->sourceMeter?->name ?? '—' }}</td>
                             <td data-label="Notes" class="!whitespace-normal">{{ $entry->notes }}</td>
                             <td data-label="By">{{ $entry->recorder?->name }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="6" class="p-0"><div class="ba-empty"><strong>Nothing logged yet.</strong><span>Use the form above to log pump hours, costs or a water test.</span></div></td></tr>
+                        <tr><td colspan="6" class="p-0"><x-ui.empty title="Nothing logged yet.">Use the form above to log pump hours, costs or a water test.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>

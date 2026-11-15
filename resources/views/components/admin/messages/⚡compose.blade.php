@@ -227,7 +227,7 @@ new #[Title('New message')] class extends Component
                     <div>{{ $campaign->body }}</div>
                 </li>
             @empty
-                <li class="p-0"><div class="ba-empty border-0"><strong>No announcements yet.</strong><span>Announcements you send appear here.</span></div></li>
+                <li class="p-0"><x-ui.empty title="No announcements yet." class="border-0">Announcements you send appear here.</x-ui.empty></li>
             @endforelse
         </ul>
     </section>

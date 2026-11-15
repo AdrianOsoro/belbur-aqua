@@ -316,7 +316,7 @@ new class extends Component
         {{-- Search results, full width; clicking one opens its fee. --}}
 
 
-                <div class="overflow-hidden rounded-xl border bg-white">
+                <div class="overflow-hidden rounded-xl border border-line bg-white">
 
                     @forelse ($connections as $connection)
 
@@ -364,9 +364,7 @@ new class extends Component
 
                     @empty
 
-                        <div class="p-4 text-sm text-zinc-500">
-                            No matching connections found.
-                        </div>
+                        <x-ui.empty title="No matching connections" class="m-4">Try a customer name, number, phone, connection number or zone.</x-ui.empty>
 
                     @endforelse
 
@@ -376,7 +374,7 @@ new class extends Component
     @else
 
 
-                <div class="overflow-hidden rounded-xl border bg-white">
+                <div class="overflow-hidden rounded-xl border border-line bg-white">
 
                     <div class="border-b px-5 py-4">
                         <flux:heading level="2" size="lg">
@@ -389,7 +387,7 @@ new class extends Component
                         <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Show">
                             @foreach (['owed' => 'Fee still owed', 'unset' => 'No fee set yet', 'all' => 'Both'] as $view => $label)
                                 <button type="button" wire:click="showAttention('{{ $view }}')" aria-pressed="{{ $attentionView === $view ? 'true' : 'false' }}"
-                                    @class(['rounded-full border px-3 py-1 text-xs font-medium transition', 'border-teal-700 bg-teal-700 text-white' => $attentionView === $view, 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400' => $attentionView !== $view])>
+                                    @class(['rounded-full border px-3 py-1 text-xs font-medium transition', 'border-accent bg-accent text-white' => $attentionView === $view, 'border-line bg-white text-zinc-700 hover:border-zinc-400' => $attentionView !== $view])>
                                     {{ $label }} <span class="tabular-nums opacity-80">{{ number_format($view === 'all' ? $attentionCounts['owed'] + $attentionCounts['unset'] : $attentionCounts[$view]) }}</span>
                                 </button>
                             @endforeach
@@ -398,9 +396,7 @@ new class extends Component
 
                     @if ($serviceFeeAttention->isEmpty())
 
-                        <div class="px-5 py-10 text-center text-sm text-zinc-500">
-                            {{ ['owed' => 'No service fee is owed.', 'unset' => 'Every connection has a fee recorded.'][$attentionView] ?? 'No service fees currently require attention.' }}
-                        </div>
+                        <x-ui.empty class="m-5" :title="['owed' => 'No service fee is owed', 'unset' => 'Every connection has a fee recorded'][$attentionView] ?? 'No service fees need attention'">Search above to open any connection's fee.</x-ui.empty>
 
                     @else
 
@@ -422,7 +418,7 @@ new class extends Component
                                         <tr wire:key="service-fee-attention-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-zinc-50">
                                             <td data-label="Customer">
                                                 {{-- A real button, so the fee opens from the keyboard too (the row click is a mouse shortcut). --}}
-                                                <button type="button" wire:click.stop="selectConnection({{ $connection->id }})" class="ba-tap text-left font-semibold text-[color:var(--ba-ink)] hover:text-[color:var(--ba-accent)] hover:underline">{{ $connection->customer->name }}</button>
+                                                <button type="button" wire:click.stop="selectConnection({{ $connection->id }})" class="ba-tap text-left font-semibold text-ink hover:text-accent hover:underline">{{ $connection->customer->name }}</button>
                                                 <span class="block text-xs text-zinc-500">{{ $connection->customer->customer_number }}</span>
                                             </td>
                                             <td data-label="Connection">
@@ -465,7 +461,7 @@ new class extends Component
 
 
                     {{-- Connection Header --}}
-                    <div class="rounded-xl border bg-white p-5">
+                    <div class="rounded-xl border border-line bg-white p-5">
 
                         <div class="flex flex-wrap items-start justify-between gap-4">
 
@@ -519,7 +515,7 @@ new class extends Component
                         {{-- CREATE FEE --}}
                         {{-- ================================================= --}}
 
-                        <div class="rounded-xl border bg-white p-5">
+                        <div class="rounded-xl border border-line bg-white p-5">
 
                             <flux:heading level="2" size="lg">
                                 Create new service fee
@@ -602,7 +598,7 @@ new class extends Component
                         {{-- SUMMARY --}}
                         {{-- ================================================= --}}
 
-                        <div class="rounded-xl border bg-white p-5">
+                        <div class="rounded-xl border border-line bg-white p-5">
 
                             <div class="flex flex-wrap items-center justify-between gap-3">
 
@@ -616,55 +612,14 @@ new class extends Component
                             </div>
 
 
-                            <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
-                                <div>
-                                    <div class="text-xs font-medium text-zinc-500">
-                                        Standard fee
-                                    </div>
-
-                                    <div class="mt-1 text-lg font-semibold">
-                                        <x-ui.money :amount="(string) ($serviceFee->standard_fee)" />
-                                    </div>
-                                </div>
-
-
-                                <div>
-                                    <div class="text-xs font-medium text-zinc-500">
-                                        Piping fee
-                                    </div>
-
-                                    <div class="mt-1 text-lg font-semibold">
-                                        <x-ui.money :amount="(string) ($serviceFee->piping_fee)" />
-                                    </div>
-                                </div>
-
-
-                                <div>
-                                    <div class="text-xs font-medium text-zinc-500">
-                                        Total paid
-                                    </div>
-
-                                    <div class="mt-1 text-lg font-semibold">
-                                        <x-ui.money :amount="(string) ($paid)" />
-                                    </div>
-                                </div>
-
-
-                                <div>
-                                    <div class="text-xs font-medium text-zinc-500">
-                                        Balance
-                                    </div>
-
-                                    <div class="mt-1 text-lg font-semibold">
-                                        <x-ui.money :amount="(string) ($balance)" />
-                                    </div>
-                                </div>
-
+                            <div class="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                                <x-ui.stat label="Standard fee"><x-ui.money :amount="(string) ($serviceFee->standard_fee)" /></x-ui.stat>
+                                <x-ui.stat label="Piping fee"><x-ui.money :amount="(string) ($serviceFee->piping_fee)" /></x-ui.stat>
+                                <x-ui.stat label="Total paid"><x-ui.money :amount="(string) ($paid)" /></x-ui.stat>
+                                <x-ui.stat label="Balance"><x-ui.money :amount="(string) ($balance)" /></x-ui.stat>
                             </div>
 
-
-                            <div class="mt-4 border-t pt-4 text-sm text-zinc-500">
+                            <div class="mt-4 border-t border-line pt-4 text-sm text-zinc-500">
 
                                 Total required:
                                 <span class="font-medium text-zinc-900">
@@ -686,7 +641,7 @@ new class extends Component
                         @if (! in_array($status, ['PAID', 'WAIVED'], true))
                             {{-- Fee payments use the one Record payment screen, so they get the same
                                  checks, confirmation step and receipt as every other payment. --}}
-                            <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5">
+                            <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-line bg-white p-5">
                                 <div>
                                     <flux:heading level="2" size="lg">Record a payment</flux:heading>
                                     <flux:text class="mt-1">Remaining balance: <x-ui.money :amount="(string) ($balance)" /></flux:text>
@@ -702,7 +657,7 @@ new class extends Component
                         {{-- PAYMENT HISTORY --}}
                         {{-- ================================================= --}}
 
-                        <div class="overflow-hidden rounded-xl border bg-white">
+                        <div class="overflow-hidden rounded-xl border border-line bg-white">
 
                             <div class="border-b px-5 py-4">
 
@@ -715,9 +670,7 @@ new class extends Component
 
                             @if ($payments->isEmpty())
 
-                                <div class="p-5 text-sm text-zinc-500">
-                                    No payments have been recorded yet.
-                                </div>
+                                <x-ui.empty title="No payments yet" class="m-5">Use Record payment when the customer pays towards this fee.</x-ui.empty>
 
                             @else
 
@@ -741,7 +694,7 @@ new class extends Component
                                                     <td data-label="Reference" class="text-zinc-600">{{ $payment->transaction_reference ?: '—' }}</td>
                                                     <td data-label="Amount" class="text-right font-medium"><x-ui.money :amount="(string) ($payment->pivot->amount)" /></td>
                                                     <td class="ba-table-actions">
-                                                        <a href="{{ route('admin.payments.receipt', $payment) }}" target="_blank" rel="noopener" class="ba-touch-link text-sm font-medium text-teal-700 underline-offset-2 hover:underline">Receipt</a>
+                                                        <a href="{{ route('admin.payments.receipt', $payment) }}" target="_blank" rel="noopener" class="ba-touch-link text-sm font-medium text-accent underline-offset-2 hover:underline">Receipt</a>
                                                     </td>
                                                 </tr>
                                             @endforeach

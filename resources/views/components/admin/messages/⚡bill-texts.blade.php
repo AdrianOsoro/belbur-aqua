@@ -112,6 +112,49 @@ new #[Title('Bill texts to approve')] class extends Component
         });
     }
 
+    /** @var array{id: int, name: string, phone: ?string, body: string, warning: ?string}|array{} the one text the open dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $confirming = [];
+
+    /** A text whose reading looks wrong: say why, and show the text, before it goes. */
+    public function confirmSendOne(int $id, BillTextInbox $inbox): void
+    {
+        $this->openConfirm($id, $inbox, 'confirm-send-bill-text');
+    }
+
+    public function sendConfirmed(Messenger $messenger): void
+    {
+        $id = (int) ($this->confirming['id'] ?? 0);
+        $this->confirming = [];
+        Flux::modal('confirm-send-bill-text')->close();
+        $id > 0 && $this->sendOne($id, $messenger);
+    }
+
+    public function confirmSkip(int $id, BillTextInbox $inbox): void
+    {
+        $this->openConfirm($id, $inbox, 'confirm-skip-bill-text');
+    }
+
+    public function skipConfirmed(\App\Sms\HeldBillTexts $texts): void
+    {
+        $id = (int) ($this->confirming['id'] ?? 0);
+        $this->confirming = [];
+        Flux::modal('confirm-skip-bill-text')->close();
+        $id > 0 && $this->skip($id, $texts);
+    }
+
+    private function openConfirm(int $id, BillTextInbox $inbox, string $modal): void
+    {
+        $row = $inbox->query()->where('m.id', $id)->first();
+        if ($row === null) {
+            $this->alreadyDealtWith();
+
+            return;
+        }
+        $this->confirming = ['id' => (int) $row->id, 'name' => (string) $row->customer_name, 'phone' => $row->phone, 'body' => (string) $row->body, 'warning' => $inbox->warning($row)];
+        Flux::modal($modal)->show();
+    }
+
     public function skip(int $id, \App\Sms\HeldBillTexts $texts): void
     {
         // Dealt with by the other administrator meanwhile: said in words (it showed a bare "404 Not Found").
@@ -187,8 +230,13 @@ new #[Title('Bill texts to approve')] class extends Component
             'all' => $inbox->ids($this->month, $this->zone, $this->search),
             default => array_map('intval', $this->selected),
         };
+        $this->sendSample = (string) $this->held()->whereIn('id', $this->sendIds)->orderBy('id')->value('body');
         Flux::modal('confirm-send-bill-texts')->show();
     }
+
+    /** The first text the open send dialog would send, shown as a sample. */
+    #[\Livewire\Attributes\Locked]
+    public string $sendSample = '';
 
     /** @var list<int> the held texts the open send dialog is about */
     #[\Livewire\Attributes\Locked]
@@ -199,6 +247,7 @@ new #[Title('Bill texts to approve')] class extends Component
         Staff::admin(Auth::user());
         $ids = $this->sendIds;
         $this->sendIds = [];
+        $this->sendSample = '';
         $sent = $messenger->release($this->held()->whereIn('id', $ids)->orderBy('id')->get());
         $this->selected = [];
         Flux::modal('confirm-send-bill-texts')->close();
@@ -214,10 +263,29 @@ new #[Title('Bill texts to approve')] class extends Component
         $this->dispatch('toast', type: 'success', message: $sent.' bill '.Str::plural('text', $sent).' '.$outcome.$messenger->leftOutNote());
     }
 
+    /** @var array{count: int, sample: string}|array{} what the "send logged" dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $loggedConfirm = [];
+
+    public function confirmSendLogged(): void
+    {
+        Staff::admin(Auth::user());
+        $count = $this->logged()->count();
+        if ($count === 0) {
+            $this->alreadyDealtWith();
+
+            return;
+        }
+        $this->loggedConfirm = ['count' => $count, 'sample' => (string) $this->logged()->orderBy('id')->value('body')];
+        Flux::modal('confirm-send-logged')->show();
+    }
+
     /** Bill texts approved while texts were only logged (test week), sent now that texts are live. */
     public function sendLogged(Messenger $messenger): void
     {
         Staff::admin(Auth::user());
+        $this->loggedConfirm = [];
+        Flux::modal('confirm-send-logged')->close();
         $sent = $messenger->sendLogged($this->logged()->orderBy('id')->get());
         $this->dispatch('toast', type: 'success', message: $sent.' logged bill '.Str::plural('text', $sent).' sent.'
             .$messenger->leftOutNote());
@@ -280,7 +348,7 @@ new #[Title('Bill texts to approve')] class extends Component
         {{-- Approved in test week, so only logged: they never reached the customers. --}}
         <x-ui.notice variant="warning">
             {{ number_format($loggedWaiting) }} bill {{ Str::plural('text', $loggedWaiting) }} approved while texts were only being logged {{ $loggedWaiting === 1 ? 'has' : 'have' }} not reached {{ $loggedWaiting === 1 ? 'the customer' : 'customers' }}.
-            <flux:button size="sm" class="ml-2" wire:click="sendLogged" wire:confirm="Send {{ $loggedWaiting }} logged bill texts now, each with today's figures?">Send logged bill texts</flux:button>
+            <x-slot:actions><flux:button size="sm" wire:click="confirmSendLogged">Send logged bill texts</flux:button></x-slot:actions>
         </x-ui.notice>
     @endif
 
@@ -308,13 +376,13 @@ new #[Title('Bill texts to approve')] class extends Component
             </flux:select>
         @endif
         <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
-            <button type="button" wire:click="$set('flagged', false)" aria-pressed="{{ ! $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-teal-700 text-white' => ! $flagged, 'text-zinc-600 hover:bg-zinc-100' => $flagged])>All <span class="opacity-75">{{ $inView }}</span></button>
-            <button type="button" wire:click="$set('flagged', true)" aria-pressed="{{ $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-teal-700 text-white' => $flagged, 'text-zinc-600 hover:bg-zinc-100' => ! $flagged])>Check these first <span class="opacity-75">{{ $inView - $normal }}</span></button>
+            <button type="button" wire:click="$set('flagged', false)" aria-pressed="{{ ! $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => ! $flagged, 'text-zinc-600 hover:bg-zinc-100' => $flagged])>All <span class="opacity-75">{{ $inView }}</span></button>
+            <button type="button" wire:click="$set('flagged', true)" aria-pressed="{{ $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $flagged, 'text-zinc-600 hover:bg-zinc-100' => ! $flagged])>Check these first <span class="opacity-75">{{ $inView - $normal }}</span></button>
         </div>
     </div>
 
     @if ($total === 0)
-        <div class="ba-empty"><strong>All done: no bill texts are waiting for approval.</strong><span>Bills that look unusual appear here when they are issued.</span></div>
+        <x-ui.empty title="All done: no bill texts are waiting for approval.">Bills that look unusual appear here when they are issued.</x-ui.empty>
     @else
         @if (count($selected) > 0)
             <div class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2 text-sm">
@@ -330,7 +398,7 @@ new #[Title('Bill texts to approve')] class extends Component
                 <caption class="sr-only">Bill texts waiting for approval</caption>
                 <thead>
                     <tr>
-                        <th scope="col" class="w-10"><button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" aria-label="Tick every text on this page" wire:click="selectPage({{ json_encode($texts->pluck('id')->all()) }})">All</button></th>
+                        <th scope="col" class="w-10"><button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" aria-label="Tick every text on this page" wire:click="selectPage({{ json_encode($texts->pluck('id')->all()) }})">All</button></th>
                         <th scope="col">Customer</th>
                         <th scope="col">Reading</th>
                         <th scope="col" class="text-right">Used</th>
@@ -352,7 +420,7 @@ new #[Title('Bill texts to approve')] class extends Component
                             <td data-label="Reading" class="min-w-40 !whitespace-normal">
                                 {{ Decimal::format((string) $text->previous_reading, 2) }} → <strong>{{ Decimal::format((string) $text->current_reading, 2) }}</strong>
                                 <span class="block text-xs text-zinc-500">Meter {{ $text->meter_number }} · {{ \Carbon\Carbon::parse($text->reading_date)->format('j M') }}@if ($text->read_by) · {{ $text->read_by }}@endif</span>
-                                @if ($text->photo_path)<a class="ba-tap text-xs text-teal-700 underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
+                                @if ($text->photo_path)<a class="ba-tap text-xs text-accent underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
                             </td>
                             <td data-label="Used" class="whitespace-nowrap text-right">
                                 <strong>{{ Decimal::format((string) $text->consumption, 1) }} m³</strong>
@@ -367,25 +435,26 @@ new #[Title('Bill texts to approve')] class extends Component
                                     <span class="text-xs text-green-700">Looks right</span>
                                 @endif
                                 <details class="mt-1 text-xs">
-                                    <summary class="ba-tap cursor-pointer text-teal-700">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
+                                    <summary class="ba-tap cursor-pointer text-accent">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
                                     @if ($text->error)<p class="mt-1 text-xs font-medium text-amber-800">{{ $text->error }}</p>@endif
                                     <p class="mt-1 max-w-md whitespace-pre-line rounded bg-zinc-50 p-2 text-zinc-700">{{ $text->body }}</p>
                                 </details>
                             </td>
                             <td class="ba-table-actions whitespace-nowrap text-right">
-                                <flux:button size="sm" variant="primary" wire:click="sendOne({{ $text->id }})" :wire:confirm="$text->warning ? 'Send this text although: '.$text->warning : null">Send</flux:button>
+                                {{-- A text that looks right goes on one click; one marked to check opens a dialog that says why first. --}}
+                                <flux:button size="sm" variant="primary" wire:click="{{ $text->warning ? 'confirmSendOne' : 'sendOne' }}({{ $text->id }})">Send</flux:button>
                                 <flux:dropdown align="end">
                                     <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $text->customer_name }}" />
                                     <flux:menu>
                                         <flux:menu.item icon="pencil-square" :href="route('admin.readings.corrections', ['search' => '#'.$text->reading_id])" wire:navigate>Correct the reading</flux:menu.item>
                                         <flux:menu.item icon="chat-bubble-left-ellipsis" wire:click="edit({{ $text->id }})">Edit the text</flux:menu.item>
-                                        <flux:menu.item icon="x-mark" wire:click="skip({{ $text->id }})" wire:confirm="Don't text {{ $text->customer_name }} about this bill? It cannot be sent from here afterwards.">Don't send</flux:menu.item>
+                                        <flux:menu.item icon="x-mark" wire:click="confirmSkip({{ $text->id }})">Don't send</flux:menu.item>
                                     </flux:menu>
                                 </flux:dropdown>
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="7" class="p-0"><div class="ba-empty"><strong>{{ $flagged ? 'Nothing here looks wrong.' : 'No texts match.' }}</strong><span>{{ $flagged ? 'Show all to see the texts that look right.' : 'Try another search, month or zone.' }}</span></div></td></tr>
+                        <tr><td colspan="7" class="p-0"><x-ui.empty :title="$flagged ? 'Nothing here looks wrong.' : 'No texts match.'">{{ $flagged ? 'Show all to see the texts that look right.' : 'Try another search, month or zone.' }}</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -393,25 +462,46 @@ new #[Title('Bill texts to approve')] class extends Component
         </div>
     @endif
 
-    <flux:modal name="confirm-send-bill-texts" class="w-full max-w-md">
-        <div class="space-y-4">
-            <flux:heading level="2" size="lg">Send {{ number_format(count($sendIds)) }} bill {{ Str::plural('text', count($sendIds)) }}?</flux:heading>
-            <flux:text>
-                @if ($sending === 'normal')
-                    Only the texts whose reading looks normal. Those marked to check stay here.
-                @elseif ($sending === 'all')
-                    Every text in this list, including {{ $inView - $normal }} marked to check because the reading looks wrong. Check those first: a misread sent now has to be corrected with a second text.
-                @else
-                    The texts you ticked.
-                @endif
-                Each shows the account as it stands when sent. Out-of-date texts are skipped, not sent: a bill with a later bill after it, past its due date, or issued more than {{ \App\Sms\Messenger::BILL_TEXT_MAX_AGE_DAYS }} days ago.
-            </flux:text>
-            <div class="flex justify-end gap-2">
-                <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>
-                <flux:button variant="primary" wire:click="send">Send</flux:button>
-            </div>
-        </div>
-    </flux:modal>
+    <x-ui.confirm name="confirm-send-bill-texts" title="Send {{ number_format(count($sendIds)) }} bill {{ Str::plural('text', count($sendIds)) }}?" action="send" confirmLabel="Send to {{ number_format(count($sendIds)) }} {{ Str::plural('customer', count($sendIds)) }}">
+        <p>
+            @if ($sending === 'normal')
+                Only the texts whose reading looks normal. Those marked to check stay here.
+            @elseif ($sending === 'all')
+                Every text in this list, including {{ $inView - $normal }} marked to check because the reading looks wrong. Check those first: a misread sent now has to be corrected with a second text.
+            @else
+                The texts you ticked.
+            @endif
+            Each shows the account as it stands when sent. Out-of-date texts are skipped, not sent: a bill with a later bill after it, past its due date, or issued more than {{ \App\Sms\Messenger::BILL_TEXT_MAX_AGE_DAYS }} days ago.
+        </p>
+        @if ($sendSample !== '')
+            <p class="text-xs font-medium text-zinc-500">The first one:</p>
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $sendSample }}</p>
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-send-bill-text" title="Send this bill text?" action="sendConfirmed" confirmLabel="Send to {{ $confirming['name'] ?? 'the customer' }}">
+        @if ($confirming !== [])
+            <p><strong>{{ $confirming['name'] }}</strong>@if ($confirming['phone']) ({{ $confirming['phone'] }})@endif gets this text. 1 customer.</p>
+            @if ($confirming['warning'])<p class="font-medium text-amber-800">Marked to check. {{ $confirming['warning'] }}</p>
+            @if ($confirming['warning'])<p>A misread sent now has to be corrected with a second text.</p>@endif@endif
+            <p class="text-xs font-medium text-zinc-500">The text:</p>
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $confirming['body'] }}</p>
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-skip-bill-text" title="Don't send this bill text?" action="skipConfirmed" confirmLabel="Don't send" danger>
+        @if ($confirming !== [])
+            <p><strong>{{ $confirming['name'] }}</strong> will not be texted about this bill. It cannot be sent from here afterwards; the bill itself is not changed.</p>
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-send-logged" title="Send the logged bill texts?" action="sendLogged" confirmLabel="Send {{ number_format($loggedConfirm['count'] ?? 0) }} {{ Str::plural('text', $loggedConfirm['count'] ?? 0) }}">
+        @if ($loggedConfirm !== [])
+            <p>{{ number_format($loggedConfirm['count']) }} {{ Str::plural('customer', $loggedConfirm['count']) }} get a bill text approved while texts were only being logged. Each is sent with the account's figures as they are today; texts that are out of date are skipped.</p>
+            <p class="text-xs font-medium text-zinc-500">The first one, as it was approved:</p>
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $loggedConfirm['sample'] }}</p>
+        @endif
+    </x-ui.confirm>
 
     <flux:modal name="edit-bill-text" class="w-full max-w-lg">
         <form wire:submit="saveEdit" class="space-y-4">

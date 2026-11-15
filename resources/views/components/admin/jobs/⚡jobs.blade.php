@@ -213,6 +213,35 @@ new #[Title('Jobs')] class extends Component
      * A reconnection or disconnection job done in the field: records the actual result here (the water is on, or
      * off), which also closes the job. Before, the job sent the admin to another page to do it.
      */
+    /** @var array{job: int, type: string, connection: string, customer: string, date: string}|array{} what the field-result dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $fieldConfirm = [];
+
+    /** Checks the date first, then asks: the water going on or off changes the connection and closes the job. */
+    public function confirmFieldResult(): void
+    {
+        $this->validate([
+            'doneOn' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
+            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
+        ], ['doneOn.before_or_equal' => 'The date cannot be in the future.'], ['doneOn' => 'date']);
+        $job = WorkOrder::query()->with('connection', 'customer')->findOrFail($this->openId);
+        $this->fieldConfirm = ['job' => $job->id, 'type' => $job->type, 'connection' => (string) $job->connection?->connection_number,
+            'customer' => (string) ($job->customer->name ?? ''), 'date' => \Carbon\CarbonImmutable::parse($this->doneOn)->format('j M Y')];
+        Flux::modal('confirm-field-result')->show();
+    }
+
+    public function fieldResultConfirmed(ReconnectionService $reconnections, ConnectionStatusService $statuses): void
+    {
+        $job = (int) ($this->fieldConfirm['job'] ?? 0);
+        $this->fieldConfirm = [];
+        Flux::modal('confirm-field-result')->close();
+        // (The dialog was about one job: moved on to another meanwhile, nothing is recorded.)
+        if ($job === 0 || $job !== $this->openId) {
+            return;
+        }
+        $this->recordFieldResult($reconnections, $statuses);
+    }
+
     public function recordFieldResult(ReconnectionService $reconnections, ConnectionStatusService $statuses): void
     {
         $this->validate([
@@ -391,9 +420,9 @@ new #[Title('Jobs')] class extends Component
     @endif
 
     <div class="grid gap-3 sm:grid-cols-3">
-        <button type="button" wire:click="$set('show', 'open')" aria-pressed="{{ $show === 'open' ? 'true' : 'false' }}" @class(['ba-card p-4 text-left', 'ring-2 ring-teal-700/40' => $show === 'open'])><div class="text-sm text-zinc-500">Open</div><div class="mt-1 text-xl font-semibold">{{ number_format($counts['open']) }}</div></button>
-        <button type="button" wire:click="$set('show', 'overdue')" aria-pressed="{{ $show === 'overdue' ? 'true' : 'false' }}" @class(['ba-card p-4 text-left', 'ring-2 ring-teal-700/40' => $show === 'overdue'])><div class="text-sm text-zinc-500">Past their date</div><div @class(['mt-1 text-xl font-semibold', 'text-red-700' => $counts['overdue'] > 0])>{{ number_format($counts['overdue']) }}</div></button>
-        <button type="button" wire:click="$set('show', 'urgent')" aria-pressed="{{ $show === 'urgent' ? 'true' : 'false' }}" @class(['ba-card p-4 text-left', 'ring-2 ring-teal-700/40' => $show === 'urgent'])><div class="text-sm text-zinc-500">Urgent</div><div @class(['mt-1 text-xl font-semibold', 'text-amber-700' => $counts['urgent'] > 0])>{{ number_format($counts['urgent']) }}</div></button>
+        <x-ui.stat label="Open" :pressed="$show === 'open'" wire:click="$set('show', 'open')">{{ number_format($counts['open']) }}</x-ui.stat>
+        <x-ui.stat label="Past their date" :tone="$counts['overdue'] > 0 ? 'danger' : null" :pressed="$show === 'overdue'" wire:click="$set('show', 'overdue')">{{ number_format($counts['overdue']) }}</x-ui.stat>
+        <x-ui.stat label="Urgent" hint="Shows urgent or late jobs" :tone="$counts['urgent'] > 0 ? 'warning' : null" :pressed="$show === 'urgent'" wire:click="$set('show', 'urgent')">{{ number_format($counts['urgent']) }}</x-ui.stat>
     </div>
 
     <div class="flex flex-wrap items-end gap-3">
@@ -423,7 +452,7 @@ new #[Title('Jobs')] class extends Component
                 <thead><tr><th scope="col">Job</th><th scope="col">Customer</th><th scope="col">Who</th><th scope="col">By</th><th scope="col">Status</th></tr></thead>
                 <tbody>
                     @forelse ($orders as $order)
-                        <tr wire:key="job-{{ $order->id }}" wire:click="open({{ $order->id }})" @class(['cursor-pointer hover:bg-zinc-50', 'bg-teal-50' => $openId === $order->id])>
+                        <tr wire:key="job-{{ $order->id }}" wire:click="open({{ $order->id }})" @class(['cursor-pointer hover:bg-zinc-50', 'bg-accent-soft' => $openId === $order->id])>
                             <td data-label="Job">
                                 {{-- A real button, so the job opens from the keyboard too (the row click is a mouse shortcut). --}}
                                 <button type="button" class="ba-touch-link text-left font-medium text-zinc-900 hover:underline" wire:click.stop="open({{ $order->id }})">{{ $order->title }}</button>
@@ -438,7 +467,7 @@ new #[Title('Jobs')] class extends Component
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="5" class="p-0"><div class="ba-empty"><strong>No jobs here.</strong><span>Try another filter, or raise a new job.</span></div></td></tr>
+                        <tr><td colspan="5" class="p-0"><x-ui.empty title="No jobs here.">Try another filter, or raise a new job.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -466,7 +495,7 @@ new #[Title('Jobs')] class extends Component
                     </div>
                 </div>
                 @if ($selected->customer)
-                    <p class="text-sm"><a class="font-medium text-teal-700 hover:underline" href="{{ route('admin.billing.accounts.show', $selected->customer_id) }}" wire:navigate>{{ $selected->customer->name }} · {{ $selected->customer->customer_number }}</a>
+                    <p class="text-sm"><a class="font-medium text-accent hover:underline" href="{{ route('admin.billing.accounts.show', $selected->customer_id) }}" wire:navigate>{{ $selected->customer->name }} · {{ $selected->customer->customer_number }}</a>
                         @if ($selected->connection)<span class="block text-zinc-500">{{ $selected->connection->connection_number }}@if ($address = \App\Models\Connection::usableAddress($selected->connection->address)) · {{ $address }}@endif @if ($selected->zone) · {{ $selected->zone }}@endif</span>@endif
                         @if ($selected->customer->phone)<a class="block text-zinc-600" href="tel:{{ $selected->customer->phone }}">{{ $selected->customer->phone }}</a>@endif
                     </p>
@@ -477,13 +506,13 @@ new #[Title('Jobs')] class extends Component
                 @php($fieldResult = $selected->isOpen() && $selected->connection && (($selected->type === 'RECONNECTION' && $selected->connection->status === 'DISCONNECTED') || ($selected->type === 'DISCONNECTION' && $selected->connection->status === 'ACTIVE')))
                 @if ($fieldResult)
                     {{-- Recorded here: the job used to send the admin to Reconnections or Disconnections to do it. --}}
-                    <div class="space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3">
+                    <div class="space-y-2 rounded-lg border border-accent-line bg-accent-soft/50 p-3">
                         <flux:heading size="sm">{{ $selected->type === 'RECONNECTION' ? 'Water back on?' : 'Water turned off?' }}</flux:heading>
                         <flux:input type="date" wire:model="doneOn" label="{{ $selected->type === 'RECONNECTION' ? 'Reconnected on' : 'Disconnected on' }}" size="sm" :max="$today" />
                         <flux:textarea wire:model="outcome" label="Note (optional)" rows="2" />
                         <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo (optional)" size="sm" />
                         <flux:error name="outcome" />
-                        <flux:button size="sm" variant="primary" wire:click="recordFieldResult" wire:confirm="{{ $selected->type === 'RECONNECTION' ? 'Record that the water is back on? The connection becomes active and this job closes.' : 'Record that the water is off? The connection becomes disconnected and this job closes.' }}">
+                        <flux:button size="sm" variant="primary" wire:click="confirmFieldResult">
                             {{ $selected->type === 'RECONNECTION' ? 'Record reconnection' : 'Record disconnection' }}
                         </flux:button>
                     </div>
@@ -520,7 +549,7 @@ new #[Title('Jobs')] class extends Component
                     <div class="rounded-lg bg-zinc-50 p-3 text-sm">
                         <p class="font-medium">{{ WorkOrder::STATUSES[$selected->status] }} {{ $selected->completed_at?->timezone(BusinessDate::timezone())->format('j M Y') }} by {{ $selected->completer?->name ?? '—' }}</p>
                         <p class="text-zinc-700">{{ $selected->outcome }}</p>
-                        @if ($selected->photo_path)<a class="text-teal-700 underline" href="{{ route('admin.jobs.photo', $selected) }}" target="_blank">Photo</a>@endif
+                        @if ($selected->photo_path)<a class="text-accent underline" href="{{ route('admin.jobs.photo', $selected) }}" target="_blank">Photo</a>@endif
                     </div>
                     @unless ($selected->connection?->status === 'CLOSED')
                         <flux:button size="sm" variant="ghost" wire:click="reopen">Reopen</flux:button>
@@ -531,6 +560,12 @@ new #[Title('Jobs')] class extends Component
         @endif
         </flux:modal>
     </div>
+
+    <x-ui.confirm name="confirm-field-result" :title="($fieldConfirm['type'] ?? '') === 'RECONNECTION' ? 'Record that the water is back on?' : 'Record that the water is off?'" action="fieldResultConfirmed" :confirmLabel="($fieldConfirm['type'] ?? '') === 'RECONNECTION' ? 'Record reconnection' : 'Record disconnection'" :danger="($fieldConfirm['type'] ?? '') === 'DISCONNECTION'">
+        @if ($fieldConfirm !== [])
+            <p>Connection <strong>{{ $fieldConfirm['connection'] }}</strong>@if ($fieldConfirm['customer'] !== '') ({{ $fieldConfirm['customer'] }})@endif becomes <strong>{{ $fieldConfirm['type'] === 'RECONNECTION' ? 'active' : 'disconnected' }}</strong> from {{ $fieldConfirm['date'] }}, and this job closes.</p>
+        @endif
+    </x-ui.confirm>
 
     <flux:modal name="job-new" class="w-full max-w-lg">
         <form wire:submit="create" class="space-y-4">

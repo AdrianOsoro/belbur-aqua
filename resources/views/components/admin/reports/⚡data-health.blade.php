@@ -216,10 +216,7 @@ new class extends Component
     @endif
 
     @if (! $run)
-        <div class="ba-empty">
-            <strong>No checks have run yet.</strong>
-            <span>They run every night at 02:00. Run them now to see today's results.</span>
-        </div>
+        <x-ui.empty title="No checks have run yet.">They run every night at 02:00. Run them now to see today's results.</x-ui.empty>
     @else
         <flux:text>
             Last checked {{ $run->finished_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}
@@ -234,30 +231,12 @@ new class extends Component
             </x-ui.notice>
         @endif
 
-        <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">Issues to look at</dt>
-                <dd class="mt-1 text-2xl font-semibold {{ $summary['openIssues'] > 0 ? 'text-amber-700' : '' }}">{{ number_format($summary['openIssues']) }}</dd>
-                @if ($summary['newIssues'] > 0)<dd class="text-xs text-zinc-500">{{ number_format($summary['newIssues']) }} new since the previous check</dd>@endif
-            </div>
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">Urgent</dt>
-                <dd class="mt-1 text-2xl font-semibold {{ $summary['urgentIssues'] > 0 ? 'text-red-700' : '' }}">{{ number_format($summary['urgentIssues']) }}</dd>
-                <dd class="text-xs text-zinc-500">Affect money or the next billing run</dd>
-            </div>
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">Marked as OK</dt>
-                <dd class="mt-1 text-2xl font-semibold">{{ number_format($summary['acknowledged']) }}</dd>
-                <dd class="text-xs text-zinc-500">Confirmed fine by an administrator</dd>
-            </div>
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">System integrity</dt>
-                <dd class="mt-1 text-2xl font-semibold {{ $failingIntegrity ? 'text-red-700' : 'text-green-700' }}">
-                    {{ $failingIntegrity ? count($failingIntegrity).' failing' : 'All passed' }}
-                </dd>
-                <dd class="text-xs text-zinc-500">{{ $integrityCount }} automatic consistency checks</dd>
-            </div>
-        </dl>
+        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <x-ui.stat label="Issues to look at" :hint="$summary['newIssues'] > 0 ? number_format($summary['newIssues']).' new since the previous check' : null" :tone="$summary['openIssues'] > 0 ? 'warning' : null">{{ number_format($summary['openIssues']) }}</x-ui.stat>
+            <x-ui.stat label="Urgent" hint="Affect money or the next billing run" :tone="$summary['urgentIssues'] > 0 ? 'danger' : null">{{ number_format($summary['urgentIssues']) }}</x-ui.stat>
+            <x-ui.stat label="Marked as OK" hint="Confirmed fine by an administrator">{{ number_format($summary['acknowledged']) }}</x-ui.stat>
+            <x-ui.stat label="System integrity" :hint="$integrityCount.' automatic consistency checks'" :tone="$failingIntegrity ? 'danger' : 'success'" :highlight="(bool) $failingIntegrity">{{ $failingIntegrity ? count($failingIntegrity).' failing' : 'All passed' }}</x-ui.stat>
+        </div>
 
         {{-- Data issues --}}
         <section class="space-y-3" aria-labelledby="issues-heading">
@@ -269,7 +248,7 @@ new class extends Component
                     @endforeach
                 </div>
             @else
-                <div class="ba-empty"><strong>No data issues need attention.</strong><span>The checks run again tonight at 02:00.</span></div>
+                <x-ui.empty title="No data issues need attention.">The checks run again tonight at 02:00.</x-ui.empty>
             @endif
             @if ($clearIssueChecks)
                 <flux:text class="text-xs">No problems found: {{ collect($clearIssueChecks)->map(fn ($c) => $c['check']->label())->join(', ', ' and ') }}.</flux:text>
@@ -291,7 +270,7 @@ new class extends Component
                     @endforeach
                 </div>
             @else
-                <details class="rounded-xl border p-4">
+                <details class="rounded-xl border border-line bg-white p-4">
                     <summary class="cursor-pointer text-sm"><span class="font-medium text-green-700">All {{ $integrityCount }} integrity checks passed.</span> These confirm the software keeps bills, payments and readings consistent.</summary>
                     <ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-zinc-600">
                         @foreach ($integrity as $c)

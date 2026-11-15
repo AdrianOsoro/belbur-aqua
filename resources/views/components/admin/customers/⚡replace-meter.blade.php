@@ -298,12 +298,12 @@ new class extends Component
 
         <form
             wire:submit="save"
-            class="space-y-5 rounded-lg border p-5"
+            class="space-y-5 rounded-xl border border-line p-5"
         >
 
             <div>
 
-                <flux:heading level="2" size="lg">
+                <flux:heading level="4" size="base">
                     Replace meter
                 </flux:heading>
 
@@ -324,29 +324,34 @@ new class extends Component
             </div>
 
 
-            <div class="space-y-3 rounded-lg border bg-zinc-50 p-4 text-sm">
-                <flux:heading size="sm">Before you replace this meter</flux:heading>
-                <flux:text>
-                    Bill the old meter’s final reading first. The customer can pay later—any unpaid amount stays on their account.
-                </flux:text>
-                @if ($lastBilledReading !== null)
-                    <flux:text>Last billed reading / starting value: <span class="font-medium">{{ $lastBilledReading }}</span></flux:text>
-                @endif
-                @if ($hasMonthlyBill)
-                    <flux:text>This month already has a bill. Use Reading Corrections to update its final reading.</flux:text>
-                @else
-                    <flux:text>Use Record Final Reading to generate the bill. If this month is already billed, use Reading Corrections instead.</flux:text>
-                @endif
-                <div class="flex flex-wrap gap-2">
-                    @if (! $hasMonthlyBill)
-                        <flux:button href="{{ $billingUrl }}" target="_blank" rel="noopener noreferrer" size="sm">Record Final Reading ↗</flux:button>
-                    @endif
-                    <flux:button href="{{ $correctionUrl }}" target="_blank" rel="noopener noreferrer" size="sm">Reading Corrections ↗</flux:button>
-                    @if ($accountUrl)
-                        <flux:button href="{{ $accountUrl }}" target="_blank" rel="noopener noreferrer" variant="ghost" size="sm">View Customer Account ↗</flux:button>
-                    @endif
-                </div>
-                <flux:text class="text-xs">Opens in a new tab so your replacement details stay here. Return after saving the bill or correction, then confirm replacement.</flux:text>
+            {{-- The steps in order. The billing and correction pages open in a new tab so this form keeps what was typed. --}}
+            <div class="space-y-2 rounded-lg bg-surface-subtle p-4 text-sm text-zinc-700">
+                <flux:heading level="5" size="sm">Before you replace this meter</flux:heading>
+                <ol class="list-decimal space-y-2 pl-5">
+                    <li>
+                        @if ($hasMonthlyBill)
+                            This month already has a bill. Change its reading to the old meter’s final reading in
+                            <a href="{{ $correctionUrl }}" target="_blank" rel="noopener noreferrer" class="ba-touch-link font-medium text-accent underline">Reading corrections<span class="sr-only"> (opens in a new tab)</span></a>.
+                        @else
+                            Bill the old meter’s final reading first:
+                            <a href="{{ $billingUrl }}" target="_blank" rel="noopener noreferrer" class="ba-touch-link font-medium text-accent underline">Record the final reading<span class="sr-only"> (opens in a new tab)</span></a>.
+                            If this month turns out to be billed already, use
+                            <a href="{{ $correctionUrl }}" target="_blank" rel="noopener noreferrer" class="ba-touch-link font-medium text-accent underline">Reading corrections<span class="sr-only"> (opens in a new tab)</span></a> instead.
+                        @endif
+                        @if ($lastBilledReading !== null)
+                            <span class="block text-zinc-500">Last billed reading: {{ \App\Support\Decimal::quantity((string) $lastBilledReading) }}</span>
+                        @endif
+                    </li>
+                    <li>
+                        Fill in the replacement below. Payment is not needed first: any unpaid amount stays on the
+                        @if ($accountUrl)
+                            <a href="{{ $accountUrl }}" target="_blank" rel="noopener noreferrer" class="ba-touch-link font-medium text-accent underline">customer’s account<span class="sr-only"> (opens in a new tab)</span></a>.
+                        @else
+                            customer’s account.
+                        @endif
+                    </li>
+                    <li>Choose Confirm replacement.</li>
+                </ol>
             </div>
 
             <div

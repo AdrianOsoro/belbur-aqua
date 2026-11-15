@@ -162,7 +162,7 @@ new class extends CustomerEditingComponent
     {{-- Who they are, and where their account stands --}}
     <header class="ba-card grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_auto]">
         <div class="flex min-w-0 gap-4">
-            <div class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-teal-700 text-lg font-semibold text-white" aria-hidden="true">{{ $initials }}</div>
+            <div class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-lg font-semibold text-white" aria-hidden="true">{{ $initials }}</div>
             <div class="min-w-0 space-y-2">
                 <div class="flex flex-wrap items-center gap-2">
                     <flux:heading size="xl" level="1">{{ $customer->name }}</flux:heading>
@@ -173,28 +173,28 @@ new class extends CustomerEditingComponent
                     <div><dt class="sr-only">Phone</dt><dd>
                         @if ($customer->phone)
                             {{ $customer->phone }}
-                            <a class="ba-tap ml-1 font-medium text-teal-700 hover:underline" href="tel:{{ $digits }}">Call</a>
-                            @if ($reachable)<button type="button" class="ba-tap ml-3 font-medium text-teal-700 hover:underline" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Text</button>@endif
+                            <a class="ba-tap ml-1 font-medium text-accent hover:underline" href="tel:{{ $digits }}">Call</a>
+                            @if ($reachable)<button type="button" class="ba-tap ml-3 font-medium text-accent hover:underline" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Text</button>@endif
                         @else
                             <span class="text-amber-700">No phone number</span>
                         @endif
                     </dd></div>
                     @if ($zones !== '')<div><dt class="sr-only">Zone</dt><dd><flux:icon name="map-pin" variant="micro" class="inline size-4 text-zinc-400" /> {{ $zones }}</dd></div>@endif
                     @if ($addresses !== '')<div><dt class="sr-only">Address</dt><dd>{{ $addresses }}</dd></div>@endif
-                    <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->format('M Y') }}</dd></div>
+                    <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('M Y') }}</dd></div>
                     @if ($customer->legacy_customer_id)<div><dt class="sr-only">Spreadsheet ID</dt><dd>Sheet ID {{ $customer->legacy_customer_id }}</dd></div>@endif
-                    @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="ba-tap font-medium text-teal-700 hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
+                    @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="ba-tap font-medium text-accent hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
                     @if ($customer->kind !== 'PERSON')<div><dt class="sr-only">Kind</dt><dd>{{ $customer->kind === 'BUSINESS' ? 'Business' : 'Institution' }}</dd></div>@endif
                     @if ($customer->id_number)<div><dt class="sr-only">ID</dt><dd>ID {{ $customer->id_number }}</dd></div>@endif
                     @if ($customer->email)<div><dt class="sr-only">Email</dt><dd><a class="hover:underline" href="mailto:{{ $customer->email }}">{{ $customer->email }}</a></dd></div>@endif
-                    @if ($customer->landlord_name || $customer->landlord_phone)<div><dt class="sr-only">Landlord</dt><dd>Landlord: {{ $customer->landlord_name }}@if ($customer->landlord_phone) · <a class="font-medium text-teal-700 hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->landlord_phone) }}">{{ $customer->landlord_phone }}</a>@endif</dd></div>@endif
+                    @if ($customer->landlord_name || $customer->landlord_phone)<div><dt class="sr-only">Landlord</dt><dd>Landlord: {{ $customer->landlord_name }}@if ($customer->landlord_phone) · <a class="font-medium text-accent hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->landlord_phone) }}">{{ $customer->landlord_phone }}</a>@endif</dd></div>@endif
                 </dl>
                 @php
                     $payTo = \App\Support\PaymentInstructions::text($customer);
                 @endphp
                 {{-- What to tell a customer on the phone; copied in one click. --}}
                 @if ($payTo !== '')
-                <div class="inline-flex flex-wrap items-center gap-2 rounded-lg bg-teal-50 px-3 py-1.5 text-sm text-teal-900"
+                <div class="inline-flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-3 py-1.5 text-sm text-accent-strong"
                     x-data="{ copied: false }">
                     <flux:icon name="device-phone-mobile" variant="micro" class="size-4" />
                     <span>Pays to <strong class="font-semibold">{{ $payTo }}</strong></span>
@@ -206,34 +206,19 @@ new class extends CustomerEditingComponent
             </div>
         </div>
 
-        <dl class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:min-w-[26rem]">
-            <div class="rounded-xl bg-zinc-50 p-3">
-                <dt class="text-xs font-medium text-zinc-500">Account balance</dt>
-                <dd class="mt-1 text-lg"><x-ui.money :amount="$balance" balance /></dd>
-            </div>
-            <div @class(['rounded-xl p-3', 'bg-amber-50' => \App\Support\Decimal::compare($overdue, '0') > 0, 'bg-zinc-50' => \App\Support\Decimal::compare($overdue, '0') <= 0])>
-                <dt class="text-xs font-medium text-zinc-500">Overdue</dt>
-                <dd class="mt-1 text-lg font-semibold">
-                    @if (\App\Support\Decimal::compare($overdue, '0') > 0)
-                        <span class="text-amber-800"><x-ui.money :amount="$overdue" /></span>
-                        <span class="block text-xs font-normal text-amber-800">{{ $overdueDays }} {{ Str::plural('day', $overdueDays) }}</span>
-                    @else
-                        <span class="text-sm font-normal text-zinc-500">Nothing overdue</span>
-                    @endif
-                </dd>
-            </div>
-            <div class="col-span-2 rounded-xl bg-zinc-50 p-3 sm:col-span-1">
-                <dt class="text-xs font-medium text-zinc-500">Last payment</dt>
-                <dd class="mt-1 text-lg font-semibold">
-                    @if ($lastPayment)
-                        <x-ui.money :amount="(string) $lastPayment->amount" />
-                        <span class="block text-xs font-normal text-zinc-500">{{ \Carbon\CarbonImmutable::parse($lastPayment->paid_at, 'UTC')->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}</span>
-                    @else
-                        <span class="text-sm font-normal text-zinc-500">None yet</span>
-                    @endif
-                </dd>
-            </div>
-        </dl>
+        @php
+            $isOverdue = \App\Support\Decimal::compare($overdue, '0') > 0;
+        @endphp
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:min-w-[26rem]">
+            <x-ui.stat label="Account balance"><x-ui.money :amount="$balance" balance /></x-ui.stat>
+            <x-ui.stat label="Overdue" :tone="$isOverdue ? 'warning' : null" :highlight="$isOverdue" :hint="$isOverdue ? $overdueDays.' '.Str::plural('day', $overdueDays) : null">
+                @if ($isOverdue)<x-ui.money :amount="$overdue" />@else<span class="text-sm font-normal text-zinc-500">Nothing overdue</span>@endif
+            </x-ui.stat>
+            <x-ui.stat label="Last payment" class="col-span-2 sm:col-span-1"
+                :hint="$lastPayment ? \Carbon\CarbonImmutable::parse($lastPayment->paid_at, 'UTC')->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y') : null">
+                @if ($lastPayment)<x-ui.money :amount="(string) $lastPayment->amount" />@else<span class="text-sm font-normal text-zinc-500">None yet</span>@endif
+            </x-ui.stat>
+        </div>
     </header>
 
     {{-- Everything that can be done for this customer --}}
@@ -333,12 +318,14 @@ new class extends CustomerEditingComponent
         x-on:open-customer-tab.window="select($event.detail.tab); $nextTick(() => $el.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
         class="space-y-6"
     >
-        <div class="flex gap-x-1 overflow-x-auto border-b border-zinc-200" role="tablist" aria-label="Customer account">
+        {{-- Arrow keys, Home and End move between the tabs (the selected one is the only Tab stop). --}}
+        <div class="flex gap-x-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Customer account" x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')]; const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
             @foreach ($tabs as $key => $label)
                 <button type="button" role="tab" id="tab-{{ $key }}" aria-controls="panel-{{ $key }}"
                     x-on:click="select('{{ $key }}')"
                     x-bind:aria-selected="tab === '{{ $key }}'"
-                    x-bind:class="tab === '{{ $key }}' ? 'border-teal-700 text-teal-700' : 'border-transparent text-zinc-600 hover:text-zinc-900'"
+                    x-bind:tabindex="tab === '{{ $key }}' ? 0 : -1"
+                    x-bind:class="tab === '{{ $key }}' ? 'border-accent text-accent' : 'border-transparent text-zinc-600 hover:text-zinc-900'"
                     class="-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition">{{ $label }}</button>
             @endforeach
         </div>
@@ -353,7 +340,7 @@ new class extends CustomerEditingComponent
                         <section class="ba-card space-y-2 p-4" aria-labelledby="side-jobs-heading">
                             <div class="flex items-center justify-between">
                                 <h3 id="side-jobs-heading" class="text-sm font-semibold text-zinc-900">Open jobs</h3>
-                                <a class="text-xs font-medium text-teal-700 hover:underline" href="{{ route('admin.jobs.index', ['search' => $customer->customer_number, 'show' => 'all']) }}" wire:navigate>All</a>
+                                <a class="text-xs font-medium text-accent hover:underline" href="{{ route('admin.jobs.index', ['search' => $customer->customer_number, 'show' => 'all']) }}" wire:navigate>All</a>
                             </div>
                             @foreach ($openJobs as $job)
                                 <a href="{{ route('admin.jobs.index', ['job' => $job->id]) }}" wire:navigate class="block text-sm hover:underline">
@@ -369,7 +356,7 @@ new class extends CustomerEditingComponent
                     <section class="ba-card space-y-3 p-4" aria-labelledby="side-connections-heading">
                         <div class="flex items-center justify-between">
                             <h3 id="side-connections-heading" class="text-sm font-semibold text-zinc-900">Connections</h3>
-                            <button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" x-on:click="select('connections')">Manage</button>
+                            <button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" x-on:click="select('connections')">Manage</button>
                         </div>
                         @forelse ($connections as $connection)
                             <div class="flex items-start justify-between gap-3 text-sm">
@@ -380,7 +367,7 @@ new class extends CustomerEditingComponent
                                 <x-ui.status-badge :status="$connection->status" />
                             </div>
                         @empty
-                            <p class="text-sm text-zinc-500">No connections yet.</p>
+                            <x-ui.empty title="No connections yet" class="py-6">Add one under Connections and meters.</x-ui.empty>
                         @endforelse
                     </section>
                 </div>

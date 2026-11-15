@@ -40,17 +40,17 @@
     @endif
 
     <div class="flex gap-2">
-        <div class="relative w-12 shrink-0 text-right text-[11px] tabular-nums text-zinc-500" style="height: {{ $height }}px" aria-hidden="true">
+        <div class="relative w-12 shrink-0 text-right text-xs tabular-nums text-zinc-500" style="height: {{ $height }}px" aria-hidden="true">
             @foreach ($axis['ticks'] as $tick)
                 <span class="absolute right-0 translate-y-1/2" style="bottom: {{ $y($tick) }}%">{{ ChartScale::tick($tick, $unit) }}</span>
             @endforeach
         </div>
 
         <div class="min-w-0 flex-1">
-            <div class="relative mx-2 border-b border-[#c3cad5]" style="height: {{ $height }}px">
+            <div class="relative mx-2 border-b border-line-strong" style="height: {{ $height }}px">
                 @foreach ($axis['ticks'] as $tick)
                     @if ($tick > 0)
-                        <div class="absolute inset-x-0 border-t border-[#e9edf3]" style="bottom: {{ $y($tick) }}%" aria-hidden="true"></div>
+                        <div class="absolute inset-x-0 border-t border-line" style="bottom: {{ $y($tick) }}%" aria-hidden="true"></div>
                     @endif
                 @endforeach
 
@@ -68,7 +68,7 @@
                     @if ($p['last'] !== null)
                         <span class="absolute size-3 -translate-x-1/2 translate-y-1/2 rounded-full ring-2 ring-white" style="left: {{ $x($p['last']) }}%; bottom: {{ $y($p['values'][$p['last']]) }}%; background: {{ $p['color'] }}" aria-hidden="true"></span>
                         @if ($endLabels)
-                            <span class="absolute -translate-y-full whitespace-nowrap pb-1 text-[11px] font-semibold tabular-nums text-zinc-900" style="right: {{ 100 - $x($p['last']) }}%; bottom: {{ $y($p['values'][$p['last']]) }}%" aria-hidden="true">{{ ChartScale::format($p['values'][$p['last']], $unit, true) }}</span>
+                            <span class="absolute -translate-y-full whitespace-nowrap pb-1 text-xs font-semibold tabular-nums text-zinc-900" style="right: {{ 100 - $x($p['last']) }}%; bottom: {{ $y($p['values'][$p['last']]) }}%" aria-hidden="true">{{ ChartScale::format($p['values'][$p['last']], $unit, true) }}</span>
                         @endif
                     @endif
                 @endforeach
@@ -80,7 +80,7 @@
                         $right = $count > 1 ? min(100, ($i + 0.5) / ($count - 1) * 100) : 100;
                         $summary = $label.': '.collect($series)->map(fn ($s) => $s['name'].' '.ChartScale::format($s['values'][$i], $unit))->join(', ');
                     @endphp
-                    <div class="absolute inset-y-0 outline-none focus-visible:ring-2 focus-visible:ring-teal-700" style="left: {{ $left }}%; width: {{ $right - $left }}%"
+                    <div class="absolute inset-y-0 outline-none focus-visible:ring-2 focus-visible:ring-accent" style="left: {{ $left }}%; width: {{ $right - $left }}%"
                          tabindex="0" role="img" aria-label="{{ $summary }}"
                          x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" x-on:focus="tip = {{ $i }}" x-on:blur="tip = null">
                         <template x-if="tip === {{ $i }}">
@@ -107,7 +107,7 @@
                 @endforeach
             </div>
 
-            <div class="relative mx-2 mt-1.5 h-4 text-[11px] text-zinc-500" aria-hidden="true">
+            <div class="relative mx-2 mt-1.5 h-4 text-xs text-zinc-500" aria-hidden="true">
                 @foreach ($labels as $i => $label)
                     @if ($count <= 8 || $i % 2 === ($count - 1) % 2)
                         <span class="absolute -translate-x-1/2 whitespace-nowrap" style="left: {{ $x($i) }}%">{{ $label }}</span>

@@ -351,18 +351,9 @@ new class extends Component
                 </x-ui.notice>
             @else
                 <div class="grid gap-3 sm:grid-cols-3">
-                    <button type="button" wire:click="$set('actionFilter', 'CREATE')" aria-pressed="{{ $actionFilter === 'CREATE' ? 'true' : 'false' }}" class="rounded-lg border p-4 text-left hover:bg-zinc-50 {{ $actionFilter === 'CREATE' ? 'ring-2 ring-teal-700' : '' }}">
-                        <span class="block text-2xl font-semibold">{{ number_format($counts['CREATE']) }}</span>
-                        <span class="text-sm text-zinc-500">{{ $counts['CREATE'] === 1 ? 'new customer' : 'new customers' }} will be created</span>
-                    </button>
-                    <button type="button" wire:click="$set('actionFilter', 'ADD_SERVICE')" aria-pressed="{{ $actionFilter === 'ADD_SERVICE' ? 'true' : 'false' }}" class="rounded-lg border p-4 text-left hover:bg-zinc-50 {{ $actionFilter === 'ADD_SERVICE' ? 'ring-2 ring-teal-700' : '' }}">
-                        <span class="block text-2xl font-semibold">{{ number_format($counts['ADD_SERVICE']) }}</span>
-                        <span class="text-sm text-zinc-500">{{ $counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection' }}</span>
-                    </button>
-                    <button type="button" wire:click="$set('actionFilter', 'SKIP')" aria-pressed="{{ $actionFilter === 'SKIP' ? 'true' : 'false' }}" class="rounded-lg border p-4 text-left hover:bg-zinc-50 {{ $actionFilter === 'SKIP' ? 'ring-2 ring-teal-700' : '' }}">
-                        <span class="block text-2xl font-semibold">{{ number_format($counts['SKIP']) }}</span>
-                        <span class="text-sm text-zinc-500">{{ $counts['SKIP'] === 1 ? 'row' : 'rows' }} will be skipped (see notes)</span>
-                    </button>
+                    <x-ui.stat label="New customers" :hint="($counts['CREATE'] === 1 ? 'new customer' : 'new customers').' will be created'" :pressed="$actionFilter === 'CREATE'" wire:click="$set('actionFilter', 'CREATE')">{{ number_format($counts['CREATE']) }}</x-ui.stat>
+                    <x-ui.stat label="Connections for existing customers" :hint="$counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection'" :pressed="$actionFilter === 'ADD_SERVICE'" wire:click="$set('actionFilter', 'ADD_SERVICE')">{{ number_format($counts['ADD_SERVICE']) }}</x-ui.stat>
+                    <x-ui.stat label="Skipped" :hint="($counts['SKIP'] === 1 ? 'row' : 'rows').' will be skipped (see notes)'" :pressed="$actionFilter === 'SKIP'" wire:click="$set('actionFilter', 'SKIP')">{{ number_format($counts['SKIP']) }}</x-ui.stat>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3">
@@ -452,7 +443,7 @@ new class extends Component
                                     </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="6" class="text-zinc-500">No rows.</td></tr>
+                                <tr><td colspan="6"><x-ui.empty title="No rows in this list">Choose Show all to see every row of the file.</x-ui.empty></td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -519,7 +510,7 @@ new class extends Component
                     <flux:button size="sm" wire:click="selectBatch('{{ $recent->id }}')" aria-pressed="{{ $batchId === (string) $recent->id ? 'true' : 'false' }}">Open</flux:button>
                 </li>
             @empty
-                <li class="py-3 text-sm text-zinc-500">No uploads yet.</li>
+                <li class="py-3"><x-ui.empty title="No uploads yet">Upload the customer workbook above to check it before importing.</x-ui.empty></li>
             @endforelse
         </ul>
     </section>

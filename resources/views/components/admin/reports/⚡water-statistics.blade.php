@@ -155,41 +155,37 @@ new class extends Component
 
     {{-- Headline figures for the month --}}
     <section aria-label="{{ $period->format('F Y') }} at a glance" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div class="rounded-xl border border-zinc-200 bg-white p-5">
-            <div class="flex items-center gap-2 text-sm font-medium text-zinc-500"><span class="size-2.5 rounded-sm" style="background: {{ $colors['extracted'] }}" aria-hidden="true"></span>Water extracted</div>
-            <div class="mt-2 text-2xl font-semibold text-zinc-900">{{ ChartScale::format($n($s['extracted']), 'm3') }}</div>
-            <div class="mt-1 text-xs text-zinc-500">Pumped from the borehole</div>
-        </div>
-        <div class="rounded-xl border border-zinc-200 bg-white p-5">
-            <div class="flex items-center gap-2 text-sm font-medium text-zinc-500"><span class="size-2.5 rounded-sm" style="background: {{ $colors['billed'] }}" aria-hidden="true"></span>Billed to households</div>
-            <div class="mt-2 text-2xl font-semibold text-zinc-900">{{ ChartScale::format((float) $s['billed'], 'm3') }}</div>
-            <div class="mt-1 text-xs text-zinc-500">Used in {{ $period->format('F') }}: {{ ChartScale::format((float) $s['billedMeasured'], 'm3') }} read, {{ ChartScale::format((float) $s['billedEstimated'], 'm3') }} estimated</div>
+        <x-ui.stat size="lg" hint="Pumped from the borehole">
+            <x-slot:label><span class="inline-block size-2.5 rounded-sm align-middle" style="background: {{ $colors['extracted'] }}" aria-hidden="true"></span> Water extracted</x-slot:label>
+            {{ ChartScale::format($n($s['extracted']), 'm3') }}
+        </x-ui.stat>
+        <x-ui.stat size="lg">
+            <x-slot:label><span class="inline-block size-2.5 rounded-sm align-middle" style="background: {{ $colors['billed'] }}" aria-hidden="true"></span> Billed to households</x-slot:label>
+            {{ ChartScale::format((float) $s['billed'], 'm3') }}
+            <x-slot:hint>Used in {{ $period->format('F') }}: {{ ChartScale::format((float) $s['billedMeasured'], 'm3') }} read, {{ ChartScale::format((float) $s['billedEstimated'], 'm3') }} estimated</x-slot:hint>
             @if ($s['coverage'] !== null)
-                <div class="mt-1 text-xs text-zinc-500">{{ number_format($s['connectionsBilled']) }} of {{ number_format($s['connectionsExpected']) }} connections billed ({{ ChartScale::format($s['coverage'], 'pct') }})</div>
+                <x-slot:footer><span class="text-xs text-zinc-500">{{ number_format($s['connectionsBilled']) }} of {{ number_format($s['connectionsExpected']) }} connections billed ({{ ChartScale::format($s['coverage'], 'pct') }})</span></x-slot:footer>
             @endif
-        </div>
-        <div class="rounded-xl border border-zinc-200 bg-white p-5">
-            <div class="flex items-center gap-2 text-sm font-medium text-zinc-500"><span class="size-2.5 rounded-sm" style="background: {{ $colors['transmission'] }}" aria-hidden="true"></span>Non-revenue water</div>
-            <div class="mt-2 flex flex-wrap items-baseline gap-2">
-                <span class="text-2xl font-semibold text-zinc-900">{{ ChartScale::format($nrw, 'pct') }}</span>
-                @if ($nrwLevel)<flux:badge size="sm" :color="$nrwLevel['color']">{{ $nrwLevel['label'] }}</flux:badge>@endif
-                @if ($s['confidence'] === 'firm')<flux:badge size="sm" color="zinc">Firm</flux:badge>
-                @elseif ($s['confidence'] === 'provisional')<flux:badge size="sm" color="zinc" variant="outline">Provisional</flux:badge>@endif
-            </div>
-            <div class="mt-1 text-xs text-zinc-500">{{ ChartScale::format($n($s['totalLoss']), 'm3') }} pumped but not billed · lower is better</div>
+        </x-ui.stat>
+        <x-ui.stat size="lg">
+            <x-slot:label><span class="inline-block size-2.5 rounded-sm align-middle" style="background: {{ $colors['transmission'] }}" aria-hidden="true"></span> Non-revenue water</x-slot:label>
+            {{ ChartScale::format($nrw, 'pct') }}
+            @if ($nrwLevel)<flux:badge size="sm" :color="$nrwLevel['color']" class="align-middle">{{ $nrwLevel['label'] }}</flux:badge>@endif
+            @if ($s['confidence'] === 'firm')<flux:badge size="sm" color="zinc" class="align-middle">Firm</flux:badge>
+            @elseif ($s['confidence'] === 'provisional')<flux:badge size="sm" color="zinc" variant="outline" class="align-middle">Provisional</flux:badge>@endif
+            <x-slot:hint>{{ ChartScale::format($n($s['totalLoss']), 'm3') }} pumped but not billed · lower is better</x-slot:hint>
             @if ($s['nrw3'] !== null)
-                <div class="mt-1 text-xs text-zinc-500">Last 3 months: {{ ChartScale::format($s['nrw3'], 'pct') }}</div>
+                <x-slot:footer><span class="text-xs text-zinc-500">Last 3 months: {{ ChartScale::format($s['nrw3'], 'pct') }}</span></x-slot:footer>
             @endif
-        </div>
-        <div class="rounded-xl border border-zinc-200 bg-white p-5">
-            <div class="text-sm font-medium text-zinc-500">Bills paid</div>
-            <div class="mt-2 text-2xl font-semibold text-zinc-900">{{ ChartScale::format($collectionRate, 'pct') }}</div>
-            <div class="mt-1 text-xs text-zinc-500"><x-ui.money :amount="$billingNow['paid']" /> of <x-ui.money :amount="$billingNow['billed']" /> · {{ number_format($billingNow['paidBills']) }} of {{ number_format($billingNow['bills']) }} paid in full</div>
-        </div>
+        </x-ui.stat>
+        <x-ui.stat size="lg" label="Bills paid">
+            {{ ChartScale::format($collectionRate, 'pct') }}
+            <x-slot:hint><x-ui.money :amount="$billingNow['paid']" /> of <x-ui.money :amount="$billingNow['billed']" /> · {{ number_format($billingNow['paidBills']) }} of {{ number_format($billingNow['bills']) }} paid in full</x-slot:hint>
+        </x-ui.stat>
     </section>
 
     {{-- Where the water went --}}
-    <section class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="flow-heading">
+    <section class="space-y-5 rounded-xl border border-line bg-white p-5" aria-labelledby="flow-heading">
         <div>
             <flux:heading level="2" id="flow-heading" size="lg">Where the water went in {{ $period->format('F Y') }}</flux:heading>
             <flux:text class="mt-1">From the borehole, through storage and the bulk supply meter, to customers' taps.</flux:text>
@@ -207,7 +203,7 @@ new class extends Component
     </section>
 
     <div class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
-        <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="trend-heading">
+        <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="trend-heading">
             <div>
                 <flux:heading level="2" id="trend-heading" size="lg">Extracted and billed, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
                 <flux:text class="mt-1">The gap between the lines is water that earned nothing.</flux:text>
@@ -219,7 +215,7 @@ new class extends Component
                 ]" />
         </section>
 
-        <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="nrw-heading">
+        <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="nrw-heading">
             <div>
                 <flux:heading level="2" id="nrw-heading" size="lg">Non-revenue water, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
                 <flux:text class="mt-1">Share of extracted water that was never billed. Lower is better.</flux:text>
@@ -229,7 +225,7 @@ new class extends Component
         </section>
     </div>
 
-    <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="money-heading">
+    <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="money-heading">
         <div class="flex flex-wrap items-start justify-between gap-4">
             <div>
                 <flux:heading level="2" id="money-heading" size="lg">Billed and paid, last {{ count($billing) }} {{ Str::plural('month', count($billing)) }}</flux:heading>
@@ -249,7 +245,7 @@ new class extends Component
     </section>
 
     <div class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
-        <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="zone-heading">
+        <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="zone-heading">
             <div>
                 <flux:heading level="2" id="zone-heading" size="lg">Water billed by zone, {{ $period->format('F Y') }}</flux:heading>
                 <flux:text class="mt-1">Largest first.</flux:text>
@@ -258,7 +254,7 @@ new class extends Component
                 :color="$colors['billed']" unit="m3" name="Billed (m³)" label-heading="Zone" caption="Water billed by zone in {{ $period->format('F Y') }}" />
         </section>
 
-        <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="usage-heading">
+        <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="usage-heading">
             <div>
                 <flux:heading level="2" id="usage-heading" size="lg">How much households used, {{ $period->format('F Y') }}</flux:heading>
                 <flux:text class="mt-1">Number of bills by water used (m³).</flux:text>

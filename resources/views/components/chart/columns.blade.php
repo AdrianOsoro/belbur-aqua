@@ -43,17 +43,17 @@
 
     <div class="flex gap-2">
         {{-- Y axis --}}
-        <div class="relative w-12 shrink-0 text-right text-[11px] tabular-nums text-zinc-500" style="height: {{ $height }}px" aria-hidden="true">
+        <div class="relative w-12 shrink-0 text-right text-xs tabular-nums text-zinc-500" style="height: {{ $height }}px" aria-hidden="true">
             @foreach ($axis['ticks'] as $tick)
                 <span class="absolute right-0 translate-y-1/2" style="bottom: {{ $pct($tick) }}%">{{ ChartScale::tick($tick, $unit) }}</span>
             @endforeach
         </div>
 
         <div class="min-w-0 flex-1">
-            <div class="relative border-b border-[#c3cad5]" style="height: {{ $height }}px">
+            <div class="relative border-b border-line-strong" style="height: {{ $height }}px">
                 @foreach ($axis['ticks'] as $tick)
                     @if ($tick != $axisMin)
-                        <div class="absolute inset-x-0 border-t border-[#e9edf3]" style="bottom: {{ $pct($tick) }}%" aria-hidden="true"></div>
+                        <div class="absolute inset-x-0 border-t border-line" style="bottom: {{ $pct($tick) }}%" aria-hidden="true"></div>
                     @endif
                 @endforeach
 
@@ -62,7 +62,7 @@
                         @php
                             $summary = $label.': '.collect($series)->map(fn ($s) => $s['name'].' '.ChartScale::format($s['values'][$i], $unit))->join(', ');
                         @endphp
-                        <div class="relative flex h-full flex-1 items-end justify-center gap-[2px] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-teal-700 {{ $highlight === $i ? 'bg-zinc-100/70' : '' }}"
+                        <div class="relative flex h-full flex-1 items-end justify-center gap-[2px] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-accent {{ $highlight === $i ? 'bg-zinc-100/70' : '' }}"
                              tabindex="0" role="img" aria-label="{{ $summary }}"
                              x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" x-on:focus="tip = {{ $i }}" x-on:blur="tip = null">
                             @foreach ($series as $s)
@@ -86,7 +86,7 @@
                 </div>
             </div>
 
-            <div class="mt-1.5 flex text-[11px] text-zinc-500" aria-hidden="true">
+            <div class="mt-1.5 flex text-xs text-zinc-500" aria-hidden="true">
                 @foreach ($labels as $i => $label)
                     <span @class(['flex-1 truncate text-center', 'font-semibold text-zinc-900' => $highlight === $i])>{{ $label }}</span>
                 @endforeach

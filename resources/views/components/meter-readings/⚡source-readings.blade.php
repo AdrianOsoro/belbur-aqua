@@ -232,17 +232,25 @@ new class extends Component
                     </div>
                     @if ($row['existing'])
                         <div class="rounded-md bg-zinc-50 px-3 py-2 text-sm">
-                            Recorded for {{ $periodLabel }}: <strong class="tabular-nums">{{ Decimal::quantity((string) $row['existing']->reading_value) }}</strong>
+                            Recorded for {{ $periodLabel }}: <x-ui.meter-register size="sm" :value="$row['existing']->reading_value" />
                         </div>
                     @elseif ($row['notYetInstalled'])
                         <div class="rounded-md bg-zinc-50 px-3 py-2 text-sm text-zinc-500">Installed {{ $meter->installed_on->format('F Y') }}; no reading for {{ $periodLabel }}.</div>
                     @else
                         <flux:input wire:model="values.{{ $code }}" x-on:input="value = $event.target.value" type="number" inputmode="decimal" step="0.0001" min="0"
                             :label="$meter->name.' reading (m³)'" placeholder="Number on the meter" />
-                        <div class="text-xs text-zinc-500">{{ $row['baselineLabel'] }}: <span class="tabular-nums">{{ Decimal::quantity((string) $row['baseline']) }}</span></div>
+                        {{-- The last reading and the typed one drawn like the meter's window, the same width, so each digit can be checked against the dial. --}}
+                        <div class="flex items-center justify-between gap-3">
+                            <span class="text-xs text-zinc-500">{{ $row['baselineLabel'] }}</span>
+                            <x-ui.meter-register size="sm" :live="\Illuminate\Support\Js::from((string) $row['baseline'])" live-align-with="value" />
+                        </div>
+                        <div x-show="value !== ''" x-cloak class="flex items-center justify-between gap-3">
+                            <span class="text-xs font-medium text-zinc-900">This reading</span>
+                            <x-ui.meter-register size="sm" live="value" :live-align-with="\Illuminate\Support\Js::from((string) $row['baseline'])" />
+                        </div>
                         <div x-show="value !== '' && !isNaN(parseFloat(value))" x-cloak aria-live="polite" class="text-sm">
                             <span x-show="parseFloat(value) >= base" class="text-zinc-700">Used this month: <strong class="tabular-nums" x-text="(Math.round((parseFloat(value) - base) * 10000) / 10000).toLocaleString() + ' m³'"></strong></span>
-                            <span x-show="parseFloat(value) < base" role="alert" class="block rounded-md border border-red-200 bg-red-50 px-2 py-1 text-red-900">Lower than the last reading. Meter readings only go up; check the number.</span>
+                            <x-ui.notice variant="error" x-show="parseFloat(value) < base">Lower than the last reading. Meter readings only go up; check the number.</x-ui.notice>
                         </div>
                     @endif
                 </div>
@@ -294,7 +302,7 @@ new class extends Component
                                         <span class="block font-medium tabular-nums text-zinc-900">{{ Decimal::format($cell['volume'], 1) }} m³</span>
                                         <span class="block text-xs tabular-nums text-zinc-500">reads {{ Decimal::format((string) $cell['reading']->reading_value, 1) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
                                         @if ($canManage)
-                                            <button type="button" class="ba-tap-button text-xs font-medium text-teal-700 underline" wire:click="startCorrection({{ $cell['reading']->id }})" aria-label="Correct {{ $row['meter']->name }} reading for {{ $m->format('F Y') }}">Correct</button>
+                                            <button type="button" class="ba-tap-button text-xs font-medium text-accent underline" wire:click="startCorrection({{ $cell['reading']->id }})" aria-label="Correct {{ $row['meter']->name }} reading for {{ $m->format('F Y') }}">Correct</button>
                                         @endif
                                     @else
                                         <span class="text-zinc-500">—</span>
@@ -328,7 +336,7 @@ new class extends Component
                                         <span class="block whitespace-nowrap font-medium tabular-nums text-zinc-900">{{ Decimal::format($cell['volume'], 1) }} m³</span>
                                         <span class="block whitespace-nowrap text-xs tabular-nums text-zinc-500">reads {{ Decimal::format((string) $cell['reading']->reading_value, 1) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
                                         @if ($canManage)
-                                            <button type="button" class="ba-tap-button text-xs font-medium text-teal-700 underline" wire:click="startCorrection({{ $cell['reading']->id }})" aria-label="Correct {{ $row['meter']->name }} reading for {{ $m->format('F Y') }}">Correct</button>
+                                            <button type="button" class="ba-tap-button text-xs font-medium text-accent underline" wire:click="startCorrection({{ $cell['reading']->id }})" aria-label="Correct {{ $row['meter']->name }} reading for {{ $m->format('F Y') }}">Correct</button>
                                         @endif
                                     @else
                                         <span class="text-zinc-500">—</span>
@@ -358,7 +366,7 @@ new class extends Component
                     <flux:error name="reason" />
                 </div>
                 <div class="flex justify-end gap-2">
-                    <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>
+                    <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
                     <flux:button type="submit" variant="primary">Save correction</flux:button>
                 </div>
             </form>
@@ -372,7 +380,7 @@ new class extends Component
                 <flux:input wire:model="openingReading" type="number" inputmode="decimal" step="0.0001" min="0" label="Opening reading (m³)" />
                 <flux:input wire:model="installedOn" type="date" label="Date first used (optional)" :max="$maxDate" />
                 <div class="flex justify-end gap-2">
-                    <flux:modal.close><flux:button variant="ghost">Go back</flux:button></flux:modal.close>
+                    <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
                     <flux:button type="submit" variant="primary">Save</flux:button>
                 </div>
             </form>

@@ -91,6 +91,50 @@ new #[Title('Settings')] class extends Component
         $this->dispatch('toast', message: $changed === [] ? 'Nothing changed.' : 'Saved '.count($changed).' '.Str::plural('setting', count($changed)).'.', type: 'success');
     }
 
+    /** @var array{field: string, label: string, default: string}|array{} the setting the reset dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $resetting = [];
+
+    /** @var array{id: int, name: string}|array{} the zone the delete dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $deleting = [];
+
+    public function confirmReset(string $field): void
+    {
+        $key = Settings::key($field);
+        abort_unless(isset(Settings::DEFINITIONS[$key]), 404);
+        $default = data_get(require config_path(Str::before($key, '.').'.php'), Str::after($key, '.'));
+        $this->resetting = ['field' => $field, 'label' => (string) Settings::DEFINITIONS[$key]['label'],
+            'default' => is_bool($default) ? ($default ? 'On' : 'Off') : (is_array($default) ? implode(', ', $default) : (string) $default)];
+        \Flux\Flux::modal('confirm-reset-setting')->show();
+    }
+
+    public function resetConfirmed(): void
+    {
+        $field = (string) ($this->resetting['field'] ?? '');
+        $this->resetting = [];
+        \Flux\Flux::modal('confirm-reset-setting')->close();
+        $field !== '' && $this->resetSetting($field);
+    }
+
+    public function confirmDeleteZone(int $id): void
+    {
+        $zone = $this->zoneOrGone($id);
+        if ($zone === null) {
+            return;
+        }
+        $this->deleting = ['id' => $zone->id, 'name' => $zone->name];
+        \Flux\Flux::modal('confirm-delete-zone')->show();
+    }
+
+    public function deleteConfirmed(ZoneService $zones): void
+    {
+        $id = (int) ($this->deleting['id'] ?? 0);
+        $this->deleting = [];
+        \Flux\Flux::modal('confirm-delete-zone')->close();
+        $id > 0 && $this->deleteZone($id, $zones);
+    }
+
     public function resetSetting(string $field): void
     {
         Settings::reset(Settings::key($field), Auth::user());
@@ -210,7 +254,7 @@ new #[Title('Settings')] class extends Component
             <button type="button" role="tab" id="settings-tab-{{ $key }}" aria-controls="settings-panel" wire:click="$set('tab', '{{ $key }}')" aria-selected="{{ $tab === $key ? 'true' : 'false' }}" tabindex="{{ $tab === $key ? '0' : '-1' }}"
                 x-on:keydown.arrow-right.prevent="let t = $el.nextElementSibling ?? $el.parentElement.firstElementChild; t.focus(); t.click()"
                 x-on:keydown.arrow-left.prevent="let t = $el.previousElementSibling ?? $el.parentElement.lastElementChild; t.focus(); t.click()"
-                @class(['-mb-px border-b-2 px-3 py-2 text-sm font-medium', 'border-teal-700 text-teal-700' => $tab === $key, 'border-transparent text-zinc-600 hover:text-zinc-900' => $tab !== $key])>{{ $label }}</button>
+                @class(['-mb-px border-b-2 px-3 py-2 text-sm font-medium', 'border-accent text-accent' => $tab === $key, 'border-transparent text-zinc-600 hover:text-zinc-900' => $tab !== $key])>{{ $label }}</button>
         @endforeach
     </div>
 
@@ -263,7 +307,7 @@ new #[Title('Settings')] class extends Component
                     {{-- (Labelled inputs show their own error; only checkboxes need one here.) --}}
                     @if ($definition['type'] === 'boolean')<flux:error name="values.{{ $field }}" />@endif
                     @if (array_key_exists($key, $saved))
-                        <button type="button" class="ba-tap text-xs text-zinc-600 underline" wire:click="resetSetting('{{ $field }}')" wire:confirm="Return this setting to its default?">Use default</button>
+                        <button type="button" class="ba-tap text-xs text-zinc-600 underline" wire:click="confirmReset('{{ $field }}')">Use default</button>
                     @endif
                 </div>
             @endforeach
@@ -319,14 +363,14 @@ new #[Title('Settings')] class extends Component
                                             <flux:menu.item icon="pencil" wire:click="startRename({{ $zone->id }})">Rename</flux:menu.item>
                                             <flux:menu.item icon="arrows-pointing-in" wire:click="startMerge({{ $zone->id }})">Merge into another zone</flux:menu.item>
                                             @if ($zone->connection_count === 0 && ! $zone->has_jobs)
-                                                <flux:menu.item icon="trash" variant="danger" wire:click="deleteZone({{ $zone->id }})" wire:confirm="Delete the zone {{ $zone->name }}? It has no connections or jobs.">Delete</flux:menu.item>
+                                                <flux:menu.item icon="trash" variant="danger" wire:click="confirmDeleteZone({{ $zone->id }})">Delete</flux:menu.item>
                                             @endif
                                         </flux:menu>
                                     </flux:dropdown>
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="3" class="p-0"><div class="ba-empty"><strong>No zones yet.</strong><span>Add the first zone above.</span></div></td></tr>
+                            <tr><td colspan="3" class="p-0"><x-ui.empty title="No zones yet.">Add the first zone above.</x-ui.empty></td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -334,4 +378,16 @@ new #[Title('Settings')] class extends Component
         </div>
     @endif
     </div>
+
+    <x-ui.confirm name="confirm-reset-setting" title="Return this setting to its default?" action="resetConfirmed" confirmLabel="Use default">
+        @if ($resetting !== [])
+            <p><strong>{{ $resetting['label'] }}</strong> goes back to <strong>{{ $resetting['default'] === '' ? 'empty' : $resetting['default'] }}</strong>. It applies straight away and is kept in the activity log.</p>
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-delete-zone" title="Delete this zone?" action="deleteConfirmed" confirmLabel="Delete zone" danger>
+        @if ($deleting !== [])
+            <p>The zone <strong>{{ $deleting['name'] }}</strong> is removed. It has no connections or jobs, so nothing else changes.</p>
+        @endif
+    </x-ui.confirm>
 </div>

@@ -108,20 +108,22 @@ new class extends Component
 
     <section class="space-y-3" aria-labelledby="history-heading">
         <flux:heading level="2" id="history-heading" size="lg">Messages to this customer</flux:heading>
-        <ul class="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white">
-            @forelse ($messages as $message)
+        @if ($messages->isEmpty())
+            <x-ui.empty title="No messages yet">Bills, receipts, reminders and messages you send are listed here.</x-ui.empty>
+        @else
+        <ul class="divide-y divide-zinc-100 rounded-xl border border-line bg-white">
+            @foreach ($messages as $message)
                 <li wire:key="customer-sms-{{ $message->id }}" class="space-y-1 p-4 text-sm">
                     <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
                         <span>{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</span>
                         <span>· {{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}@if ($message->sender) by {{ $message->sender->name }}@endif</span>
-                        <flux:badge size="sm" :color="match ($message->status) { 'SENT' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', default => 'amber' }">{{ ucfirst(strtolower($message->status)) }}</flux:badge>
+                        <x-ui.status-badge :status="$message->status" />
                     </div>
                     <div>{{ $message->body }}</div>
                     @if ($message->error)<div class="text-xs text-zinc-600">{{ $message->error }}</div>@endif
                 </li>
-            @empty
-                <li class="p-4 text-sm text-zinc-500">No messages yet.</li>
-            @endforelse
+            @endforeach
         </ul>
+        @endif
     </section>
 </div>

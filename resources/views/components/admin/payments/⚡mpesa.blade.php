@@ -486,7 +486,7 @@ new #[Title('M-Pesa payments')] class extends Component
                     @if (count($hold))<p>{{ count($hold) }} held back for you to assign by hand.</p>@endif
                 </x-ui.confirm>
             @else
-                <flux:text>Nothing left to record from this statement.</flux:text>
+                <x-ui.empty title="Nothing left to record from this statement">Close it, or deal with any rows below under Needs attention.</x-ui.empty>
             @endif
 
             @if ($others->isNotEmpty())
@@ -535,7 +535,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                 @if ($row->status === 'NEEDS_REVIEW')
                                     {{-- No one-click suggestion while the whole receipt is already recorded. --}}
                                     @foreach (\App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), (string) $row->amount) >= 0 ? [] : $mpesa->suggestions($row) as $suggested)
-                                        <button type="button" class="ba-touch-link mt-1 block text-left text-sm font-medium text-teal-700 underline-offset-2 hover:underline" wire:click="askAssignTo({{ $row->id }}, {{ $suggested->id }})">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
+                                        <button type="button" class="ba-touch-link mt-1 block text-left text-sm font-medium text-accent underline-offset-2 hover:underline" wire:click="askAssignTo({{ $row->id }}, {{ $suggested->id }})">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
                                     @endforeach
                                 @endif
                             </td>
@@ -558,7 +558,7 @@ new #[Title('M-Pesa payments')] class extends Component
                             <tr wire:key="assign-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-zinc-50 p-4 max-sm:!block max-sm:!text-left">
                                 <form wire:submit="assign" class="space-y-3">
                                     @if ($chosen)
-                                        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm">
+                                        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-sm">
                                             <span>For <strong>{{ $chosen->name }}</strong> · {{ $chosen->customer_number }}</span>
                                             <flux:button size="sm" variant="ghost" wire:click="$set('customerId', null)">Change</flux:button>
                                         </div>
@@ -578,7 +578,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                         @if ($found->isNotEmpty())
                                             <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200 bg-white">
                                                 @foreach ($found as $customer)
-                                                    <li><button type="button" class="w-full px-3 py-3 text-left text-sm hover:bg-teal-50 focus-visible:bg-teal-50" wire:click="chooseCustomer({{ $customer->id }})"><strong>{{ $customer->name }}</strong> · {{ $customer->customer_number }}</button></li>
+                                                    <li><button type="button" class="w-full px-3 py-3 text-left text-sm hover:bg-accent-soft focus-visible:bg-accent-soft" wire:click="chooseCustomer({{ $customer->id }})"><strong>{{ $customer->name }}</strong> · {{ $customer->customer_number }}</button></li>
                                                 @endforeach
                                             </ul>
                                         @endif
@@ -662,7 +662,7 @@ new #[Title('M-Pesa payments')] class extends Component
                             </td></tr>
                         @endif
                     @empty
-                        <tr><td colspan="6" class="p-0"><div class="ba-empty"><strong>Nothing needs attention.</strong><span>Every M-Pesa payment is matched or dealt with.</span></div></td></tr>
+                        <tr><td colspan="6" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="Nothing needs attention">Every M-Pesa payment is matched or dealt with.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -706,7 +706,7 @@ new #[Title('M-Pesa payments')] class extends Component
                             @if ($row->payment && \App\Support\Decimal::compare((string) $row->payment->amount, (string) $row->amount) !== 0)
                                 <x-ui.money :amount="(string) $row->payment->amount" /> of it (the rest recorded separately)
                             @endif
-                            recorded for <a class="font-medium text-teal-700 underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->customer_id) }}" wire:navigate>{{ $row->customer?->name }}</a> as {{ $row->payment?->payment_number }}
+                            recorded for <a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->customer_id) }}" wire:navigate>{{ $row->customer?->name }}</a> as {{ $row->payment?->payment_number }}
                         @else
                             not a customer payment: {{ $row->note }}
                         @endif

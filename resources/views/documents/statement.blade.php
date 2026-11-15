@@ -50,16 +50,4 @@
         </tbody>
     </table>
 
-    @if ($ledger->hasPages())
-        {{-- Only this page is printed: the page count stays on paper so a part is never taken for the whole
-             statement, and the links (useless on paper) are left off the print. --}}
-        <style>@media print { .statement-pages { display: none; } }</style>
-        <p class="muted">Page {{ $ledger->currentPage() }} of {{ $ledger->lastPage() }} of this statement.
-            <span class="statement-pages">
-                @if ($ledger->previousPageUrl())<a href="{{ $ledger->previousPageUrl() }}">Previous page</a>@endif
-                @if ($ledger->nextPageUrl())<a href="{{ $ledger->nextPageUrl() }}">Next page</a>@endif
-                Print each page in turn for the full statement.
-            </span>
-        </p>
-    @endif
 @endsection

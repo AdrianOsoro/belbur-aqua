@@ -76,24 +76,30 @@ new #[Title('Financial reports')] class extends Component
 <div class="space-y-6">
     <x-ui.page-header title="Financial reports" description="Who owes what and for how long, and how much of each month's billing is being collected." />
 
-    <div class="flex flex-wrap gap-2" role="tablist">
-        <flux:button :variant="$tab === 'aged' ? 'primary' : 'ghost'" wire:click="$set('tab', 'aged')" role="tab" aria-selected="{{ $tab === 'aged' ? 'true' : 'false' }}">Aged debt</flux:button>
-        <flux:button :variant="$tab === 'collections' ? 'primary' : 'ghost'" wire:click="$set('tab', 'collections')" role="tab" aria-selected="{{ $tab === 'collections' ? 'true' : 'false' }}">Billing and collections</flux:button>
-        <flux:button :variant="$tab === 'cashup' ? 'primary' : 'ghost'" wire:click="$set('tab', 'cashup')" role="tab" aria-selected="{{ $tab === 'cashup' ? 'true' : 'false' }}">Cash-up</flux:button>
+    @php($financeTabs = ['aged' => 'Aged debt', 'collections' => 'Billing and collections', 'cashup' => 'Cash-up'])
+    {{-- Arrow keys, Home and End move between the tabs (the selected one is the only Tab stop). --}}
+    <div class="flex gap-x-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Financial reports" x-data x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')]; const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
+        @foreach ($financeTabs as $key => $label)
+            <button type="button" role="tab" id="finance-tab-{{ $key }}" aria-controls="finance-panel-{{ $key }}"
+                aria-selected="{{ $tab === $key ? 'true' : 'false' }}" tabindex="{{ $tab === $key ? '0' : '-1' }}"
+                wire:click="$set('tab', '{{ $key }}')"
+                @class(['-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition', 'border-accent text-accent' => $tab === $key, 'border-transparent text-zinc-600 hover:text-zinc-900' => $tab !== $key])>{{ $label }}</button>
+        @endforeach
     </div>
 
+    <div role="tabpanel" id="finance-panel-{{ $tab }}" aria-labelledby="finance-tab-{{ $tab }}" class="space-y-6">
     @if ($tab === 'cashup')
         <livewire:admin.reports.cash-up />
     @endif
 
     @if ($tab === 'aged')
         <flux:text>Unpaid charges by how long they have been overdue: water bills from their due date; fees and adjustments from the day they were charged. Credit a customer holds is shown in their account balance.</flux:text>
-        <dl class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <div class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
             @foreach ($bands as $key => [$label])
-                <div class="rounded-xl border border-zinc-200 bg-white p-3"><dt class="text-xs text-zinc-500">{{ $label }}</dt><dd class="mt-1 font-semibold"><x-ui.money :amount="$totals[$key]" /></dd></div>
+                <x-ui.stat :label="$label" :tone="$key === 'days_90_plus' && \App\Support\Decimal::compare((string) $totals[$key], '0') > 0 ? 'danger' : null"><x-ui.money :amount="$totals[$key]" /></x-ui.stat>
             @endforeach
-            <div class="rounded-xl border border-zinc-400 p-3"><dt class="text-xs text-zinc-500">Total owed · {{ number_format((int) $totals['customers']) }} customers</dt><dd class="mt-1 font-semibold"><x-ui.money :amount="$totals['total']" /></dd></div>
-        </dl>
+            <x-ui.stat label="Total owed" :hint="number_format((int) $totals['customers']).' '.\Illuminate\Support\Str::plural('customer', (int) $totals['customers'])"><x-ui.money :amount="$totals['total']" /></x-ui.stat>
+        </div>
         <div class="flex flex-wrap items-end gap-3">
             <flux:input wire:model.live.debounce.300ms="search" label="Customer" placeholder="Name or number" class="w-56" />
             <flux:select wire:model.live="sort" label="Order" class="w-48">
@@ -109,7 +115,7 @@ new #[Title('Financial reports')] class extends Component
                 <tbody>
                     @forelse ($aged as $row)
                         <tr wire:key="aged-{{ $row->id }}">
-                            <td data-label="Customer"><a class="font-medium text-teal-700 underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
+                            <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
                             <td data-label="Total owed" class="text-right font-semibold"><x-ui.money :amount="(string) $row->total" /></td>
                             @foreach ($bands as $band => [$label])
                                 @php($bandSign = \App\Support\Decimal::compare((string) ($row->{$band} ?? '0'), '0'))
@@ -119,7 +125,7 @@ new #[Title('Financial reports')] class extends Component
                             <td data-label="Balance" class="text-right"><x-ui.money :amount="(string) $row->balance" balance /></td>
                         </tr>
                     @empty
-                        <tr><td colspan="8" class="p-0 text-left"><div class="ba-empty"><strong>Nobody owes money.</strong><span>Every charge is paid.</span></div></td></tr>
+                        <tr><td colspan="8" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="Nobody owes money">Every charge is paid.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -155,4 +161,5 @@ new #[Title('Financial reports')] class extends Component
             </table>
         </div>
     @endif
+    </div>
 </div>

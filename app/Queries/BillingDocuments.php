@@ -9,8 +9,8 @@ use App\Models\PaymentAllocation;
 use App\Services\AccountService;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 /** Everything a printed bill, receipt or statement shows, read in one place. */
 final class BillingDocuments
@@ -29,9 +29,6 @@ final class BillingDocuments
         'REFUND' => 'Credit refunded',
         'WRITE_OFF' => 'Debt written off',
     ];
-
-    /** A printed statement runs to this many entries per page. */
-    public const STATEMENT_PAGE_SIZE = 500;
 
     public function __construct(private AccountService $accounts) {}
 
@@ -142,12 +139,13 @@ final class BillingDocuments
         ];
     }
 
-    /** @return array{customer: Customer, ledger: LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}>, accountBalance: string} */
+    /** @return array{customer: Customer, ledger: Collection<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}>, accountBalance: string} */
     public function statement(Customer $customer): array
     {
         return [
             'customer' => $customer,
-            'ledger' => $this->accounts->paginatedLedger($customer, self::STATEMENT_PAGE_SIZE, 'page'),
+            // The whole ledger: a printed statement that stopped at a page break looked complete.
+            'ledger' => $this->accounts->fullLedger($customer),
             'accountBalance' => $this->accounts->accountBalance($customer),
         ];
     }

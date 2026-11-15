@@ -467,7 +467,7 @@ new class extends Component
                 <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200" wire:loading.class="opacity-60" wire:target="search">
                     @forelse ($customers as $result)
                         <li wire:key="customer-{{ $result->id }}">
-                            <button type="button" wire:click="selectCustomer({{ $result->id }})" class="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-teal-50 focus-visible:bg-teal-50">
+                            <button type="button" wire:click="selectCustomer({{ $result->id }})" class="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-accent-soft focus-visible:bg-accent-soft">
                                 <span class="min-w-0">
                                     <span class="block font-medium text-zinc-900">{{ $result->name }}</span>
                                     <span class="block text-sm text-zinc-500">{{ $result->customer_number }}@if ($result->phone) · {{ $result->phone }}@endif</span>
@@ -476,7 +476,7 @@ new class extends Component
                             </button>
                         </li>
                     @empty
-                        <li class="px-4 py-6 text-center text-sm text-zinc-500">No customer matches "{{ $search }}". Try a phone number or customer number.</li>
+                        <li><x-ui.empty :title="'No customer matches “'.$search.'”'" class="rounded-none border-0">Try a phone number or customer number.</x-ui.empty></li>
                     @endforelse
                 </ul>
             @else
@@ -496,7 +496,7 @@ new class extends Component
                 </div>
             </div>
             @if ($today->isEmpty())
-                <p class="px-5 py-6 text-center text-sm text-zinc-500">No payments recorded yet today.</p>
+                <x-ui.empty title="No payments recorded yet today" class="m-5">Payments you record here are listed with their receipts.</x-ui.empty>
             @else
                 <ul class="divide-y divide-zinc-100">
                     @foreach ($today as $todayPayment)
@@ -527,24 +527,12 @@ new class extends Component
                     <flux:button size="sm" wire:click="clearSelection">Change customer</flux:button>
                 </div>
             </div>
-            <dl class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Account balance</dt>
-                    <dd class="mt-1 text-lg"><x-ui.money :amount="$summary['account_balance']" balance /></dd>
-                </div>
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Water bills due</dt>
-                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$summary['total_outstanding']" /></dd>
-                </div>
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Fees and other charges due</dt>
-                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$otherChargesTotal" /></dd>
-                </div>
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Credit available</dt>
-                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$summary['unallocated_credit']" /></dd>
-                </div>
-            </dl>
+            <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <x-ui.stat label="Account balance"><x-ui.money :amount="$summary['account_balance']" balance /></x-ui.stat>
+                <x-ui.stat label="Water bills due"><x-ui.money :amount="$summary['total_outstanding']" /></x-ui.stat>
+                <x-ui.stat label="Fees and other charges due"><x-ui.money :amount="$otherChargesTotal" /></x-ui.stat>
+                <x-ui.stat label="Credit available"><x-ui.money :amount="$summary['unallocated_credit']" /></x-ui.stat>
+            </div>
         </section>
 
         <div class="grid gap-6 lg:grid-cols-5">
@@ -556,21 +544,21 @@ new class extends Component
                 </div>
 
                 <button type="button" wire:click="automaticAllocation" aria-pressed="{{ $targeted ? 'false' : 'true' }}"
-                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
+                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
                     <span>
                         <span class="block font-medium text-zinc-900">Oldest charges first</span>
                         <span class="block text-sm text-zinc-500">Recommended for ordinary payments. A new-service fee is paid only when chosen below.</span>
                     </span>
-                    @unless ($targeted)<flux:icon.check-circle class="size-5 text-teal-600" />@endunless
+                    @unless ($targeted)<flux:icon.check-circle class="size-5 text-accent" />@endunless
                 </button>
 
                 @if (count($outstandingBills) || $otherCharges->isNotEmpty())
-                    <p class="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Or pay one charge first</p>
+                    <p class="pt-2 text-xs font-semibold text-zinc-500">Or pay one charge first</p>
                     <ul class="space-y-2">
                         @foreach ($outstandingBills as $bill)
                             <li wire:key="bill-{{ $bill->id }}">
                                 <button type="button" wire:click="selectBill({{ $bill->id }})" aria-pressed="{{ $selectedBillId === $bill->id ? 'true' : 'false' }}"
-                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => $selectedBillId === $bill->id, 'border-zinc-200 hover:bg-zinc-50' => $selectedBillId !== $bill->id])>
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $selectedBillId === $bill->id, 'border-zinc-200 hover:bg-zinc-50' => $selectedBillId !== $bill->id])>
                                     <span class="min-w-0">
                                         <span class="block font-medium text-zinc-900">Water bill · {{ $bill->billing_period->format('F Y') }}</span>
                                         <span class="block text-sm text-zinc-500">{{ $bill->bill_number }} · {{ $bill->connection->connection_number }}</span>
@@ -586,7 +574,7 @@ new class extends Component
                             @php($chargeSelected = ['reconnection_request_id' => $selectedReconnectionRequestId, 'service_fee_id' => $selectedServiceFeeId, 'account_adjustment_id' => $selectedAdjustmentId][$charge->target_type] === $charge->id)
                             <li wire:key="charge-{{ $charge->target_type }}-{{ $charge->id }}">
                                 <button type="button" wire:click="selectCharge('{{ $charge->target_type }}', {{ $charge->id }})" aria-pressed="{{ $chargeSelected ? 'true' : 'false' }}"
-                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => $chargeSelected, 'border-zinc-200 hover:bg-zinc-50' => ! $chargeSelected])>
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $chargeSelected, 'border-zinc-200 hover:bg-zinc-50' => ! $chargeSelected])>
                                     <span>
                                         <span class="block font-medium text-zinc-900">{{ $chargeLabels[$charge->target_type] }}</span>
                                         <span class="block text-sm text-zinc-500">#{{ $charge->id }} · {{ \Illuminate\Support\Carbon::parse($charge->charge_date)->format('j M Y') }}</span>
@@ -600,7 +588,7 @@ new class extends Component
                         {{ $outstandingBills->links() }}
                     @endif
                 @else
-                    <flux:text>Nothing is owed right now. The payment will be kept as credit for the next bill.</flux:text>
+                    <x-ui.empty title="Nothing is owed right now">The payment will be kept as credit for the next bill.</x-ui.empty>
                 @endif
 
                 @if ($targeted)
@@ -617,13 +605,13 @@ new class extends Component
                                 <li class="flex flex-wrap justify-between gap-2 py-2">
                                     <span>
                                         <span class="font-medium">{{ $operation->bill_number ?? $operation->request_number ?? $operation->adjustment_reference ?? ($operation->service_fee_id ? 'New service fee SF-'.$operation->service_fee_id : 'Adjustment #'.$operation->account_adjustment_id) }}</span>
-                                        <span class="text-zinc-500">· {{ $operation->allocation_mode === 'ADMIN_TARGET' ? 'Chosen by '.($operation->actor ?? 'admin') : 'Automatic' }} · {{ \Illuminate\Support\Carbon::parse($operation->created_at)->format('j M Y') }}</span>
+                                        <span class="text-zinc-500">· {{ $operation->allocation_mode === 'ADMIN_TARGET' ? 'Chosen by '.($operation->actor ?? 'admin') : 'Automatic' }} · {{ \Illuminate\Support\Carbon::parse($operation->created_at, 'UTC')->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}</span>
                                         @if ($operation->reason)<span class="block text-zinc-500">{{ $operation->reason }}</span>@endif
                                     </span>
                                     <x-ui.money :amount="$operation->amount" />
                                 </li>
                             @empty
-                                <li class="py-2 text-zinc-500">No payments have been applied yet.</li>
+                                <li><x-ui.empty title="No payments have been applied yet" class="py-6" /></li>
                             @endforelse
                         </ul>
                     @endif

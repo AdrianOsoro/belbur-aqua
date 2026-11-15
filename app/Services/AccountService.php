@@ -429,6 +429,20 @@ class AccountService
             );
     }
 
+    /**
+     * Every ledger entry with its running balance, oldest first: the printed statement, which must never stop at
+     * a page break. One page sized to the whole ledger, so the running balance is the same SQL as on screen
+     * (with room for entries added between the count and the read).
+     *
+     * @return Collection<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}>
+     */
+    public function fullLedger(Customer $customer): Collection
+    {
+        $entries = DB::query()->fromSub($this->ledgerQuery($customer), 'ledger_count')->count();
+
+        return collect($this->paginatedLedger($customer, $entries + 100, 'fullLedgerPage')->items())->values();
+    }
+
     /** @return LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}> */
     public function paginatedLedger(
         Customer $customer,

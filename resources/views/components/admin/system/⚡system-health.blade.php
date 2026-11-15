@@ -96,11 +96,7 @@ new #[Title('System health')] class extends Component
 
     <div class="grid gap-4 sm:grid-cols-2">
         @foreach (['scheduler' => 'Scheduler (daily tasks)', 'queue' => 'Queue worker (texts, imports)'] as $what => $label)
-            <div class="rounded-xl border p-4">
-                <div class="text-xs font-medium text-zinc-500">{{ $label }}</div>
-                <div class="mt-1 text-lg font-semibold">{{ $beats[$what] ? 'Last ran '.$beats[$what]->timezone($tz)->format('j M H:i') : 'Not seen yet' }}</div>
-                @unless ($expected)<div class="text-xs text-zinc-500">Not checked on this computer (only on the server).</div>@endunless
-            </div>
+            <x-ui.stat :label="$label" :hint="$expected ? null : 'Not checked on this computer (only on the server).'">{{ $beats[$what] ? 'Last ran '.$beats[$what]->timezone($tz)->format('j M H:i') : 'Not seen yet' }}</x-ui.stat>
         @endforeach
     </div>
 
@@ -135,7 +131,7 @@ new #[Title('System health')] class extends Component
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="4" class="p-0"><div class="ba-empty"><strong>No server errors recorded.</strong><span>Errors on the server appear here, once per kind.</span></div></td></tr>
+                        <tr><td colspan="4" class="p-0"><x-ui.empty title="No server errors recorded.">Errors on the server appear here, once per kind.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -166,7 +162,7 @@ new #[Title('System health')] class extends Component
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="4" class="p-0"><div class="ba-empty"><strong>No failed background tasks.</strong><span>Background work that stops with an error appears here.</span></div></td></tr>
+                        <tr><td colspan="4" class="p-0"><x-ui.empty title="No failed background tasks.">Background work that stops with an error appears here.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>

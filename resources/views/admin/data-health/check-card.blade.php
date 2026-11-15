@@ -5,7 +5,7 @@
     $tone = $integrity ? 'red' : ($check->severity() === \App\Health\Check::URGENT ? 'red' : 'amber');
 @endphp
 <button type="button" wire:key="health-check-{{ $key }}" wire:click="selectCheck('{{ $key }}')" aria-pressed="{{ $selectedKey === $key ? 'true' : 'false' }}"
-    class="rounded-xl border p-4 text-left transition {{ $selectedKey === $key ? 'border-[var(--ba-accent)] ring-2 ring-[var(--ba-accent)]/30' : 'border-zinc-200 hover:border-zinc-300' }}">
+    class="rounded-xl border p-4 text-left transition {{ $selectedKey === $key ? 'border-accent ring-2 ring-accent/30' : 'border-line bg-white hover:border-line-strong' }}">
     <div class="flex items-start justify-between gap-3">
         <span class="font-medium">{{ $check->label() }}</span>
         <span class="text-lg font-semibold tabular-nums">{{ number_format($c['open']) }}</span>

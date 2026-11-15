@@ -83,7 +83,7 @@ it('mounts only the selected row and opens it on that click, including switching
     $component = ($this->parentUi)()->call('selectReplacement', $this->installation->id)
         ->assertSet('selectedInstallationId', $this->installation->id)
         ->assertSeeLivewire('admin.customers.replace-meter')->assertSee('Confirm replacement')
-        ->assertSee('Current meter:')->assertSee('Record Final Reading')->assertSee('View Customer Account');
+        ->assertSee('Current meter:')->assertSee('Record the final reading')->assertSee('customer’s account');
     expect(substr_count($component->html(), 'wire:submit="save"'))->toBe(1);
 
     $component->call('selectReplacement', $second->id)

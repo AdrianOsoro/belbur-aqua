@@ -155,9 +155,10 @@ new #[Title('Meters')] class extends Component
     <x-ui.page-header title="Meters" description="Every meter Belbur owns: where it is, when it went in, and its last reading. New meters go into stock here and are taken from stock when installed." />
 
     <div class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        <button type="button" wire:click="$set('status', '')" aria-pressed="{{ $status === '' ? 'true' : 'false' }}" @class(['ba-card p-3 text-left', 'ring-2 ring-teal-600' => $status === ''])><div class="text-xs text-zinc-500">All meters</div><div class="text-xl font-semibold">{{ number_format(array_sum($counts)) }}</div></button>
+        <x-ui.stat label="All meters" :pressed="$status === ''" wire:click="$set('status', '')">{{ number_format(array_sum($counts)) }}</x-ui.stat>
         @foreach (Meter::STATUSES as $value => $label)
-            <button type="button" wire:click="$set('status', '{{ $value }}')" aria-pressed="{{ $status === $value ? 'true' : 'false' }}" @class(['ba-card p-3 text-left', 'ring-2 ring-teal-600' => $status === $value])><div class="text-xs text-zinc-500">{{ $label }}</div><div @class(['text-xl font-semibold', 'text-red-700' => in_array($value, ['FAULTY', 'LOST'], true) && ($counts[$value] ?? 0) > 0])>{{ number_format($counts[$value] ?? 0) }}</div></button>
+            <x-ui.stat :label="$label" :pressed="$status === $value" wire:click="$set('status', '{{ $value }}')"
+                :tone="in_array($value, ['FAULTY', 'LOST'], true) && ($counts[$value] ?? 0) > 0 ? 'danger' : null">{{ number_format($counts[$value] ?? 0) }}</x-ui.stat>
         @endforeach
     </div>
     @if ($notRead > 0)
@@ -173,9 +174,10 @@ new #[Title('Meters')] class extends Component
         </flux:select>
     </div>
 
-    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
-        <table class="ba-table ba-table-stack w-full text-sm">
-            <thead><tr><th>Meter</th><th>Status</th><th>Where</th><th>In service since</th><th>Last reading</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <div class="ba-tablewrap rounded-xl border border-line bg-white">
+        <table class="ba-table ba-table-stack">
+            <caption class="sr-only">Meters</caption>
+            <thead><tr><th scope="col">Meter</th><th scope="col">Status</th><th scope="col">Where</th><th scope="col">In service since</th><th scope="col">Last reading</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
                 @forelse ($meters as $meter)
                     <tr wire:key="meter-{{ $meter->id }}">
@@ -196,7 +198,7 @@ new #[Title('Meters')] class extends Component
                         </td>
                         <td data-label="Where">
                             @if ($meter->customer_id)
-                                <a class="text-teal-700 hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $meter->customer_id, 'tab' => 'connections']) }}" wire:navigate>{{ $meter->customer_name }}</a>
+                                <a class="text-accent hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $meter->customer_id, 'tab' => 'connections']) }}" wire:navigate>{{ $meter->customer_name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $meter->connection_number }}@if ($meter->zone) · {{ $meter->zone }}@endif @if ($meter->connection_status !== 'ACTIVE') · {{ strtolower($meter->connection_status) }}@endif</span>
                             @else
                                 <span class="text-zinc-500">Not on a connection</span>
@@ -210,7 +212,7 @@ new #[Title('Meters')] class extends Component
                         </td>
                         <td data-label="Last reading">
                             @if ($meter->reading_date)
-                                {{ \App\Support\Decimal::format((string) $meter->reading_value, 2) }} m³
+                                {{ \App\Support\Decimal::quantity((string) $meter->reading_value) }} m³
                                 <span class="block text-xs text-zinc-500">{{ \Carbon\CarbonImmutable::parse($meter->reading_date)->format('j M Y') }}@if ($meter->is_estimated) · estimated @endif</span>
                             @else — @endif
                         </td>
@@ -223,7 +225,7 @@ new #[Title('Meters')] class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="6" class="p-6 text-center text-zinc-500">No meters match.</td></tr>
+                    <tr><td colspan="6"><x-ui.empty title="No meters match">Try another search, or choose All meters.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>

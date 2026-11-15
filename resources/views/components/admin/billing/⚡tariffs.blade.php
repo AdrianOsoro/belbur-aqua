@@ -347,7 +347,7 @@ new class extends Component
                         <div class="text-right">
 
                             <div
-                                class="text-xs uppercase tracking-wide text-zinc-500"
+                                class="text-xs text-zinc-500"
                             >
                                 Standing fee
                             </div>
@@ -395,10 +395,7 @@ new class extends Component
 
             @empty
 
-                <div class="ba-empty">
-                    <strong>No tariffs yet</strong>
-                    <span>Use New tariff to create the first water tariff.</span>
-                </div>
+                <x-ui.empty title="No tariffs yet">Use New tariff to create the first water tariff.</x-ui.empty>
 
             @endforelse
 
@@ -625,18 +622,16 @@ new class extends Component
                 <dt class="text-zinc-500">Standing fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standingFee) ? (string) $standingFee : '0')" /> a month</dd>
                 <dt class="text-zinc-500">Payment due</dt><dd>{{ $dueDays }} days after the bill</dd>
             </dl>
-            <table class="w-full text-left">
-                <thead class="text-zinc-500"><tr><th class="py-1 font-normal">Water used</th><th class="py-1 text-right font-normal">Rate</th></tr></thead>
-                <tbody>
-                    @php($m3 = fn ($value) => str_contains((string) $value, '.') ? rtrim(rtrim((string) $value, '0'), '.') : (string) $value)
+            {{-- The rates as a short list of band and price, like the summary above (not a data table). --}}
+            <div>
+                <p class="font-medium text-ink">Rates</p>
+                <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                     @foreach ($brackets as $bracket)
-                        <tr>
-                            <td class="py-1">{{ $m3($bracket['min_consumption']) }}{{ ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null ? ' m³ and above' : ' to '.(is_numeric($bracket['max_consumption']) ? \App\Models\TariffSchedule::bandLimit((string) $bracket['max_consumption']) : $bracket['max_consumption']) }}</td>
-                            <td class="py-1 text-right"><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($bracket['rate_per_m3']) ? (string) $bracket['rate_per_m3'] : '0')" /> per m³</td>
-                        </tr>
+                        <dt class="text-zinc-500">{{ is_numeric($bracket['min_consumption']) ? \App\Support\Decimal::quantity((string) $bracket['min_consumption']) : $bracket['min_consumption'] }}{{ ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null ? ' m³ and above' : ' to '.(is_numeric($bracket['max_consumption']) ? \App\Models\TariffSchedule::bandLimit((string) $bracket['max_consumption']) : $bracket['max_consumption']) }}</dt>
+                        <dd class="text-right"><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($bracket['rate_per_m3']) ? (string) $bracket['rate_per_m3'] : '0')" /> per m³</dd>
                     @endforeach
-                </tbody>
-            </table>
+                </dl>
+            </div>
             <p>Bills already issued do not change.</p>
         </x-ui.confirm>
 

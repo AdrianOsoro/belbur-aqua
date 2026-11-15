@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 /**
  * @property int $id
  * @property int|null $customer_id
+ * @property-read Customer|null $customer staff alerts have none
  * @property string $kind
  * @property string|null $subject
  * @property string|null $phone

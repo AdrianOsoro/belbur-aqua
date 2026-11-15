@@ -7,7 +7,8 @@
 </head>
 <body>
     <div class="toolbar">
-        <a href="{{ url()->previous() }}">Back</a>
+        {{-- Documents open in a new tab from the app: closing it returns there; opened directly, it goes back. --}}
+        <a href="{{ url()->previous() }}" onclick="if (window.opener) { window.close(); return false; }">Back</a>
         <span style="margin-right:auto;padding:8px 0">{{ number_format(count($documents)) }} {{ \Illuminate\Support\Str::plural('bill', count($documents)) }}@if ($parts > 1) · part {{ $part }} of {{ $parts }}@endif</span>
         @if ($parts > 1)
             {{-- One part at a time: a whole month in one page was too much for a phone or an old computer to print. --}}

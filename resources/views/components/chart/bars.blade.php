@@ -14,7 +14,7 @@
 
 <figure {{ $attributes->class('space-y-3') }}>
     @if (count($rows) === 0)
-        <p class="py-8 text-center text-sm text-zinc-500">No bills for this month yet.</p>
+        <x-ui.empty title="No bills for this month yet.">Figures appear once the month's bills are issued.</x-ui.empty>
     @else
         <ul class="space-y-3">
             @foreach ($rows as $row)
