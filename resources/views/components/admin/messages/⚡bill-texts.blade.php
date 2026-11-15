@@ -272,15 +272,20 @@ new #[Title('Bill texts to approve')] class extends Component
 @php
     use App\Support\Decimal;
     $countFor = ['selected' => count($selected), 'normal' => $normal, 'all' => $inView];
+    // Owner's policy (15 Nov 2026): normal bill texts go out on issue and only ones that look wrong wait here,
+    // so "send all" sends exactly the suspected misreads: not the main button then.
+    $flaggedOnlyHeld = (bool) config('sms.bill_review_flagged_only');
 @endphp
 <div class="space-y-6">
-    <x-ui.page-header title="Bill texts to approve" description="No bill is texted until you have checked the reading behind it. Fix a wrong reading first (the text updates itself), then send one, the ones you tick, or all that look right.">
+    <x-ui.page-header title="Bill texts to approve" :description="$flaggedOnlyHeld
+        ? 'Bills that look unusual wait here (no photo of the meter, much higher or lower use than usual); the rest were texted when issued. Fix a wrong reading first (the text updates itself), then send the ones that are right.'
+        : 'No bill is texted until you have checked the reading behind it. Fix a wrong reading first (the text updates itself), then send one, the ones you tick, or all that look right.'">
         @if ($inView > 0)
             <x-slot:actions>
                 @if ($normal > 0)
                     <flux:button wire:click="confirmSend('normal')" icon="check">Send {{ number_format($normal) }} that look right</flux:button>
                 @endif
-                <flux:button variant="primary" wire:click="confirmSend('all')" icon="paper-airplane">Send all {{ number_format($inView) }}</flux:button>
+                <flux:button :variant="$flaggedOnlyHeld ? 'ghost' : 'primary'" wire:click="confirmSend('all')" icon="paper-airplane">Send all {{ number_format($inView) }}</flux:button>
             </x-slot:actions>
         @endif
     </x-ui.page-header>
@@ -387,7 +392,7 @@ new #[Title('Bill texts to approve')] class extends Component
                                     <flux:menu>
                                         <flux:menu.item icon="pencil-square" :href="route('admin.readings.corrections', ['search' => '#'.$text->reading_id])" wire:navigate>Correct the reading</flux:menu.item>
                                         <flux:menu.item icon="chat-bubble-left-ellipsis" wire:click="edit({{ $text->id }})">Edit the text</flux:menu.item>
-                                        <flux:menu.item icon="x-mark" wire:click="skip({{ $text->id }})">Don't send</flux:menu.item>
+                                        <flux:menu.item icon="x-mark" wire:click="skip({{ $text->id }})" wire:confirm="Don't text {{ $text->customer_name }} about this bill? It cannot be sent from here afterwards.">Don't send</flux:menu.item>
                                     </flux:menu>
                                 </flux:dropdown>
                             </td>
@@ -408,7 +413,7 @@ new #[Title('Bill texts to approve')] class extends Component
                 @if ($sending === 'normal')
                     Only the texts whose reading looks normal. Those marked to check stay here.
                 @elseif ($sending === 'all')
-                    Every text in this list, including {{ $inView - $normal }} marked to check.
+                    Every text in this list, including {{ $inView - $normal }} marked to check because the reading looks wrong. Check those first: a misread sent now has to be corrected with a second text.
                 @else
                     The texts you ticked.
                 @endif
@@ -425,7 +430,15 @@ new #[Title('Bill texts to approve')] class extends Component
         <form wire:submit="saveEdit" class="space-y-4">
             <flux:heading size="lg">Edit bill text</flux:heading>
             <flux:text>An edited text is sent exactly as written. To fix a wrong reading, correct the reading instead: the bill and an unedited text update themselves.</flux:text>
-            <flux:textarea wire:model="editBody" rows="7" />
+            <flux:textarea wire:model.live.debounce.300ms="editBody" rows="7" label="Text" />
+            {{-- Counted as it will be sent (plain characters), so the cost shows before saving, not only on refusal. --}}
+            {{-- (One-line @php only: this file uses that form, and a block @php here swallowed the template up to it.) --}}
+            @php($editPlain = \App\Sms\Messenger::plain($editBody, false))
+            @php($editParts = \App\Sms\MessageTemplate::parts($editPlain))
+            <flux:text class="text-xs" aria-live="polite">
+                <span @class(['font-medium text-red-600' => mb_strlen($editPlain) > \App\Sms\Messenger::MAX_LENGTH || $editParts > \App\Sms\Messenger::MAX_PARTS])>{{ number_format(mb_strlen($editPlain)) }} characters, {{ $editParts }} SMS {{ Str::plural('part', $editParts) }}</span>
+                (at most {{ \App\Sms\Messenger::MAX_PARTS }}).
+            </flux:text>
             <div class="flex justify-end gap-2">
                 <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
                 <flux:button type="submit" variant="primary">Save text</flux:button>

@@ -144,7 +144,7 @@
         <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="overdue-heading">
             <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
                 <flux:heading id="overdue-heading" size="lg">Overdue accounts</flux:heading>
-                <a href="{{ route('admin.customers.index') }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">Customers</a>
+                <a href="{{ route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH']) }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">All who owe</a>
             </div>
             <ul class="divide-y divide-zinc-100">
                 @forelse ($overdueAccounts as $account)
