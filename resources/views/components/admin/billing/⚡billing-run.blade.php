@@ -88,45 +88,33 @@ new class extends Component
     #[\Livewire\Attributes\Locked]
     public string $textOpenedAt = '';
 
-    public function editText(int $messageId): void
+    public function editText(int $messageId, \App\Sms\HeldBillTexts $texts): void
     {
-        $message = $this->heldTexts()->find($messageId);
-        if ($message === null) {
+        $opened = $texts->open($this->heldTexts(), $messageId);
+        if ($opened === null) {
             $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
 
             return;
         }
-        $this->editingTextId = $message->id;
-        $messenger = app(\App\Sms\Messenger::class);
-        $this->textBody = $messenger->refreshHeldBillText($message);
-        if ($messenger->editReset) {
-            $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
-        }
-        $this->textOriginal = $this->textBody;
-        $this->textOpenedAt = now()->toIso8601String();
+        $opened['reset'] && $this->dispatch('toast', type: 'info', message: \App\Sms\HeldBillTexts::RESET_MESSAGE);
+        [$this->editingTextId, $this->textBody, $this->textOriginal, $this->textOpenedAt] = [$opened['id'], $opened['body'], $opened['body'], $opened['openedAt']];
     }
 
-    public function saveText(): void
+    public function saveText(\App\Sms\HeldBillTexts $texts): void
     {
         \App\Support\Staff::admin(Auth::user());
-        $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH, \App\Sms\Messenger::partsRule()]]);
-        // Only over the text as it was when the box opened (as on Bill texts): a reading corrected meanwhile
-        // rebuilt it, and saving put the old amounts back.
-        $saved = $this->heldTexts()->whereKey($this->editingTextId)->where('body', $this->textOriginal)
-            ->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => $this->textOpenedAt !== '' ? \Carbon\CarbonImmutable::parse($this->textOpenedAt) : now()]);
-        $stillHeld = $this->heldTexts()->whereKey($this->editingTextId)->exists();
+        $this->validate(['textBody' => \App\Sms\HeldBillTexts::rules()]);
+        $result = $texts->save(Auth::user(), $this->heldTexts(), (int) $this->editingTextId, $this->textOriginal, $this->textOpenedAt, $this->textBody);
         $this->reset('editingTextId', 'textBody', 'textOriginal', 'textOpenedAt');
-        if ($saved === 0) {
-            $this->dispatch('toast', type: 'warning', message: $stillHeld
-                ? 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.'
-                : 'That text was already dealt with by someone else (sent or skipped).');
+        if ($result !== \App\Sms\HeldBillTexts::SAVED) {
+            $this->dispatch('toast', type: 'warning', message: $result === \App\Sms\HeldBillTexts::CHANGED
+                ? \App\Sms\HeldBillTexts::CHANGED_MESSAGE : 'That text was already dealt with by someone else (sent or skipped).');
         }
     }
 
-    public function skipText(int $messageId): void
+    public function skipText(int $messageId, \App\Sms\HeldBillTexts $texts): void
     {
-        $actor = \App\Support\Staff::admin(Auth::user());
-        if ($this->heldTexts()->whereKey($messageId)->update(\App\Models\SmsMessage::skipped('Not sent: skipped by '.$actor->name.' when reviewing bill texts.')) === 0) {
+        if (! $texts->skip(Auth::user(), $this->heldTexts(), $messageId, 'reviewing bill texts')) {
             $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
         }
     }
@@ -139,13 +127,7 @@ new class extends Component
         $this->reset('editingTextId', 'textBody');
         Flux::modal('confirm-send-texts')->close();
         // What happened, as on Bill texts: approved is not always sent (paused, test week).
-        $hold = \App\Sms\SendingControls::holdReason();
-        $outcome = match (true) {
-            $hold !== null => 'approved; not sent yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
-            (bool) config('sms.test_mode') => 'approved; test mode sends only to the test numbers, the others are logged.',
-            config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key')) => 'approved and logged: texts are not connected to Africa\'s Talking yet.',
-            default => 'sent.',
-        };
+        $outcome = \App\Sms\HeldBillTexts::approvalOutcome();
         $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' for '.$this->period()->format('F Y').' '.$outcome.$messenger->leftOutNote());
     }
 

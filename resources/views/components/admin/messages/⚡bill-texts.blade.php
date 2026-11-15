@@ -103,26 +103,20 @@ new #[Title('Bill texts to approve')] class extends Component
         $sent = $messenger->release($this->held()->whereKey($id)->get(), oneByOne: true);
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
         // What happens next is known now, not from the text's status (the send job has not run yet).
-        $hold = \App\Sms\SendingControls::holdReason();
-        $phone = (string) SmsMessage::query()->whereKey($id)->value('phone');
         $this->dispatch('toast', type: $sent === 1 ? 'success' : 'warning', message: match (true) {
-            $sent === 1 && $hold !== null => 'Bill text approved; it is not sent yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
-            $sent === 1 && \App\Sms\SendingControls::blockedByTestMode($phone, 'bill_issued') => 'Bill text approved and logged: test mode sends only to the test numbers.',
-            $sent === 1 && (config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key'))) => 'Bill text approved and logged: texts are not connected to Africa\'s Talking yet, so it was not sent.',
-            $sent === 1 => 'Bill text approved and sent.',
+            $sent === 1 => 'Bill text '.\App\Sms\HeldBillTexts::approvalOutcome((string) SmsMessage::query()->whereKey($id)->value('phone')),
             $messenger->backForReview > 0 => 'Not sent. '.SmsMessage::query()->whereKey($id)->value('error'),
             $messenger->skipped > 0 => 'Not sent: that text is out of date. See Messages for why.',
             default => 'That text was already dealt with.',
         });
     }
 
-    public function skip(int $id): void
+    public function skip(int $id, \App\Sms\HeldBillTexts $texts): void
     {
-        $actor = Staff::admin(Auth::user());
         // Dealt with by the other administrator meanwhile: said in words (it showed a bare "404 Not Found").
-        $done = $this->held()->whereKey($id)->update(SmsMessage::skipped('Not sent: skipped by '.$actor->name.' when approving bill texts.'));
+        $done = $texts->skip(Auth::user(), $this->held(), $id, 'approving bill texts');
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
-        $done === 0 && $this->alreadyDealtWith();
+        $done || $this->alreadyDealtWith();
     }
 
     /** The text as the edit dialog loaded it. */
@@ -133,45 +127,35 @@ new #[Title('Bill texts to approve')] class extends Component
     #[\Livewire\Attributes\Locked]
     public string $editingOpenedAt = '';
 
-    public function edit(int $id): void
+    public function edit(int $id, \App\Sms\HeldBillTexts $texts): void
     {
-        $message = $this->held()->find($id);
-        if ($message === null) {
+        $opened = $texts->open($this->held(), $id);
+        if ($opened === null) {
             $this->alreadyDealtWith();
 
             return;
         }
-        $this->editingId = $message->id;
-        $messenger = app(Messenger::class);
-        $this->editBody = $messenger->refreshHeldBillText($message);
-        if ($messenger->editReset) {
-            $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
-        }
+        $opened['reset'] && $this->dispatch('toast', type: 'info', message: \App\Sms\HeldBillTexts::RESET_MESSAGE);
         // (A new edit is new wording: a warning given about the old one no longer stands.)
-        unset($this->sendAsItIs[$message->id]);
-        $this->editingOriginal = $this->editBody;
-        $this->editingOpenedAt = now()->toIso8601String();
+        unset($this->sendAsItIs[$opened['id']]);
+        [$this->editingId, $this->editBody, $this->editingOriginal, $this->editingOpenedAt] = [$opened['id'], $opened['body'], $opened['body'], $opened['openedAt']];
         Flux::modal('edit-bill-text')->show();
     }
 
-    public function saveEdit(): void
+    public function saveEdit(\App\Sms\HeldBillTexts $texts): void
     {
         Staff::admin(Auth::user());
         if ($this->editingId !== null) {
             unset($this->sendAsItIs[$this->editingId]);
         }
-        $this->validate(['editBody' => ['required', 'string', 'max:'.Messenger::MAX_LENGTH, Messenger::partsRule()]]);
-        // The same clean-up as every other text: one curly apostrophe typed here made it cost 5 SMS parts.
-        // Only over the text as it was when the dialog opened: a reading corrected meanwhile rebuilt it, and saving
-        // put the old reading and amount back (and they were sent).
-        $saved = $this->held()->whereKey($this->editingId)->where('body', $this->editingOriginal)->update(['body' => Messenger::plain($this->editBody), 'edited_at' => $this->editingOpenedAt !== '' ? \Carbon\CarbonImmutable::parse($this->editingOpenedAt) : now()]);
-        $stillHeld = $this->held()->whereKey($this->editingId)->exists();
+        $this->validate(['editBody' => \App\Sms\HeldBillTexts::rules()]);
+        $result = $texts->save(Auth::user(), $this->held(), (int) $this->editingId, $this->editingOriginal, $this->editingOpenedAt, $this->editBody);
         $this->reset('editingId', 'editBody', 'editingOriginal', 'editingOpenedAt');
         Flux::modal('edit-bill-text')->close();
-        if ($saved === 0) {
-            $stillHeld
-                ? $this->dispatch('toast', type: 'warning', message: 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.')
-                : $this->alreadyDealtWith();
+        if ($result === \App\Sms\HeldBillTexts::CHANGED) {
+            $this->dispatch('toast', type: 'warning', message: \App\Sms\HeldBillTexts::CHANGED_MESSAGE);
+        } elseif ($result === \App\Sms\HeldBillTexts::GONE) {
+            $this->alreadyDealtWith();
         }
     }
 
