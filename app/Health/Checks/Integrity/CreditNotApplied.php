@@ -3,6 +3,7 @@
 namespace App\Health\Checks\Integrity;
 
 use App\Health\Check;
+use App\Services\AccountService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -58,8 +59,12 @@ final class CreditNotApplied extends Check
           + (SELECT COALESCE(SUM(d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0)), 0)
                FROM account_adjustments d
               WHERE d.customer_id = customer.id AND d.type IN ('OPENING_BALANCE', 'DEBIT_ADJUSTMENT')
-                AND d.amount > COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0))
-        SQL;
+                AND d.amount > COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0)
+                AND
+        SQL
+            // Not an undone debit: its undo credit cancels it, and automatic credit never pays it (PaymentService).
+            // Counted as unpaid, every customer with one and any spare credit was flagged for good.
+            .' '.AccountService::notUndoneSql('d').')';
         $query = DB::table('customers as customer')
             ->joinSub($credit, 'credit', 'credit.customer_id', '=', 'customer.id')
             ->whereRaw("({$unpaid}) > 0");

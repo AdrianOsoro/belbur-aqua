@@ -164,10 +164,7 @@ class AccountService
     /** Net debt excluding outstanding reconnection and new-service fees (includes opening balances, adjustments and receipt credit). */
     public function waterArrears(Customer $customer): string
     {
-        $totals = $this->accountTotals($customer);
-        $fees = Decimal::add((string) $totals->reconnection_outstanding, (string) $totals->service_fee_outstanding);
-
-        return $this->nonNegative(Decimal::subtract((string) $totals->account_balance, $fees));
+        return $this->waterArrearsFor([$customer->id])->get($customer->id, '0.00');
     }
 
     /**
@@ -197,17 +194,27 @@ class AccountService
      */
     public function overdueWaterArrearsFor(iterable $customerIds): Collection
     {
+        // The same SQL as the disconnection list and the dashboard: reconnection and the Today list once had
+        // their own PHP version of this figure.
+        return $this->perCustomer($customerIds, fn (array $ids): Builder => $this->overdueWaterArrearsQuery($ids));
+    }
+
+    /**
+     * One figure per customer from a (customer_id, arrears) query, 0.00 for customers it has no row for.
+     *
+     * @param  iterable<int>  $customerIds
+     * @param  callable(array<int, int>): Builder  $query
+     * @return Collection<int, numeric-string>
+     */
+    private function perCustomer(iterable $customerIds, callable $query): Collection
+    {
         $ids = collect($customerIds)->map(fn ($id) => (int) $id)->unique()->values();
         if ($ids->isEmpty()) {
             return collect();
         }
-        $notYetDue = DB::query()->fromSub($this->notYetDueCharges($ids->all()), 'n')->groupBy('customer_id')
-            ->selectRaw('customer_id, SUM(amount) AS amount')->pluck('amount', 'customer_id');
-        $arrears = $this->waterArrearsFor($ids);
+        $rows = $query($ids->all())->pluck('arrears', 'customer_id');
 
-        return $ids->mapWithKeys(fn (int $id): array => [$id => $this->nonNegative(
-            Decimal::subtract((string) $arrears->get($id, '0.00'), Decimal::normalize((string) ($notYetDue->get($id) ?? '0'))),
-        )]);
+        return $ids->mapWithKeys(fn (int $id): array => [$id => Decimal::normalize((string) ($rows->get($id) ?? '0'))]);
     }
 
     /**
@@ -227,11 +234,22 @@ class AccountService
             ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('aa.customer_id', $customerIds))
             ->where('aa.type', 'DEBIT_ADJUSTMENT')
             // (Not an undone debit: counted "not yet due" for 15 days, it hid that much overdue water.)
-            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', aa.id))")
+            ->whereRaw(self::notUndoneSql('aa'))
             ->whereRaw('CAST(aa.adjustment_date AS DATE) + '.self::ADJUSTMENT_DUE_DAYS.' >= ?', [$today])
             ->selectRaw('aa.customer_id, GREATEST(aa.amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.account_adjustment_id = aa.id), 0), 0) AS amount');
 
         return $bills->unionAll($adjustments);
+    }
+
+    /**
+     * SQL: the adjustment aliased $alias has not been undone (AccountSettlementService::undoAdjustment).
+     *
+     * @param  literal-string  $alias
+     * @return literal-string
+     */
+    public static function notUndoneSql(string $alias): string
+    {
+        return "NOT EXISTS (SELECT 1 FROM account_adjustments undo WHERE undo.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', {$alias}.id))";
     }
 
     /** Days after it is dated that a debit adjustment falls due, like a bill (an opening balance is due already). */
@@ -263,6 +281,9 @@ class AccountService
         $adjustments = DB::table('account_adjustments as aa')
             ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('aa.customer_id', $customerIds))
             ->whereIn('aa.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+            // Not an undone debit (its undo credit already cancels it in the cap): ranked as the newest overdue
+            // charge, it took up the cap and left an older bill short, keeping the customer off the list.
+            ->whereRaw(self::notUndoneSql('aa'))
             ->whereRaw("{$adjustmentDue} < ?", [$today])
             ->selectRaw("aa.customer_id, {$adjustmentDue} AS due, aa.amount - COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE pa.account_adjustment_id = aa.id), 0) AS outstanding");
 
@@ -332,26 +353,7 @@ class AccountService
      */
     public function waterArrearsFor(iterable $customerIds): Collection
     {
-        $ids = collect($customerIds)->map(fn ($id) => (int) $id)->unique()->values();
-        if ($ids->isEmpty()) {
-            return collect();
-        }
-        $balances = $this->accountBalances($ids);
-        $serviceFees = DB::query()->fromSub($this->serviceFeeBalances($ids->all()), 'service_fee_balances')
-            ->groupBy('customer_id')->selectRaw('customer_id, COALESCE(SUM(CASE WHEN waived THEN 0 ELSE GREATEST(charged - paid, 0) END), 0) AS outstanding')
-            ->pluck('outstanding', 'customer_id');
-        $perRequest = DB::table('reconnection_requests')
-            ->leftJoin('payment_allocations', 'payment_allocations.reconnection_request_id', '=', 'reconnection_requests.id')
-            ->whereIntegerInRaw('reconnection_requests.customer_id', $ids->all())
-            ->groupBy('reconnection_requests.id', 'reconnection_requests.customer_id', 'reconnection_requests.fee_amount')
-            ->selectRaw('reconnection_requests.customer_id, GREATEST(reconnection_requests.fee_amount - COALESCE(SUM(payment_allocations.amount), 0), 0) AS outstanding');
-        $reconnections = DB::query()->fromSub($perRequest, 'r')->groupBy('customer_id')
-            ->selectRaw('customer_id, SUM(outstanding) AS outstanding')->pluck('outstanding', 'customer_id');
-
-        return $ids->mapWithKeys(fn (int $id) => [$id => $this->nonNegative(Decimal::subtract(
-            (string) $balances->get($id, '0.00'),
-            Decimal::add((string) ($reconnections->get($id) ?? '0'), (string) ($serviceFees->get($id) ?? '0')),
-        ))]);
+        return $this->perCustomer($customerIds, fn (array $ids): Builder => $this->waterArrearsQuery($ids));
     }
 
     /**
