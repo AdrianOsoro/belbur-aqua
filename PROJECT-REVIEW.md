@@ -20,7 +20,7 @@ Checked against the code on branch `launch-blockers` at `af50f17`. The findings 
 | 10 | SMS rules not rechecked at send | Fixed: `checkBeforeSend` runs in `SendSms`, and the daily limit and claim are serialised. |
 | 11 | After-commit dispatch is not durable | **Fixed for texts** in `af50f17` (`sms:recover` requeues stuck texts every 15 minutes). **Open** for interruption notices, imports and data-health scans. |
 | 12 | M-Pesa resolution not atomic with recording | Fixed: every path takes the reference lock and the row lock. |
-| 13 | Water balance mixes billing periods with measurement intervals | **Open.** |
+| 13 | Water balance mixes billing periods with measurement intervals | Fixed: household water is counted by month of use (catch-up bills shared evenly, labelled), measured and estimated shown apart, coverage per month, each month firm or provisional with reasons, and a 3-month figure. |
 | 14 | Backup restore check does not cover files | **Open.** |
 | 15 | Background activity has no actor | **Fixed for automation** in `af50f17` (logged as Automatic (system)). **Open** for customer imports. |
 | 16 | Additional gaps | Reminder retry and selection are aligned (fixed). The other items are **not rechecked**. |

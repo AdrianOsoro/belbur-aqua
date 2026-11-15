@@ -124,7 +124,7 @@ it('discovery keeps an issued bill on its original schedule after a tariff super
         ->and($bill->fresh()->total_charges)->toBe('1300.00');
 });
 
-it('discovery does not publish a monthly water loss percentage from a household bill covering several months', function () {
+it('discovery shares a household bill covering several months over them, and marks the loss provisional', function () {
     ($this->discoveryRead)('2026-08-01', '10', '2026-09-02');
     ($this->discoveryRead)('2026-10-01', '30', '2026-11-02'); // 20 m3 covers September and October.
     $source = app(SourceReadingService::class);
@@ -134,6 +134,11 @@ it('discovery does not publish a monthly water loss percentage from a household 
     $source->recordMonth(['EXTRACTION' => '10', 'DOMESTIC' => '0', 'BULK_SUPPLY' => '10'], Carbon::parse('2026-08-01'), Carbon::parse('2026-09-02'), $this->discoveryAdmin);
     $source->recordMonth(['EXTRACTION' => '20', 'DOMESTIC' => '0', 'BULK_SUPPLY' => '20'], Carbon::parse('2026-09-01'), Carbon::parse('2026-10-02'), $this->discoveryAdmin);
     $source->recordMonth(['EXTRACTION' => '30', 'DOMESTIC' => '0', 'BULK_SUPPLY' => '30'], Carbon::parse('2026-10-01'), Carbon::parse('2026-11-02'), $this->discoveryAdmin);
-    $report = app(WaterBalance::class)->month(Carbon::parse('2026-10-01'));
-    expect($report['nrw'])->toBeNull(); // Different household/source intervals: October's -100% is an artifact.
+    // Billed by month of use: 10 m3 each in September and October, not 20 m3 in October (that showed -100% loss).
+    [$september, $october] = app(WaterBalance::class)->months(Carbon::parse('2026-09-01'), Carbon::parse('2026-10-01'));
+    expect($september['billed'])->toBe('10.0000')->and($october['billed'])->toBe('10.0000')
+        ->and($october['nrw'])->toBe(0.0)
+        ->and($october['billedShared'])->toBe('10.0000')
+        ->and($october['confidence'])->toBe('provisional')
+        ->and($october['reasons'])->toContain('100% of the billed water is shared out from bills covering several months (missed readings), assuming even use.');
 });

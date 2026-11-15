@@ -140,6 +140,13 @@ new class extends Component
     @foreach ($s['warnings'] as $warning)
         <x-ui.notice variant="warning">{{ $warning }}</x-ui.notice>
     @endforeach
+    @if ($s['confidence'] === 'provisional')
+        {{-- Why the loss is only an estimate this month (WaterBalance: firm needs coverage and few estimates). --}}
+        <x-ui.notice variant="info">
+            <strong>Provisional figures for {{ $period->format('F Y') }}:</strong>
+            <ul class="mt-1 list-disc pl-5">@foreach ($s['reasons'] as $reason)<li>{{ $reason }}</li>@endforeach</ul>
+        </x-ui.notice>
+    @endif
 
     {{-- Headline figures for the month --}}
     <section aria-label="{{ $period->format('F Y') }} at a glance" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -151,15 +158,23 @@ new class extends Component
         <div class="rounded-xl border border-zinc-200 bg-white p-5">
             <div class="flex items-center gap-2 text-sm font-medium text-zinc-500"><span class="size-2.5 rounded-sm" style="background: {{ $colors['billed'] }}" aria-hidden="true"></span>Billed to households</div>
             <div class="mt-2 text-2xl font-semibold text-zinc-900">{{ ChartScale::format((float) $s['billed'], 'm3') }}</div>
-            <div class="mt-1 text-xs text-zinc-500">{{ number_format($billingNow['bills']) }} {{ Str::plural('bill', $billingNow['bills']) }} issued</div>
+            <div class="mt-1 text-xs text-zinc-500">Used in {{ $period->format('F') }}: {{ ChartScale::format((float) $s['billedMeasured'], 'm3') }} read, {{ ChartScale::format((float) $s['billedEstimated'], 'm3') }} estimated</div>
+            @if ($s['coverage'] !== null)
+                <div class="mt-1 text-xs text-zinc-500">{{ number_format($s['connectionsBilled']) }} of {{ number_format($s['connectionsExpected']) }} connections billed ({{ ChartScale::format($s['coverage'], 'pct') }})</div>
+            @endif
         </div>
         <div class="rounded-xl border border-zinc-200 bg-white p-5">
             <div class="flex items-center gap-2 text-sm font-medium text-zinc-500"><span class="size-2.5 rounded-sm" style="background: {{ $colors['transmission'] }}" aria-hidden="true"></span>Non-revenue water</div>
             <div class="mt-2 flex flex-wrap items-baseline gap-2">
                 <span class="text-2xl font-semibold text-zinc-900">{{ ChartScale::format($nrw, 'pct') }}</span>
                 @if ($nrwLevel)<flux:badge size="sm" :color="$nrwLevel['color']">{{ $nrwLevel['label'] }}</flux:badge>@endif
+                @if ($s['confidence'] === 'firm')<flux:badge size="sm" color="zinc">Firm</flux:badge>
+                @elseif ($s['confidence'] === 'provisional')<flux:badge size="sm" color="zinc" variant="outline">Provisional</flux:badge>@endif
             </div>
             <div class="mt-1 text-xs text-zinc-500">{{ ChartScale::format($n($s['totalLoss']), 'm3') }} pumped but not billed · lower is better</div>
+            @if ($s['nrw3'] !== null)
+                <div class="mt-1 text-xs text-zinc-500">Last 3 months: {{ ChartScale::format($s['nrw3'], 'pct') }}</div>
+            @endif
         </div>
         <div class="rounded-xl border border-zinc-200 bg-white p-5">
             <div class="text-sm font-medium text-zinc-500">Bills paid</div>
