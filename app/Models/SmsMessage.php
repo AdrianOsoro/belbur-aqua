@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Sms\SkipReason;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -16,6 +17,7 @@ use Illuminate\Support\Carbon;
  * @property string $status
  * @property string|null $provider_message_id
  * @property string|null $error
+ * @property string|null $skip_reason why it was not sent (SkipReason), when skipped
  * @property int $attempts
  * @property Carbon|null $sent_at
  * @property Carbon|null $created_at
@@ -81,6 +83,26 @@ class SmsMessage extends Model
     }
 
     /** Statuses with labels, in the order administrators see them. */
+    /**
+     * The columns for a skipped text: its wording for staff, and why as a value (SkipReason) for the rules.
+     *
+     * @return array{status: string, error: string, skip_reason: string}
+     */
+    public static function skipped(string $error): array
+    {
+        return ['status' => self::SKIPPED, 'error' => $error, 'skip_reason' => SkipReason::fromError($error)->value];
+    }
+
+    protected static function booted(): void
+    {
+        // Saved through the model (not a query update): keep the reason in step with the status and wording.
+        static::saving(function (self $message): void {
+            if ($message->isDirty(['status', 'error'])) {
+                $message->skip_reason = $message->status === self::SKIPPED ? SkipReason::fromError($message->error)->value : null;
+            }
+        });
+    }
+
     public const STATUSES = [
         self::HELD => 'Waiting for approval',
         self::QUEUED => 'Waiting',

@@ -121,7 +121,7 @@ new #[Title('Bill texts to approve')] class extends Component
     {
         $actor = Staff::admin(Auth::user());
         // Dealt with by the other administrator meanwhile: said in words (it showed a bare "404 Not Found").
-        $done = $this->held()->whereKey($id)->update(['status' => SmsMessage::SKIPPED, 'error' => 'Not sent: skipped by '.$actor->name.' when approving bill texts.']);
+        $done = $this->held()->whereKey($id)->update(SmsMessage::skipped('Not sent: skipped by '.$actor->name.' when approving bill texts.'));
         $this->selected = array_values(array_diff($this->selected, [(string) $id]));
         $done === 0 && $this->alreadyDealtWith();
     }

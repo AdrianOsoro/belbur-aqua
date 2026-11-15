@@ -8,6 +8,7 @@ use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
 use App\Sms\Messenger;
+use App\Sms\SkipReason;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use Carbon\CarbonImmutable;
@@ -105,7 +106,7 @@ final class CollectionsWorklist
      */
     public static function whereUnreachable($query)
     {
-        return $query->where(fn ($q) => $q->where(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'No valid mobile number%'))
+        return $query->where(fn ($q) => $q->where(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('skip_reason', SkipReason::NoPhone->value))
             // Failed and not worth sending again: refused for good, or taken and not delivered (phone off, dead
             // SIM). Counting neither, a phone that was off got the warning every day and never reached the field list.
             ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->whereNot(fn ($q) => Messenger::whereRetryableFailure($q))));
@@ -310,13 +311,8 @@ final class CollectionsWorklist
                 // (... nor a failure on a number corrected since: the reminder goes to the new one)
                 ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::FAILED)
                     ->whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(m.phone, ''), '[^0-9]', '', 'g'), 9) <> RIGHT(REGEXP_REPLACE(COALESCE(customers.phone, ''), '[^0-9]', '', 'g'), 9)"))
-                ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)
-                    ->where(fn (Builder $q) => $q->where('m.error', 'like', 'No valid mobile number%')->orWhere('m.error', 'like', 'Not sent: out of date%')
-                        // (or skipped while a plan or hold covered it, which has ended with the bill still unpaid)
-                        ->orWhere('m.error', 'like', 'Not sent: the bill is paid, or the customer is on a plan or hold%')
-                        ->orWhere('m.error', 'like', 'Not sent: the customer no longer owes%')
-                        ->orWhere('m.error', 'like', 'Not sent: this kind of text was switched off%')
-                        ->orWhere('m.error', 'like', 'Not sent: the customer has a disconnection warning%'))))
+                // (... nor one skipped for a reason that no longer holds: the same rule as Messenger::queue's retry.)
+                ->whereNot(fn (Builder $q) => $q->where('m.status', SmsMessage::SKIPPED)->whereIn('m.skip_reason', SkipReason::retryableValues())))
             ->select('b.id')
             // Never ask for more than the customer owes overall (credit adjustments do not settle bills).
             ->selectRaw('LEAST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), bal.arrears) AS outstanding')

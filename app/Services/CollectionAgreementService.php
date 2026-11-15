@@ -12,6 +12,7 @@ use App\Queries\CollectionsWorklist;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use App\Sms\PhoneNumber;
+use App\Sms\SkipReason;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -357,7 +358,7 @@ class CollectionAgreementService
                         // (or failed on a number corrected since)
                         ->orWhere(fn ($q) => $q->where('status', SmsMessage::FAILED)->where('phone', '!=', (string) PhoneNumber::kenyan($plan->customer->phone)))
                         // (or skipped while instalment reminders were switched off, now on again)
-                        ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('error', 'like', 'Not sent: this kind of text was switched off%')))->exists()) {
+                        ->orWhere(fn ($q) => $q->where('status', SmsMessage::SKIPPED)->where('skip_reason', SkipReason::KindSwitchedOff->value)))->exists()) {
                     $next->reminded_at = null;
                 }
                 if ($next === null || $next->reminded_at !== null) {

@@ -126,7 +126,7 @@ new class extends Component
     public function skipText(int $messageId): void
     {
         $actor = \App\Support\Staff::admin(Auth::user());
-        if ($this->heldTexts()->whereKey($messageId)->update(['status' => 'SKIPPED', 'error' => 'Not sent: skipped by '.$actor->name.' when reviewing bill texts.']) === 0) {
+        if ($this->heldTexts()->whereKey($messageId)->update(\App\Models\SmsMessage::skipped('Not sent: skipped by '.$actor->name.' when reviewing bill texts.')) === 0) {
             $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
         }
     }
