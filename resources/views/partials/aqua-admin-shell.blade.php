@@ -12,8 +12,6 @@
         {{ \App\Support\AdminNavigation::current()['label'] ?? ($title ?? 'Administration') }} · Belbur Aqua
     </title>
 
-    @fonts
-
     @vite([
         'resources/css/app.css',
         'resources/css/admin.css',

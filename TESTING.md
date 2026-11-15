@@ -166,7 +166,7 @@ npm run build
 npm run test:browser
 ```
 
-The existing Vite font plugin downloads Instrument Sans during builds, so builds need Bunny font CSS/font hosts (`fonts.bunny.net` and any redirected download host). This is an existing build requirement, not a browser-test dependency. Browser tests use the resulting manifest/assets, never a Vite development server.
+Instrument Sans comes from the `@fontsource/instrument-sans` npm package and is bundled by the build, so builds need no font service. Browser tests use the resulting manifest/assets, never a Vite development server.
 
 Playwright owns `php artisan serve` on **127.0.0.1:8765**, waits up to 60 seconds for the session-free `/up` health route, and shuts it down when the bounded run ends (five-minute global timeout). `BROWSER_PORT` can select another unprivileged local port. Existing servers are never reused, and a stale `public/hot` or missing build manifest causes startup to fail instead of using another developer's assets. No remote/production base URL is supported. Stop your dev server before testing. If configuration is cached, clear it only in a safe development checkout; if `public/hot` is stale, stop Vite and remove that file yourself.
 

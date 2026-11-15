@@ -33,7 +33,7 @@
     color: var(--ba-ink);
     background: var(--ba-bg);
 
-    font-family: var(--font-sans);  /* Instrument Sans, loaded by @fonts; same face as sign-in and agent pages */
+    font-family: var(--font-sans);  /* Instrument Sans, bundled in app.css; same face as sign-in and agent pages */
 
     color-scheme: light;
 }
