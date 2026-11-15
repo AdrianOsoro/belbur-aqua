@@ -3,11 +3,15 @@
 use App\Health\Checks\Integrity\CreditNotApplied;
 use App\Health\DataHealthScanner;
 use App\Jobs\QueueHeartbeat;
+use App\Jobs\RunCustomerImport;
+use App\Jobs\RunDataHealthScan;
 use App\Jobs\SendInterruptionNotice;
 use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\CustomerImportTask;
+use App\Models\DataHealthRun;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\User;
@@ -226,7 +230,26 @@ Artisan::command('sms:recover', function () {
                     $notices++;
                 }
             });
-        $this->info($summary = "Stuck texts queued again: {$requeued}".($notices > 0 ? "; interruption notices: {$notices}" : '').'.');
+        // Data health scans and customer imports waiting with no job in the queue at all (the job was lost before it
+        // was stored): queued again. One waiting behind a long import still has its job, so it is left alone; and
+        // each claims its work in one conditional update, so a second copy never runs it twice.
+        $other = 0;
+        if (config('queue.default') === 'database') {
+            $jobs = DB::table((string) config('queue.connections.database.table', 'jobs'));
+            foreach ([[RunDataHealthScan::class, DataHealthRun::query()->where('status', DataHealthRun::QUEUED)],
+                [RunCustomerImport::class, CustomerImportTask::query()->where('status', CustomerImportTask::QUEUED)]] as [$job, $waiting]) {
+                if ((clone $jobs)->where('payload', 'like', '%'.class_basename($job).'%')->exists()) {
+                    continue;
+                }
+                $waiting->where('created_at', '<', now()->subMinutes(30))->pluck('id')->each(function ($id) use ($job, &$other) {
+                    if (Cache::add('requeued:'.class_basename($job).':'.$id, true, now()->addHours(6))) {
+                        $job::dispatch(is_int($id) ? $id : (string) $id);
+                        $other++;
+                    }
+                });
+            }
+        }
+        $this->info($summary = "Stuck texts queued again: {$requeued}".($notices > 0 ? "; interruption notices: {$notices}" : '').($other > 0 ? "; scans and imports: {$other}" : '').'.');
 
         return $summary;
     });
