@@ -29,10 +29,30 @@
     --color-zinc-900: #171717;
     --color-zinc-950: #0a0a0a;
 
-    /* Brand blue for every Flux primary button, link accent and focus ring. */
+    /* Brand teal for every Flux primary button, link accent and focus ring (5.5:1 on white). Use it as
+       text-accent / bg-accent / ring-accent; never a raw teal-600 or teal-700, which drift from it. */
     --color-accent: #0f766e;
     --color-accent-content: #0f766e;
     --color-accent-foreground: var(--color-white);
+    --color-accent-strong: #115e59;   /* hover, and accent text on accent-soft */
+    --color-accent-soft: #e6f4f1;     /* selected or hovered rows and chips */
+    --color-accent-line: #a7d8cf;     /* borders and rings around accent-soft */
+
+    /* Brand frame, from the logo: navy ink for text, deep navy for the sidebar and bands. */
+    --color-ink: #13294b;
+    --color-navy: #0b1a3a;
+
+    /* Surfaces and lines, shared by the admin, agent and sign-in layouts. */
+    --color-canvas: #f5f7fb;          /* page background */
+    --color-surface-subtle: #f8fafc;  /* table heads, hover rows, inset panels */
+    --color-surface-muted: #eef2f7;   /* row dividers, skeletons */
+    --color-line: #e3e8ef;            /* card and table borders */
+    --color-line-strong: #c3cad5;     /* chart axes, dividers that must show */
+
+    /* Meaning. The x-ui components use Tailwind's red/amber/green scales; these are for hand-written CSS. */
+    --color-danger: #b42318;
+    --color-warning: #a15c07;
+    --color-success: #15803d;
 }
 
 @layer theme {
@@ -114,3 +134,42 @@ select[data-flux-control]:not(:focus),
         min-height: 44px;
     }
 }
+
+/* The meter register (x-ui.meter-register): a reading drawn the way the meter's own window shows it,
+   black rollers for whole cubic metres and red rollers for the fraction, so a typed number can be checked
+   against the dial digit by digit. The red is the meter's, not an alert. Same rules in documents/partials/head. */
+.meter-register {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 6px;
+    background: var(--color-line-strong);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    line-height: 1;
+    vertical-align: middle;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+}
+.meter-register__cell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.3em;
+    height: 1.65em;
+    border-radius: 3px;
+    background: var(--color-navy);
+    color: #fff;
+}
+.meter-register__cell--fraction { background: #a3201c; }
+/* Leading zeros only pad the register to its width: dimmed, so the size of the number reads at a glance. */
+.meter-register__cell--pad { color: rgb(255 255 255 / 0.4); }
+.meter-register__point {
+    display: inline-flex;
+    align-items: flex-end;
+    padding-bottom: 0.15em;
+    color: var(--color-ink);
+}
+.meter-register--sm { font-size: 0.875rem; }
+.meter-register--lg { font-size: 1.375rem; }
