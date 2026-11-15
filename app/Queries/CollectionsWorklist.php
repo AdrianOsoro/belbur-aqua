@@ -40,17 +40,13 @@ final class CollectionsWorklist
         $overdue = app(AccountService::class)->overdueChargesQuery($cutoff, customerIds: $customerIds);
 
         $min = (string) config('billing.collections.disconnect_min_arrears', '1000.00');
-        // Overdue bills count only as far as the customer really owes for water: credit adjustments (an
-        // opening credit, a write-off) reduce the balance without settling bills, and new-service or
-        // reconnection fees are not water debt.
-        $owed = 'LEAST(o.overdue, COALESCE(arrears.arrears, 0))';
-
-        // Balances only for customers with overdue bills, not every account (keeps the dashboard fast).
-        $candidates = array_map('intval', (clone $overdue)->pluck('customer_id')->all());
+        // Overdue charges count only as far as the customer really owes for water (credit adjustments reduce the
+        // balance without settling bills; fees are not water debt): overdueChargesQuery caps each charge at that
+        // already. (A second cap here, after plucking every candidate into PHP, ran the work twice.)
+        $owed = 'o.overdue';
 
         return DB::query()->fromSub($overdue, 'o')
             ->join('customers', 'customers.id', '=', 'o.customer_id')
-            ->leftJoinSub(app(AccountService::class)->overdueWaterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'o.customer_id')
             ->where('customers.status', 'ACTIVE')
             ->whereRaw("{$owed} >= ?", [$min])
             ->select('customers.id', 'customers.name', 'customers.customer_number', 'customers.phone', 'o.since')

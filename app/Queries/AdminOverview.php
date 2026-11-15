@@ -125,14 +125,13 @@ final class AdminOverview
     private function overdueByCustomer(CarbonImmutable $today): Builder
     {
         $accounts = app(AccountService::class);
+        // (Already capped per charge at what is owed for water: overdueChargesQuery.)
         $overdue = $accounts->overdueChargesQuery($today->toDateString(), false);
-        $candidates = array_map('intval', (clone $overdue)->pluck('customer_id')->all());
 
         return DB::query()->fromSub($overdue, 'unpaid')
             ->join('customers', 'customers.id', '=', 'unpaid.customer_id')
-            ->leftJoinSub($accounts->overdueWaterArrearsQuery($candidates), 'arrears', 'arrears.customer_id', '=', 'unpaid.customer_id')
             ->where('customers.status', 'ACTIVE')
-            ->whereRaw('LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) > 0')
-            ->selectRaw('customers.id, customers.name, customers.customer_number, LEAST(unpaid.overdue, COALESCE(arrears.arrears, 0)) AS overdue, unpaid.since');
+            ->where('unpaid.overdue', '>', 0)
+            ->selectRaw('customers.id, customers.name, customers.customer_number, unpaid.overdue AS overdue, unpaid.since');
     }
 }
