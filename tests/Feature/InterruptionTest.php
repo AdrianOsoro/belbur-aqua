@@ -96,3 +96,17 @@ it('sends an interruption notice whose job was lost once sms:recover runs, and n
     $this->artisan('sms:recover')->assertSuccessful();
     expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(2);
 });
+
+it('sends a supply-restored notice whose job was lost, only when staff chose to send one', function () {
+    $interruption = $this->service->announce('UNPLANNED', 'a burst on the main line', ['North'], CarbonImmutable::now(), CarbonImmutable::now()->addHours(6), true, $this->admin);
+    // Ended, but the restored notice's job never ran (saved straight, as when the server stops in between).
+    $interruption->forceFill(['ended_at' => now(), 'ended_by' => $this->admin->id, 'notify_restored' => true])->save();
+    $quiet = $this->service->announce('PLANNED', 'valve change', ['South'], CarbonImmutable::now(), CarbonImmutable::now()->addHours(2), true, $this->admin);
+    $this->service->end($quiet, CarbonImmutable::now(), $this->admin, notify: false);
+    expect($quiet->fresh()->notify_restored)->toBeFalse();
+
+    $this->travel(21)->minutes();
+    $this->artisan('sms:recover')->expectsOutputToContain('interruption notices: 1')->assertSuccessful();
+    expect(SmsMessage::query()->where('kind', 'supply_restored')->count())->toBe(2) // both North customers
+        ->and($interruption->fresh()->restored_sent_at)->not->toBeNull();
+});

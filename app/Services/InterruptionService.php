@@ -81,7 +81,7 @@ class InterruptionService
 
     public function end(ServiceInterruption $interruption, CarbonInterface $endedAt, User $actor, bool $notify = true): ServiceInterruption
     {
-        $interruption = DB::transaction(function () use ($interruption, $endedAt, $actor) {
+        $interruption = DB::transaction(function () use ($interruption, $endedAt, $actor, $notify) {
             $actor = Staff::admin($actor);
             $interruption = ServiceInterruption::query()->lockForUpdate()->findOrFail($interruption->id);
             if ($interruption->ended_at !== null) {
@@ -90,7 +90,8 @@ class InterruptionService
             if ($endedAt->lessThan($interruption->starts_at)) {
                 throw ValidationException::withMessages(['endedAt' => 'Supply cannot be restored before the interruption started.']);
             }
-            $interruption->update(['ended_at' => $endedAt, 'ended_by' => $actor->id]);
+            // (Kept, so a restore notice whose job was lost can be queued again: sms:recover.)
+            $interruption->update(['ended_at' => $endedAt, 'ended_by' => $actor->id, 'notify_restored' => $notify && $interruption->notify]);
             ActivityLog::record('restored', $interruption, [], 'Supply restored to '.$interruption->zonesLabel());
 
             return $interruption;

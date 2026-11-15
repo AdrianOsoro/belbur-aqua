@@ -230,6 +230,15 @@ Artisan::command('sms:recover', function () {
                     $notices++;
                 }
             });
+        // ... and "supply restored" notices, when staff chose to send one (kept on ending), within 12 hours.
+        ServiceInterruption::query()->where('notify_restored', true)->whereNull('restored_sent_at')->whereNotNull('ended_at')
+            ->where('updated_at', '<', now()->subMinutes(20))->where('ended_at', '>', now()->subHours(12))
+            ->pluck('id')->each(function ($id) use (&$notices) {
+                if (Cache::add('restored-requeued:'.$id, true, now()->addHours(12))) {
+                    SendInterruptionNotice::dispatch((int) $id, 'restored');
+                    $notices++;
+                }
+            });
         // Data health scans and customer imports waiting with no job in the queue at all (the job was lost before it
         // was stored): queued again. One waiting behind a long import still has its job, so it is left alone; and
         // each claims its work in one conditional update, so a second copy never runs it twice.
