@@ -86,10 +86,17 @@ document.addEventListener('submit', (event) => {
 window.addEventListener('offline', () => belburPendingForms.forEach((_, form) => setTimeout(() => belburRestoreForm(form), 1500)));
 window.addEventListener('online', () => belburPendingForms.forEach((_, form) => belburRestoreForm(form)));
 document.addEventListener('livewire:init', () => {
-    // A reply that arrived: Livewire has enabled the form itself.
-    window.Livewire?.hook?.('commit', ({ component, succeed }) => succeed(() => belburPendingForms.forEach((_, form) => {
+    // Any reply that arrived, success or error: Livewire has enabled the form itself. Forgetting it only on
+    // success kept a failed save's form here, and going online later enabled controls disabled since.
+    window.Livewire?.hook?.('commit', ({ component, respond }) => respond(() => belburPendingForms.forEach((_, form) => {
         if (component.el?.contains(form)) {
             belburPendingForms.delete(form);
         }
     })));
 });
+// Forms that navigating away removed from the page have nothing left to enable.
+document.addEventListener('livewire:navigated', () => belburPendingForms.forEach((_, form) => {
+    if (!form.isConnected) {
+        belburPendingForms.delete(form);
+    }
+}));
