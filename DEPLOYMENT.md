@@ -243,7 +243,7 @@ Financial records must be recoverable. The backup is two shell scripts in `deplo
 | What | When (Nairobi) | Where it goes |
 |---|---|---|
 | `belbur-backup.sh`: `pg_dump` of the database, checked and checksummed, plus meter photos and import files | nightly 01:30 | S3 bucket; last 3 nights also in `/var/backups/belbur` |
-| `belbur-restore-check.sh`: newest backup downloaded from S3, restored into a scratch database, row counts compared with the live database | Sundays 03:30 | nothing kept; the scratch database is deleted |
+| `belbur-restore-check.sh`: newest backup downloaded from S3, restored into a scratch database, row counts compared with the live database, its money checked (no payment or bill allocated beyond its amount), and the 20 newest meter photos it refers to looked up in the file backup | Sundays 03:30 | nothing kept; the scratch database is deleted |
 
 **1. S3 bucket.** Create a private bucket in the instance's region with *Block all public access*, *Versioning* on, default encryption (SSE-S3), and a lifecycle rule: expire current versions after 90 days and noncurrent versions after 30. Give the instance's IAM role only this (no `s3:DeleteObject`, so a compromised server cannot erase the backups; versioning keeps anything overwritten):
 
