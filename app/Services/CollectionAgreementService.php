@@ -170,12 +170,12 @@ class CollectionAgreementService
                 ->where('rr.created_at', '>=', $start->format('Y-m-d H:i:s')))
                 ->orWhere(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'payment_allocations.service_fee_id')
                     ->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s')))
-                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', payment_allocations.service_fee_id))")))->sum('amount');
+                    ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.waives_service_fee_id = payment_allocations.service_fee_id)')))->sum('amount');
         $paid = Decimal::subtract(Decimal::normalize((string) (clone $payments)->sum('amount')), Decimal::normalize($toFees));
         // Less money refunded since: it went back to the customer (counted, a plan closed "Paid in full" with money owed).
         $paid = Decimal::subtract($paid, Decimal::normalize((string) DB::table('account_adjustments')->where('customer_id', $plan->customer_id)
             ->where('category', 'REFUND')->where('created_at', '>=', $start->format('Y-m-d H:i:s'))
-            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id))")->sum('amount')));
+            ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.undoes_adjustment_id = account_adjustments.id)')->sum('amount')));
         // Money from before the plan reversed since (a cheque that bounced, moved to its real owner, or moved away to
         // come back as a new row) is new debt the plan must cover, due after the grace days like a new bill: the
         // plan was set from a balance that counted it. (Taken off what was paid instead, a bounced cheque broke the
@@ -203,11 +203,11 @@ class CollectionAgreementService
                     ->where(fn ($q) => $q->where('rr.created_at', '>=', $start->format('Y-m-d H:i:s'))->orWhere('rr.cancelled_at', '>=', $start->format('Y-m-d H:i:s'))))
                     ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('service_fees as sf')->whereColumn('sf.id', 'pa.service_fee_id')
                         ->where(fn ($q) => $q->where('sf.created_at', '>=', $start->format('Y-m-d H:i:s'))
-                            ->orWhereRaw("EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', sf.id) AND w.created_at >= ?)", [$start->format('Y-m-d H:i:s')])))
+                            ->orWhereRaw('EXISTS (SELECT 1 FROM account_adjustments w WHERE w.waives_service_fee_id = sf.id AND w.created_at >= ?)', [$start->format('Y-m-d H:i:s')])))
                     // (Likewise a hand debit from before it undone since: the undo credit gave the money back. Only one
                     // from before it: a debit typed since is new plan debt, so its undo takes that debt away instead.)
-                    ->orWhereRaw("pa.account_adjustment_id IS NOT NULL AND EXISTS (SELECT 1 FROM account_adjustments d WHERE d.id = pa.account_adjustment_id AND d.created_at < ?)
-                        AND EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', pa.account_adjustment_id) AND u.created_at >= ?)", [$start->format('Y-m-d H:i:s'), $start->format('Y-m-d H:i:s')]))
+                    ->orWhereRaw('pa.account_adjustment_id IS NOT NULL AND EXISTS (SELECT 1 FROM account_adjustments d WHERE d.id = pa.account_adjustment_id AND d.created_at < ?)
+                        AND EXISTS (SELECT 1 FROM account_adjustments u WHERE u.undoes_adjustment_id = pa.account_adjustment_id AND u.created_at >= ?)', [$start->format('Y-m-d H:i:s'), $start->format('Y-m-d H:i:s')]))
                 ->sum(DB::raw('adj.previous_amount - adj.new_amount'));
             $water = Decimal::subtract((string) $reversed->amount, Decimal::normalize($feePart));
             $water = Decimal::compare($water, '0') > 0 ? $water : '0.00';
@@ -229,7 +229,7 @@ class CollectionAgreementService
         // full" with water still owed.
         $newDebits = DB::table('account_adjustments as d')->where('d.customer_id', $plan->customer_id)->where('d.type', 'DEBIT_ADJUSTMENT')->whereNull('d.category')
             ->where('d.created_at', '>=', $start->format('Y-m-d H:i:s'))
-            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', d.id))");
+            ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.undoes_adjustment_id = d.id)');
         $newBillsTotal = Decimal::add($newBillsTotal, Decimal::normalize((string) (clone $newDebits)->sum('d.amount')));
         $newBillsDue = Decimal::add($newBillsDue, Decimal::normalize((string) (clone $newDebits)->where('d.created_at', '<', $dueBefore)->sum('d.amount')));
 
@@ -250,7 +250,7 @@ class CollectionAgreementService
                 ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as nd')->whereColumn('nd.id', 'pa.account_adjustment_id')
                     ->where('nd.type', 'DEBIT_ADJUSTMENT')->whereNull('nd.category')->where('nd.created_at', '>=', $start->format('Y-m-d H:i:s'))
                     ->where('nd.created_at', '>=', $dueBefore)
-                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', nd.id))")))
+                    ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.undoes_adjustment_id = nd.id)')))
             ->sum('pa.amount'));
         $takenByNew = Decimal::add($newBillsDue, $paidOnNewNotDue);
         $covered = Decimal::subtract($paid, $takenByNew);

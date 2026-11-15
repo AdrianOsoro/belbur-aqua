@@ -102,7 +102,7 @@ class AccountService
             ->selectSub($paid, 'paid')
             // Waived (a linked credit settles it): nothing outstanding. Counted as owed, it hid that much overdue water
             // from collections, and staff were shown a fee debt that did not exist.
-            ->selectRaw("EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id)) AS waived");
+            ->selectRaw('EXISTS (SELECT 1 FROM account_adjustments w WHERE w.waives_service_fee_id = service_fees.id) AS waived');
 
         return $customerIds === null ? $query : $query->whereIntegerInRaw('connections.customer_id', $customerIds);
     }
@@ -249,7 +249,7 @@ class AccountService
      */
     public static function notUndoneSql(string $alias): string
     {
-        return "NOT EXISTS (SELECT 1 FROM account_adjustments undo WHERE undo.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', {$alias}.id))";
+        return "NOT EXISTS (SELECT 1 FROM account_adjustments undo WHERE undo.undoes_adjustment_id = {$alias}.id)";
     }
 
     /** Days after it is dated that a debit adjustment falls due, like a bill (an opening balance is due already). */

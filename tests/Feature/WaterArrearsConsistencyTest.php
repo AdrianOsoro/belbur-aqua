@@ -51,3 +51,20 @@ it('does not let an undone debit hide an overdue bill from the disconnection lis
     expect($row)->not->toBeNull()
         ->and((string) $row->since)->toStartWith('2026-10-16');
 });
+
+it('links credits made before the link columns from their reference, the earliest for each', function () {
+    $debit = AccountAdjustment::create(['customer_id' => $this->customer->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => '800.00',
+        'adjustment_date' => '2026-10-25', 'reason' => 'Typed in error', 'created_by' => $this->admin->id]);
+    $credit = fn (string $reference) => AccountAdjustment::create(['customer_id' => $this->customer->id, 'type' => 'CREDIT_ADJUSTMENT', 'amount' => '800.00',
+        'adjustment_date' => '2026-11-01', 'reason' => 'Undo', 'reference' => $reference, 'created_by' => $this->admin->id]);
+    $first = $credit(AccountSettlementService::UNDO_PREFIX.$debit->id);
+    $second = $credit(AccountSettlementService::UNDO_PREFIX.$debit->id);
+    $orphan = $credit(AccountSettlementService::UNDO_PREFIX.'999999');
+
+    (require database_path('migrations/2026_12_01_000000_link_undo_and_waive_credits_by_id.php'))->backfill();
+
+    expect($first->fresh()->undoes_adjustment_id)->toBe($debit->id)
+        ->and($second->fresh()->undoes_adjustment_id)->toBeNull()
+        ->and($orphan->fresh()->undoes_adjustment_id)->toBeNull()
+        ->and(AccountSettlementService::cannotUndo($debit->fresh()))->toBe('This debit was already undone.');
+});

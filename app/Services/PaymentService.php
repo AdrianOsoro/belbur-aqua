@@ -92,7 +92,7 @@ class PaymentService
             if ($table === 'account_adjustments') {
                 $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
                     // Not an undone debit: payments went to it while the water bills stayed overdue.
-                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments undone WHERE undone.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id))");
+                    ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments undone WHERE undone.undoes_adjustment_id = account_adjustments.id)');
             }
             $union = $union === null ? $query : $union->unionAll($query);
         }
@@ -107,7 +107,7 @@ class PaymentService
                 ->where($charge, '>', $allocated)
                 // Not a waived fee: it took payments meant for water bills, which then stayed overdue.
                 ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as waived')
-                    ->whereRaw("waived.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id)")));
+                    ->whereRaw('waived.waives_service_fee_id = service_fees.id')));
         }
 
         return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');

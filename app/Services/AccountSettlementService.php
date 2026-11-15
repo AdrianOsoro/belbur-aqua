@@ -146,7 +146,7 @@ class AccountSettlementService
         if ($debit->type !== 'DEBIT_ADJUSTMENT' || $debit->category !== null) {
             return 'Only a debit typed by hand can be undone here.';
         }
-        if (AccountAdjustment::query()->where('reference', self::UNDO_PREFIX.$debit->id)->exists()) {
+        if (AccountAdjustment::query()->where('undoes_adjustment_id', $debit->id)->exists()) {
             return 'This debit was already undone.';
         }
 
@@ -203,8 +203,8 @@ class AccountSettlementService
     {
         return AccountAdjustment::query()->where('customer_id', $customerId)->where('type', 'CREDIT_ADJUSTMENT')->where('created_at', '>', $since)
             ->whereNull('category')->where('amount', $amount)
-            ->where(fn ($q) => $q->whereNull('reference')->orWhere(fn ($q) => $q->where('reference', 'not like', self::UNDO_PREFIX.'%')
-                ->where('reference', 'not like', self::WAIVE_PREFIX.'%')->where('reference', 'not like', 'CUTOVER-%')))
+            ->whereNull('undoes_adjustment_id')->whereNull('waives_service_fee_id')
+            ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cutover_events')->whereColumn('cutover_events.account_adjustment_id', 'account_adjustments.id'))
             ->whereNotIn(DB::raw("TO_CHAR(adjustment_date, 'YYYY-MM-01')"), DB::table('billing_periods')->where('status', 'CLOSED')->selectRaw("TO_CHAR(period, 'YYYY-MM-01')"))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as w')->where('w.customer_id', $customerId)->where('w.category', 'WRITE_OFF')
@@ -215,7 +215,8 @@ class AccountSettlementService
     }
 
     /** Link the chosen hand credit as the one cancelling this charge, keeping its own reference in the log. */
-    private function linkCredit(Customer $customer, int $creditId, string $amount, mixed $since, string $reference, string $what): AccountAdjustment
+    /** @param  array{undoes_adjustment_id: int}|array{waives_service_fee_id: int}  $link  what the credit cancels */
+    private function linkCredit(Customer $customer, int $creditId, string $amount, mixed $since, string $reference, string $what, array $link): AccountAdjustment
     {
         if ($customer->status !== 'ACTIVE') {
             throw ValidationException::withMessages(['undo' => $customer->name.' is inactive: reactivate the customer first.']);
@@ -227,6 +228,7 @@ class AccountSettlementService
         $credit = AccountAdjustment::query()->lockForUpdate()->findOrFail($credit->id);
         $old = $credit->reference;
         // (Its own typed reference, a receipt or M-Pesa code, is kept in the reason, where the statement still shows it.)
+        $credit->forceFill($link);
         $credit->update(['reference' => $reference] + (filled($old) ? ['reason' => mb_substr($credit->reason, 0, 1000 - mb_strlen(' (ref '.$old.')')).' (ref '.$old.')'] : []));
         ActivityLog::record('linked', $credit, ['reference' => [$old, $reference]], 'Credit ADJ-'.$credit->id.' linked as cancelling '.$what);
 
@@ -247,11 +249,14 @@ class AccountSettlementService
                 throw ValidationException::withMessages(['undo' => $why]);
             }
             if ($linkCreditId !== null) {
-                return $this->linkCredit($customer, $linkCreditId, (string) $debit->amount, $debit->created_at, self::UNDO_PREFIX.$debit->id, 'ADJ-'.$debit->id);
+                return $this->linkCredit($customer, $linkCreditId, (string) $debit->amount, $debit->created_at, self::UNDO_PREFIX.$debit->id, 'ADJ-'.$debit->id,
+                    ['undoes_adjustment_id' => $debit->id]);
             }
-
-            return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', (string) $debit->amount, BusinessDate::today(), $actor,
+            $credit = $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', (string) $debit->amount, BusinessDate::today(), $actor,
                 'Undoes ADJ-'.$debit->id.': '.trim($reason), connection: $debit->connection, reference: self::UNDO_PREFIX.$debit->id);
+            $credit->forceFill(['undoes_adjustment_id' => $debit->id])->save();
+
+            return $credit;
         });
     }
 
@@ -269,11 +274,15 @@ class AccountSettlementService
                 throw ValidationException::withMessages(['waive' => $why]);
             }
             if ($linkCreditId !== null) {
-                return $this->linkCredit($customer, $linkCreditId, Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at, self::WAIVE_PREFIX.$fee->id, 'SF-'.$fee->id);
+                return $this->linkCredit($customer, $linkCreditId, Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), $fee->created_at, self::WAIVE_PREFIX.$fee->id, 'SF-'.$fee->id,
+                    ['waives_service_fee_id' => $fee->id]);
             }
 
-            return $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), BusinessDate::today(), $actor,
+            $credit = $this->adjustments->record($customer, 'CREDIT_ADJUSTMENT', Decimal::add((string) $fee->standard_fee, (string) $fee->piping_fee), BusinessDate::today(), $actor,
                 'New-service fee SF-'.$fee->id.' waived: '.trim($reason), connection: $connection, reference: self::WAIVE_PREFIX.$fee->id);
+            $credit->forceFill(['waives_service_fee_id' => $fee->id])->save();
+
+            return $credit;
         });
     }
 
@@ -342,10 +351,10 @@ class AccountSettlementService
         // linked credit, never a credit that could be a correction of written-off debt).
         $cancelledSince = Decimal::add(
             Decimal::normalize((string) AccountAdjustment::query()->from('account_adjustments as u')->where('u.customer_id', $customer->id)->where('u.type', 'CREDIT_ADJUSTMENT')
-                ->join('account_adjustments as d', DB::raw('CONCAT(\''.self::UNDO_PREFIX.'\', d.id)'), '=', 'u.reference')
+                ->join('account_adjustments as d', 'd.id', '=', 'u.undoes_adjustment_id')
                 ->where('d.customer_id', $customer->id)->where('d.created_at', '>=', $lastWriteOff)->sum('u.amount')),
             Decimal::normalize((string) AccountAdjustment::query()->from('account_adjustments as w')->where('w.customer_id', $customer->id)->where('w.type', 'CREDIT_ADJUSTMENT')
-                ->join('service_fees as f', DB::raw('CONCAT(\''.self::WAIVE_PREFIX.'\', f.id)'), '=', 'w.reference')
+                ->join('service_fees as f', 'f.id', '=', 'w.waives_service_fee_id')
                 ->where('f.created_at', '>=', $lastWriteOff)->sum('w.amount')));
         $chargedSince = Decimal::subtract($chargedSince, $cancelledSince);
         $paidSince = Decimal::subtract($paidSince, $chargedSince);
@@ -353,10 +362,10 @@ class AccountSettlementService
         // that money is given back to them (a fee paid in full, then waived after a write-off of water, was refused).
         $returned = Decimal::add(
             Decimal::normalize((string) DB::table('account_adjustments as w')->where('w.customer_id', $customer->id)->where('w.created_at', '>=', $lastWriteOff)
-                ->join('service_fees as f', DB::raw("CONCAT('".self::WAIVE_PREFIX."', f.id)"), '=', 'w.reference')->where('f.created_at', '<', $lastWriteOff)
+                ->join('service_fees as f', 'f.id', '=', 'w.waives_service_fee_id')->where('f.created_at', '<', $lastWriteOff)
                 ->sum(DB::raw('LEAST(w.amount, (SELECT COALESCE(SUM(pa.amount), 0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE p.reversed_at IS NULL AND pa.service_fee_id = f.id))'))),
             Decimal::normalize((string) DB::table('account_adjustments as u')->where('u.customer_id', $customer->id)->where('u.created_at', '>=', $lastWriteOff)
-                ->join('account_adjustments as d', DB::raw("CONCAT('".self::UNDO_PREFIX."', d.id)"), '=', 'u.reference')->where('d.created_at', '<', $lastWriteOff)
+                ->join('account_adjustments as d', 'd.id', '=', 'u.undoes_adjustment_id')->where('d.created_at', '<', $lastWriteOff)
                 ->sum(DB::raw('LEAST(u.amount, (SELECT COALESCE(SUM(pa.amount), 0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE p.reversed_at IS NULL AND pa.account_adjustment_id = d.id))'))));
         $paidSince = Decimal::add($paidSince, $returned);
         $beyond = Decimal::subtract($credit, $writtenOff);

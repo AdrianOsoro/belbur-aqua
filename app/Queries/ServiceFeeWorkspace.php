@@ -4,7 +4,6 @@ namespace App\Queries;
 
 use App\Models\Connection;
 use App\Models\ServiceFee;
-use App\Services\AccountSettlementService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -56,7 +55,7 @@ final class ServiceFeeWorkspace
     {
         $owed = fn ($query) => $query->whereHas('serviceFee', fn ($query) => $query->whereRaw(
             'standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)'
-        )->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id))"));
+        )->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.waives_service_fee_id = service_fees.id)'));
 
         return Connection::query()
             ->where(fn ($query) => match ($view) {

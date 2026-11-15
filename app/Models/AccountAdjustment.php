@@ -12,6 +12,8 @@ use Illuminate\Support\Carbon;
  * @property Carbon $adjustment_date
  * @property string|null $operation_key
  * @property string|null $operation_payload_hash
+ * @property int|null $undoes_adjustment_id the hand-typed debit this credit undoes
+ * @property int|null $waives_service_fee_id the new-service fee this credit waives
  */
 class AccountAdjustment extends Model
 {
