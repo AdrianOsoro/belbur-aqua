@@ -127,3 +127,35 @@ window.belburRegister = function (value, alignWith = null) {
     }
     return { cells, text: mine[0] + (mine[1] ? '.' + mine[1] : '') };
 };
+
+/*
+ * A table wider than the screen scrolls sideways in its wrapper; keyboard users can only scroll it if the
+ * wrapper can take focus (WCAG 2.1.1; axe flagged the statement tab, 16 Nov 2026). Only wrappers that really
+ * overflow become a tab stop, named after the table's caption, so narrow tables add no extra stops.
+ */
+function belburScrollRegions() {
+    document.querySelectorAll('.overflow-x-auto, .ba-tablewrap').forEach((wrapper) => {
+        const ours = wrapper.dataset.scrollRegion === '1';
+        // A tab strip or anything with its own role, or with buttons and links inside, is already reachable.
+        if (!ours && (wrapper.hasAttribute('role') || wrapper.querySelector('a[href], button, input, select, textarea, [tabindex]'))) {
+            return;
+        }
+        const overflows = wrapper.scrollWidth > wrapper.clientWidth + 1;
+        if (overflows && !wrapper.hasAttribute('tabindex')) {
+            const caption = wrapper.querySelector('caption')?.textContent?.trim();
+            wrapper.setAttribute('tabindex', '0');
+            wrapper.setAttribute('role', 'region');
+            wrapper.setAttribute('aria-label', (caption || 'Table') + ' (scrolls sideways)');
+            wrapper.dataset.scrollRegion = '1';
+        } else if (!overflows && ours) {
+            ['tabindex', 'role', 'aria-label'].forEach((name) => wrapper.removeAttribute(name));
+            delete wrapper.dataset.scrollRegion;
+        }
+    });
+}
+let belburScrollTimer;
+const belburScheduleScrollRegions = () => { clearTimeout(belburScrollTimer); belburScrollTimer = setTimeout(belburScrollRegions, 150); };
+document.addEventListener('DOMContentLoaded', belburScrollRegions);
+document.addEventListener('livewire:navigated', belburScheduleScrollRegions);
+window.addEventListener('resize', belburScheduleScrollRegions);
+new MutationObserver(belburScheduleScrollRegions).observe(document.documentElement, { childList: true, subtree: true });
