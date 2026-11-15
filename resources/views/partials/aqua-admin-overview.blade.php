@@ -85,13 +85,16 @@
     {{-- This month at a glance --}}
     <section aria-label="This month" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <x-ui.stat size="lg" :href="route('admin.billing.run')" wire:navigate :label="'Meters read for '.$month->format('F')"
-            :hint="$readingPercent.'% · '.number_format($readingsExpected - $readingsDone).' still to read'">
+            :hint="$readingsExpected === 0 ? 'No meters are on the reading round yet' : $readingPercent.'% · '.number_format($readingsExpected - $readingsDone).' still to read'">
             {{ number_format($readingsDone) }} <span class="text-base font-normal text-zinc-500">of {{ number_format($readingsExpected) }}</span>
-            <x-slot:footer>
-                <span class="block h-2 overflow-hidden rounded-full bg-zinc-100" role="progressbar" aria-label="Meters read" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $readingPercent }}">
-                    <span class="block h-full rounded-full bg-accent" style="width: {{ $readingPercent }}%"></span>
-                </span>
-            </x-slot:footer>
+            {{-- No bar when nothing is expected: "0 of 0" drew a full bar and read as all done. --}}
+            @if ($readingsExpected > 0)
+                <x-slot:footer>
+                    <span class="block h-2 overflow-hidden rounded-full bg-zinc-100" role="progressbar" aria-label="Meters read" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $readingPercent }}">
+                        <span class="block h-full rounded-full bg-accent" style="width: {{ $readingPercent }}%"></span>
+                    </span>
+                </x-slot:footer>
+            @endif
         </x-ui.stat>
 
         <x-ui.stat size="lg" :href="route('admin.billing.run')" wire:navigate :label="'Billed for '.$month->format('F')" :hint="'Water bills for '.$month->format('F')">

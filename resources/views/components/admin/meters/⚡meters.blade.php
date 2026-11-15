@@ -154,7 +154,7 @@ new #[Title('Meters')] class extends Component
 <div class="space-y-6">
     <x-ui.page-header title="Meters" description="Every meter Belbur owns: where it is, when it went in, and its last reading. New meters go into stock here and are taken from stock when installed." />
 
-    <div class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <x-ui.stat label="All meters" :pressed="$status === ''" wire:click="$set('status', '')">{{ number_format(array_sum($counts)) }}</x-ui.stat>
         @foreach (Meter::STATUSES as $value => $label)
             <x-ui.stat :label="$label" :pressed="$status === $value" wire:click="$set('status', '{{ $value }}')"

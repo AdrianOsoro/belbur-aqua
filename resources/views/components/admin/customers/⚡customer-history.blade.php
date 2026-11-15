@@ -21,18 +21,8 @@ new class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
-    /** What each logged field is called on screen. Fields not listed here (ids, who recorded it) are not shown. */
-    private const LABELS = [
-        'customer_number' => 'Customer number', 'name' => 'Name', 'phone' => 'Phone', 'status' => 'Status',
-        'legacy_customer_id' => 'Spreadsheet CustomerID', 'sms_opt_out' => 'Announcements', 'kind' => 'Customer type',
-        'id_number' => 'ID or registration no.', 'kra_pin' => 'KRA PIN', 'alt_phone' => 'Second phone', 'email' => 'Email',
-        'landlord_name' => 'Landlord', 'landlord_phone' => 'Landlord phone',
-        'connection_number' => 'Connection number', 'zone' => 'Zone', 'address' => 'Premises / address',
-        'connected_at' => 'Connected on', 'tariff_category' => 'Tariff',
-        'installed_at' => 'Installed on', 'initial_reading' => 'Initial reading', 'removed_at' => 'Removed on',
-        'final_reading' => 'Final reading', 'removal_reason' => 'Reason removed',
-        'standard_fee' => 'Standard fee', 'piping_fee' => 'Piping fee', 'assessed_at' => 'Assessed on', 'notes' => 'Notes',
-    ];
+    /** What each logged field is called on screen; fields without a label (ids, who recorded it) are not shown. */
+    private const LABELS = \App\Support\ChangeLabels::LABELS;
 
     private const MONEY = ['standard_fee', 'piping_fee'];
 

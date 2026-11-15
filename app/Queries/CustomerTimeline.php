@@ -9,6 +9,7 @@ use App\Models\CustomerNote;
 use App\Models\Payment;
 use App\Models\WorkOrder;
 use App\Support\BusinessDate;
+use App\Support\ChangeLabels;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -170,8 +171,20 @@ final class CustomerTimeline
         if (filled($entry->description)) {
             return (string) $entry->description;
         }
-        $fields = array_map(fn (string $field) => str_replace('_', ' ', $field), array_keys($entry->changes ?? []));
+        // Words a person uses, not column names: it read "Created: zone, status, customer id, connected at".
+        $subject = match ($entry->subject_type) {
+            'Customer' => 'Customer',
+            'Connection' => 'Connection',
+            default => ucfirst(strtolower(Str::headline($entry->subject_type))),
+        };
+        $fields = array_values(array_filter(array_map(fn (string $field) => ChangeLabels::for($field), array_keys($entry->changes ?? []))));
+        $list = $fields !== [] ? ': '.implode(', ', $fields) : '';
 
-        return ucfirst(str_replace('_', ' ', $entry->action)).($fields !== [] ? ': '.implode(', ', $fields) : '');
+        return match ($entry->action) {
+            'created' => $subject.' added',
+            'updated' => $subject.' details changed'.$list,
+            'deleted' => $subject.' removed',
+            default => ucfirst(str_replace('_', ' ', $entry->action)).$list,
+        };
     }
 }

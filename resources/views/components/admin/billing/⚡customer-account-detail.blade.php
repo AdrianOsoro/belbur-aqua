@@ -160,12 +160,13 @@ new class extends CustomerEditingComponent
     </div>
 
     {{-- Who they are, and where their account stands --}}
-    <header class="ba-card grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_auto]">
+    {{-- The balance tiles sit beside the name only on wide screens: on a laptop they squeezed the name to one word a line. --}}
+    <header class="ba-card grid items-start gap-5 p-5 2xl:grid-cols-[minmax(0,1fr)_auto]">
         <div class="flex min-w-0 gap-4">
             <div class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-lg font-semibold text-white" aria-hidden="true">{{ $initials }}</div>
             <div class="min-w-0 space-y-2">
                 <div class="flex flex-wrap items-center gap-2">
-                    <flux:heading size="xl" level="1">{{ $customer->name }}</flux:heading>
+                    <flux:heading size="xl" level="1" class="min-w-0 wrap-anywhere">{{ $customer->name }}</flux:heading>
                     <x-ui.status-badge :status="$customer->status" />
                 </div>
                 <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm text-zinc-600">
@@ -209,7 +210,7 @@ new class extends CustomerEditingComponent
         @php
             $isOverdue = \App\Support\Decimal::compare($overdue, '0') > 0;
         @endphp
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:min-w-[26rem]">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:min-w-[26rem]">
             <x-ui.stat label="Account balance"><x-ui.money :amount="$balance" balance /></x-ui.stat>
             <x-ui.stat label="Overdue" :tone="$isOverdue ? 'warning' : null" :highlight="$isOverdue" :hint="$isOverdue ? $overdueDays.' '.Str::plural('day', $overdueDays) : null">
                 @if ($isOverdue)<x-ui.money :amount="$overdue" />@else<span class="text-sm font-normal text-zinc-500">Nothing overdue</span>@endif

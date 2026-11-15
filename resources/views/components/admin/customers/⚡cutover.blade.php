@@ -347,7 +347,7 @@ new class extends Component
 <div class="space-y-6">
     <x-ui.page-header title="Go-live checklist" description="For each customer migrated from the spreadsheet, verify the meter's opening reading (the baseline for the first bill) and confirm the reconciled opening balance. Each is recorded once." />
 
-    <div class="grid gap-3 sm:grid-cols-3">
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <x-ui.stat label="Imported customers">{{ number_format($progress['customers']) }}</x-ui.stat>
         <x-ui.stat label="Opening readings verified">{{ number_format($progress['readings_verified']) }} / {{ number_format($progress['readings']) }}</x-ui.stat>
         <x-ui.stat label="Opening balances confirmed">{{ number_format($progress['balances_confirmed']) }} / {{ number_format($progress['customers']) }}</x-ui.stat>
@@ -371,7 +371,7 @@ new class extends Component
             <flux:text class="mt-1">Steps whose value is exactly what was imported can be confirmed together. Each is still recorded on its own, as if confirmed individually. Anything changed on this page, or missing from the spreadsheet, is left under <strong>Needs attention</strong>.</flux:text>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-3">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <x-ui.stat label="Opening readings to verify">{{ number_format($bulkReadings) }}</x-ui.stat>
             <x-ui.stat label="Opening balances to confirm">{{ number_format($bulkBalances) }}</x-ui.stat>
             {{-- A filter tile: shows the customers left out of the bulk confirm. --}}

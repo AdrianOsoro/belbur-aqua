@@ -350,7 +350,7 @@ new class extends Component
                     This file could not be read{{ $batch->error_code ? ' ('.str_replace('_', ' ', strtolower($batch->error_code)).')' : '' }}. Check the sheet is named <strong>Customers</strong> and the headers match the template, then upload it again.
                 </x-ui.notice>
             @else
-                <div class="grid gap-3 sm:grid-cols-3">
+                <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     <x-ui.stat label="New customers" :hint="($counts['CREATE'] === 1 ? 'new customer' : 'new customers').' will be created'" :pressed="$actionFilter === 'CREATE'" wire:click="$set('actionFilter', 'CREATE')">{{ number_format($counts['CREATE']) }}</x-ui.stat>
                     <x-ui.stat label="Connections for existing customers" :hint="$counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection'" :pressed="$actionFilter === 'ADD_SERVICE'" wire:click="$set('actionFilter', 'ADD_SERVICE')">{{ number_format($counts['ADD_SERVICE']) }}</x-ui.stat>
                     <x-ui.stat label="Skipped" :hint="($counts['SKIP'] === 1 ? 'row' : 'rows').' will be skipped (see notes)'" :pressed="$actionFilter === 'SKIP'" wire:click="$set('actionFilter', 'SKIP')">{{ number_format($counts['SKIP']) }}</x-ui.stat>

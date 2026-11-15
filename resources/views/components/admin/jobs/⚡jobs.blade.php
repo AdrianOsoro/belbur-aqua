@@ -419,7 +419,7 @@ new #[Title('Jobs')] class extends Component
         <x-ui.notice>{{ $doneMessage }}</x-ui.notice>
     @endif
 
-    <div class="grid gap-3 sm:grid-cols-3">
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <x-ui.stat label="Open" :pressed="$show === 'open'" wire:click="$set('show', 'open')">{{ number_format($counts['open']) }}</x-ui.stat>
         <x-ui.stat label="Past their date" :tone="$counts['overdue'] > 0 ? 'danger' : null" :pressed="$show === 'overdue'" wire:click="$set('show', 'overdue')">{{ number_format($counts['overdue']) }}</x-ui.stat>
         <x-ui.stat label="Urgent" hint="Shows urgent or late jobs" :tone="$counts['urgent'] > 0 ? 'warning' : null" :pressed="$show === 'urgent'" wire:click="$set('show', 'urgent')">{{ number_format($counts['urgent']) }}</x-ui.stat>

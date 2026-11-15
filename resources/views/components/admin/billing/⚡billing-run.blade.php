@@ -296,10 +296,10 @@ new class extends Component
         </x-slot:actions>
     </x-ui.page-header>
 
-    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <x-ui.stat label="Status"><x-ui.status-badge :status="$summary['status'] === 'CLOSED' ? 'CLOSED' : 'OPEN'" /></x-ui.stat>
         <x-ui.stat label="Bills issued">{{ number_format($summary['bills']) }}</x-ui.stat>
-        <x-ui.stat label="Total billed"><x-ui.money :amount="(string) ($summary['total_charges'])" /></x-ui.stat>
+        <x-ui.stat label="Total billed" class="col-span-2 lg:col-span-1"><x-ui.money :amount="(string) ($summary['total_charges'])" /></x-ui.stat>
         <x-ui.stat label="Connections missing a reading" :tone="$summary['missing_readings'] > 0 ? 'warning' : null">{{ number_format($summary['missing_readings']) }}</x-ui.stat>
         <x-ui.stat label="Bills on estimated readings" :tone="$summary['estimated'] > 0 ? 'warning' : null" :highlight="$summary['estimated'] > 0">{{ number_format($summary['estimated']) }}</x-ui.stat>
     </div>

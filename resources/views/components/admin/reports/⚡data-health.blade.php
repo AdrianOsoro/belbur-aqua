@@ -231,7 +231,7 @@ new class extends Component
             </x-ui.notice>
         @endif
 
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <x-ui.stat label="Issues to look at" :hint="$summary['newIssues'] > 0 ? number_format($summary['newIssues']).' new since the previous check' : null" :tone="$summary['openIssues'] > 0 ? 'warning' : null">{{ number_format($summary['openIssues']) }}</x-ui.stat>
             <x-ui.stat label="Urgent" hint="Affect money or the next billing run" :tone="$summary['urgentIssues'] > 0 ? 'danger' : null">{{ number_format($summary['urgentIssues']) }}</x-ui.stat>
             <x-ui.stat label="Marked as OK" hint="Confirmed fine by an administrator">{{ number_format($summary['acknowledged']) }}</x-ui.stat>

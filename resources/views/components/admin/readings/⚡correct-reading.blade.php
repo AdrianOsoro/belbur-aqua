@@ -493,7 +493,7 @@ new class extends Component
                     </div>
                 </div>
                 <flux:text class="mt-4" role="status" aria-live="polite">
-                    Showing {{ $readings->firstItem() ?? 0 }}–{{ $readings->lastItem() ?? 0 }} of {{ number_format($readings->total()) }} readings
+                    @if ($readings->total() > 0) Showing {{ number_format($readings->firstItem()) }}–{{ number_format($readings->lastItem()) }} of {{ number_format($readings->total()) }} {{ \Illuminate\Support\Str::plural('reading', $readings->total()) }} @endif
                 </flux:text>
             </div>
 
