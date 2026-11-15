@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\EstimateMissingReadings;
 use App\Models\Activity;
 use App\Models\Bill;
 use App\Models\BillingPeriod;
@@ -17,6 +18,7 @@ use App\Services\PaymentService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -141,4 +143,21 @@ it('shows estimates clearly to administrators everywhere they look', function ()
 
     Livewire::test('meter-readings.record-reading')->call('selectConnection', $this->connection->id)
         ->assertSee('was ESTIMATED');
+});
+
+it('estimates all in the background, shows the run while it goes, and the result when done', function () {
+    $this->travelTo(Carbon::parse('2026-10-26 09:00:00', 'Africa/Nairobi'));
+    $this->actingAs($this->admin);
+    Queue::fake();
+
+    $page = Livewire::test('admin.billing.billing-run')->set('month', '2026-09')
+        ->call('estimateAll')->assertSee('Estimating the missing readings in the background')
+        ->call('estimateAll')->assertDispatched('toast', type: 'warning', message: 'Estimating is already running for September 2026: this page shows the result when it finishes.');
+    Queue::assertPushed(EstimateMissingReadings::class, 1);
+    expect(Bill::query()->whereDate('billing_period', '2026-09-01')->count())->toBe(0);
+
+    // The worker runs it; the page, polling, shows the result.
+    Queue::pushed(EstimateMissingReadings::class)->first()->handle($this->estimates);
+    $page->call('showEstimateResult')->assertSee('1 bill issued on ESTIMATED readings')->assertDontSee('Estimating the missing readings in the background');
+    expect(Bill::query()->whereDate('billing_period', '2026-09-01')->count())->toBe(1);
 });

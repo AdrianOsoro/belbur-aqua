@@ -175,12 +175,38 @@ new class extends Component
         $this->dispatch('toast', type: 'warning', message: 'Bill '.$bill->bill_number.' issued on an ESTIMATED reading. The next actual reading will settle the difference.');
     }
 
-    public function estimateAll(EstimationService $estimates): void
+    public function estimateAll(): void
     {
         $this->resetValidation();
-        @set_time_limit(300);
-        $this->estimateResult = $estimates->estimateMissing($this->period(), Auth::user());
+        \App\Support\Staff::admin(Auth::user());
+        \App\Support\ReadingRound::assertDone($this->period(), 'estimating all missing readings for');
         Flux::modal('confirm-estimate-all')->close();
+        if (! \App\Jobs\EstimateMissingReadings::start($this->period()->toDateString(), Auth::user())) {
+            $this->dispatch('toast', type: 'warning', message: 'Estimating is already running for '.$this->period()->format('F Y').': this page shows the result when it finishes.');
+
+            return;
+        }
+        $this->estimateShown = false;
+        $this->showEstimateResult();
+    }
+
+    /** Whether the finished run's toast was given (the result panel stays while the page is open). */
+    public bool $estimateShown = false;
+
+    /** Polled while estimating runs: the result, once there. */
+    public function showEstimateResult(): void
+    {
+        $state = \App\Jobs\EstimateMissingReadings::state($this->period()->toDateString());
+        if ($state === null || $this->estimateShown || $state['status'] === 'running') {
+            return;
+        }
+        $this->estimateShown = true;
+        if ($state['status'] === 'failed') {
+            $this->dispatch('toast', type: 'error', message: 'Estimating stopped before finishing. The bills it issued are kept; press Estimate all again for the rest.');
+
+            return;
+        }
+        $this->estimateResult = $state['result'];
         $this->resetPage('missingPage');
         $done = count($this->estimateResult['estimated']);
         $this->dispatch('toast', type: 'warning', message: $done.' '.($done === 1 ? 'bill' : 'bills').' issued on ESTIMATED readings'
@@ -284,6 +310,12 @@ new class extends Component
     <x-ui.tariff-gaps :gaps="$tariffGaps" :month="$periodDate" />
 
     @error('estimate')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+    @php($estimating = \App\Jobs\EstimateMissingReadings::state($periodDate->toDateString()))
+    @if ($estimating !== null && $estimating['status'] === 'running')
+        <div wire:poll.3s="showEstimateResult" role="status" class="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-700">
+            <flux:icon.loading class="size-4" /> Estimating the missing readings in the background. This page shows the result when it is done; you can leave it meanwhile.
+        </div>
+    @endif
     @if ($estimateResult)
         <div role="status" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
             <p><strong>{{ count($estimateResult['estimated']) }} {{ Str::plural('bill', count($estimateResult['estimated'])) }} issued on ESTIMATED readings.</strong> Each is marked estimated on the bill and the customer's account; the next actual reading settles the difference.</p>
