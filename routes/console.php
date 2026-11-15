@@ -36,6 +36,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Str;
 
@@ -346,6 +347,27 @@ Artisan::command('mpesa:system-user', function () {
 
     return 0;
 })->purpose('Create the account automatic M-Pesa payments are recorded as');
+
+// Send a test email, to check the mail settings password-reset emails use (DEPLOYMENT.md, section 16).
+Artisan::command('mail:test {to : The address to send the test email to}', function (string $to) {
+    if (in_array(config('mail.default'), ['log', 'array'], true)) {
+        $this->error('MAIL_MAILER is "'.config('mail.default').'": emails are only written to the log, never sent. Set the SMTP settings first.');
+
+        return 1;
+    }
+    try {
+        Mail::raw('This is a test email from '.config('app.name').'. Password reset emails will arrive the same way.', function ($message) use ($to) {
+            $message->to($to)->subject(config('app.name').' test email');
+        });
+    } catch (Throwable $exception) {
+        $this->error('Not sent: '.$exception->getMessage());
+
+        return 1;
+    }
+    $this->info('Sent to '.$to.' through '.config('mail.default').'. Check the inbox (and the spam folder).');
+
+    return 0;
+})->purpose('Send a test email to check the mail settings');
 
 // Register this server's payment notification URLs with Safaricom (needs the Daraja app credentials).
 Artisan::command('mpesa:register-urls', function (DarajaClient $daraja) {

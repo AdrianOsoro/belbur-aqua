@@ -110,6 +110,16 @@ AFRICASTALKING_API_KEY=
 AFRICASTALKING_FROM=
 AFRICASTALKING_SANDBOX=false
 
+# Email for "Forgot password" links (section 16): Amazon SES's SMTP interface
+MAIL_MAILER=smtp
+MAIL_HOST=email-smtp.eu-west-1.amazonaws.com
+MAIL_PORT=587
+MAIL_SCHEME=smtp
+MAIL_USERNAME=<SES SMTP username>
+MAIL_PASSWORD=<SES SMTP password>
+MAIL_FROM_ADDRESS=no-reply@billing.example.co.ke
+MAIL_FROM_NAME="Belbur Aqua"
+
 # First administrator (used once by AdminUserSeeder)
 BELBUR_ADMIN_EMAIL=admin@example.co.ke
 BELBUR_ADMIN_NAME="Belbur Administrator"
@@ -387,3 +397,15 @@ In production, an administrator must add a second step to their sign-in before t
 
 - **Before launch:** each administrator signs in once, turns it on under *Your account → Security*, and keeps the recovery codes somewhere safe (a password manager). For a lost phone with no recovery codes, run `php artisan staff:reset-two-factor <their email>` on the server; they set it up again at their next sign-in.
 - **To turn it off** (not recommended), set `ADMIN_TWO_FACTOR_REQUIRED=false` in `.env`, then run `php artisan config:cache`.
+
+## 16. Email (forgotten passwords)
+
+Staff who forget their password use **Forgot password?** on the sign-in page; the reset link goes by email and works for 60 minutes. The app sends through **Amazon SES** (same AWS account as the server), using SES's SMTP interface, so no extra software is needed.
+
+1. **Verify the sending domain.** In the SES console (the region in `MAIL_HOST`: the server's own region if SES is offered there, otherwise a nearby one such as Ireland, `eu-west-1`), create an identity for your domain, for example `billing.example.co.ke`. Add the three DKIM CNAME records it shows to your DNS, plus SPF (`v=spf1 include:amazonses.com ~all`) and a DMARC record (`_dmarc` TXT `v=DMARC1; p=none; rua=mailto:<your address>`). Wait until SES says *Verified*.
+2. **Leave the sandbox.** A new SES account only sends to verified addresses. Request production access (*Account dashboard → Request production access*), describing it as "password reset emails for our staff, about 10 a month".
+3. **SMTP credentials.** *SMTP settings → Create SMTP credentials* gives a username and password; put them in `.env` as in section 4, with `MAIL_FROM_ADDRESS` on the verified domain. Then `php artisan config:cache`.
+4. **Check it.** `php artisan mail:test you@example.com`. Then try **Forgot password?** with a staff address.
+
+Until email works, *Administration → System health* and the Today list say so, and an administrator can still set a temporary password under *Administration → Staff → Reset password*. The automatic account can never be reset.
+

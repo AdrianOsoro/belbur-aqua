@@ -99,6 +99,10 @@ final class SystemHealth
         if ($failed > 0) {
             $problems['failed-jobs'] = $failed.' background '.Str::plural('task', $failed).' failed (texts, imports or billing work) and did not finish.';
         }
+        // Staff reset forgotten passwords by email (Fortify): with the log mailer the link only lands in the log file.
+        if ((bool) config('monitoring.expected') && in_array(config('mail.default'), ['log', 'array'], true)) {
+            $problems['mail'] = 'Emails are not being sent (MAIL_MAILER is '.config('mail.default').'), so "Forgot password" cannot work. Set up email: DEPLOYMENT.md, section 16.';
+        }
         if ((bool) config('monitoring.expected')) {
             $limit = now()->subMinutes(max(5, (int) config('monitoring.heartbeat_minutes', 15)));
             foreach (['scheduler' => 'The scheduler (daily reminders, backups check, data health scan)', 'queue' => 'The queue worker (texts, imports, receipts)'] as $what => $label) {
