@@ -449,16 +449,12 @@ new class extends Component
     <x-ui.page-header title="Record meter reading" description="Pick the next meter on the list below, or search for a customer, connection or meter." />
 
     @error('customer')
-        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
-            {{ $message }}
-        </div>
+        <x-ui.notice variant="error">{{ $message }}</x-ui.notice>
     @enderror
 
     @if (! $activeInstallation)
         @error('currentReading')
-            <div role="alert" class="rounded-lg border p-3 text-sm text-red-600">
-                {{ $message }}
-            </div>
+            <x-ui.notice variant="error">{{ $message }}</x-ui.notice>
         @enderror
     @endif
 
@@ -473,54 +469,43 @@ new class extends Component
             placeholder="Name, number or meter"
         />
         {{-- On a slow field connection the old results stayed tappable with no sign a new search was running. --}}
-        <div wire:loading.flex wire:target="search" class="items-center gap-2 text-sm text-zinc-500"><flux:icon.loading class="size-4" /> Searching…</div>
+        <div wire:loading.flex wire:target="search" class="items-center gap-2 text-sm text-zinc-600"><flux:icon.loading class="size-4" /> Searching…</div>
 
         @if (strlen(trim($search)) >= 2)
 
-            <div class="space-y-2" wire:loading.class="pointer-events-none opacity-60" wire:target="search">
+            {{-- The same row as the walk list below (name, address, meter), so two customers with one name can be told apart. --}}
+            <div class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white" wire:loading.class="pointer-events-none opacity-60" wire:target="search">
 
                 @forelse ($connections as $connection)
+                    @php
+                        $installation = $connection->meterInstallations->firstWhere('removed_at', null);
+                    @endphp
 
                     <button
                         type="button"
                         wire:click="selectConnection({{ $connection->id }})"
-                        class="w-full rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                        class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50"
                     >
-                        <div class="font-semibold">
-                            {{ $connection->customer->name }}
-                        </div>
-
-                        <div class="text-sm text-zinc-600 dark:text-zinc-400">
-                            Customer:
-                            {{ $connection->customer->customer_number }}
-
-                            · Connection:
-                            {{ $connection->connection_number }}
-
-                            @php
-                                $installation = $connection
-                                    ->meterInstallations
-                                    ->firstWhere('removed_at', null);
-                            @endphp
-
-                            @if ($installation)
-                                · Meter:
-                                {{ $installation->meter->meter_number }}
-                            @endif
-                        </div>
+                        <span class="min-w-0">
+                            <span class="block truncate font-medium text-zinc-900">{{ $connection->customer->name }}</span>
+                            @if ($address = \App\Models\Connection::usableAddress($connection->address))<span class="block truncate text-sm text-zinc-700">{{ $address }}</span>@endif
+                            <span class="block text-sm text-zinc-600">{{ $connection->customer->customer_number }} · {{ $installation ? 'Meter '.$installation->meter->meter_number : $connection->connection_number }}</span>
+                        </span>
+                        <flux:icon name="chevron-right" class="size-5 shrink-0 text-zinc-400" />
                     </button>
 
                 @empty
 
                     @if ($inactiveMatches->isNotEmpty())
-                        <div class="ba-empty">
-                            <strong>Not on the reading round</strong>
-                            <span>{{ $inactiveMatches->map(fn ($c) => $c->customer->name.' ('.$c->connection_number.')')->join(', ') }}: {{ $inactiveMatches->count() === 1 ? 'this connection is' : 'these connections are' }} disconnected, so there is no meter to read. If water is flowing there, tell the office.</span>
+                        {{-- Plain classes: ba-empty lives in admin.css, which the meter agent's layout does not load. --}}
+                        <div class="px-4 py-4 text-sm">
+                            <strong class="block text-zinc-900">Not on the reading round</strong>
+                            <span class="text-zinc-700">{{ $inactiveMatches->map(fn ($c) => $c->customer->name.' ('.$c->connection_number.')')->join(', ') }}: {{ $inactiveMatches->count() === 1 ? 'this connection is' : 'these connections are' }} disconnected, so there is no meter to read. If water is flowing there, tell the office.</span>
                         </div>
                     @else
-                        <div class="ba-empty">
-                            <strong>No matching connections</strong>
-                            <span>Try a different name, customer number, connection or meter.</span>
+                        <div class="px-4 py-4 text-sm">
+                            <strong class="block text-zinc-900">No matching connections</strong>
+                            <span class="text-zinc-700">Try a different name, customer number, connection or meter.</span>
                         </div>
                     @endif
 
@@ -647,9 +632,7 @@ new class extends Component
 
             @if (! $activeInstallation)
 
-<div class="rounded-lg border p-4">
-    This connection does not have an active meter installation.
-</div>
+<x-ui.notice variant="warning">This connection has no meter fitted, so there is nothing to read. Tell the office.</x-ui.notice>
 
 @else
 
@@ -708,7 +691,7 @@ new class extends Component
         />
     </div>
     @endcannot
-    @error('billingPeriod')<flux:text class="-mt-3 text-red-600">{{ $message }}</flux:text>@enderror
+    <flux:error name="billingPeriod" />
 
     {{-- The typed reading is kept in this browser tab until it is saved: a session that expired over lunch made
          Save reload the page, and the number typed at the meter was lost. Restored if this meter opens empty again. --}}
@@ -720,7 +703,7 @@ new class extends Component
     <flux:input
         wire:model="currentReading"
         data-reading-input
-        class:input="text-lg"
+        class:input="h-14! text-2xl! font-semibold tabular-nums"
         type="number"
         inputmode="decimal"
         step="0.0001"
@@ -736,9 +719,9 @@ new class extends Component
     <div
         x-data="{
             value: @js($currentReading),
-            previous: {{ (float) ($previousReading ?? 0) }},
+            previous: {{ $previousReading !== null ? (float) $previousReading : 'null' }},
             typical: {{ $typicalUse !== null ? (float) $typicalUse : 'null' }},
-            get used() { const v = parseFloat(this.value); return isNaN(v) ? null : Math.round((v - this.previous) * 10000) / 10000; },
+            get used() { const v = parseFloat(this.value); return (isNaN(v) || this.previous === null) ? null : Math.round((v - this.previous) * 10000) / 10000; },
         }"
         x-on:input.window="if ($event.target.closest('[data-reading-input]')) value = $event.target.value"
         x-show="used !== null"
@@ -762,29 +745,13 @@ new class extends Component
         <p x-show="used === 0" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">No water used since the last bill. Check the meter is working.</p>
     </div>
 
-    {{-- Operational context applies to check-only readings, so it only shows for those
-         (or if one is already chosen, so nothing is ever submitted unseen). --}}
-    @if (Gate::allows('manage') && ($readingPurpose === 'MONITORING' || $operationalContext !== ''))
-        <flux:select wire:model.live="operationalContext" label="Type of check">
-            <flux:select.option value="">Ordinary check</flux:select.option>
-            <flux:select.option value="FINAL">Final reading</flux:select.option>
-            <flux:select.option value="VERIFICATION">Verification</flux:select.option>
-            <flux:select.option value="INVESTIGATION">Investigation</flux:select.option>
-        </flux:select>
-    @endif
-    <flux:textarea
-        wire:model="notes"
-        rows="2"
-        :label="$operationalContext !== '' ? 'Reason (required)' : 'Notes (optional)'"
-    />
-
     {{-- The photo is shrunk in the browser first (resources/js/app.js), so it uploads quickly over mobile data. --}}
     {{-- Keyed by meter: the browser kept the last file name in the field on the next meter, though nothing was attached. --}}
     {{-- photoBusy (on the form) covers the shrinking too, which takes a few seconds on a cheap phone: saving then
          stored the reading without its photo, and the late upload landed on the next meter's form. --}}
     <div class="space-y-2" x-data="{ failed: false }" wire:key="photo-{{ $selectedConnectionId }}">
         <flux:input type="file" accept="image/*" capture="environment"
-            :label="Gate::allows('manage') ? 'Photo of the meter (optional)' : 'Photo of the meter'"
+            :label="Gate::allows('manage') ? 'Photo of the meter (optional)' : 'Photo of the meter (recommended)'"
             :description="Gate::allows('manage') || ! config('sms.bill_review')
                 ? 'Shows the dial clearly; kept with the reading in case it is questioned.'
                 : 'Take one so the bill text goes straight to the customer. Without a photo the text waits for the office to check the reading.'"
@@ -804,6 +771,27 @@ new class extends Component
             <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
         @endif
     </div>
+
+    {{-- Operational context applies to check-only readings, so it only shows for those
+         (or if one is already chosen, so nothing is ever submitted unseen). --}}
+    @if (Gate::allows('manage') && ($readingPurpose === 'MONITORING' || $operationalContext !== ''))
+        <flux:select wire:model.live="operationalContext" label="Type of check">
+            <flux:select.option value="">Ordinary check</flux:select.option>
+            <flux:select.option value="FINAL">Final reading</flux:select.option>
+            <flux:select.option value="VERIFICATION">Verification</flux:select.option>
+            <flux:select.option value="INVESTIGATION">Investigation</flux:select.option>
+        </flux:select>
+    @endif
+    @if ($operationalContext !== '')
+        <flux:textarea wire:model="notes" rows="2" label="Reason (required)" />
+    @else
+        {{-- Folded away so Save sits right under the reading and photo; most meters need no note.
+             Keyed by meter so it closes again on the next one; wire:ignore.self keeps it open across replies. --}}
+        <details wire:key="notes-{{ $selectedConnectionId }}" wire:ignore.self @if ($notes !== '' || $errors->has('notes')) open @endif>
+            <summary class="flex min-h-11 cursor-pointer items-center text-sm font-medium text-zinc-700">Add a note (optional)</summary>
+            <flux:textarea wire:model="notes" rows="2" label="Notes (optional)" />
+        </details>
+    @endif
 
     @if ($pendingConfirmation)
         <div role="alert" class="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -829,6 +817,7 @@ new class extends Component
     <flux:button
         type="submit"
         variant="primary"
+        class="w-full sm:w-auto ba-tap-button"
         wire:loading.attr="disabled"
         x-bind:disabled="photoBusy"
     >
@@ -870,42 +859,36 @@ new class extends Component
 
 <div class="mt-6 space-y-3">
     <flux:heading>Recent readings</flux:heading>
-    <div class="overflow-x-auto">
-        <table class="w-full text-sm text-left">
-            <thead><tr><th class="p-2">Reading date</th><th class="p-2">Value</th><th class="p-2">Purpose</th><th class="p-2">Bill</th><th class="p-2">Photo</th></tr></thead>
-            <tbody>
-            @forelse ($recentReadings as $reading)
-                <tr wire:key="reading-{{ $reading->id }}" class="border-t">
-                    <td class="p-2">{{ $reading->reading_date->format('d M Y') }}</td>
-                    <td class="p-2">{{ $reading->reading_value }}</td>
-                    <td class="p-2">{{ $reading->reading_purpose === 'BILLING' ? 'Monthly bill · '.$reading->billing_period->format('M Y') : 'Check only' }}</td>
-                    <td class="p-2">
+    {{-- A stacked list, not a five-column table: it read sideways on a phone, and the agent's layout has no admin.css. --}}
+    <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm">
+        @forelse ($recentReadings as $reading)
+            <li wire:key="reading-{{ $reading->id }}" class="flex items-center justify-between gap-3 px-4 py-3">
+                <div class="min-w-0">
+                    <div class="font-medium text-zinc-900"><span class="tabular-nums">{{ $reading->reading_value }}</span> m³ <span class="font-normal text-zinc-600">· {{ $reading->reading_date->format('j M Y') }}</span></div>
+                    <div class="text-zinc-600">
+                        {{ $reading->reading_purpose === 'BILLING' ? 'Monthly bill · '.$reading->billing_period->format('M Y') : 'Check only' }}
                         @if ($reading->bill)
+                            ·
                             @if (Gate::allows('manage'))
                                 <a class="underline" href="{{ route('admin.billing.accounts.show', $selectedConnection->customer_id) }}" wire:navigate>{{ $reading->bill->bill_number }}</a>
+                                {{-- Whether a customer has paid is money: the meter agent does not see it. --}}
+                                <x-ui.status-badge :status="$reading->bill->status" />
                             @else
                                 {{ $reading->bill->bill_number }}
                             @endif
-                            {{-- Whether a customer has paid is money: the meter agent does not see it. --}}
-                            @can('manage')<x-ui.status-badge :status="$reading->bill->status" />@endcan
-                        @else
-                            {{ $reading->reading_purpose === 'MONITORING' ? 'Not billed' : 'No bill linked' }}
+                        @elseif ($reading->reading_purpose !== 'MONITORING')
+                            · No bill linked
                         @endif
-                    </td>
-                    <td class="p-2">
-                        @if ($reading->photo_path)
-                            <a class="underline" href="{{ route('readings.photo', $reading) }}" target="_blank" rel="noopener">View</a>
-                        @else
-                            <span class="text-zinc-400">—</span>
-                        @endif
-                    </td>
-                </tr>
-            @empty
-                <tr><td colspan="5" class="p-2">No readings recorded yet.</td></tr>
-            @endforelse
-            </tbody>
-        </table>
-    </div>
+                    </div>
+                </div>
+                @if ($reading->photo_path)
+                    <a class="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 px-3 font-medium text-teal-700" href="{{ route('readings.photo', $reading) }}" target="_blank" rel="noopener"><flux:icon name="photo" variant="mini" class="size-4" /> View photo</a>
+                @endif
+            </li>
+        @empty
+            <li class="px-4 py-3 text-zinc-600">No readings recorded yet.</li>
+        @endforelse
+    </ul>
 </div>
 
 @endif

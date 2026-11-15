@@ -26,17 +26,18 @@
 
     <a href="#ba-main-content" class="ba-skip-link">Skip to content</a>
 
+    {{-- Visually hidden, not `hidden`: a hidden checkbox cannot take focus, so the menu could not be opened from a keyboard. --}}
     <input
         type="checkbox"
         id="ba-sidebar-toggle"
-        class="ba-sidebar-toggle"
-        hidden
+        class="ba-sidebar-toggle sr-only"
+        aria-label="Show navigation"
     >
 
     <label
         for="ba-sidebar-toggle"
         class="ba-sidebar-button"
-        aria-label="Toggle navigation"
+        aria-hidden="true"
     >
         ☰
     </label>

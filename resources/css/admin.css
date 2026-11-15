@@ -899,8 +899,8 @@
     top: 14px;
     left: 14px;
     z-index: 30;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     border-radius: 8px;
     background: var(--ba-ink);
     color: #ffffff;
@@ -913,6 +913,12 @@
 
 .ba-sidebar-overlay {
     display: none;
+}
+
+/* The checkbox is visually hidden, so its keyboard focus shows on the button drawn for it. */
+#ba-sidebar-toggle:focus-visible + .ba-sidebar-button {
+    outline: 2px solid var(--ba-accent, #0d9488);
+    outline-offset: 2px;
 }
 
 @media (max-width: 768px) {

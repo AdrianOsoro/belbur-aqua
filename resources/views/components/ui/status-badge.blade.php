@@ -17,6 +17,27 @@
         'APPROVED' => ['Approved', 'blue'],
         'CONFIRMED' => ['Confirmed', 'green'],
         'UNALLOCATED' => ['No fee yet', 'zinc'],
+        // Text messages (App\Models\SmsMessage::STATUSES).
+        'HELD' => ['Waiting for approval', 'sky'],
+        'QUEUED' => ['Waiting', 'amber'],
+        'SENDING' => ['Sending', 'amber'],
+        'SENT' => ['Sent', 'green'],
+        'DELIVERED' => ['Delivered', 'green'],
+        'UNCONFIRMED' => ['Not confirmed', 'orange'],
+        'PAUSED' => ['Paused', 'amber'],
+        'LOGGED' => ['Logged', 'amber'],
+        'FAILED' => ['Failed', 'red'],
+        'SKIPPED' => ['Skipped', 'zinc'],
+        // Jobs (App\Models\WorkOrder::STATUSES).
+        'IN_PROGRESS' => ['In progress', 'blue'],
+        'DONE' => ['Done', 'green'],
+        'CANCELLED' => ['Cancelled', 'zinc'],
+        // Meters (App\Models\Meter::STATUSES).
+        'AVAILABLE' => ['In stock', 'blue'],
+        'INSTALLED' => ['Installed', 'green'],
+        'FAULTY' => ['Faulty', 'red'],
+        'LOST' => ['Lost or stolen', 'red'],
+        'RETIRED' => ['Retired', 'zinc'],
         default => [ucfirst(strtolower(str_replace('_', ' ', (string) $status))), 'zinc'],
     };
 @endphp
