@@ -180,11 +180,14 @@ def prepare_checkout(root, owned):
             # public/storage may point at real uploads; never traverse/copy it.
             excluded.update({"storage", "hot"} & set(names))
         return excluded
-    for directory in ("app", "bootstrap", "config", "database", "resources", "routes", "tests", "public", "vendor"):
+    # (lang holds the app's own validation wording: without it one test saw Laravel's default message.)
+    for directory in ("app", "bootstrap", "config", "database", "lang", "resources", "routes", "tests", "public", "vendor"):
         if directory == "bootstrap":
             (project / "bootstrap").mkdir()
             for filename in ("app.php", "providers.php"):
                 shutil.copy2(root / "bootstrap" / filename, project / "bootstrap" / filename)
+        elif directory == "lang" and not (root / directory).is_dir():
+            continue  # optional: a project without its own translations
         else:
             shutil.copytree(root / directory, project / directory, ignore=ignore)
     for filename in ("composer.json", "composer.lock", "phpunit.xml"):
