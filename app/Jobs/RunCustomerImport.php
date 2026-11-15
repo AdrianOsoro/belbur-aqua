@@ -6,6 +6,7 @@ use App\Imports\Customers\CustomerImporter;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportTask;
 use App\Models\User;
+use App\Support\Automation;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -41,11 +42,13 @@ class RunCustomerImport implements ShouldQueue
         $task = CustomerImportTask::query()->findOrFail($this->taskId);
 
         try {
-            $result = $importer->import(
+            $requester = User::query()->findOrFail($task->requested_by);
+            // The activity log names the administrator who started the import, not nobody.
+            $result = Automation::actingAs($requester, fn (): array => $importer->import(
                 CustomerImportBatch::query()->findOrFail($task->batch_id),
-                User::query()->findOrFail($task->requested_by),
+                $requester,
                 runId: $task->id,
-            );
+            ));
         } catch (ValidationException $exception) {
             // An expected refusal (upload unreadable, another run holds the file, actor no longer an admin).
             $this->finishAsFailed($task, collect($exception->errors())->flatten()->first() ?? 'The import could not start.');

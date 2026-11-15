@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -98,10 +99,24 @@ final class Automation
      */
     public static function asSystem(callable $work): mixed
     {
+        return Auth::check() ? $work() : self::actingAs(Staff::automatic(), $work);
+    }
+
+    /**
+     * Do queued work in the name of the staff member who asked for it (a customer import), so the activity log
+     * names them instead of nobody. Inside a request, whoever is signed in stays the actor.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    public static function actingAs(User $user, callable $work): mixed
+    {
         if (Auth::check()) {
             return $work();
         }
-        Auth::setUser(Staff::automatic());
+        Auth::setUser($user);
         try {
             return $work();
         } finally {

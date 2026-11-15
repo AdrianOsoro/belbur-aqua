@@ -3,6 +3,7 @@
 use App\Imports\Customers\CustomerImporter;
 use App\Imports\Customers\CustomerImportPreview;
 use App\Jobs\RunCustomerImport;
+use App\Models\Activity;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
@@ -12,6 +13,7 @@ use App\Models\Meter;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -225,6 +227,26 @@ it('serves the import page to administrators only', function () {
 
     $reader = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($reader)->get(route('admin.customers.import'))->assertForbidden();
+});
+
+it('logs customers imported in the background under the administrator who started the import', function () {
+    Queue::fake();
+    $this->actingAs($this->admin);
+    Livewire::test('admin.customers.import-customers')
+        ->set('upload', importerCsv([serviceRow('9100000000031', '700031')]))
+        ->call('stage')
+        ->call('import')
+        ->assertHasNoErrors();
+    $task = CustomerImportTask::query()->sole();
+
+    // A queue worker has nobody signed in.
+    Auth::forgetUser();
+    (new RunCustomerImport($task->id))->handle(app(CustomerImporter::class));
+
+    $created = Activity::query()->where('action', 'created')->whereIn('subject_type', ['Customer', 'Connection'])->get();
+    expect($created)->not->toBeEmpty()
+        ->and($created->pluck('actor_id')->unique()->all())->toBe([$this->admin->id])
+        ->and(Auth::check())->toBeFalse();
 });
 
 it('runs the import in the background and reports it when it finishes', function () {
