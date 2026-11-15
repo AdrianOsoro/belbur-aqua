@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureUserCan;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\KeepOutOfSearchEngines;
 use App\Http\Middleware\RequireAdminTwoFactor;
 use App\Support\SystemHealth;
 use Illuminate\Foundation\Application;
@@ -22,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->replace(TrustProxies::class, App\Http\Middleware\TrustProxies::class);
 
         $middleware->web(append: [
+            KeepOutOfSearchEngines::class,
             EnsureUserIsActive::class,
             RequireAdminTwoFactor::class,
         ]);
