@@ -98,7 +98,7 @@ it('does not send a paused receipt for a payment that was reversed, and rebuilds
     expect($receipt($reversed)->status)->toBe(SmsMessage::SKIPPED)
         ->and($receipt($reversed)->error)->toContain('reversed')
         ->and($receipt($kept)->status)->not->toBe(SmsMessage::SKIPPED)
-        ->and($receipt($kept)->body)->toContain('credit KES 300.00') // the balance as it is now, not with the 500
+        ->and($receipt($kept)->body)->toContain('You have KES 300.00 credit') // the balance as it is now, not with the 500
         ->and($messenger->skipped)->toBe(1);
 });
 

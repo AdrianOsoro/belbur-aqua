@@ -320,7 +320,7 @@ final class CustomerNotifications
 
     /**
      * A message from its template in config/sms.php → templates. Every template can use {name},
-     * {customer_number}, {balance}, {pay} and {phone} (the business contact number).
+     * {customer_number}, {balance}, {balance_text}, {pay} and {phone} (the business contact number).
      *
      * @param  array<string, string>  $values
      */
@@ -338,6 +338,12 @@ final class CustomerNotifications
             '{customer_number}' => (string) $customer->customer_number,
             // A customer in credit read "New balance: KES -6,084.31": say it in words.
             '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
+            // The balance as a sentence: "KES 0.00 (credit KES 600.00)" gave a customer in credit two amounts.
+            '{balance_text}' => match (Decimal::compare($balance, '0')) {
+                1 => 'You now owe KES '.Decimal::format($balance),
+                -1 => 'You have KES '.Decimal::format(ltrim($balance, '-')).' credit',
+                default => 'Your account is fully paid',
+            },
             '{pay}' => $pay,
             '{phone}' => (string) config('billing.business.phone', ''),
         ]);

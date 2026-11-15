@@ -88,7 +88,7 @@ final class Settings
         'sms.templates.bill_issued' => ['group' => 'messages', 'label' => 'Bill text', 'type' => 'template', 'rules' => ['required', 'string', 'max:640'],
             'placeholders' => ['{month}', '{estimated}', '{meter}', '{prev}', '{curr}', '{used}', '{charge}', '{standing}', '{bill}', '{paid}', '{balance}', '{arrears}', '{total}', '{due}']],
         'sms.templates.payment_received' => ['group' => 'messages', 'label' => 'Payment receipt text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
-            'placeholders' => ['{amount}', '{ref}', '{date}']],
+            'placeholders' => ['{amount}', '{ref}', '{date}', '{balance_text}']],
         'sms.templates.overdue_reminder' => ['group' => 'messages', 'label' => 'Overdue reminder text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
             'placeholders' => ['{month}', '{outstanding}', '{due}']],
         'sms.templates.disconnection_warning' => ['group' => 'messages', 'label' => 'Disconnection warning text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
