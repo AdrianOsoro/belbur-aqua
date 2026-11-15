@@ -295,11 +295,9 @@ new class extends Component
         if ($sheet === null || preg_match('/\.\d{3,}\s*\z/', $typed) === 1) {
             return false;
         }
-        try {
-            return Decimal::compare(Decimal::normalize($typed, 2), $sheet) !== 0;
-        } catch (\InvalidArgumentException) {
-            return false;
-        }
+        $amount = Decimal::fromMoneyInput($typed, signed: true);
+
+        return $amount !== null && Decimal::compare($amount, $sheet) !== 0;
     }
 
     /** The account's hand adjustments need staff to say which, if any, is the opening balance (shown after a reload too). */

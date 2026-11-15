@@ -158,11 +158,9 @@ class CutoverService
         if (preg_match('/\.\d{3,}\s*\z/', trim($amount)) === 1) {
             throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance in shillings and cents (at most 2 decimals).']);
         }
-        try {
-            $amount = Decimal::normalize($amount, 2);
-        } catch (InvalidArgumentException) {
-            throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance as a plain amount, negative for credit.']);
-        }
+        // The same reading of a typed amount as the screen's (Decimal::fromMoneyInput, signed: minus is credit).
+        $amount = Decimal::fromMoneyInput($amount, signed: true)
+            ?? throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance as a plain amount, negative for credit.']);
         if (trim($reason) === '') {
             throw ValidationException::withMessages(['openingBalance' => 'Note where this balance was reconciled from.']);
         }
