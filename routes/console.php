@@ -3,10 +3,12 @@
 use App\Health\Checks\Integrity\CreditNotApplied;
 use App\Health\DataHealthScanner;
 use App\Jobs\QueueHeartbeat;
+use App\Jobs\SendInterruptionNotice;
 use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
@@ -212,7 +214,19 @@ Artisan::command('sms:recover', function () {
                     $requeued++;
                 }
             });
-        $this->info($summary = "Stuck texts queued again: {$requeued}.");
+        // Interruption notices whose job was lost after the interruption was saved (review item 11): only while the
+        // notice still makes sense (not ended, begun under 12 hours ago, as Messenger checks too). Each customer's
+        // notice is unique, so one already sent is never sent twice.
+        $notices = 0;
+        ServiceInterruption::query()->where('notify', true)->whereNull('notice_sent_at')->whereNull('ended_at')
+            ->where('created_at', '<', now()->subMinutes(20))->where('starts_at', '>', now()->subHours(12))
+            ->pluck('id')->each(function ($id) use (&$notices) {
+                if (Cache::add('interruption-requeued:'.$id, true, now()->addHours(12))) {
+                    SendInterruptionNotice::dispatch((int) $id, 'notice');
+                    $notices++;
+                }
+            });
+        $this->info($summary = "Stuck texts queued again: {$requeued}".($notices > 0 ? "; interruption notices: {$notices}" : '').'.');
 
         return $summary;
     });

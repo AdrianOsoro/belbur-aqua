@@ -38,7 +38,7 @@ final class Automation
                 'runs' => 'Daily 09:00', 'max_hours' => 26, 'enabled' => null, 'exceptions' => 'Customers with no working phone number (Customers → No working phone).'],
             'sms:retry-failed' => ['label' => 'Failed texts tried again', 'does' => 'Each morning, tries again texts that failed for a reason worth retrying (no SMS credit, a gateway fault). Never a number refused for good, nor one that may already have reached the customer.',
                 'runs' => 'Daily 08:45', 'max_hours' => 26, 'enabled' => null, 'exceptions' => 'Messages → Failed; numbers refused for good go to Customers → No working phone.'],
-            'sms:recover' => ['label' => 'Stuck texts', 'does' => 'Queues again any text whose sending job was lost (the server stopped at the wrong moment). Each text is still sent at most once.',
+            'sms:recover' => ['label' => 'Stuck texts', 'does' => 'Queues again any text, or interruption notice, whose sending job was lost (the server stopped at the wrong moment). Each text is still sent at most once.',
                 'runs' => 'Every 15 minutes', 'max_hours' => 2, 'enabled' => null, 'exceptions' => 'Messages.'],
             'collections:field-list' => ['label' => 'Disconnection field list', 'does' => 'Puts customers still due for disconnection on the field list a set number of days after their warning was sent. The crew still records each disconnection.',
                 'runs' => 'Daily 09:30', 'max_hours' => 26, 'enabled' => fn () => (int) config('billing.collections.auto_field_after_days', 0) > 0, 'exceptions' => 'Disconnection jobs on the Jobs page.'],

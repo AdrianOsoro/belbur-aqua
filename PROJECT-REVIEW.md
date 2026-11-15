@@ -18,7 +18,7 @@ Checked against the code on branch `launch-blockers` at `af50f17`. The findings 
 | 8 | Bulk estimates and month printing inside one request | **Open, partly mitigated.** Month-end estimating now runs from the scheduler (`billing:month-end`). The Estimate all button and whole-month printing still run inside the page request. |
 | 9 | Customer CSV export loads everything first | Fixed in `af50f17`: 500 rows at a time. |
 | 10 | SMS rules not rechecked at send | Fixed: `checkBeforeSend` runs in `SendSms`, and the daily limit and claim are serialised. |
-| 11 | After-commit dispatch is not durable | **Fixed for texts** in `af50f17` (`sms:recover` requeues stuck texts every 15 minutes). **Open** for interruption notices, imports and data-health scans. |
+| 11 | After-commit dispatch is not durable | **Fixed for texts** in `af50f17` (`sms:recover` requeues stuck texts every 15 minutes) **and for interruption notices** (the same command requeues a notice whose job was lost). **Open** for the restore notice (whether to text it is not stored), imports and data-health scans. |
 | 12 | M-Pesa resolution not atomic with recording | Fixed: every path takes the reference lock and the row lock. |
 | 13 | Water balance mixes billing periods with measurement intervals | Fixed: household water is counted by month of use (catch-up bills shared evenly, labelled), measured and estimated shown apart, coverage per month, each month firm or provisional with reasons, and a 3-month figure. |
 | 14 | Backup restore check does not cover files | **Open.** |

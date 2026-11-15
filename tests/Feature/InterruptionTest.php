@@ -78,3 +78,21 @@ it('never texts the whole network because a zone was unknown or missing', functi
         ->toThrow(ValidationException::class);
     expect(SmsMessage::query()->count())->toBe(0);
 });
+
+it('sends an interruption notice whose job was lost once sms:recover runs, and never twice', function () {
+    // Saved, but the queued job never ran (the server stopped between the two).
+    $interruption = ServiceInterruption::query()->create(['kind' => 'UNPLANNED', 'cause' => 'a burst on the main line', 'zones' => ['North'],
+        'starts_at' => CarbonImmutable::now(), 'expected_end_at' => CarbonImmutable::now()->addHours(6), 'notify' => true, 'created_by' => $this->admin->id]);
+    expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(0);
+
+    $this->artisan('sms:recover')->assertSuccessful(); // too soon: the job may still be on its way
+    expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(0);
+
+    $this->travel(21)->minutes();
+    $this->artisan('sms:recover')->expectsOutputToContain('interruption notices: 1')->assertSuccessful();
+    expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(2)
+        ->and($interruption->fresh()->notice_sent_at)->not->toBeNull();
+
+    $this->artisan('sms:recover')->assertSuccessful();
+    expect(SmsMessage::query()->where('kind', 'interruption_notice')->count())->toBe(2);
+});
