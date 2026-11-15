@@ -182,7 +182,7 @@ Artisan::command('billing:month-end', function (EstimationService $estimates, Bi
         if ($closeAfter > 0 && $since >= $closeAfter) {
             $missing = $run->summary($month)['missing_readings'];
             $heldTexts = SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
-                ->whereIn('subject', DB::table('bills')->whereDate('billing_period', $month->toDateString())->selectRaw("CONCAT('bill:', id)"))->count();
+                ->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->whereDate('billing_period', $month->toDateString())->select('id'))->count();
             if ($missing === 0 && $heldTexts === 0) {
                 $periods->close($month, $system);
                 ActivityLog::record('closed automatically', null, [], $month->format('F Y').' closed automatically: every meter billed and every bill text sent.');

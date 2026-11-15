@@ -156,3 +156,24 @@ it('retries a failed message', function () {
 
     Queue::assertPushed(SendSms::class, fn ($job) => $job->messageId === $message->id);
 });
+
+it('records what each text is about as columns, from its subject, and fills them in for older texts', function () {
+    expect(SmsMessage::subjectParts('bill:12'))->toBe(['bill', 12])
+        ->and(SmsMessage::subjectParts('bill:12:corrected:5'))->toBe(['bill_correction', 12])
+        ->and(SmsMessage::subjectParts('missed:9:2026-11'))->toBe(['missed', 9])
+        ->and(SmsMessage::subjectParts('opt:out'))->toBe(['opt', null])
+        ->and(SmsMessage::subjectParts(null))->toBe([null, null]);
+
+    $customer = Customer::create(['customer_number' => 'SUBJ-1', 'name' => 'Subject Customer', 'status' => 'ACTIVE', 'phone' => '0712345678']);
+    $make = fn (string $subject) => SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'bill_issued', 'subject' => $subject, 'body' => 'x', 'status' => 'LOGGED']);
+    $plain = $make('bill:41');
+    $corrected = $make('bill:41:corrected:7');
+    expect([$plain->subject_type, $plain->subject_id])->toBe(['bill', 41])
+        ->and([$corrected->subject_type, $corrected->subject_id])->toBe(['bill_correction', 41]);
+
+    // Texts from before the columns: the migration's SQL parses them the same way.
+    SmsMessage::query()->whereKey([$plain->id, $corrected->id])->update(['subject_type' => null, 'subject_id' => null]);
+    (require database_path('migrations/2026_12_03_000000_add_subject_columns_to_sms_messages.php'))->backfill();
+    expect([$plain->fresh()->subject_type, $plain->fresh()->subject_id])->toBe(['bill', 41])
+        ->and([$corrected->fresh()->subject_type, $corrected->fresh()->subject_id])->toBe(['bill_correction', 41]);
+});

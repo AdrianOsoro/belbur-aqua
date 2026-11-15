@@ -62,9 +62,8 @@ new #[Title('Bill texts to approve')] class extends Component
         \App\Sms\Messenger::skipPastDueHeld();
         if ($this->month === '' && ! request()->query->has('month')) {
             $latest = SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
-                ->join('bills', fn ($join) => $join->on(DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
-                    // (Corrected-bill texts too: one for an older month was never offered.)
-                    ->orOn('sms_messages.subject', 'like', DB::raw("CONCAT('bill:', bills.id, ':corrected:%')")))
+                // (Corrected-bill texts too: one for an older month was never offered.)
+                ->join('bills', fn ($join) => $join->on('bills.id', '=', 'sms_messages.subject_id')->whereIn('sms_messages.subject_type', ['bill', 'bill_correction']))
                 ->max('bills.billing_period');
             $this->month = $latest !== null ? substr((string) $latest, 0, 7) : '';
         }
@@ -241,7 +240,7 @@ new #[Title('Bill texts to approve')] class extends Component
     private function logged(): \Illuminate\Database\Eloquent\Builder
     {
         return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::LOGGED)
-            ->whereIn('subject', \Illuminate\Support\Facades\DB::table('bills')->where('due_date', '>=', \App\Support\BusinessDate::today()->toDateString())->selectRaw("CONCAT('bill:', id)"));
+            ->where('subject_type', 'bill')->whereIn('subject_id', \Illuminate\Support\Facades\DB::table('bills')->where('due_date', '>=', \App\Support\BusinessDate::today()->toDateString())->select('id'));
     }
 
     public function with(BillTextInbox $inbox): array
@@ -259,9 +258,8 @@ new #[Title('Bill texts to approve')] class extends Component
             'normal' => count($inbox->normalIds($this->month, $this->zone, $this->search)),
             'loggedWaiting' => Messenger::isLive() ? $this->logged()->count() : 0,
             'months' => SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
-                ->join('bills', fn ($join) => $join->on(DB::raw("CONCAT('bill:', bills.id)"), '=', 'sms_messages.subject')
-                    // (Corrected-bill texts too: one for an older month was never offered.)
-                    ->orOn('sms_messages.subject', 'like', DB::raw("CONCAT('bill:', bills.id, ':corrected:%')")))
+                // (Corrected-bill texts too: one for an older month was never offered.)
+                ->join('bills', fn ($join) => $join->on('bills.id', '=', 'sms_messages.subject_id')->whereIn('sms_messages.subject_type', ['bill', 'bill_correction']))
                 ->selectRaw("TO_CHAR(bills.billing_period, 'YYYY-MM') AS month, COUNT(*) AS waiting")->groupByRaw("TO_CHAR(bills.billing_period, 'YYYY-MM')")->orderBy('month')->pluck('waiting', 'month')->map(fn ($n) => (int) $n)->all(),
             'zones' => Zone::names(),
         ];

@@ -153,7 +153,7 @@ new class extends Component
     private function heldTexts(): \Illuminate\Database\Eloquent\Builder
     {
         return \App\Models\SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')
-            ->whereIn('subject', DB::table('bills')->whereDate('billing_period', $this->period()->toDateString())->selectRaw("CONCAT('bill:', id)"));
+            ->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->whereDate('billing_period', $this->period()->toDateString())->select('id'));
     }
 
     /** The month's bills as a spreadsheet, for distribution lists or the accountant. */

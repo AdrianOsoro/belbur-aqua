@@ -264,11 +264,11 @@ final class Messenger
         // A correction that waited on its bill text, once that text went out (with the corrected figures).
         $settled = SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->where('error', self::WAITING_ON_ORIGINAL)
             ->whereExists(fn ($q) => $q->selectRaw('1')->from('sms_messages as o')->where('o.kind', 'bill_issued')
-                ->whereRaw("sms_messages.subject LIKE CONCAT(o.subject, ':corrected:%')")->whereIn('o.status', [SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED]))
+                ->where('o.subject_type', 'bill')->whereColumn('o.subject_id', 'sms_messages.subject_id')->where('sms_messages.subject_type', 'bill_correction')->whereIn('o.status', [SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED]))
             ->update(SmsMessage::skipped('Not sent: the bill text that went out already shows the corrected figures.') + ['updated_at' => now()]);
 
-        return $settled + SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->where('subject', 'not like', 'bill:%:corrected:%')
-            ->whereIn('subject', DB::table('bills')->whereDate('due_date', '<', $today)->selectRaw("CONCAT('bill:', id)"))
+        return $settled + SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)->where('subject_type', 'bill')
+            ->whereIn('subject_id', DB::table('bills')->whereDate('due_date', '<', $today)->select('id'))
             ->update(SmsMessage::skipped('Not sent: out of date, the bill\'s due date passed before the text was approved.') + ['updated_at' => now()]);
     }
 

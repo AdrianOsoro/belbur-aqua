@@ -304,7 +304,7 @@ final class CollectionsWorklist
             // One reminder per bill, but one that never reached the customer (only logged before texts went live,
             // or failed) is tried again (Messenger::queue).
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('sms_messages as m')
-                ->where('m.kind', 'overdue_reminder')->whereRaw("m.subject = CONCAT('bill:', b.id)")
+                ->where('m.kind', 'overdue_reminder')->where('m.subject_type', 'bill')->whereColumn('m.subject_id', 'b.id')
                 // Same as Messenger::queue's retry: also skipped for no phone, or as out of date while paused.
                 // (A failure worth retrying only: not a phone that was off, which got the reminder every day.)
                 ->where('m.status', '!=', SmsMessage::LOGGED)->whereNot(fn (Builder $q) => Messenger::whereRetryableUnreached($q, 'm.'))

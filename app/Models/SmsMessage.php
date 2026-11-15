@@ -17,6 +17,8 @@ use Illuminate\Support\Carbon;
  * @property string $status
  * @property string|null $provider_message_id
  * @property string|null $error
+ * @property string|null $subject_type what the subject is (subjectParts): bill, bill_correction, plan...
+ * @property int|null $subject_id the id in the subject (a bill's id for bill and bill_correction)
  * @property string|null $skip_reason why it was not sent (SkipReason), when skipped
  * @property int $attempts
  * @property Carbon|null $sent_at
@@ -93,10 +95,30 @@ class SmsMessage extends Model
         return ['status' => self::SKIPPED, 'error' => $error, 'skip_reason' => SkipReason::fromError($error)->value];
     }
 
+    /**
+     * What a subject is about, for joins on ids: "bill:12" is [bill, 12], "bill:12:corrected:5" is
+     * [bill_correction, 12] (bill 12's corrected text), "plan:3" is [plan, 3]; [null, null] without a subject.
+     *
+     * @return array{0: string|null, 1: int|null}
+     */
+    public static function subjectParts(?string $subject): array
+    {
+        if ($subject === null || $subject === '') {
+            return [null, null];
+        }
+        $parts = explode(':', $subject);
+        $id = isset($parts[1]) && ctype_digit($parts[1]) ? (int) $parts[1] : null;
+
+        return [($parts[0] === 'bill' && ($parts[2] ?? null) === 'corrected') ? 'bill_correction' : mb_substr($parts[0], 0, 30), $id];
+    }
+
     protected static function booted(): void
     {
         // Saved through the model (not a query update): keep the reason in step with the status and wording.
         static::saving(function (self $message): void {
+            if ($message->isDirty('subject')) {
+                [$message->subject_type, $message->subject_id] = self::subjectParts($message->subject);
+            }
             if ($message->isDirty(['status', 'error'])) {
                 $message->skip_reason = $message->status === self::SKIPPED ? SkipReason::fromError($message->error)->value : null;
             }

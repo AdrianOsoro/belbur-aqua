@@ -57,8 +57,7 @@ final class BillTextInbox
 
         $query = DB::table('sms_messages as m')
             // A held corrected-bill text (bill:12:corrected:5) is reviewed here too.
-            ->join('bills as b', fn ($join) => $join->on(DB::raw("CONCAT('bill:', b.id)"), '=', 'm.subject')
-                ->orOn('m.subject', 'like', DB::raw("CONCAT('bill:', b.id, ':corrected:%')")))
+            ->join('bills as b', fn ($join) => $join->on('b.id', '=', 'm.subject_id')->whereIn('m.subject_type', ['bill', 'bill_correction']))
             ->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
             ->join('meter_installations as i', 'i.id', '=', 'r.meter_installation_id')
             ->join('meters as mt', 'mt.id', '=', 'i.meter_id')
