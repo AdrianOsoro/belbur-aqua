@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AdjustmentType;
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\Payment;
@@ -232,7 +233,7 @@ class AccountService
             ->selectRaw('c.customer_id, GREATEST(b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0), 0) AS amount');
         $adjustments = DB::table('account_adjustments as aa')
             ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('aa.customer_id', $customerIds))
-            ->where('aa.type', 'DEBIT_ADJUSTMENT')
+            ->where('aa.type', AdjustmentType::DebitAdjustment->value)
             // (Not an undone debit: counted "not yet due" for 15 days, it hid that much overdue water.)
             ->whereRaw(self::notUndoneSql('aa'))
             ->whereRaw('CAST(aa.adjustment_date AS DATE) + '.self::ADJUSTMENT_DUE_DAYS.' >= ?', [$today])
@@ -280,7 +281,7 @@ class AccountService
         $adjustmentDue = "CASE WHEN aa.type = 'OPENING_BALANCE' THEN CAST(aa.adjustment_date AS DATE) ELSE CAST(aa.adjustment_date AS DATE) + ".self::ADJUSTMENT_DUE_DAYS.' END';
         $adjustments = DB::table('account_adjustments as aa')
             ->when($customerIds !== null, fn ($q) => $q->whereIntegerInRaw('aa.customer_id', $customerIds))
-            ->whereIn('aa.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+            ->whereIn('aa.type', [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value])
             // Not an undone debit (its undo credit already cancels it in the cap): ranked as the newest overdue
             // charge, it took up the cap and left an older bill short, keeping the customer off the list.
             ->whereRaw(self::notUndoneSql('aa'))
@@ -598,7 +599,7 @@ class AccountService
             ->selectRaw('customer_id, -SUM(amount) AS amount')
             ->groupBy('customer_id');
         $adjustments = $scope(DB::table('account_adjustments'), 'customer_id')
-            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
+            ->whereIn('type', [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value, AdjustmentType::CreditAdjustment->value])
             ->selectRaw("customer_id, SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END) AS amount")
             ->groupBy('customer_id');
         $reconnections = $scope(DB::table('reconnection_requests'), 'customer_id')

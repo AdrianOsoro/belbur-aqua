@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Enums\AdjustmentType;
 use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\CustomerImportResult;
@@ -115,7 +116,7 @@ final class CutoverChecklist
         if (! $handTyped->has($customerId)) {
             return false;
         }
-        $typed = CutoverService::handAdjustments($customerId)->where('type', 'OPENING_BALANCE');
+        $typed = CutoverService::handAdjustments($customerId)->where('type', AdjustmentType::OpeningBalance->value);
 
         return $typed->isNotEmpty() && Decimal::compare($typed->reduce(fn (string $sum, $a) => Decimal::add($sum, (string) $a->amount), '0.00'), $amount) === 0;
     }
@@ -140,7 +141,7 @@ final class CutoverChecklist
 
         // Customers with adjustments typed by hand (checked one by one only for these).
         $handTyped = AccountAdjustment::query()->whereIn('customer_id', $customers->modelKeys())->whereNull('category')
-            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
+            ->whereIn('type', [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value, AdjustmentType::CreditAdjustment->value])
             ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))->distinct()->pluck('customer_id')->flip(); // (narrowed by CutoverService::handAdjustments)
         $attention = [];
         $pending = [];

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
@@ -80,7 +81,7 @@ class EstimationService
             ->whereIn('r.meter_installation_id', $premises)->where('r.is_estimated', false)
             ->where('bills.billing_period', '<', $month->toDateString())->max('bills.billing_period');
         $usage = $lastActual === null ? collect() : Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')
-            ->whereIn('r.meter_installation_id', $premises)->where('bills.status', '!=', 'VOID')
+            ->whereIn('r.meter_installation_id', $premises)->where('bills.status', '!=', BillStatus::Void->value)
             ->where('bills.billing_period', '<=', $lastActual)
             ->orderByDesc('bills.billing_period')->orderByDesc('bills.id')->limit($history)
             ->get(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'bills.connection_id', 'r.reading_date', 'r.meter_installation_id']);
@@ -91,7 +92,7 @@ class EstimationService
             $before = MeterReading::query()->whereIn('meter_installation_id', $premises)->where('reading_purpose', 'BILLING')
                 ->where('billing_period', '<', $usage->last()->billing_period)->orderByDesc('billing_period')->orderByDesc('id')->first(['id', 'is_estimated']);
             $estimateBill = $before?->is_estimated ? Bill::query()->join('meter_readings as r', 'r.id', '=', 'bills.meter_reading_id')->where('bills.meter_reading_id', $before->id)
-                ->where('bills.status', '!=', 'VOID')->first(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'bills.connection_id', 'r.reading_date', 'r.meter_installation_id']) : null;
+                ->where('bills.status', '!=', BillStatus::Void->value)->first(['bills.consumption', 'bills.billing_period', 'bills.months_covered', 'bills.connection_id', 'r.reading_date', 'r.meter_installation_id']) : null;
             if ($estimateBill === null) {
                 break;
             }

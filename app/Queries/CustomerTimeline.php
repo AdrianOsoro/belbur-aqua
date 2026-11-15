@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Enums\BillStatus;
 use App\Models\Activity;
 use App\Models\Customer;
 use App\Models\CustomerNote;
@@ -35,9 +36,9 @@ final class CustomerTimeline
             DB::table('bills')->whereIn('connection_id', $connectionIds)->latest('created_at')->latest('id')->limit($limit)
                 ->get(['id', 'bill_number', 'billing_period', 'consumption', 'total_charges', 'status', 'created_at'])
                 ->each(fn ($bill) => $events->push($this->event("bill-{$bill->id}", CarbonImmutable::parse($bill->created_at, 'UTC')->setTimezone($tz),
-                    'bill', 'document-text', $bill->status === 'VOID' ? 'zinc' : 'blue',
+                    'bill', 'document-text', $bill->status === BillStatus::Void->value ? 'zinc' : 'blue',
                     'Bill for '.CarbonImmutable::parse($bill->billing_period)->format('F Y'),
-                    "{$bill->bill_number} · ".Decimal::format((string) $bill->consumption).' m³'.($bill->status === 'VOID' ? ' · void' : ''),
+                    "{$bill->bill_number} · ".Decimal::format((string) $bill->consumption).' m³'.($bill->status === BillStatus::Void->value ? ' · void' : ''),
                     (string) $bill->total_charges)));
 
             DB::table('meter_readings as r')->join('meter_installations as i', 'i.id', '=', 'r.meter_installation_id')
@@ -111,7 +112,7 @@ final class CustomerTimeline
         $start = BusinessDate::today()->startOfMonth()->subMonths($months - 1);
         $rows = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')
             ->leftJoin('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
-            ->where('c.customer_id', $customer->id)->where('b.status', '<>', 'VOID')->where('b.billing_period', '>=', $start->toDateString())
+            ->where('c.customer_id', $customer->id)->where('b.status', '<>', BillStatus::Void->value)->where('b.billing_period', '>=', $start->toDateString())
             ->groupByRaw("TO_CHAR(b.billing_period, 'YYYY-MM')")
             ->selectRaw("TO_CHAR(b.billing_period, 'YYYY-MM') AS month, SUM(b.consumption) AS consumption, BOOL_OR(COALESCE(r.is_estimated, false)) AS estimated")
             ->get()->keyBy('month');

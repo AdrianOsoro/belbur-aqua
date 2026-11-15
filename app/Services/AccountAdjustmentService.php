@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AdjustmentType;
 use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -36,10 +37,10 @@ class AccountAdjustmentService
         bool $askIfRepeated = false,
     ): AccountAdjustment {
         Idempotency::assertValidKey($operationKey);
-        if ($category !== null && ! in_array([$category, $type], [['REFUND', 'DEBIT_ADJUSTMENT'], ['WRITE_OFF', 'CREDIT_ADJUSTMENT']], true)) {
+        if ($category !== null && ! in_array([$category, $type], [['REFUND', AdjustmentType::DebitAdjustment->value], ['WRITE_OFF', AdjustmentType::CreditAdjustment->value]], true)) {
             throw ValidationException::withMessages(['type' => 'Invalid adjustment category.']);
         }
-        if (! in_array($type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'], true)) {
+        if (! in_array($type, [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value, AdjustmentType::CreditAdjustment->value], true)) {
             throw ValidationException::withMessages(['type' => 'Invalid account adjustment type.']);
         }
         try {
@@ -103,7 +104,7 @@ class AccountAdjustmentService
                 // One opening balance per customer, checked under the customer's lock: two admins saving at once
                 // both passed the form's check and doubled the starting debt.
                 // (Also one confirmed at go-live as a credit or as nothing owed: no second starting debt.)
-                if ($type === 'OPENING_BALANCE' && (AccountAdjustment::query()->where('customer_id', $customer->id)->where('type', 'OPENING_BALANCE')->exists()
+                if ($type === AdjustmentType::OpeningBalance->value && (AccountAdjustment::query()->where('customer_id', $customer->id)->where('type', AdjustmentType::OpeningBalance->value)->exists()
                     || CutoverEvent::query()->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_BALANCE)->exists())) {
                     throw ValidationException::withMessages(['type' => 'This customer already has an opening balance. Use a debit or credit adjustment to change it.']);
                 }
@@ -122,7 +123,7 @@ class AccountAdjustmentService
                     'operation_payload_hash' => $operationKey === null ? null : $hash,
                 ]);
 
-                if ($type !== 'CREDIT_ADJUSTMENT') {
+                if ($type !== AdjustmentType::CreditAdjustment->value) {
                     $this->payments->applyCustomerCredit($customer);
                 }
 

@@ -3,6 +3,7 @@
 namespace App\Health\Checks\Issues;
 
 use App\Health\Check;
+use App\Models\CutoverEvent;
 use App\Queries\CutoverChecklist;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +33,7 @@ final class GoLiveIncomplete extends Check
     public function query(): Builder
     {
         $balance = fn (Builder $q) => $q->selectRaw('1')->from('cutover_events as e')
-            ->whereColumn('e.customer_id', 'customer.id')->where('e.type', 'OPENING_BALANCE');
+            ->whereColumn('e.customer_id', 'customer.id')->where('e.type', CutoverEvent::OPENING_BALANCE);
         $unverified = fn (Builder $q) => $q->selectRaw('1')->from('meter_installations as i')
             ->join('connections as c', 'c.id', '=', 'i.connection_id')
             ->whereColumn('c.customer_id', 'customer.id')->whereNull('i.removed_at')

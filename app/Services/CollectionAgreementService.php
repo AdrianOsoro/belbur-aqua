@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Enums\AdjustmentType;
+use App\Enums\BillStatus;
 use App\Models\CollectionHold;
 use App\Models\Customer;
 use App\Models\PaymentArrangement;
@@ -218,7 +220,7 @@ class CollectionAgreementService
             }
         }
         $newBills = DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
-            ->where('connections.customer_id', $plan->customer_id)->where('bills.status', '<>', 'VOID')->where('bills.created_at', '>', $start);
+            ->where('connections.customer_id', $plan->customer_id)->where('bills.status', '<>', BillStatus::Void->value)->where('bills.created_at', '>', $start);
         $newBillsTotal = (string) (clone $newBills)->sum('bills.total_charges');
         $newBillsDue = (string) (clone $newBills)->where('bills.due_date', '<=', $graceCutoff)->sum('bills.total_charges');
         $instalments = $plan->instalments()->get();
@@ -228,7 +230,7 @@ class CollectionAgreementService
         // A hand debit typed since the plan is new debt as a bill is, due as a reversal is (not one undone since: the
         // undo took it away). Left out, money paid on it counted as paid on the plan, and the plan closed "Paid in
         // full" with water still owed.
-        $newDebits = DB::table('account_adjustments as d')->where('d.customer_id', $plan->customer_id)->where('d.type', 'DEBIT_ADJUSTMENT')->whereNull('d.category')
+        $newDebits = DB::table('account_adjustments as d')->where('d.customer_id', $plan->customer_id)->where('d.type', AdjustmentType::DebitAdjustment->value)->whereNull('d.category')
             ->where('d.created_at', '>=', $start->format('Y-m-d H:i:s'))
             ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.undoes_adjustment_id = d.id)');
         $newBillsTotal = Decimal::add($newBillsTotal, Decimal::normalize((string) (clone $newDebits)->sum('d.amount')));
@@ -247,9 +249,9 @@ class CollectionAgreementService
         // not the larger of the two. Not money on a debit undone since: that debt is gone, the money is credit.)
         $paidOnNewNotDue = Decimal::normalize((string) DB::table('payment_allocations as pa')->whereIn('pa.payment_id', (clone $payments)->select('id'))
             ->where(fn ($q) => $q->whereExists(fn ($q) => $q->selectRaw('1')->from('bills as nb')->whereColumn('nb.id', 'pa.bill_id')->where('nb.created_at', '>', $start)
-                ->where('nb.status', '<>', 'VOID')->where('nb.due_date', '>', $graceCutoff))
+                ->where('nb.status', '<>', BillStatus::Void->value)->where('nb.due_date', '>', $graceCutoff))
                 ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as nd')->whereColumn('nd.id', 'pa.account_adjustment_id')
-                    ->where('nd.type', 'DEBIT_ADJUSTMENT')->whereNull('nd.category')->where('nd.created_at', '>=', $start->format('Y-m-d H:i:s'))
+                    ->where('nd.type', AdjustmentType::DebitAdjustment->value)->whereNull('nd.category')->where('nd.created_at', '>=', $start->format('Y-m-d H:i:s'))
                     ->where('nd.created_at', '>=', $dueBefore)
                     ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.undoes_adjustment_id = nd.id)')))
             ->sum('pa.amount'));

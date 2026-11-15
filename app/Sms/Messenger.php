@@ -2,6 +2,7 @@
 
 namespace App\Sms;
 
+use App\Enums\BillStatus;
 use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Customer;
@@ -598,7 +599,7 @@ final class Messenger
             }
             // (A correction of an older bill still goes: it fixes figures the customer already has.)
             if (! str_contains((string) $message->subject, ':corrected:')
-                && Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', 'VOID')->exists()) {
+                && Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', BillStatus::Void->value)->exists()) {
                 return 'Not sent: out of date, a later bill has been issued.';
             }
             // A corrected-bill text has no due date in it and corrects a bill of any age.

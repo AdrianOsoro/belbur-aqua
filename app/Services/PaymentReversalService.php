@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\Customer;
 use App\Models\MpesaTransaction;
@@ -193,12 +194,12 @@ class PaymentReversalService
         }
 
         // A void bill stays void; only live bills reopen.
-        foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', 'VOID')->orderBy('id')->lockForUpdate()->get() as $bill) {
+        foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', BillStatus::Void->value)->orderBy('id')->lockForUpdate()->get() as $bill) {
             $allocated = (string) $bill->paymentAllocations()->sum('amount');
             $bill->update(['status' => match (true) {
                 Decimal::compare($allocated, (string) $bill->total_charges) >= 0 => 'PAID',
-                Decimal::compare($allocated, '0') > 0 => 'PARTIALLY_PAID',
-                default => 'UNPAID',
+                Decimal::compare($allocated, '0') > 0 => BillStatus::PartiallyPaid->value,
+                default => BillStatus::Unpaid->value,
             }]);
         }
 

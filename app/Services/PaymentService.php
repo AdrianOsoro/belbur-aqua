@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Enums\AdjustmentType;
+use App\Enums\BillStatus;
 use App\Jobs\AdvanceReconnections;
 use App\Models\AccountAdjustment;
 use App\Models\Bill;
@@ -85,12 +87,12 @@ class PaymentService
             $query->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
             if ($table === 'bills') {
                 $query->whereIn('connection_id', Connection::query()->where('customer_id', $customer->id)->select('id'));
-                $query->where('status', '!=', 'VOID');
+                $query->where('status', '!=', BillStatus::Void->value);
             } else {
                 $query->where('customer_id', $customer->id);
             }
             if ($table === 'account_adjustments') {
-                $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+                $query->whereIn('type', [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value])
                     // Not an undone debit: payments went to it while the water bills stayed overdue.
                     ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments undone WHERE undone.undoes_adjustment_id = account_adjustments.id)');
             }
@@ -146,12 +148,12 @@ class PaymentService
                     $billIds[] = $allocation->bill_id;
                 }
             }
-            foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', 'VOID')->orderBy('id')->lockForUpdate()->get() as $bill) {
+            foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', BillStatus::Void->value)->orderBy('id')->lockForUpdate()->get() as $bill) {
                 $allocated = (string) $bill->paymentAllocations()->sum('amount');
                 $bill->update(['status' => match (true) {
                     Decimal::compare($allocated, (string) $bill->total_charges) >= 0 => 'PAID',
-                    Decimal::compare($allocated, '0') > 0 => 'PARTIALLY_PAID',
-                    default => 'UNPAID',
+                    Decimal::compare($allocated, '0') > 0 => BillStatus::PartiallyPaid->value,
+                    default => BillStatus::Unpaid->value,
                 }]);
             }
             $this->applyCustomerCredit($customer);
@@ -230,7 +232,7 @@ class PaymentService
             foreach ($charges as $charge) {
                 if ($charge->target_type === 'bill_id' && ($charge->changed ?? false)) {
                     Bill::query()->whereKey($charge->id)->update([
-                        'status' => Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0 ? 'PAID' : 'PARTIALLY_PAID',
+                        'status' => Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0 ? 'PAID' : BillStatus::PartiallyPaid->value,
                     ]);
                 }
             }
@@ -298,7 +300,7 @@ class PaymentService
         if ($fresh->customer_id !== $customer->id || $fresh->connection_id !== $stored->connection_id) {
             throw ValidationException::withMessages(['amount' => 'The selected charge ownership changed. Please retry.']);
         }
-        if ($fresh instanceof AccountAdjustment && ! in_array($fresh->type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'], true)) {
+        if ($fresh instanceof AccountAdjustment && ! in_array($fresh->type, [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value], true)) {
             throw ValidationException::withMessages(['amount' => 'Only opening balances and debit adjustments can receive allocations.']);
         }
 
@@ -334,7 +336,7 @@ class PaymentService
         $allocated = (string) $bill->paymentAllocations()->sum('amount');
         $status = Decimal::compare($allocated, (string) $bill->total_charges) >= 0
             ? 'PAID'
-            : (Decimal::compare($allocated, '0') > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
+            : (Decimal::compare($allocated, '0') > 0 ? BillStatus::PartiallyPaid->value : BillStatus::Unpaid->value);
         if ($bill->status !== $status) {
             $bill->update(['status' => $status]);
         }
@@ -348,7 +350,7 @@ class PaymentService
         if ($connection->customer_id !== $customer->id || $freshBill->connection_id !== $connection->id) {
             throw ValidationException::withMessages(['amount' => $message]);
         }
-        if ($freshBill->status === 'VOID') {
+        if ($freshBill->status === BillStatus::Void->value) {
             throw ValidationException::withMessages(['amount' => 'Void bills cannot receive payment allocations.']);
         }
 

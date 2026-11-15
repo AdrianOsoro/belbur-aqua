@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -291,7 +292,7 @@ class BillingService
                 'months_covered' => $result['months_covered'],
 
                 'due_date' => $result['due_date'],
-                'status' => Decimal::compare($result['total_charges'], '0.00') === 0 ? 'PAID' : 'UNPAID',
+                'status' => Decimal::compare($result['total_charges'], '0.00') === 0 ? 'PAID' : BillStatus::Unpaid->value,
             ]);
 
             $this->paymentService->applyAvailableCredit($bill);

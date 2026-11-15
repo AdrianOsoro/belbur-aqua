@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\BillStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -21,7 +22,8 @@ use Illuminate\Support\Carbon;
 class Bill extends Model
 {
     /** Statuses of a bill that still owes money; matches the bills_unpaid_due_date_idx partial index. */
-    public const OPEN_STATUSES = ['UNPAID', 'PARTIALLY_PAID'];
+    /** BillStatus::OPEN as strings, for queries. */
+    public const OPEN_STATUSES = [BillStatus::Unpaid->value, BillStatus::PartiallyPaid->value];
 
     protected $fillable = [
         'bill_number',

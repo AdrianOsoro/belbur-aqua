@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Enums\BillStatus;
 use App\Models\SourceMeter;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -113,7 +114,7 @@ final class WaterBalance
     {
         $shares = DB::table('bills as b')->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
             ->crossJoin(DB::raw("LATERAL generate_series(CAST(b.billing_period AS DATE) - make_interval(months => GREATEST(b.months_covered, 1) - 1), CAST(b.billing_period AS DATE), interval '1 month') AS gs(month)"))
-            ->where('b.status', '<>', 'VOID') // as on the finance reports
+            ->where('b.status', '<>', BillStatus::Void->value) // as on the finance reports
             ->whereBetween('b.billing_period', [$from->toDateString(), $to->addMonths(24)->toDateString()])
             ->selectRaw('CAST(gs.month AS DATE) AS month, b.connection_id, r.is_estimated, b.months_covered > 1 AS shared, b.consumption / GREATEST(b.months_covered, 1) AS m3');
 
@@ -168,7 +169,7 @@ final class WaterBalance
         $to = CarbonImmutable::parse($to->toDateString())->startOfMonth();
         $perBill = DB::table('bills')
             ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
-            ->where('bills.status', '<>', 'VOID')
+            ->where('bills.status', '<>', BillStatus::Void->value)
             ->whereBetween('bills.billing_period', [$from->toDateString(), $to->toDateString()])
             ->groupBy('bills.id', 'bills.billing_period', 'bills.total_charges')
             ->selectRaw('bills.billing_period, bills.total_charges, LEAST(COALESCE(SUM(payment_allocations.amount), 0), bills.total_charges) AS paid');
@@ -204,7 +205,7 @@ final class WaterBalance
     {
         return array_values(DB::table('bills')
             ->join('connections', 'connections.id', '=', 'bills.connection_id')
-            ->where('bills.status', '<>', 'VOID')
+            ->where('bills.status', '<>', BillStatus::Void->value)
             ->whereDate('bills.billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
             ->groupByRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone')")
             ->selectRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone') AS zone, SUM(bills.consumption) AS m3, COUNT(DISTINCT bills.connection_id) AS connections")
@@ -221,7 +222,7 @@ final class WaterBalance
      */
     public function usageBands(CarbonInterface $period): array
     {
-        $consumptions = DB::table('bills')->where('status', '<>', 'VOID')
+        $consumptions = DB::table('bills')->where('status', '<>', BillStatus::Void->value)
             ->whereDate('billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
             ->pluck('consumption')
             ->map(fn ($m3) => Decimal::normalize((string) $m3, 4));
@@ -245,7 +246,7 @@ final class WaterBalance
         $previous = BusinessDate::today()->startOfMonth()->subMonth();
         $cap = (ReadingRound::isDone($previous) ? $previous : $previous->subMonth())->toDateString();
         $latest = DB::query()->fromSub(
-            DB::table('bills')->where('status', '<>', 'VOID')->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
+            DB::table('bills')->where('status', '<>', BillStatus::Void->value)->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
                 ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period')),
             'latest',
         )->max('period');

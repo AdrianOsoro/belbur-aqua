@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
@@ -199,7 +200,7 @@ class ConnectionChangeService
             // (The month after the one the final reading billed: a handover on the 1st billed the old owner a
             // December standing fee and started the new owner in January.)
             // (On any meter of the connection: a meter replaced late in a month has no reading of its own yet.)
-            $finalBilled = Bill::query()->where('connection_id', $stored->id)->where('status', '!=', 'VOID')->max('billing_period');
+            $finalBilled = Bill::query()->where('connection_id', $stored->id)->where('status', '!=', BillStatus::Void->value)->max('billing_period');
             // Never billed at all: from the handover month, but not before the old connection's own first month
             // (a handover before its billing started passes that month on, it was billed to nobody).
             $next = $finalBilled !== null
@@ -462,9 +463,9 @@ class ConnectionChangeService
         // Read already, on this meter or on one replaced since.
         $previousBilled = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
             ->whereDate('billing_period', '>=', $previous->toDateString())->exists()
-            || Bill::query()->where('connection_id', $connection->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $previous->toDateString())->exists();
+            || Bill::query()->where('connection_id', $connection->id)->where('status', '!=', BillStatus::Void->value)->whereDate('billing_period', '>=', $previous->toDateString())->exists();
         // Billed only on an estimate in an open month: the final reading replaces it, as an agent's would.
-        $previousEstimated = $previousBilled && ! Bill::query()->where('connection_id', $connection->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $previous->toDateString())
+        $previousEstimated = $previousBilled && ! Bill::query()->where('connection_id', $connection->id)->where('status', '!=', BillStatus::Void->value)->whereDate('billing_period', '>=', $previous->toDateString())
             ->whereHas('meterReading', fn ($q) => $q->where('is_estimated', false))->exists()
             && ! app(BillingPeriodService::class)->isClosed($previous);
         if ((int) CarbonImmutable::parse($date->toDateString())->day === 1) {
@@ -510,7 +511,7 @@ class ConnectionChangeService
     /** Whether the connection has a bill for this month on a meter other than this one (replaced that month). */
     private function billedOnAnotherMeter(Connection $connection, MeterInstallation $installation, CarbonInterface $month): bool
     {
-        return Bill::query()->where('connection_id', $connection->id)->where('status', '!=', 'VOID')
+        return Bill::query()->where('connection_id', $connection->id)->where('status', '!=', BillStatus::Void->value)
             ->whereDate('billing_period', $month->toDateString())
             ->whereHas('meterReading', fn ($q) => $q->where('meter_installation_id', '!=', $installation->id))->exists();
     }

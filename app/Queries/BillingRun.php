@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Enums\BillStatus;
 use App\Models\BillingPeriod;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -141,7 +142,7 @@ final class BillingRun
             // an earlier reading, or the meter's first billable month). months_covered leaves out disconnected
             // months, so it cannot be counted back as a span.
             ->whereNotExists(fn (Builder $query) => $query->selectRaw('1')->from('bills')
-                ->whereColumn('bills.connection_id', 'connections.id')->where('bills.status', '<>', 'VOID')
+                ->whereColumn('bills.connection_id', 'connections.id')->where('bills.status', '<>', BillStatus::Void->value)
                 ->whereDate('bills.billing_period', '>', $start)
                 ->whereRaw("NOT EXISTS (SELECT 1 FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = connections.id AND r.reading_purpose = 'BILLING' AND r.billing_period >= ? AND r.billing_period < bills.billing_period)", [$start])
                 ->whereRaw("(EXISTS (SELECT 1 FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = connections.id AND r.reading_purpose = 'BILLING' AND r.billing_period < ?)"
