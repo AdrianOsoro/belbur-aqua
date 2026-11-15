@@ -88,45 +88,33 @@ new class extends Component
     #[\Livewire\Attributes\Locked]
     public string $textOpenedAt = '';
 
-    public function editText(int $messageId): void
+    public function editText(int $messageId, \App\Sms\HeldBillTexts $texts): void
     {
-        $message = $this->heldTexts()->find($messageId);
-        if ($message === null) {
+        $opened = $texts->open($this->heldTexts(), $messageId);
+        if ($opened === null) {
             $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
 
             return;
         }
-        $this->editingTextId = $message->id;
-        $messenger = app(\App\Sms\Messenger::class);
-        $this->textBody = $messenger->refreshHeldBillText($message);
-        if ($messenger->editReset) {
-            $this->dispatch('toast', type: 'info', message: 'The account changed since this text was edited: it shows today\'s figures now. Make your change again.');
-        }
-        $this->textOriginal = $this->textBody;
-        $this->textOpenedAt = now()->toIso8601String();
+        $opened['reset'] && $this->dispatch('toast', type: 'info', message: \App\Sms\HeldBillTexts::RESET_MESSAGE);
+        [$this->editingTextId, $this->textBody, $this->textOriginal, $this->textOpenedAt] = [$opened['id'], $opened['body'], $opened['body'], $opened['openedAt']];
     }
 
-    public function saveText(): void
+    public function saveText(\App\Sms\HeldBillTexts $texts): void
     {
         \App\Support\Staff::admin(Auth::user());
-        $this->validate(['textBody' => ['required', 'string', 'max:'.\App\Sms\Messenger::MAX_LENGTH, \App\Sms\Messenger::partsRule()]]);
-        // Only over the text as it was when the box opened (as on Bill texts): a reading corrected meanwhile
-        // rebuilt it, and saving put the old amounts back.
-        $saved = $this->heldTexts()->whereKey($this->editingTextId)->where('body', $this->textOriginal)
-            ->update(['body' => \App\Sms\Messenger::plain($this->textBody), 'edited_at' => $this->textOpenedAt !== '' ? \Carbon\CarbonImmutable::parse($this->textOpenedAt) : now()]);
-        $stillHeld = $this->heldTexts()->whereKey($this->editingTextId)->exists();
+        $this->validate(['textBody' => \App\Sms\HeldBillTexts::rules()]);
+        $result = $texts->save(Auth::user(), $this->heldTexts(), (int) $this->editingTextId, $this->textOriginal, $this->textOpenedAt, $this->textBody);
         $this->reset('editingTextId', 'textBody', 'textOriginal', 'textOpenedAt');
-        if ($saved === 0) {
-            $this->dispatch('toast', type: 'warning', message: $stillHeld
-                ? 'Not saved: this text changed since you opened it (the bill was corrected, or someone else edited it). Open it again to see the new figures.'
-                : 'That text was already dealt with by someone else (sent or skipped).');
+        if ($result !== \App\Sms\HeldBillTexts::SAVED) {
+            $this->dispatch('toast', type: 'warning', message: $result === \App\Sms\HeldBillTexts::CHANGED
+                ? \App\Sms\HeldBillTexts::CHANGED_MESSAGE : 'That text was already dealt with by someone else (sent or skipped).');
         }
     }
 
-    public function skipText(int $messageId): void
+    public function skipText(int $messageId, \App\Sms\HeldBillTexts $texts): void
     {
-        $actor = \App\Support\Staff::admin(Auth::user());
-        if ($this->heldTexts()->whereKey($messageId)->update(['status' => 'SKIPPED', 'error' => 'Not sent: skipped by '.$actor->name.' when reviewing bill texts.']) === 0) {
+        if (! $texts->skip(Auth::user(), $this->heldTexts(), $messageId, 'reviewing bill texts')) {
             $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
         }
     }
@@ -139,13 +127,7 @@ new class extends Component
         $this->reset('editingTextId', 'textBody');
         Flux::modal('confirm-send-texts')->close();
         // What happened, as on Bill texts: approved is not always sent (paused, test week).
-        $hold = \App\Sms\SendingControls::holdReason();
-        $outcome = match (true) {
-            $hold !== null => 'approved; not sent yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.',
-            (bool) config('sms.test_mode') => 'approved; test mode sends only to the test numbers, the others are logged.',
-            config('sms.driver') !== 'africastalking' || blank(config('sms.africastalking.api_key')) => 'approved and logged: texts are not connected to Africa\'s Talking yet.',
-            default => 'sent.',
-        };
+        $outcome = \App\Sms\HeldBillTexts::approvalOutcome();
         $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' for '.$this->period()->format('F Y').' '.$outcome.$messenger->leftOutNote());
     }
 
@@ -153,7 +135,7 @@ new class extends Component
     private function heldTexts(): \Illuminate\Database\Eloquent\Builder
     {
         return \App\Models\SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')
-            ->whereIn('subject', DB::table('bills')->whereDate('billing_period', $this->period()->toDateString())->selectRaw("CONCAT('bill:', id)"));
+            ->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->whereDate('billing_period', $this->period()->toDateString())->select('id'));
     }
 
     /** The month's bills as a spreadsheet, for distribution lists or the accountant. */
@@ -193,12 +175,38 @@ new class extends Component
         $this->dispatch('toast', type: 'warning', message: 'Bill '.$bill->bill_number.' issued on an ESTIMATED reading. The next actual reading will settle the difference.');
     }
 
-    public function estimateAll(EstimationService $estimates): void
+    public function estimateAll(): void
     {
         $this->resetValidation();
-        @set_time_limit(300);
-        $this->estimateResult = $estimates->estimateMissing($this->period(), Auth::user());
+        \App\Support\Staff::admin(Auth::user());
+        \App\Support\ReadingRound::assertDone($this->period(), 'estimating all missing readings for');
         Flux::modal('confirm-estimate-all')->close();
+        if (! \App\Jobs\EstimateMissingReadings::start($this->period()->toDateString(), Auth::user())) {
+            $this->dispatch('toast', type: 'warning', message: 'Estimating is already running for '.$this->period()->format('F Y').': this page shows the result when it finishes.');
+
+            return;
+        }
+        $this->estimateShown = false;
+        $this->showEstimateResult();
+    }
+
+    /** Whether the finished run's toast was given (the result panel stays while the page is open). */
+    public bool $estimateShown = false;
+
+    /** Polled while estimating runs: the result, once there. */
+    public function showEstimateResult(): void
+    {
+        $state = \App\Jobs\EstimateMissingReadings::state($this->period()->toDateString());
+        if ($state === null || $this->estimateShown || $state['status'] === 'running') {
+            return;
+        }
+        $this->estimateShown = true;
+        if ($state['status'] === 'failed') {
+            $this->dispatch('toast', type: 'error', message: 'Estimating stopped before finishing. The bills it issued are kept; press Estimate all again for the rest.');
+
+            return;
+        }
+        $this->estimateResult = $state['result'];
         $this->resetPage('missingPage');
         $done = count($this->estimateResult['estimated']);
         $this->dispatch('toast', type: 'warning', message: $done.' '.($done === 1 ? 'bill' : 'bills').' issued on ESTIMATED readings'
@@ -302,6 +310,12 @@ new class extends Component
     <x-ui.tariff-gaps :gaps="$tariffGaps" :month="$periodDate" />
 
     @error('estimate')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+    @php($estimating = \App\Jobs\EstimateMissingReadings::state($periodDate->toDateString()))
+    @if ($estimating !== null && $estimating['status'] === 'running')
+        <div wire:poll.3s="showEstimateResult" role="status" class="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-700">
+            <flux:icon.loading class="size-4" /> Estimating the missing readings in the background. This page shows the result when it is done; you can leave it meanwhile.
+        </div>
+    @endif
     @if ($estimateResult)
         <div role="status" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
             <p><strong>{{ count($estimateResult['estimated']) }} {{ Str::plural('bill', count($estimateResult['estimated'])) }} issued on ESTIMATED readings.</strong> Each is marked estimated on the bill and the customer's account; the next actual reading settles the difference.</p>
@@ -315,7 +329,7 @@ new class extends Component
     @endif
 
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="missing-readings">
-        <flux:heading id="missing-readings" size="lg">Missing billing readings · {{ $periodLabel }}</flux:heading>
+        <flux:heading level="2" id="missing-readings" size="lg">Missing billing readings · {{ $periodLabel }}</flux:heading>
         @if ($missing->total() === 0)
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
         @else
@@ -373,7 +387,7 @@ new class extends Component
         <section class="space-y-3 rounded-xl border border-sky-300 p-5" aria-labelledby="bill-texts">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <flux:heading id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
+                    <flux:heading level="2" id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
                     <flux:text class="mt-1">Check the wording, edit or skip any, then send. Texts you have not edited are refreshed with each account's latest balance when sent.
                         <a class="font-medium text-teal-700 underline" href="{{ route('admin.messages.bills', ['month' => $month]) }}" wire:navigate>Open the approval inbox</a>, which shows each reading next to the meter's usual use and marks the ones to check.</flux:text>
                 </div>
@@ -421,7 +435,7 @@ new class extends Component
 
     @if ($estimatedBills->total() > 0)
         <section class="space-y-3 rounded-xl border border-amber-300 p-5" aria-labelledby="estimated-bills">
-            <flux:heading id="estimated-bills" size="lg">Bills on estimated readings · {{ $periodLabel }}</flux:heading>
+            <flux:heading level="2" id="estimated-bills" size="lg">Bills on estimated readings · {{ $periodLabel }}</flux:heading>
             <flux:text>These meters were not read; their bills use an estimate. Read them next month: the actual reading settles the difference, and an estimate that was too high is lowered automatically.</flux:text>
             <div class="overflow-x-auto rounded-lg border">
                 <table class="ba-table-stack min-w-full text-left text-sm">
@@ -445,7 +459,7 @@ new class extends Component
 
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="month-close">
         @if ($summary['status'] === 'CLOSED')
-            <flux:heading id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
+            <flux:heading level="2" id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
             <flux:text>Closed {{ $summary['billing_period']?->closed_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
             <flux:textarea wire:model="reason" label="Reason for reopening" rows="2" />
             <flux:modal.trigger name="confirm-reopen-month">
@@ -456,7 +470,7 @@ new class extends Component
                 <p>The reopening and your reason are kept in the month's history.</p>
             </x-ui.confirm>
         @else
-            <flux:heading id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
+            <flux:heading level="2" id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
             <flux:text>After closing, no new bills can be issued for this month and readings that would change its bills cannot be corrected. Corrections then belong in an account adjustment in an open month.</flux:text>
             @if (! $roundDone)
                 <x-ui.notice variant="info">{{ $roundNotice['close'] }}</x-ui.notice>
@@ -485,7 +499,7 @@ new class extends Component
 
     @if ($events->isNotEmpty())
         <section class="space-y-2 rounded-xl border p-5" aria-labelledby="month-history">
-            <flux:heading id="month-history" size="lg">History</flux:heading>
+            <flux:heading level="2" id="month-history" size="lg">History</flux:heading>
             <ul class="divide-y text-sm">
                 @foreach ($events as $event)
                     <li class="py-2" wire:key="event-{{ $event->id }}">

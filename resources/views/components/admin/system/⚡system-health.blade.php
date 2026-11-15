@@ -105,7 +105,7 @@ new #[Title('System health')] class extends Component
 
     <section class="space-y-3" aria-labelledby="errors-heading">
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <flux:heading id="errors-heading" size="lg">Server errors</flux:heading>
+            <flux:heading level="2" id="errors-heading" size="lg">Server errors</flux:heading>
             @if ($errors->isNotEmpty() && $errors->whereNull('resolved_at')->isNotEmpty())
                 <flux:button size="sm" wire:click="markAllFixed">Mark all as fixed</flux:button>
             @endif
@@ -140,7 +140,7 @@ new #[Title('System health')] class extends Component
     </section>
 
     <section class="space-y-3" aria-labelledby="failed-heading">
-        <flux:heading id="failed-heading" size="lg">Failed background tasks</flux:heading>
+        <flux:heading level="2" id="failed-heading" size="lg">Failed background tasks</flux:heading>
         <flux:text>Work done in the background that stopped with an error. Run it again once the cause is fixed, or remove it if it should not run.</flux:text>
         <div class="overflow-x-auto rounded-xl border">
             <table class="ba-table-stack min-w-full text-left text-sm">

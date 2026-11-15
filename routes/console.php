@@ -3,10 +3,16 @@
 use App\Health\Checks\Integrity\CreditNotApplied;
 use App\Health\DataHealthScanner;
 use App\Jobs\QueueHeartbeat;
+use App\Jobs\RunCustomerImport;
+use App\Jobs\RunDataHealthScan;
+use App\Jobs\SendInterruptionNotice;
 use App\Jobs\SendSms;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\CustomerImportTask;
+use App\Models\DataHealthRun;
+use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
@@ -36,6 +42,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Str;
 
@@ -181,7 +188,7 @@ Artisan::command('billing:month-end', function (EstimationService $estimates, Bi
         if ($closeAfter > 0 && $since >= $closeAfter) {
             $missing = $run->summary($month)['missing_readings'];
             $heldTexts = SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
-                ->whereIn('subject', DB::table('bills')->whereDate('billing_period', $month->toDateString())->selectRaw("CONCAT('bill:', id)"))->count();
+                ->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->whereDate('billing_period', $month->toDateString())->select('id'))->count();
             if ($missing === 0 && $heldTexts === 0) {
                 $periods->close($month, $system);
                 ActivityLog::record('closed automatically', null, [], $month->format('F Y').' closed automatically: every meter billed and every bill text sent.');
@@ -211,7 +218,47 @@ Artisan::command('sms:recover', function () {
                     $requeued++;
                 }
             });
-        $this->info($summary = "Stuck texts queued again: {$requeued}.");
+        // Interruption notices whose job was lost after the interruption was saved (review item 11): only while the
+        // notice still makes sense (not ended, begun under 12 hours ago, as Messenger checks too). Each customer's
+        // notice is unique, so one already sent is never sent twice.
+        $notices = 0;
+        ServiceInterruption::query()->where('notify', true)->whereNull('notice_sent_at')->whereNull('ended_at')
+            ->where('created_at', '<', now()->subMinutes(20))->where('starts_at', '>', now()->subHours(12))
+            ->pluck('id')->each(function ($id) use (&$notices) {
+                if (Cache::add('interruption-requeued:'.$id, true, now()->addHours(12))) {
+                    SendInterruptionNotice::dispatch((int) $id, 'notice');
+                    $notices++;
+                }
+            });
+        // ... and "supply restored" notices, when staff chose to send one (kept on ending), within 12 hours.
+        ServiceInterruption::query()->where('notify_restored', true)->whereNull('restored_sent_at')->whereNotNull('ended_at')
+            ->where('updated_at', '<', now()->subMinutes(20))->where('ended_at', '>', now()->subHours(12))
+            ->pluck('id')->each(function ($id) use (&$notices) {
+                if (Cache::add('restored-requeued:'.$id, true, now()->addHours(12))) {
+                    SendInterruptionNotice::dispatch((int) $id, 'restored');
+                    $notices++;
+                }
+            });
+        // Data health scans and customer imports waiting with no job in the queue at all (the job was lost before it
+        // was stored): queued again. One waiting behind a long import still has its job, so it is left alone; and
+        // each claims its work in one conditional update, so a second copy never runs it twice.
+        $other = 0;
+        if (config('queue.default') === 'database') {
+            $jobs = DB::table((string) config('queue.connections.database.table', 'jobs'));
+            foreach ([[RunDataHealthScan::class, DataHealthRun::query()->where('status', DataHealthRun::QUEUED)],
+                [RunCustomerImport::class, CustomerImportTask::query()->where('status', CustomerImportTask::QUEUED)]] as [$job, $waiting]) {
+                if ((clone $jobs)->where('payload', 'like', '%'.class_basename($job).'%')->exists()) {
+                    continue;
+                }
+                $waiting->where('created_at', '<', now()->subMinutes(30))->pluck('id')->each(function ($id) use ($job, &$other) {
+                    if (Cache::add('requeued:'.class_basename($job).':'.$id, true, now()->addHours(6))) {
+                        $job::dispatch(is_int($id) ? $id : (string) $id);
+                        $other++;
+                    }
+                });
+            }
+        }
+        $this->info($summary = "Stuck texts queued again: {$requeued}".($notices > 0 ? "; interruption notices: {$notices}" : '').($other > 0 ? "; scans and imports: {$other}" : '').'.');
 
         return $summary;
     });
@@ -347,6 +394,27 @@ Artisan::command('mpesa:system-user', function () {
     return 0;
 })->purpose('Create the account automatic M-Pesa payments are recorded as');
 
+// Send a test email, to check the mail settings password-reset emails use (DEPLOYMENT.md, section 16).
+Artisan::command('mail:test {to : The address to send the test email to}', function (string $to) {
+    if (in_array(config('mail.default'), ['log', 'array'], true)) {
+        $this->error('MAIL_MAILER is "'.config('mail.default').'": emails are only written to the log, never sent. Set the SMTP settings first.');
+
+        return 1;
+    }
+    try {
+        Mail::raw('This is a test email from '.config('app.name').'. Password reset emails will arrive the same way.', function ($message) use ($to) {
+            $message->to($to)->subject(config('app.name').' test email');
+        });
+    } catch (Throwable $exception) {
+        $this->error('Not sent: '.$exception->getMessage());
+
+        return 1;
+    }
+    $this->info('Sent to '.$to.' through '.config('mail.default').'. Check the inbox (and the spam folder).');
+
+    return 0;
+})->purpose('Send a test email to check the mail settings');
+
 // Register this server's payment notification URLs with Safaricom (needs the Daraja app credentials).
 Artisan::command('mpesa:register-urls', function (DarajaClient $daraja) {
     $token = (string) config('mpesa.c2b.callback_token');
@@ -430,21 +498,32 @@ Artisan::command('system:alert', function () {
 })->purpose('Text the staff alert phones when something needs attention (errors, failed tasks, stopped worker)');
 
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
-Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+// Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
+// lasts a day and the next run of that task is skipped.
+Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
-Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('sms:retry-failed')->dailyAt('08:45')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('sms:recover')->everyFifteenMinutes()->withoutOverlapping();
-Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('billing:month-end')->dailyAt('06:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
-Schedule::command('reconnections:advance')->everyTenMinutes()->withoutOverlapping();
-Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('sms:retry-failed')->dailyAt('08:45')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('sms:recover')->everyFifteenMinutes()->withoutOverlapping(10);
+Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('billing:month-end')->dailyAt('06:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('reconnections:advance')->everyTenMinutes()->withoutOverlapping(10);
+Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue
 // worker, and a text to the staff alert phones (at most once a day for the same problems).
 Schedule::call(fn () => SystemHealth::beat('scheduler'))->everyFiveMinutes()->name('scheduler-heartbeat');
 Schedule::job(new QueueHeartbeat)->everyFiveMinutes();
-Schedule::command('system:alert')->hourly()->between('7:00', '21:00')->timezone(BusinessDate::timezone())->withoutOverlapping();
+Schedule::command('system:alert')->hourly()->between('7:00', '21:00')->timezone(BusinessDate::timezone())->withoutOverlapping(50);
+
+// Housekeeping: rows nothing else removes. The database cache deletes an expired key only when it is read
+// again, and many keys never are (inbound text limits, early delivery reports, abandoned import plans).
+Schedule::call(function () {
+    DB::table((string) (config('cache.stores.database.table') ?: 'cache'))->where('expiration', '<', now()->getTimestamp())->delete();
+    DB::table((string) (config('cache.stores.database.lock_table') ?: 'cache_locks'))->where('expiration', '<', now()->getTimestamp())->delete();
+})->dailyAt('03:00')->timezone(BusinessDate::timezone())->name('prune-expired-cache')->withoutOverlapping(60);
+Schedule::command('queue:prune-failed --hours=720')->dailyAt('03:10')->timezone(BusinessDate::timezone());
+Schedule::command('auth:clear-resets')->dailyAt('03:15')->timezone(BusinessDate::timezone());

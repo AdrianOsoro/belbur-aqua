@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Enums\BillStatus;
 use App\Models\SourceMeter;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -21,15 +22,31 @@ use Illuminate\Support\Facades\DB;
  *   total loss        = extracted − domestic use − billed to households
  *   non-revenue water = total loss ÷ extracted
  *
+ * Household water is counted by the month it was used, not the month it was billed: a catch-up bill covering
+ * several missed months is shared out evenly over them (labelled as shared). Each month then says how far it
+ * can be trusted: firm (nearly every connection billed for it from real readings), provisional (with the
+ * reasons), or not worked out at all when the source meters were not read for that month alone.
+ *
  * @phpstan-type Month array{
  *     period: CarbonImmutable,
  *     extracted: string|null, domestic: string|null, bulk: string|null, billed: string,
  *     transmissionLoss: string|null, distributionLoss: string|null, totalLoss: string|null,
- *     nrw: float|null, complete: bool, hasBills: bool, warnings: list<string>
+ *     nrw: float|null, nrw3: float|null, complete: bool, hasBills: bool, warnings: list<string>,
+ *     billedMeasured: string, billedEstimated: string, billedShared: string,
+ *     connectionsBilled: int, connectionsExpected: int, coverage: float|null,
+ *     confidence: 'firm'|'provisional'|null, reasons: list<string>
  * }
  */
 final class WaterBalance
 {
+    /** A month is firm with at least this share (%) of connections billed for it... */
+    public const FIRM_COVERAGE = 95;
+
+    /** ...and at most this share (%) of its billed water estimated, or shared out from catch-up bills. */
+    public const FIRM_ESTIMATED = 10;
+
+    public const FIRM_SHARED = 10;
+
     /** @var list<array{min: int, max: int|null, label: string}> household use per bill, in m³ */
     public const USAGE_BANDS = [
         ['min' => 0, 'max' => 5, 'label' => 'Under 5'],
@@ -55,48 +72,84 @@ final class WaterBalance
     {
         $from = CarbonImmutable::parse($from->toDateString())->startOfMonth();
         $to = CarbonImmutable::parse($to->toDateString())->startOfMonth();
+        // Two months more at the start, for the first months' 3-month figure.
+        $start = $from->subMonths(2);
         $volumes = $this->sourceVolumes($to);
-        $billed = DB::table('bills')->where('status', '<>', 'VOID') // as on the finance reports
-            ->whereBetween('billing_period', [$from->toDateString(), $to->toDateString()])
-            ->groupBy('billing_period')
-            ->selectRaw('billing_period, COALESCE(SUM(consumption), 0) AS m3')
-            ->pluck('m3', 'billing_period')
-            ->mapWithKeys(fn ($m3, $period) => [CarbonImmutable::parse($period)->toDateString() => Decimal::normalize((string) $m3, 4)]);
-        // A month with no bills has no billing data at all, which is not the same as zero use.
-
-        // Months whose household water sits in a bill covering several months (missed readings): that bill's
-        // water lands in its last month only, so neither month can be set against one month of pumping.
-        $spread = [];
-        // The span runs from the month after the previous billing reading to the bill's month (months_covered
-        // leaves out disconnected months, so it cannot be counted back).
-        DB::table('bills as b')->where('b.status', '<>', 'VOID')->where('b.months_covered', '>', 1)
-            ->where('b.billing_period', '>=', $from->toDateString())->where('b.billing_period', '<=', $to->addMonths(24)->toDateString())
-            ->select('b.billing_period', 'b.months_covered')
-            ->selectRaw("(SELECT MAX(r.billing_period) FROM meter_readings r JOIN meter_installations mi ON mi.id = r.meter_installation_id WHERE mi.connection_id = b.connection_id AND r.reading_purpose = 'BILLING' AND r.billing_period < b.billing_period) AS previous")
-            ->get()
-            ->each(function ($bill) use (&$spread): void {
-                $last = CarbonImmutable::parse((string) $bill->billing_period)->startOfMonth();
-                $first = $bill->previous !== null ? CarbonImmutable::parse((string) $bill->previous)->startOfMonth()->addMonth() : $last->subMonths((int) $bill->months_covered - 1);
-                for ($month = $first; $month->lessThanOrEqualTo($last); $month = $month->addMonth()) {
-                    $spread[$month->toDateString()] = true;
-                }
-            });
+        $use = $this->useByMonth($start, $to);
+        $expected = $this->connectionsWithWater($start, $to);
 
         $months = [];
-        for ($period = $from; $period->lessThanOrEqualTo($to); $period = $period->addMonth()) {
+        for ($period = $start; $period->lessThanOrEqualTo($to); $period = $period->addMonth()) {
             $key = $period->toDateString();
             $months[] = $this->balance(
                 $period,
                 $volumes[SourceMeter::EXTRACTION][$key] ?? null,
                 $volumes[SourceMeter::DOMESTIC][$key] ?? null,
                 $volumes[SourceMeter::BULK_SUPPLY][$key] ?? null,
-                $billed[$key] ?? '0.0000',
-                $billed->has($key),
-                isset($spread[$key]),
+                $use[$key] ?? null,
+                $expected[$key] ?? 0,
             );
         }
+        // Over three months the dates source meters and customers' meters are read on matter much less.
+        foreach ($months as $i => $month) {
+            $window = array_slice($months, max(0, $i - 2), 3);
+            $known = count($window) === 3 && collect($window)->every(fn ($m) => $m['totalLoss'] !== null && $m['extracted'] !== null);
+            $extracted = $known ? collect($window)->reduce(fn ($sum, $m) => Decimal::add($sum, (string) $m['extracted'], 4), '0') : '0';
+            $months[$i]['nrw3'] = $known && Decimal::compare($extracted, '0', 4) > 0
+                ? round((float) collect($window)->reduce(fn ($sum, $m) => Decimal::add($sum, (string) $m['totalLoss'], 4), '0') / (float) $extracted * 100, 1)
+                : null;
+        }
 
-        return $months;
+        return array_slice($months, 2);
+    }
+
+    /**
+     * Household water by the month it was used: each bill's water spread evenly over the months it covers
+     * (months_covered, ending at its billing month), split into measured and estimated, and how much of it was
+     * shared out from a bill covering several months. Bills up to two years later can still cover these months.
+     *
+     * @return array<string, array{m3: string, estimated: string, shared: string, connections: int}>
+     */
+    private function useByMonth(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $shares = DB::table('bills as b')->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
+            ->crossJoin(DB::raw("LATERAL generate_series(CAST(b.billing_period AS DATE) - make_interval(months => GREATEST(b.months_covered, 1) - 1), CAST(b.billing_period AS DATE), interval '1 month') AS gs(month)"))
+            ->where('b.status', '<>', BillStatus::Void->value) // as on the finance reports
+            ->whereBetween('b.billing_period', [$from->toDateString(), $to->addMonths(24)->toDateString()])
+            ->selectRaw('CAST(gs.month AS DATE) AS month, b.connection_id, r.is_estimated, b.months_covered > 1 AS shared, b.consumption / GREATEST(b.months_covered, 1) AS m3');
+
+        return DB::query()->fromSub($shares, 's')
+            ->whereBetween('s.month', [$from->toDateString(), $to->toDateString()])
+            ->groupBy('s.month')
+            ->selectRaw('s.month, SUM(s.m3) AS m3, COALESCE(SUM(s.m3) FILTER (WHERE s.is_estimated), 0) AS estimated, COALESCE(SUM(s.m3) FILTER (WHERE s.shared), 0) AS shared, COUNT(DISTINCT s.connection_id) AS connections')
+            ->get()
+            ->mapWithKeys(fn ($row) => [CarbonImmutable::parse((string) $row->month)->toDateString() => [
+                'm3' => Decimal::normalize((string) $row->m3, 4), 'estimated' => Decimal::normalize((string) $row->estimated, 4),
+                'shared' => Decimal::normalize((string) $row->shared, 4), 'connections' => (int) $row->connections,
+            ]])->all();
+    }
+
+    /**
+     * How many connections had a meter fitted and water on in each month (not disconnected all month): what
+     * each month's household water should come from.
+     *
+     * @return array<string, int>
+     */
+    private function connectionsWithWater(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $disconnectedAllMonth = "(SELECT e.event_type FROM connection_status_events e WHERE e.connection_id = i.connection_id AND e.event_type IN ('DISCONNECTION', 'RECONNECTION')"
+            ." AND CAST(e.effective_date AS DATE) <= CAST(gs.month AS DATE) ORDER BY e.effective_date DESC, e.id DESC LIMIT 1) = 'DISCONNECTION'"
+            ." AND NOT EXISTS (SELECT 1 FROM connection_status_events e2 WHERE e2.connection_id = i.connection_id AND e2.event_type = 'RECONNECTION'"
+            ." AND CAST(e2.effective_date AS DATE) > CAST(gs.month AS DATE) AND CAST(e2.effective_date AS DATE) < CAST(gs.month AS DATE) + interval '1 month')";
+
+        return DB::query()->fromRaw("generate_series(CAST(? AS DATE), CAST(? AS DATE), interval '1 month') AS gs(month)", [$from->toDateString(), $to->toDateString()])
+            ->join('meter_installations as i', fn ($join) => $join->whereRaw("CAST(i.installed_at AS DATE) < CAST(gs.month AS DATE) + interval '1 month'")
+                ->whereRaw('(i.removed_at IS NULL OR CAST(i.removed_at AS DATE) >= CAST(gs.month AS DATE))'))
+            ->whereRaw("NOT COALESCE(({$disconnectedAllMonth}), false)")
+            ->groupBy('gs.month')
+            ->selectRaw('CAST(gs.month AS DATE) AS month, COUNT(DISTINCT i.connection_id) AS connections')
+            ->pluck('connections', 'month')
+            ->mapWithKeys(fn ($count, $month) => [CarbonImmutable::parse((string) $month)->toDateString() => (int) $count])->all();
     }
 
     /** @return Month */
@@ -116,7 +169,7 @@ final class WaterBalance
         $to = CarbonImmutable::parse($to->toDateString())->startOfMonth();
         $perBill = DB::table('bills')
             ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
-            ->where('bills.status', '<>', 'VOID')
+            ->where('bills.status', '<>', BillStatus::Void->value)
             ->whereBetween('bills.billing_period', [$from->toDateString(), $to->toDateString()])
             ->groupBy('bills.id', 'bills.billing_period', 'bills.total_charges')
             ->selectRaw('bills.billing_period, bills.total_charges, LEAST(COALESCE(SUM(payment_allocations.amount), 0), bills.total_charges) AS paid');
@@ -152,7 +205,7 @@ final class WaterBalance
     {
         return array_values(DB::table('bills')
             ->join('connections', 'connections.id', '=', 'bills.connection_id')
-            ->where('bills.status', '<>', 'VOID')
+            ->where('bills.status', '<>', BillStatus::Void->value)
             ->whereDate('bills.billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
             ->groupByRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone')")
             ->selectRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone') AS zone, SUM(bills.consumption) AS m3, COUNT(DISTINCT bills.connection_id) AS connections")
@@ -169,7 +222,7 @@ final class WaterBalance
      */
     public function usageBands(CarbonInterface $period): array
     {
-        $consumptions = DB::table('bills')->where('status', '<>', 'VOID')
+        $consumptions = DB::table('bills')->where('status', '<>', BillStatus::Void->value)
             ->whereDate('billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
             ->pluck('consumption')
             ->map(fn ($m3) => Decimal::normalize((string) $m3, 4));
@@ -193,7 +246,7 @@ final class WaterBalance
         $previous = BusinessDate::today()->startOfMonth()->subMonth();
         $cap = (ReadingRound::isDone($previous) ? $previous : $previous->subMonth())->toDateString();
         $latest = DB::query()->fromSub(
-            DB::table('bills')->where('status', '<>', 'VOID')->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
+            DB::table('bills')->where('status', '<>', BillStatus::Void->value)->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
                 ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period')),
             'latest',
         )->max('period');
@@ -242,13 +295,15 @@ final class WaterBalance
     }
 
     /** @return Month */
-    private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, string $billed, bool $hasBills, bool $spread = false): array
+    /**
+     * @param  array{m3: string, estimated: string, shared: string, connections: int}|null  $use
+     * @return Month
+     */
+    private function balance(CarbonImmutable $period, ?string $extracted, ?string $domestic, ?string $bulk, ?array $use, int $expected): array
     {
         $warnings = [];
-        $comparable = ! $spread;
-        if ($spread) {
-            $warnings[] = 'Some household bills cover several months (missed readings), so this month\'s billed water is not one month\'s use: no loss is worked out.';
-        }
+        $hasBills = $use !== null;
+        $billed = $use['m3'] ?? '0.0000';
         foreach ([SourceMeter::EXTRACTION => 'borehole', SourceMeter::DOMESTIC => 'domestic homestead', SourceMeter::BULK_SUPPLY => 'bulk supply'] as $code => $label) {
             if (isset($this->startingPoints[$code][$period->toDateString()])) {
                 $warnings[] = 'The '.$label.' meter has no opening reading, so this first month counts everything it ever measured. Set its opening reading on Source readings.';
@@ -264,13 +319,14 @@ final class WaterBalance
 
         // A meter's first month without an opening reading is its lifetime total: no loss can be worked out from
         // it (it showed thousands of m³ "lost"), and none from a month with no bills issued yet (all of it "lost").
-        // Nor from a reading covering several months: that pumping set against one month's bills looked like a loss.
+        // Nor from a source reading covering several months: that pumping set against one month's bills looked
+        // like a loss. (Household bills covering several months are shared out by month of use instead.)
         $unknown = fn (string $code) => isset($this->startingPoints[$code][$period->toDateString()]) || ($this->gaps[$code][$period->toDateString()] ?? 1) > 1;
         $extractedKnown = $extracted !== null && ! $unknown(SourceMeter::EXTRACTION) && ! $unknown(SourceMeter::DOMESTIC);
         $bulkKnown = $bulk !== null && ! $unknown(SourceMeter::BULK_SUPPLY);
         $transmission = $extractedKnown && $bulkKnown ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), (string) $bulk, 4) : null;
-        $distribution = $bulkKnown && $hasBills && $comparable ? Decimal::subtract((string) $bulk, $billed, 4) : null;
-        $total = $extractedKnown && $hasBills && $comparable ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), $billed, 4) : null;
+        $distribution = $bulkKnown && $hasBills ? Decimal::subtract((string) $bulk, $billed, 4) : null;
+        $total = $extractedKnown && $hasBills ? Decimal::subtract(Decimal::subtract((string) $extracted, $used, 4), $billed, 4) : null;
         $nrw = $extractedKnown && Decimal::compare((string) $extracted, '0', 4) > 0 && $total !== null
             ? round((float) $total / (float) $extracted * 100, 1)   // a display percentage, never money
             : null;
@@ -285,6 +341,21 @@ final class WaterBalance
             $warnings[] = 'More water was billed than was pumped (after the homestead\'s use): check the borehole and homestead readings, and any estimated bills.';
         }
 
+        // How far the month can be trusted (only asked when a loss was worked out at all).
+        $reasons = [];
+        $coverage = $expected > 0 ? round(($use['connections'] ?? 0) / $expected * 100, 1) : null;
+        if ($hasBills && $coverage !== null && $coverage < self::FIRM_COVERAGE) {
+            $reasons[] = number_format($use['connections']).' of '.number_format($expected).' connections billed for this month so far.';
+        }
+        $share = fn (string $part) => Decimal::compare($billed, '0', 4) > 0 ? round((float) $part / (float) $billed * 100, 1) : 0.0;
+        if ($hasBills && $share($use['estimated']) > self::FIRM_ESTIMATED) {
+            $reasons[] = $share($use['estimated']).'% of the billed water is estimated, not read.';
+        }
+        if ($hasBills && $share($use['shared']) > self::FIRM_SHARED) {
+            $reasons[] = $share($use['shared']).'% of the billed water is shared out from bills covering several months (missed readings), assuming even use.';
+        }
+        $confidence = $total === null ? null : ($reasons === [] ? 'firm' : 'provisional');
+
         return [
             'period' => $period,
             'extracted' => $extracted,
@@ -295,9 +366,18 @@ final class WaterBalance
             'distributionLoss' => $distribution,
             'totalLoss' => $total,
             'nrw' => $nrw,
+            'nrw3' => null,
             'complete' => $extracted !== null,
             'hasBills' => $hasBills,
             'warnings' => $warnings,
+            'billedMeasured' => Decimal::subtract($billed, $use['estimated'] ?? '0', 4),
+            'billedEstimated' => $use['estimated'] ?? '0.0000',
+            'billedShared' => $use['shared'] ?? '0.0000',
+            'connectionsBilled' => $use['connections'] ?? 0,
+            'connectionsExpected' => $expected,
+            'coverage' => $coverage,
+            'confidence' => $confidence,
+            'reasons' => $reasons,
         ];
     }
 }

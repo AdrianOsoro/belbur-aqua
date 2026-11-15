@@ -94,7 +94,7 @@ new class extends Component
 @php($methodLabels = \App\Models\Payment::METHOD_LABELS)
 @php($tz = \App\Support\BusinessDate::timezone())
 <div>
-    <flux:heading size="lg">Payments</flux:heading>
+    <flux:heading level="2" size="lg">Payments</flux:heading>
 
     @if (session('payment-status'))
         <x-ui.notice variant="success" class="mt-3">{{ session('payment-status') }}</x-ui.notice>
@@ -166,7 +166,7 @@ new class extends Component
         @if ($selected)
             <form wire:submit="save" class="space-y-5">
                 <div>
-                    <flux:heading size="lg">{{ $mode === 'move' ? 'Move payment to another customer' : 'Reverse payment' }}</flux:heading>
+                    <flux:heading level="2" size="lg">{{ $mode === 'move' ? 'Move payment to another customer' : 'Reverse payment' }}</flux:heading>
                     <flux:text class="mt-1">
                         <x-ui.money :amount="(string) $selected->amount" /> · {{ $methodLabels[$selected->method] ?? $selected->method }}
                         @if ($selected->transaction_reference) · {{ $selected->transaction_reference }} @endif

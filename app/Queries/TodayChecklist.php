@@ -91,7 +91,7 @@ final class TodayChecklist
         $failed = SmsMessage::query()->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->count();
         $add('sms-failed', $failed > 0, 'amber', 'chat-bubble-left-right', $failed.' '.($failed > 1 ? 'texts' : 'text').' did not reach the customer this week.', 'See which', route('admin.messages.index', ['status' => 'FAILED']),
             fn () => SmsMessage::query()->with('customer:id,name')->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->latest('updated_at')->limit(self::ROWS)->get()
-                ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim(str_replace('_', ' ', $m->kind).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
+                ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim((SmsMessage::KINDS[$m->kind] ?? str_replace('_', ' ', $m->kind)).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
 
         $unconfirmed = SmsMessage::query()->where(fn ($q) => $q->where('status', SmsMessage::UNCONFIRMED)
             ->orWhere(fn ($q) => $q->where('status', SmsMessage::SENDING)->where('updated_at', '<', now()->subMinutes(SmsMessage::STALE_SENDING_MINUTES))))
@@ -112,8 +112,8 @@ final class TodayChecklist
         $add('mpesa-matched', $matched > 0, 'amber', 'banknotes', $matched.' M-Pesa '.($matched > 1 ? 'payments are' : 'payment is').' matched to a customer but not recorded yet.', 'Record them', route('admin.payments.mpesa').'#queue-heading');
 
         // Only texts that would still be sent: one for a bill past its due date is skipped when released.
-        $held = SmsMessage::query()->where('status', SmsMessage::HELD)->where(fn ($q) => $q->where('subject', 'like', 'bill:%:corrected:%')
-            ->orWhereIn('subject', DB::table('bills')->where('due_date', '>=', $today->toDateString())->selectRaw("CONCAT('bill:', id)")))->count();
+        $held = SmsMessage::query()->where('status', SmsMessage::HELD)->where(fn ($q) => $q->where('subject_type', 'bill_correction')
+            ->orWhere(fn ($q) => $q->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->where('due_date', '>=', $today->toDateString())->select('id'))))->count();
         $add('held', $held > 0, 'amber', 'chat-bubble-left-right', $held.' bill '.($held > 1 ? 'texts are' : 'text is').' waiting for you to approve. Check the readings, then send.', 'Approve texts', route('admin.messages.bills'));
 
         $ready = $this->readyToReconnect()->count();

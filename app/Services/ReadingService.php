@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -112,7 +113,7 @@ class ReadingService
                 // to bill" made it look settled, against what the estimate screen said.)
                 $replaced = MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists();
                 // (A month already billed on the old meter is settled: "billed with its first reading" said otherwise.)
-                if (Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->where('status', '<>', 'VOID')->exists()) {
+                if (Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', $billingPeriod->toDateString())->where('status', '<>', BillStatus::Void->value)->exists()) {
                     throw ValidationException::withMessages(['billingPeriod' => $billingPeriod->format('F Y').' is already billed (on the earlier meter).']);
                 }
                 throw ValidationException::withMessages(['billingPeriod' => $replaced

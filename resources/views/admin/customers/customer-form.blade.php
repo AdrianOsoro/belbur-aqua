@@ -2,7 +2,7 @@
 <flux:modal wire:model.self="showForm" variant="flyout" class="w-full max-w-md" wire:close="cancelForm">
     <form wire:submit="saveCustomer" class="space-y-5">
         <div>
-            <flux:heading size="lg">{{ $editingCustomerId ? 'Edit customer details' : 'Add customer' }}</flux:heading>
+            <flux:heading level="2" size="lg">{{ $editingCustomerId ? 'Edit customer details' : 'Add customer' }}</flux:heading>
             <flux:text class="mt-1">
                 {{ $editingCustomerId ? 'Connections, zones and addresses are changed under Connections and meters.' : 'A customer number is given automatically. Add their water connection and meter afterwards on their page.' }}
             </flux:text>

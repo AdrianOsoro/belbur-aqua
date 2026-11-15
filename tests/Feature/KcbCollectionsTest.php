@@ -125,6 +125,10 @@ it('splits and assigns from suggestions on the M-Pesa page', function () {
         ->call('startSplit', $split->id)
         ->set('parts.0.customer', 'cus-0102')->set('parts.0.amount', '1,000')
         ->set('parts.1.customer', 'CON-CUS-0103')->set('parts.1.amount', '100')
+        // Who each number is, and what is left, before anything is recorded.
+        ->assertSee('→ '.Customer::query()->where('customer_number', 'CUS-0102')->value('name').' (CUS-0102)')
+        ->assertSee('KES 1,100.00 entered of KES 1,200.00: KES 100.00 left to place.')
+        ->set('parts.2.customer', 'CUS-9999')->assertSee('No customer has this number.')->set('parts.2.customer', '')
         ->call('split')->assertHasErrors('split')
         ->set('parts.1.amount', '200')->call('split')->assertHasNoErrors();
 
@@ -135,10 +139,13 @@ it('splits and assigns from suggestions on the M-Pesa page', function () {
 it('tells customers to pay to the KCB Paybill and account, on bills and in texts', function () {
     $bill = Bill::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $this->jane->id))->sole();
     $this->actingAs($this->admin)->get(route('admin.billing.bills.print', $bill))
-        ->assertSee('Paybill <strong>522533</strong>, Account <strong>8104670</strong>', false)
+        ->assertSee('Paybill <strong>522533</strong>, Account <strong>8104670#CUS0101</strong>', false)
         ->assertSee('Your customer number is <strong>CUS-0101</strong>', false)
         ->assertSee('KRA PIN P000000000K')->assertSee('Connecting Communities to Clean Water');
 
+    // The customer's number after "#" (KCB's documented till#reference form), so the payment says who paid.
+    expect(MessageTemplate::render('Pay via M-Pesa {pay}', $this->jane))->toBe('Pay via M-Pesa Paybill 522533, Account 8104670#CUS0101');
+    config(['billing.business.mpesa_account_reference' => false]);
     expect(MessageTemplate::render('Pay via M-Pesa {pay}', $this->jane))->toBe('Pay via M-Pesa Paybill 522533, Account 8104670');
 });
 
@@ -154,14 +161,14 @@ it('holds bill texts for review, then sends them with the latest figures unless 
     $this->actingAs($this->admin);
 
     $page = Livewire::test('admin.billing.billing-run')->set('month', '2026-11')
-        ->assertSee('Bill texts to review · 2')->assertSee('Arrears: KES 1,200.00');
+        ->assertSee('Bill texts to review · 2')->assertSee('Arrears KES 1,200.00');
     $peterText = SmsMessage::query()->where('customer_id', $this->peter->id)->where('kind', 'bill_issued')->sole();
     $page->call('editText', $peterText->id)->set('textBody', 'Dear Peter, your November bill is ready.')->call('saveText')
         ->call('sendTexts')->assertDispatched('toast')->assertDontSee('Bill texts to review');
 
     $jane = SmsMessage::query()->where('customer_id', $this->jane->id)->where('kind', 'bill_issued')->sole();
     expect($jane->status)->toBe('LOGGED')
-        ->and($jane->body)->toContain('Arrears: KES 0.00 | TOTAL DUE: KES 700.00') // refreshed after her payment
+        ->and($jane->body)->toContain('Bill KES 700.00. TOTAL DUE KES 700.00') // refreshed after her payment
         ->and($peterText->fresh())->status->toBe('LOGGED')->body->toBe('Dear Peter, your November bill is ready.');
 });
 

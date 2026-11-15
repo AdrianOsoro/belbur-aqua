@@ -29,8 +29,12 @@ class PrintableDocumentController extends Controller
         abort_unless(preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) === 1, 404);
         $period = CarbonImmutable::createFromFormat('!Y-m', $month);
         $zone = filled($request->query('zone')) ? (string) $request->query('zone') : null;
+        // In parts of BillingDocuments::printPart() bills, each its own document (one zone at a time works too).
+        $parts = max(1, (int) ceil($this->documents->countForMonth($period, $zone) / BillingDocuments::printPart()));
+        $part = min($parts, max(1, (int) $request->query('part', '1')));
 
-        return view('documents.bills', ['month' => $period, 'zone' => $zone, 'documents' => $this->documents->billsForMonth($period, $zone)]);
+        return view('documents.bills', ['month' => $period, 'zone' => $zone, 'part' => $part, 'parts' => $parts,
+            'documents' => $this->documents->billsForMonth($period, $zone, $parts > 1 ? $part : null)]);
     }
 
     public function receipt(Payment $payment): View

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Weekly proof that the backups work: download the newest database backup from S3, verify its checksum,
-# restore it into a scratch database, check that customers, bills, payments and readings are all there,
-# then delete the scratch database and report to the app's Backups page.
+# restore it into a scratch database, check that customers, bills, payments and readings are all there, that
+# its money adds up and that the newest meter photos it refers to are in the file backup, then delete the
+# scratch database and report to the app's Backups page.
 #
 # Runs as root from /etc/cron.d/belbur-backup. Never touches the live database except to count rows.
 # Settings: /etc/belbur-backup.env. See DEPLOYMENT.md §8.
@@ -100,7 +101,30 @@ for table in "${TABLES[@]}"; do
 done
 latest_payment=$(scratch_sql "SELECT COALESCE(TO_CHAR((MAX(created_at) AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Nairobi', 'DD Mon HH24:MI'), 'none') FROM payments")
 
+# The money adds up in the restored copy (review item 14): no payment allocated beyond its amount, no bill beyond
+# its charges. Counts only: a doctored dump cannot make these run anything.
+step="checking the restored money adds up"
+over_paid=$(scratch_sql "SELECT COUNT(*) FROM (SELECT p.id FROM payments p JOIN payment_allocations a ON a.payment_id = p.id GROUP BY p.id, p.amount HAVING SUM(a.amount) > p.amount) x")
+over_billed=$(scratch_sql "SELECT COUNT(*) FROM (SELECT b.id FROM bills b JOIN payment_allocations a ON a.bill_id = b.id GROUP BY b.id, b.total_charges HAVING SUM(a.amount) > b.total_charges) x")
+if [ "$over_paid" != "0" ] || [ "$over_billed" != "0" ]; then
+    step="checking the restored money: $over_paid payments allocated beyond their amount, $over_billed bills beyond their charges"
+    false
+fi
+
+# The files the database points to are in the backup too: the newest meter photos recorded before the backup.
+# Paths come from the (untrusted) dump, so only plain ones are used, and always as one quoted argument.
+step="checking meter photos are in the file backup"
+photos_checked=0
+while IFS= read -r photo; do
+    [[ "$photo" =~ ^[A-Za-z0-9/_.-]+$ && "$photo" != *..* ]] || continue
+    if ! aws s3 ls "s3://$BACKUP_BUCKET/files/reading-photos/$photo" >/dev/null 2>&1; then
+        step="checking meter photos: reading-photos/$photo is in the database backup but not in s3://$BACKUP_BUCKET/files/"
+        false
+    fi
+    photos_checked=$((photos_checked + 1))
+done < <(scratch_sql "SELECT photo_path FROM meter_readings WHERE photo_path IS NOT NULL AND created_at <= TIMESTAMPTZ '$taken' - INTERVAL '$MARGIN_MINUTES minutes' ORDER BY created_at DESC LIMIT 20")
+
 trap - ERR
-detail="Restored $(basename "$key") (taken $taken): $(IFS=,; echo "${summary[*]}" | sed 's/,/, /g'). Newest payment: $latest_payment."
+detail="Restored $(basename "$key") (taken $taken): $(IFS=,; echo "${summary[*]}" | sed 's/,/, /g'). Newest payment: $latest_payment. Money adds up; $photos_checked newest meter photos found in the file backup."
 echo "$(date -u +%FT%TZ) restore check OK: $detail"
 report OK "s3://$BACKUP_BUCKET/$key" "$detail"

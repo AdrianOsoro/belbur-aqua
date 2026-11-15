@@ -68,7 +68,7 @@ new #[Title('Staff')] class extends Component
         $adding = $this->editingId === 0;
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique(User::class)->ignore($adding ? null : $this->editingId)],
+            'email' => ['required', 'string', 'email', 'max:255', 'not_regex:/\.invalid$/i', Rule::unique(User::class)->ignore($adding ? null : $this->editingId)],
             'role' => ['required', Rule::in(array_keys(StaffService::ROLES))],
             ...($adding ? ['password' => $this->passwordRules()] : []),
         ]);
@@ -100,7 +100,7 @@ new #[Title('Staff')] class extends Component
     public function with(): array
     {
         return [
-            'staff' => User::query()->orderByDesc('active')->orderBy('role')->orderBy('name')->get(),
+            'staff' => User::query()->where('is_system', false)->orderByDesc('active')->orderBy('role')->orderBy('name')->get(),
             'roles' => StaffService::ROLES,
             'me' => Auth::id(),
         ];
@@ -123,10 +123,10 @@ new #[Title('Staff')] class extends Component
     @if ($editingId !== null || $resettingId !== null)
         <form wire:submit="{{ $resettingId !== null ? 'resetPassword' : 'save' }}" class="space-y-4 rounded-xl border p-5">
             @if ($resettingId !== null)
-                <flux:heading size="lg">Reset password for {{ $staff->firstWhere('id', $resettingId)?->name }}</flux:heading>
+                <flux:heading level="2" size="lg">Reset password for {{ $staff->firstWhere('id', $resettingId)?->name }}</flux:heading>
                 <flux:text>Give them this temporary password; they can change it under Settings → Security. They are signed out everywhere.</flux:text>
             @else
-                <flux:heading size="lg">{{ $editingId === 0 ? 'Add a staff member' : 'Edit '.$staff->firstWhere('id', $editingId)?->name }}</flux:heading>
+                <flux:heading level="2" size="lg">{{ $editingId === 0 ? 'Add a staff member' : 'Edit '.$staff->firstWhere('id', $editingId)?->name }}</flux:heading>
                 <div class="grid gap-4 md:grid-cols-3">
                     <flux:input wire:model="name" label="Full name" required />
                     <flux:input wire:model="email" type="email" label="Email (used to sign in)" required />

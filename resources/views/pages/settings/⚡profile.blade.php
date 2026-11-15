@@ -37,7 +37,7 @@ new #[Title('Profile settings')] class extends Component {
         try {
             $validated = $this->validate([
                 'name' => ['required', 'string', 'max:255'],
-                'email' => ['required', 'string', 'email', 'max:255', Rule::unique(User::class)->ignore($user->id)],
+                'email' => ['required', 'string', 'email', 'max:255', 'not_regex:/\.invalid$/i', Rule::unique(User::class)->ignore($user->id)],
             ]);
 
             if ($validated['email'] !== $user->email) {

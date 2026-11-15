@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
-use App\Jobs\AdvanceReconnections;
+use App\Enums\AdjustmentType;
+use App\Enums\BillStatus;
+use App\Events\PaymentRecorded;
 use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
@@ -15,8 +17,6 @@ use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Models\User;
 use App\Mpesa\MpesaPayments;
-use App\Queries\CollectionsWorklist;
-use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
@@ -85,14 +85,14 @@ class PaymentService
             $query->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
             if ($table === 'bills') {
                 $query->whereIn('connection_id', Connection::query()->where('customer_id', $customer->id)->select('id'));
-                $query->where('status', '!=', 'VOID');
+                $query->where('status', '!=', BillStatus::Void->value);
             } else {
                 $query->where('customer_id', $customer->id);
             }
             if ($table === 'account_adjustments') {
-                $query->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
+                $query->whereIn('type', [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value])
                     // Not an undone debit: payments went to it while the water bills stayed overdue.
-                    ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments undone WHERE undone.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id))");
+                    ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments undone WHERE undone.undoes_adjustment_id = account_adjustments.id)');
             }
             $union = $union === null ? $query : $union->unionAll($query);
         }
@@ -107,7 +107,7 @@ class PaymentService
                 ->where($charge, '>', $allocated)
                 // Not a waived fee: it took payments meant for water bills, which then stayed overdue.
                 ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as waived')
-                    ->whereRaw("waived.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id)")));
+                    ->whereRaw('waived.waives_service_fee_id = service_fees.id')));
         }
 
         return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
@@ -146,12 +146,12 @@ class PaymentService
                     $billIds[] = $allocation->bill_id;
                 }
             }
-            foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', 'VOID')->orderBy('id')->lockForUpdate()->get() as $bill) {
+            foreach (Bill::query()->whereIn('id', array_unique($billIds))->where('status', '<>', BillStatus::Void->value)->orderBy('id')->lockForUpdate()->get() as $bill) {
                 $allocated = (string) $bill->paymentAllocations()->sum('amount');
                 $bill->update(['status' => match (true) {
                     Decimal::compare($allocated, (string) $bill->total_charges) >= 0 => 'PAID',
-                    Decimal::compare($allocated, '0') > 0 => 'PARTIALLY_PAID',
-                    default => 'UNPAID',
+                    Decimal::compare($allocated, '0') > 0 => BillStatus::PartiallyPaid->value,
+                    default => BillStatus::Unpaid->value,
                 }]);
             }
             $this->applyCustomerCredit($customer);
@@ -230,7 +230,7 @@ class PaymentService
             foreach ($charges as $charge) {
                 if ($charge->target_type === 'bill_id' && ($charge->changed ?? false)) {
                     Bill::query()->whereKey($charge->id)->update([
-                        'status' => Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0 ? 'PAID' : 'PARTIALLY_PAID',
+                        'status' => Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0 ? 'PAID' : BillStatus::PartiallyPaid->value,
                     ]);
                 }
             }
@@ -298,7 +298,7 @@ class PaymentService
         if ($fresh->customer_id !== $customer->id || $fresh->connection_id !== $stored->connection_id) {
             throw ValidationException::withMessages(['amount' => 'The selected charge ownership changed. Please retry.']);
         }
-        if ($fresh instanceof AccountAdjustment && ! in_array($fresh->type, ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'], true)) {
+        if ($fresh instanceof AccountAdjustment && ! in_array($fresh->type, [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value], true)) {
             throw ValidationException::withMessages(['amount' => 'Only opening balances and debit adjustments can receive allocations.']);
         }
 
@@ -334,7 +334,7 @@ class PaymentService
         $allocated = (string) $bill->paymentAllocations()->sum('amount');
         $status = Decimal::compare($allocated, (string) $bill->total_charges) >= 0
             ? 'PAID'
-            : (Decimal::compare($allocated, '0') > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
+            : (Decimal::compare($allocated, '0') > 0 ? BillStatus::PartiallyPaid->value : BillStatus::Unpaid->value);
         if ($bill->status !== $status) {
             $bill->update(['status' => $status]);
         }
@@ -348,7 +348,7 @@ class PaymentService
         if ($connection->customer_id !== $customer->id || $freshBill->connection_id !== $connection->id) {
             throw ValidationException::withMessages(['amount' => $message]);
         }
-        if ($freshBill->status === 'VOID') {
+        if ($freshBill->status === BillStatus::Void->value) {
             throw ValidationException::withMessages(['amount' => 'Void bills cannot receive payment allocations.']);
         }
 
@@ -463,6 +463,67 @@ class PaymentService
         }
 
         return true;
+    }
+
+    /**
+     * The payment (or M-Pesa receipt) already carrying a typed reference, described for Record payment's warning
+     * and confirmation box; null when unused. What the screen warns about before saving: assertReferenceUnused()
+     * still decides when it is saved.
+     *
+     * @return array{label: string, same_customer: bool, message?: string, confirm?: string|null}|null
+     */
+    public function referenceInUse(string $method, string $typed, ?int $customerId): ?array
+    {
+        $key = strtoupper(trim((string) preg_replace('/\s+/', $method === 'MPESA' ? '' : ' ', $typed)));
+        if (mb_strlen($key) < 4) {
+            return null;
+        }
+        // A reversed payment no longer uses its code: "reverse, then record correctly" must work.
+        $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', $method)
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
+        if ($existing->isEmpty()) {
+            // A bank or cash reference that is a known M-Pesa receipt code: confirm it is a different payment
+            // (the server asks; the screen offered no way to confirm).
+            if ($method !== 'MPESA' && (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])->exists()
+                || Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->exists())) {
+                return ['label' => 'the M-Pesa receipt '.$key, 'same_customer' => false,
+                    'message' => $key.' is an M-Pesa receipt code. If this money came by M-Pesa, choose M-Pesa; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa code already recorded as a bank or cash payment: most likely the same money (the server
+            // asks to confirm; the screen offered no box, so a different payment could never be recorded).
+            if ($method === 'MPESA' && ($other = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+                ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->first()) !== null) {
+                return ['label' => $other->payment_number, 'same_customer' => false,
+                    'message' => $key.' is already recorded as a '.strtolower((string) $other->method).' payment ('.$other->payment_number.' for '.$other->customer?->customer_number.'). If that was this M-Pesa money, it is recorded already; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa receipt waiting on the M-Pesa page for another customer: recording it here for this one
+            // put the money on the wrong account unseen.
+            if ($method === 'MPESA' && ($row = MpesaTransaction::query()->with('customer:id,customer_number')->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->whereIn('status', [MpesaTransaction::MATCHED])->whereNotNull('customer_id')->where('customer_id', '!=', $customerId)->first()) !== null) {
+                return ['label' => $key, 'same_customer' => false,
+                    'message' => 'M-Pesa '.$key.' is waiting on the M-Pesa page, matched to '.$row->customer?->customer_number.' (the account number the payer typed). If it really is this customer\'s, tick the box below.',
+                    'confirm' => 'This really is this customer\'s payment'];
+            }
+            // An M-Pesa receipt set aside on the M-Pesa page as not a customer payment: recorded only once confirmed.
+            if ($method === 'MPESA' && ($ignored = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->where(fn ($q) => $q->where('status', MpesaTransaction::IGNORED)->orWhereNotNull('mpesa_reversed_at'))->orderByRaw('mpesa_reversed_at IS NULL')->orderByDesc('id')->first()) !== null) {
+                return $ignored->mpesa_reversed_at !== null
+                    ? ['label' => 'M-Pesa reversed '.$key, 'same_customer' => false, 'message' => 'M-Pesa reversed '.$key.': no money was received for it, so it cannot be recorded as a payment.', 'confirm' => null]
+                    : ['label' => 'M-Pesa '.$key, 'same_customer' => false, 'message' => 'M-Pesa '.$key.' was marked as not a customer payment ('.trim((string) $ignored->note).'). If it really is this customer\'s payment, tick the box below.',
+                        'confirm' => 'This really is this customer\'s payment'];
+            }
+
+            return null;
+        }
+        $first = $existing->first();
+
+        return [
+            'label' => $first->payment_number.' for '.$first->customer->customer_number.' on '.$first->paid_at->timezone(BusinessDate::timezone())->format('j M Y')
+                .($existing->count() > 1 ? ' and '.($existing->count() - 1).' more' : ''),
+            'same_customer' => $customerId !== null && $existing->contains('customer_id', $customerId),
+        ];
     }
 
     /** The receipt's lock: taken before any customer lock, by every path that records or moves a payment. */
@@ -620,19 +681,11 @@ class PaymentService
                     }
                 }
                 $this->applyCustomerCredit($customer);
-                // Paid enough to stop being due: take them off the field list straight away.
-                app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
-                // A disconnected customer paying: move their reconnection on once this payment is committed.
-                if (config('billing.reconnection_automatic', false) && Connection::query()->where('customer_id', $customer->id)->where('status', 'DISCONNECTED')->exists()) {
-                    AdvanceReconnections::dispatch($customer->id)->afterCommit();
-                }
-                // Sent after commit, and never blocks the payment. (Not for a receipt re-dated out of a closed month: it is
-                // weeks old, and the text would thank them for a payment on a day they did not pay.)
-                // (Nor a move of one, which carries the note: the new owner was thanked for a payment that day.)
+                // What follows (field list, reconnection, receipt text): App\Reactions. No thank-you for a receipt
+                // re-dated out of a closed month: it is weeks old, and the text would thank them for a payment on a
+                // day they did not pay. (Nor a move of one, which carries the note.)
                 $redated = $redated || str_contains((string) $notes, 'was closed, so it is recorded today');
-                if (! $redated) {
-                    app(CustomerNotifications::class)->paymentReceived($payment);
-                }
+                event(new PaymentRecorded($payment, $customer, thankCustomer: ! $redated));
 
                 return $payment;
             });

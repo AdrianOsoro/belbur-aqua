@@ -26,6 +26,8 @@ new class extends Component
     public $photo = null;
 
     public string $search = '';
+    /** Set only on the server (selectConnection, mount), which allow agents active connections only. */
+    #[Locked]
     public ?int $selectedConnectionId = null;
     #[Locked]
     public ?int $selectedInstallationId = null;
@@ -51,8 +53,6 @@ new class extends Component
     public array $pendingConfirmation = [];
 
     /** m³ a month above which a meter's first bill is checked before saving (no usual use to compare with yet). */
-    private const FIRST_BILL_CEILING = 30;
-
     public function mount(): void
     {
         $this->billingPeriod = \App\Support\ReadingRound::openMonth()->toDateString();
@@ -151,6 +151,9 @@ new class extends Component
         $this->currentReading = '';
         $this->operationalContext = '';
         $this->notes = '';
+        // Back up to the form with the reading box ready: after saving at the bottom of a long page, the
+        // next meter opened with the screen still scrolled down at the recent readings.
+        $this->dispatch('reading-form-opened');
     }
 
     public function clearSelection(): void
@@ -239,37 +242,14 @@ new class extends Component
             return;
         }
 
-        // Far above this meter's usual use: most likely a misread or a typo (42.0 for 4.20 became a KES 8,705
-        // bill). It is saved only once someone has checked the dial and ticked the box.
-        // A meter with no bills yet has no usual use: compare with a ceiling per month instead (400 m³ typed on a
-        // new meter became a KES 90,200 bill with no question asked).
-        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
-            // (A usual use of 0, a vacant house, is no measure either: it got no question at all.)
-            && (float) (app(\App\Queries\MeterReadings::class)->typicalConsumption($installation) ?? 0) <= 0) {
-            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
-            $used = (float) $this->currentReading - (float) $previous;
-            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
-            $ceiling = self::FIRST_BILL_CEILING * $months;
-            if ($used > $ceiling) {
-                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ on this meter\'s first bill, more than '.$ceiling
-                    .' m³. Check the dial and the starting reading ('.\App\Support\Decimal::format($previous, 2).'). If the number is right, tick "I have checked the reading" and save again.');
-
-                return;
-            }
-        }
-        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
-            && ($typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation)) !== null && (float) $typical > 0) {
-            // The reading before this month (an estimate for this month itself would be replaced, not added to).
-            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
-            $used = (float) $this->currentReading - (float) $previous;
-            // A reading after missed months covers all of them: compare with the usual use for that many months.
-            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
-            $usual = (float) $typical * $months;
-            if ($used >= 5 && $used > 3 * $usual) {
-                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³, more than three times the usual '.\App\Support\Decimal::format((string) round($usual, 2), 2)
-                    .' m³'.($months > 1 ? ' for '.$months.' months' : '').'. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+        // Far above this meter's usual use (or, on a new meter, above a ceiling per month): most likely a misread
+        // or a typo. Saved only once someone has checked the dial and ticked the box (ConsumptionCheck).
+        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse) {
+            $check = app(\App\Services\ConsumptionCheck::class);
+            $period = \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth();
+            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, $period);
+            if (($why = $check->tooHigh($installation, $this->currentReading, $check->previousReading($installation, $period), $months)) !== null) {
+                $this->addError('confirmHighUse', $why);
 
                 return;
             }
@@ -325,15 +305,19 @@ new class extends Component
                 $this->dispatch('toast', message: $this->successMessage, type: 'success');
             }
             $this->billNumber = $bill?->bill_number;
+            $this->dispatch('reading-saved', connection: $connection->id); // the kept draft is no longer needed
             $this->pendingConfirmation = [];
+            $savedValue = str_contains($this->currentReading, '.') ? rtrim(rtrim($this->currentReading, '0'), '.') : $this->currentReading;
+            $savedUse = $bill !== null ? ' ('.\App\Support\Decimal::format((string) $bill->consumption, 1).' m³ used)' : '';
             $this->currentReading = '';
             // Walking the round: straight on to the next meter.
             $saved = $this->successMessage;
             $doneName = $connection->customer?->name;
             if ($walk !== [] && $this->openNextAfter($connection->id, $walk)) {
-                $this->successMessage = 'Saved '.$doneName.'. Now showing the next meter on the list.';
+                // The figure saved, so a typo (1425 for 1245) can still be caught once the next meter is open.
+                $this->successMessage = 'Saved '.$savedValue.' m³'.$savedUse.' for '.$doneName.'. Now showing the next meter on the list.';
                 $this->billNumber = null;
-                $this->dispatch('toast', message: 'Saved '.$doneName.'. Next meter opened.', type: 'success');
+                $this->dispatch('toast', message: 'Saved '.$savedValue.' m³'.$savedUse.' for '.$doneName.'. Next meter opened.', type: 'success');
             } elseif ($walk !== []) {
                 // That was the last meter on the round: keep its bill on screen and say so.
                 $this->successMessage = $saved.' All done: every meter on the list is read.';
@@ -483,10 +467,12 @@ new class extends Component
             label="Search"
             placeholder="Name, number or meter"
         />
+        {{-- On a slow field connection the old results stayed tappable with no sign a new search was running. --}}
+        <div wire:loading.flex wire:target="search" class="items-center gap-2 text-sm text-zinc-500"><flux:icon.loading class="size-4" /> Searching…</div>
 
         @if (strlen(trim($search)) >= 2)
 
-            <div class="space-y-2">
+            <div class="space-y-2" wire:loading.class="pointer-events-none opacity-60" wire:target="search">
 
                 @forelse ($connections as $connection)
 
@@ -541,7 +527,7 @@ new class extends Component
 
             <section aria-labelledby="route-heading" class="space-y-3">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                    <flux:heading id="route-heading" size="lg">Still to read for {{ $routeMonth->format('F') }}</flux:heading>
+                    <flux:heading level="2" id="route-heading" size="lg">Still to read for {{ $routeMonth->format('F') }}</flux:heading>
                     <flux:text>{{ number_format($stillToRead->total()) }} {{ Str::plural('meter', $stillToRead->total()) }}, in walking order by zone</flux:text>
                 </div>
                 @if ($stillToRead->isEmpty())
@@ -582,7 +568,7 @@ new class extends Component
 
             <div class="flex items-start justify-between">
                 <div>
-                    <flux:heading size="lg">
+                    <flux:heading level="2" size="lg">
                         {{ $selectedConnection->customer->name }}
                     </flux:heading>
 
@@ -609,7 +595,8 @@ new class extends Component
                 </flux:button>
             </div>
 
-            <div class="grid gap-4 md:grid-cols-2">
+            {{-- Two columns on a phone too: one column pushed the reading box below the fold at every meter. --}}
+            <div class="grid grid-cols-2 gap-x-4 gap-y-3">
 
                 <div>
                     <div class="text-sm text-zinc-500">
@@ -661,7 +648,13 @@ new class extends Component
 
 @else
 
-<form wire:submit="recordReading" class="space-y-5 pt-4">
+<form wire:submit="recordReading" class="scroll-mt-4 space-y-5 pt-4"
+    x-data="{ photoBusy: false }"
+    x-on:reading-form-opened.window="$nextTick(() => {
+        $el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        const box = $el.querySelector('[data-reading-input]');
+        (box?.matches('input') ? box : box?.querySelector('input'))?.focus({ preventScroll: true });
+    })">
     @if ($lastEstimate?->is_estimated)
         <div role="status" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
             <strong>The last bill ({{ $lastEstimate->billing_period->format('F Y') }}) was ESTIMATED</strong> at {{ $lastEstimate->reading_value }} ({{ $lastEstimate->estimate_basis }}).
@@ -712,6 +705,13 @@ new class extends Component
     @endcannot
     @error('billingPeriod')<flux:text class="-mt-3 text-red-600">{{ $message }}</flux:text>@enderror
 
+    {{-- The typed reading is kept in this browser tab until it is saved: a session that expired over lunch made
+         Save reload the page, and the number typed at the meter was lost. Restored if this meter opens empty again. --}}
+    <div wire:key="reading-draft-{{ $selectedConnectionId }}"
+        x-data="{ key: 'belbur-reading-{{ $selectedConnectionId }}' }"
+        x-init="try { const kept = sessionStorage.getItem(key); if (kept && ! $wire.currentReading) { $wire.currentReading = kept } } catch (e) {}"
+        x-on:input="if ($event.target.closest('[data-reading-input]')) { try { sessionStorage.setItem(key, $event.target.value) } catch (e) {} }"
+        x-on:reading-saved.window="try { sessionStorage.removeItem('belbur-reading-' + $event.detail.connection) } catch (e) {}">
     <flux:input
         wire:model="currentReading"
         data-reading-input
@@ -721,8 +721,10 @@ new class extends Component
         step="0.0001"
         min="0"
         label="Meter reading (m³)"
+        :description="$previousReading !== null ? 'Last billing reading: '.$previousReading : null"
         placeholder="Number shown on the meter"
     />
+    </div>
 
     {{-- Live check while typing: water used since the last bill, and a warning for unlikely numbers.
          Advice only; the server still decides what can be saved. --}}
@@ -773,17 +775,25 @@ new class extends Component
 
     {{-- The photo is shrunk in the browser first (resources/js/app.js), so it uploads quickly over mobile data. --}}
     {{-- Keyed by meter: the browser kept the last file name in the field on the next meter, though nothing was attached. --}}
-    <div class="space-y-2" x-data="{ uploading: false, failed: false }" wire:key="photo-{{ $selectedConnectionId }}">
-        <flux:input type="file" accept="image/*" capture="environment" label="Photo of the meter (optional)" description="Shows the dial clearly; kept with the reading in case it is questioned."
+    {{-- photoBusy (on the form) covers the shrinking too, which takes a few seconds on a cheap phone: saving then
+         stored the reading without its photo, and the late upload landed on the next meter's form. --}}
+    <div class="space-y-2" x-data="{ failed: false }" wire:key="photo-{{ $selectedConnectionId }}">
+        <flux:input type="file" accept="image/*" capture="environment"
+            :label="Gate::allows('manage') ? 'Photo of the meter (optional)' : 'Photo of the meter'"
+            :description="Gate::allows('manage') || ! config('sms.bill_review')
+                ? 'Shows the dial clearly; kept with the reading in case it is questioned.'
+                : 'Take one so the bill text goes straight to the customer. Without a photo the text waits for the office to check the reading.'"
             x-on:change="
                 const file = $event.target.files[0];
                 if (! file) return;
-                uploading = true; failed = false;
+                const forMeter = $wire.selectedConnectionId;
+                photoBusy = true; failed = false;
                 let upload = file;
                 try { upload = await window.belburShrinkPhoto(file); } catch (e) { upload = file; }
-                $wire.upload('photo', upload, () => { uploading = false }, () => { uploading = false; failed = true });
+                if ($wire.selectedConnectionId !== forMeter) { photoBusy = false; return; }
+                $wire.upload('photo', upload, () => { photoBusy = false }, () => { photoBusy = false; failed = true });
             " />
-        <p x-show="uploading" x-cloak class="text-sm text-zinc-500">Uploading photo…</p>
+        <p x-show="photoBusy" x-cloak class="text-sm text-zinc-500">Uploading photo…</p>
         <p x-show="failed" x-cloak class="text-sm text-red-700">The photo did not upload. Check the signal and choose it again.</p>
         @if ($photo && method_exists($photo, 'isPreviewable') && $photo->isPreviewable())
             <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
@@ -815,8 +825,10 @@ new class extends Component
         type="submit"
         variant="primary"
         wire:loading.attr="disabled"
+        x-bind:disabled="photoBusy"
     >
-        <span wire:loading.remove wire:target="recordReading">
+        <span x-show="photoBusy" x-cloak>Waiting for the photo…</span>
+        <span wire:loading.remove wire:target="recordReading" x-show="! photoBusy">
             {{ $readingPurpose === 'BILLING' ? 'Save reading and create bill' : 'Save check reading' }}
         </span>
 

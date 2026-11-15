@@ -49,3 +49,10 @@ it('rejects malformed and exponential decimals in every operation', function (st
 it('rejects a negative scale', function () {
     expect(fn () => Decimal::normalize('1', -1))->toThrow(InvalidArgumentException::class);
 });
+
+it('reads a signed balance, minus meaning credit, with the same rules as an amount', function (string $typed, ?string $expected) {
+    expect(Decimal::fromMoneyInput($typed, signed: true))->toBe($expected);
+})->with([
+    ['-800', '-800.00'], ['+800', '800.00'], ['- 1,200.50', '-1200.50'], ['-KES 50', '-50.00'], ['-0', '0.00'],
+    ['1,5', null], ['-12.345', null], ['--5', null], ['5-', null],
+]);

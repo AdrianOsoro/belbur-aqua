@@ -426,24 +426,6 @@ it('requires a fresh review when a form field changes after confirmation is stag
     ($this->record)('2026-09-01', '2026-09-04', '104.0000', 'MONITORING');
     $installation = $this->installation;
 
-    if ($field === 'selectedConnectionId') {
-        $connection = Connection::create([
-            'connection_number' => 'CON-REVIEW-002',
-            'customer_id' => $this->connection->customer_id,
-            'status' => 'ACTIVE',
-        ]);
-        $meter = Meter::create(['meter_number' => 'METER-REVIEW-002', 'status' => 'INSTALLED']);
-        $installation = MeterInstallation::create([
-            'connection_id' => $connection->id,
-            'meter_id' => $meter->id,
-            'installed_at' => '2026-01-01',
-            'initial_reading' => '100.0000',
-            'created_by' => $this->admin->id,
-        ]);
-        ($this->record)('2026-09-01', '2026-09-03', '103.0000', 'MONITORING', installation: $installation);
-        $value = $connection->id;
-    }
-
     $component = ($this->recordComponent)()->call('recordReading');
     expect($component->get('pendingConfirmation'))->not->toBeEmpty();
     $readingCount = MeterReading::count();
@@ -457,9 +439,6 @@ it('requires a fresh review when a form field changes after confirmation is stag
     expect(MeterReading::count())->toBe($readingCount)
         ->and(Bill::count())->toBe(0);
 
-    if ($field === 'selectedConnectionId') {
-        $component->call('selectConnection', (int) $value)->set('currentReading', '108.0000');
-    }
     $component->call('recordReading')->assertHasNoErrors();
     expect($component->get('pendingConfirmation'))->not->toBeEmpty();
     expect(MeterReading::count())->toBe($readingCount);
@@ -479,7 +458,7 @@ it('requires a fresh review when a form field changes after confirmation is stag
     'reading date' => ['readingDate', '2026-09-04'],
     'reading value' => ['currentReading', '109.0000'],
     'purpose' => ['readingPurpose', 'MONITORING'],
-    'connection' => ['selectedConnectionId', 'another connection'],
+    // (The connection cannot change under a staged reading: it is locked, set only by selectConnection.)
     // A late reading for August (read on 3 September); a reading cannot be dated before its billing month.
     'billing month' => ['billingPeriod', '2026-08-01'],
 ]);
@@ -753,11 +732,12 @@ it('binds query prefill to the selected installation and clears identity and inp
         ->assertSet('currentReading', '');
 });
 
-it('rejects a selected connection id tampered independently of its bound installation', function () {
+it('refuses a selected connection id set from the browser', function () {
+    // Locked: otherwise an agent could open any connection (closed ones too) and see the customer's details.
     $other = Connection::create([
-        'connection_number' => 'TAMPER-CON', 'customer_id' => $this->connection->customer_id, 'status' => 'ACTIVE',
+        'connection_number' => 'TAMPER-CON', 'customer_id' => $this->connection->customer_id, 'status' => 'CLOSED',
     ]);
-    ($this->recordComponent)()->set('selectedConnectionId', $other->id)
-        ->call('recordReading')->assertHasErrors(['currentReading']);
+    expect(fn () => ($this->recordComponent)()->set('selectedConnectionId', $other->id))
+        ->toThrow(CannotUpdateLockedPropertyException::class);
     expect(MeterReading::count())->toBe(0)->and(Bill::count())->toBe(0);
 });

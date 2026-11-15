@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
@@ -63,7 +64,7 @@ class ConnectionStatusService
             $this->lifecycle->validateEffectiveDate($connection, $effectiveDate, $historical);
             // Backdated over a month already billed: that month would have been without water from its 1st, yet
             // keep its water charge and standing fee.
-            $billed = Bill::query()->where('connection_id', $connection->id)->where('status', '<>', 'VOID')
+            $billed = Bill::query()->where('connection_id', $connection->id)->where('status', '<>', BillStatus::Void->value)
                 ->whereDate('billing_period', '>=', $effectiveDate->toDateString())->orderBy('billing_period')->value('billing_period');
             if ($billed !== null) {
                 throw ValidationException::withMessages([

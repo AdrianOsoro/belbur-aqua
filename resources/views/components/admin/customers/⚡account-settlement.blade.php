@@ -97,13 +97,23 @@ new class extends Component
     <flux:modal name="account-settlement" class="w-full max-w-md">
         @if ($mode !== '')
             <form wire:submit="save" class="space-y-4">
-                <flux:heading size="lg">{{ $mode === 'writeoff' ? 'Write off debt' : 'Refund credit' }}</flux:heading>
+                <flux:heading level="2" size="lg">{{ $mode === 'writeoff' ? 'Write off debt' : 'Refund credit' }}</flux:heading>
                 @if ($mode === 'writeoff')
                     <flux:text>For debt you have decided not to collect: the customer has left, died, or cannot be traced. It reduces the balance and shows as a write-off on the statement and in the financial report. It cannot be undone except with a new debit adjustment.</flux:text>
                 @else
                     <flux:text>Record money paid back to the customer from their credit (for example when they move out).</flux:text>
                 @endif
-                <flux:input wire:model="amount" type="number" step="0.01" min="0" label="Amount (KES)" />
+                {{-- Whose account and what it does to the balance, before saving (the amount came pre-filled with the
+                     whole balance and one click recorded it, with no name on the dialog). --}}
+                @php($settlementCustomer = \App\Models\Customer::query()->find($customerId, ['id', 'name', 'customer_number']))
+                @php($typedAmount = \App\Support\Decimal::fromMoneyInput($amount) ?? '0.00')
+                @php($balanceAfter = $mode === 'writeoff' ? \App\Support\Decimal::subtract($openedBalance ?: '0', $typedAmount) : \App\Support\Decimal::add($openedBalance ?: '0', $typedAmount))
+                @php($describe = fn (string $b) => \App\Support\Decimal::compare($b, '0') < 0 ? 'KES '.\App\Support\Decimal::format(ltrim($b, '-')).' credit' : 'KES '.\App\Support\Decimal::format($b).' owed')
+                <div class="rounded-lg bg-zinc-50 px-3 py-2 text-sm" aria-live="polite">
+                    <div class="font-medium text-zinc-900">{{ $settlementCustomer?->name }} · {{ $settlementCustomer?->customer_number }}</div>
+                    <div class="text-zinc-600">Now: {{ $describe($openedBalance ?: '0') }} → after: {{ $describe($balanceAfter) }}</div>
+                </div>
+                <flux:input wire:model.live.debounce.300ms="amount" type="number" step="0.01" min="0" label="Amount (KES)" />
                 @if ($mode === 'refund')
                     <div class="grid gap-3 sm:grid-cols-2">
                         <flux:select wire:model="method" label="Paid by">

@@ -39,8 +39,11 @@ class StaffService
         $this->assertRole($role);
 
         return DB::transaction(function () use ($actor, $user, $name, $email, $role) {
-            $actor = Staff::admin($actor);
+            // Every administrator row first, in one order, then the actor's own check: checking the actor first
+            // (a share lock) and then locking all administrators let two administrators deadlock (review item 16).
             $user = $this->lockedAdmins($user);
+            $actor = Staff::admin($actor);
+            $this->assertNotSystem($user);
             if ($user->is($actor) && $role !== Staff::ADMIN) {
                 throw ValidationException::withMessages(['role' => 'You cannot remove your own administrator role. Ask another administrator.']);
             }
@@ -61,8 +64,9 @@ class StaffService
     public function setActive(User $actor, User $user, bool $active): User
     {
         return DB::transaction(function () use ($actor, $user, $active) {
+            $user = $this->lockedAdmins($user); // first: see update()
             $actor = Staff::admin($actor);
-            $user = $this->lockedAdmins($user);
+            $this->assertNotSystem($user);
             if (! $active) {
                 if ($user->is($actor)) {
                     throw ValidationException::withMessages(['active' => 'You cannot deactivate your own account.']);
@@ -84,8 +88,10 @@ class StaffService
     public function resetPassword(User $actor, User $user, string $password): void
     {
         DB::transaction(function () use ($actor, $user, $password) {
+            // (Two administrators resetting each other's passwords deadlocked the same way: see update().)
+            $user = $this->lockedAdmins($user);
             Staff::admin($actor);
-            $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            $this->assertNotSystem($user);
             $user->update(['password' => $password]);
             $this->endSessions($user);
             ActivityLog::record('password_reset', $user, description: 'Password reset by an administrator');
@@ -102,9 +108,18 @@ class StaffService
 
     private function assertAnotherActiveAdmin(User $user): void
     {
-        $others = User::query()->where('role', Staff::ADMIN)->where('active', true)->whereKeyNot($user->id)->exists();
+        // The automatic account is not a person who can administer anything.
+        $others = User::query()->where('role', Staff::ADMIN)->where('active', true)->where('is_system', false)->whereKeyNot($user->id)->exists();
         if (! $others) {
             throw ValidationException::withMessages(['role' => 'This is the only active administrator. Make someone else an administrator first.']);
+        }
+    }
+
+    /** The automatic account (Staff::automatic) is the system's own: nobody edits, deactivates or signs in as it. */
+    private function assertNotSystem(User $user): void
+    {
+        if ($user->is_system) {
+            throw ValidationException::withMessages(['email' => 'The automatic account is managed by the system and cannot be changed.']);
         }
     }
 

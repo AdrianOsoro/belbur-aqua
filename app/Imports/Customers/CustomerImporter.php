@@ -2,11 +2,13 @@
 
 namespace App\Imports\Customers;
 
+use App\Enums\AdjustmentType;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportResult;
 use App\Models\CustomerImportRow;
+use App\Models\CutoverEvent;
 use App\Models\Meter;
 use App\Models\User;
 use App\Models\Zone;
@@ -188,13 +190,13 @@ final class CustomerImporter
         // Opening balances confirmed on the go-live checklist: what the account really started with.
         $this->confirmedArrears = [];
         foreach (array_chunk(array_values(array_map(fn (Customer $c) => $c->id, $existing)), 1000) as $chunk) {
-            DB::table('cutover_events')->whereIn('customer_id', $chunk)->where('type', 'OPENING_BALANCE')->orderBy('id')
+            DB::table('cutover_events')->whereIn('customer_id', $chunk)->where('type', CutoverEvent::OPENING_BALANCE)->orderBy('id')
                 ->get(['customer_id', 'confirmed_value', 'created_at'])
                 ->each(function ($event): void {
                     // An "Opening balance" posted by hand after go-live corrects it. Other debits and credits since are
                     // charges and corrections of their own (counting them, the note advised cancelling a meter charge).
                     $since = DB::table('account_adjustments')->where('customer_id', $event->customer_id)->whereNull('category')
-                        ->where('type', 'OPENING_BALANCE')->where('created_at', '>=', $event->created_at)
+                        ->where('type', AdjustmentType::OpeningBalance->value)->where('created_at', '>=', $event->created_at)
                         ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))
                         ->selectRaw("COALESCE(SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END), 0) AS net")->value('net');
                     $this->confirmedArrears[(int) $event->customer_id] = Decimal::add(Decimal::normalize((string) $event->confirmed_value), Decimal::normalize((string) $since));

@@ -156,23 +156,10 @@ new class extends Component
             wire:model="type"
             label="Adjustment type"
         >
-            <flux:select.option
-                value="OPENING_BALANCE"
-            >
-                Opening balance
-            </flux:select.option>
-
-            <flux:select.option
-                value="DEBIT_ADJUSTMENT"
-            >
-                Debit adjustment
-            </flux:select.option>
-
-            <flux:select.option
-                value="CREDIT_ADJUSTMENT"
-            >
-                Credit adjustment
-            </flux:select.option>
+            {{-- "Debit" and "credit" said which way the balance moves only in the confirm dialog. --}}
+            @foreach (\App\Enums\AdjustmentType::cases() as $adjustmentType)
+                <flux:select.option :value="$adjustmentType->value">{{ $adjustmentType->label() }}</flux:select.option>
+            @endforeach
         </flux:select>
 
 

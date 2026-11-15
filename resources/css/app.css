@@ -1,4 +1,9 @@
 @import 'tailwindcss';
+/* Instrument Sans from npm (@fontsource), bundled at build time: the build no longer downloads it from a font
+   service, so a deploy cannot fail because that service is unreachable. */
+@import '@fontsource/instrument-sans/400.css';
+@import '@fontsource/instrument-sans/500.css';
+@import '@fontsource/instrument-sans/600.css';
 @import '../../vendor/livewire/flux/dist/flux.css';
 
 @source '../views';

@@ -15,15 +15,15 @@ Checked against the code on branch `launch-blockers` at `af50f17`. The findings 
 | 5 | Tariff row lock serialises billing | Fixed: shared lock. |
 | 6 | Refund/write-off checks before idempotency replay | Fixed. |
 | 7 | One payment triggers system-wide collections work | Fixed: `cancelStaleDisconnectionJobs` is scoped to the paying customer. |
-| 8 | Bulk estimates and month printing inside one request | **Open, partly mitigated.** Month-end estimating now runs from the scheduler (`billing:month-end`). The Estimate all button and whole-month printing still run inside the page request. |
+| 8 | Bulk estimates and month printing inside one request | **Fixed.** Estimates: month-end estimating runs from the scheduler (`billing:month-end`) and the Estimate all button now queues a job, with the page showing the result when it finishes. Whole-month printing is now in parts of 150 bills, each its own document with the others linked. |
 | 9 | Customer CSV export loads everything first | Fixed in `af50f17`: 500 rows at a time. |
 | 10 | SMS rules not rechecked at send | Fixed: `checkBeforeSend` runs in `SendSms`, and the daily limit and claim are serialised. |
-| 11 | After-commit dispatch is not durable | **Fixed for texts** in `af50f17` (`sms:recover` requeues stuck texts every 15 minutes). **Open** for interruption notices, imports and data-health scans. |
+| 11 | After-commit dispatch is not durable | **Fixed.** For texts in `af50f17` (`sms:recover` requeues stuck texts every 15 minutes) **and for interruption notices** (the same command requeues a notice whose job was lost). **Fixed for data-health scans and customer imports** too: the same command queues again one waiting with no job of its kind in the queue (both claim their work in one conditional update, so a copy never runs twice). The restore notice too: whether staff chose to send it is now kept when the interruption ends. |
 | 12 | M-Pesa resolution not atomic with recording | Fixed: every path takes the reference lock and the row lock. |
-| 13 | Water balance mixes billing periods with measurement intervals | **Open.** |
-| 14 | Backup restore check does not cover files | **Open.** |
+| 13 | Water balance mixes billing periods with measurement intervals | Fixed: household water is counted by month of use (catch-up bills shared evenly, labelled), measured and estimated shown apart, coverage per month, each month firm or provisional with reasons, and a 3-month figure. |
+| 14 | Backup restore check does not cover files | **Partly fixed**: the weekly restore check also checks the restored money (no payment or bill allocated beyond its amount) and that the 20 newest meter photos the restored database refers to are in the file backup. **Open**: a per-backup file manifest with hashes, and a timed full rehearsal (database, files and APP_KEY). |
 | 15 | Background activity has no actor | **Fixed for automation** in `af50f17` (logged as Automatic (system)). **Open** for customer imports. |
-| 16 | Additional gaps | Reminder retry and selection are aligned (fixed). The other items are **not rechecked**. |
+| 16 | Additional gaps | Fixed: reminder retry and selection are aligned; the staff-mutation deadlock (administrator rows are now locked first, in one order, before the actor's check); the billing gap query loads status history once; backdated cash deposits use one cumulative query; CI runs the Python tooling tests; every source-reading correction is kept in the activity log with its value before and after; a data health scan reads one snapshot (REPEATABLE READ, a savepoint per check). The other items are **not rechecked**. |
 
 Workflow automation added since this review is described in `AUTOMATION.md`.
 

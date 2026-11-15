@@ -166,7 +166,7 @@ npm run build
 npm run test:browser
 ```
 
-The existing Vite font plugin downloads Instrument Sans during builds, so builds need Bunny font CSS/font hosts (`fonts.bunny.net` and any redirected download host). This is an existing build requirement, not a browser-test dependency. Browser tests use the resulting manifest/assets, never a Vite development server.
+Instrument Sans comes from the `@fontsource/instrument-sans` npm package and is bundled by the build, so builds need no font service. Browser tests use the resulting manifest/assets, never a Vite development server.
 
 Playwright owns `php artisan serve` on **127.0.0.1:8765**, waits up to 60 seconds for the session-free `/up` health route, and shuts it down when the bounded run ends (five-minute global timeout). `BROWSER_PORT` can select another unprivileged local port. Existing servers are never reused, and a stale `public/hot` or missing build manifest causes startup to fail instead of using another developer's assets. No remote/production base URL is supported. Stop your dev server before testing. If configuration is cached, clear it only in a safe development checkout; if `public/hot` is stale, stop Vite and remove that file yourself.
 
@@ -225,3 +225,14 @@ When several agents are working in this checkout, the parent/coordinator must sc
 Keep development, test and production data separate throughout the project. Tests create their own fixtures and may rebuild the dedicated test schema; never put manually entered or real customer records into `belbur_aqua_test`.
 
 For deployment, prefer a fresh production database with reviewed migrations, a separate least-privileged application login, an independent application key, `APP_ENV=production`, and `APP_DEBUG=false`. Do not copy development/test users, sessions, passkeys or fake financial records into it. Never run destructive test/reset commands such as `migrate:fresh`, `db:wipe`, or development seeders against production. Run the PHP and browser suites in development/CI before deployment, and establish backups before entering real customer/payment data.
+
+## Factories
+
+Most billing tests can start from factories instead of building every row by hand:
+
+```php
+TariffSchedule::factory()->flatRate('50')->standingFee('100')->create(); // domestic, from 1 Jan 2026, due in 15 days
+$installation = MeterInstallation::factory()->create();                  // customer, active connection, meter reading 0
+```
+
+`Customer::factory()`, `Connection::factory()`, `Meter::factory()` and `User::factory()` exist too. `tests/Feature/FactoriesTest.php` shows a bill made from them.

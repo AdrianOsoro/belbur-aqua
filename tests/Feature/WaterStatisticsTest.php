@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Activity;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -198,4 +199,57 @@ it('warns when more water was billed than pumped, instead of calling it good', f
     $this->actingAs($this->admin);
     Livewire::test('admin.reports.water-statistics')->set('month', '2026-09')
         ->assertSeeText('More water was billed than was pumped', escape: false)->assertSee('Check readings')->assertDontSee('>Good<', escape: false);
+});
+
+it('says how far each month can be trusted: firm, or provisional with the reasons', function () {
+    SourceMeter::where('code', 'EXTRACTION')->first()->update(['opening_reading' => '1000.0000']);
+    foreach (['2026-07-01' => '1100', '2026-08-01' => '1200', '2026-09-01' => '1300'] as $period => $value) {
+        $this->sources->recordMonth(['EXTRACTION' => $value], Carbon::parse($period), Carbon::parse($period)->endOfMonth(), $this->agent);
+    }
+    // July and August: the one household billed from real readings. September: a second household is
+    // connected but not billed yet.
+    ($this->bill)('1', 'North', '2026-07-01', '60');
+    $balance = app(WaterBalance::class);
+    $july = $balance->month(Carbon::parse('2026-07-01'));
+    expect($july['confidence'])->toBe('firm')->and($july['coverage'])->toBe(100.0)->and($july['reasons'])->toBe([])
+        ->and($july['billedMeasured'])->toBe('60.0000')->and($july['billedEstimated'])->toBe('0.0000');
+
+    ($this->bill)('2', 'North', '2026-06-01', '30'); // connected, last billed in June
+    $september = $balance->month(Carbon::parse('2026-09-01'));
+    expect($september['confidence'])->toBeNull() // no household bills for September yet: nothing to set against pumping
+        ->and($september['connectionsExpected'])->toBe(2);
+
+    $july = $balance->month(Carbon::parse('2026-07-01'));
+    expect($july['confidence'])->toBe('provisional')->and($july['coverage'])->toBe(50.0)
+        ->and($july['reasons'])->toContain('1 of 2 connections billed for this month so far.');
+
+    $this->actingAs($this->admin);
+    Livewire::test('admin.reports.water-statistics')->set('month', '2026-07')
+        ->assertSee('Provisional figures for July 2026')->assertSee('1 of 2 connections billed (50');
+});
+
+it('gives a 3-month non-revenue water figure once three months are known', function () {
+    SourceMeter::where('code', 'EXTRACTION')->first()->update(['opening_reading' => '0.0000', 'installed_on' => '2026-07-01']);
+    foreach (['2026-07-01' => '100', '2026-08-01' => '200', '2026-09-01' => '300'] as $period => $value) {
+        $this->sources->recordMonth(['EXTRACTION' => $value], Carbon::parse($period), Carbon::parse($period)->endOfMonth(), $this->agent);
+    }
+    ($this->bill)('1', 'North', '2026-07-01', '80');
+    ($this->bill)('2', 'North', '2026-08-01', '60');
+    ($this->bill)('3', 'North', '2026-09-01', '70');
+
+    [$july, $august, $september] = app(WaterBalance::class)->months(Carbon::parse('2026-07-01'), Carbon::parse('2026-09-01'));
+    expect($july['nrw3'])->toBeNull()->and($august['nrw3'])->toBeNull()
+        // (300 pumped - 210 billed) / 300
+        ->and($september['nrw3'])->toBe(30.0);
+});
+
+it('keeps every correction of a source reading, not only the first value and the latest', function () {
+    SourceMeter::where('code', 'EXTRACTION')->first()->update(['opening_reading' => '1000.0000']);
+    $reading = $this->sources->recordMonth(['EXTRACTION' => '1100'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $this->agent)[0] ?? SourceReading::query()->sole();
+    $this->sources->correct($reading, '1110', 'Misread the dial', $this->admin);
+    $this->sources->correct($reading->fresh(), '1105', 'Checked again', $this->admin);
+
+    $changes = Activity::query()->where('subject_type', 'SourceReading')->where('action', 'updated')->orderBy('id')->get()
+        ->map(fn ($entry) => $entry->changes['reading_value'] ?? null)->all();
+    expect($changes)->toBe([['1100.0000', '1110.0000'], ['1110.0000', '1105.0000']]);
 });

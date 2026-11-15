@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Payment;
@@ -142,14 +143,14 @@ class ServiceFeeService
         $required = $this->required($serviceFee);
 
         if (Decimal::compare($paid, '0.00', 2) === 0) {
-            return 'UNPAID';
+            return BillStatus::Unpaid->value;
         }
 
         if (Decimal::compare($paid, $required, 2) >= 0) {
             return 'PAID';
         }
 
-        return 'PARTIALLY_PAID';
+        return BillStatus::PartiallyPaid->value;
     }
 
     /**

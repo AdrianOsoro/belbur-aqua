@@ -2,8 +2,9 @@
 
 namespace App\Queries;
 
+use App\Enums\AdjustmentType;
+use App\Enums\BillStatus;
 use App\Services\AccountService;
-use App\Services\AccountSettlementService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -33,7 +34,7 @@ final class FinancialReports
      */
     public function outstandingCharges(): Builder
     {
-        $bills = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')->where('b.status', '<>', 'VOID')
+        $bills = DB::table('bills as b')->join('connections as c', 'c.id', '=', 'b.connection_id')->where('b.status', '<>', BillStatus::Void->value)
             ->selectRaw('c.customer_id, b.due_date AS due_date, b.total_charges - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.bill_id = b.id), 0) AS outstanding');
         $fees = DB::table('reconnection_requests as r')
             ->selectRaw('r.customer_id, r.assessed_at AS due_date, r.fee_amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.reconnection_request_id = r.id), 0) AS outstanding');
@@ -41,9 +42,9 @@ final class FinancialReports
             ->selectRaw('c.customer_id, f.assessed_at AS due_date, f.standard_fee + f.piping_fee - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.service_fee_id = f.id), 0) AS outstanding')
             // Not a waived fee, nor an undone debit (below): counted as owed, the waive credit came off the oldest
             // band and a 61–90-day debtor showed as current.
-            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', f.id))");
-        $adjustments = DB::table('account_adjustments as d')->whereIn('d.type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT'])
-            ->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', d.id))")
+            ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.waives_service_fee_id = f.id)');
+        $adjustments = DB::table('account_adjustments as d')->whereIn('d.type', [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value])
+            ->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments u WHERE u.undoes_adjustment_id = d.id)')
             // Due as everywhere else: an opening balance at once, a debit adjustment after its days to pay.
             ->selectRaw("d.customer_id, CASE WHEN d.type = 'OPENING_BALANCE' THEN CAST(d.adjustment_date AS DATE) ELSE CAST(d.adjustment_date AS DATE) + ".AccountService::ADJUSTMENT_DUE_DAYS.' END AS due_date, d.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.account_adjustment_id = d.id), 0) AS outstanding');
 
@@ -133,7 +134,7 @@ final class FinancialReports
         $series = DB::query()->selectRaw("generate_series(CAST(? AS DATE), CAST(? AS DATE), INTERVAL '1 month')::date AS month", [$from, $end->toDateString()]);
         $tz = BusinessDate::timezone();
         // created_at holds UTC without a zone: the issue month is the Nairobi month.
-        $water = DB::table('bills')->where('status', '<>', 'VOID')->where('created_at', '>=', CarbonImmutable::parse($from.' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
+        $water = DB::table('bills')->where('status', '<>', BillStatus::Void->value)->where('created_at', '>=', CarbonImmutable::parse($from.' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
             ->selectRaw("date_trunc('month', (created_at AT TIME ZONE 'UTC') AT TIME ZONE ?)::date AS month, SUM(total_charges) AS amount", [$tz])->groupByRaw('1');
         $reconnections = DB::table('reconnection_requests')->where('assessed_at', '>=', $from)
             ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(fee_amount) AS amount")->groupByRaw('1');
@@ -143,8 +144,8 @@ final class FinancialReports
         // A billing correction (an ordinary credit adjustment) takes billing back off; write-offs are debt given
         // up, and go-live opening credits are not billing. A 5,000 debit then its 5,000 correction added 5,000.
         $adjustments = DB::table('account_adjustments')
-            ->where(fn ($q) => $q->where(fn ($q) => $q->where('type', 'DEBIT_ADJUSTMENT')->where(fn ($q) => $q->whereNull('category')->orWhere('category', '<>', 'REFUND')))
-                ->orWhere(fn ($q) => $q->where('type', 'CREDIT_ADJUSTMENT')->whereNull('category')->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))))
+            ->where(fn ($q) => $q->where(fn ($q) => $q->where('type', AdjustmentType::DebitAdjustment->value)->where(fn ($q) => $q->whereNull('category')->orWhere('category', '<>', 'REFUND')))
+                ->orWhere(fn ($q) => $q->where('type', AdjustmentType::CreditAdjustment->value)->whereNull('category')->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))))
             ->where('adjustment_date', '>=', $from)
             ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END) AS amount")->groupByRaw('1');
         // Payments are UTC instants; months are Nairobi calendar months. As in the accountant's month journal

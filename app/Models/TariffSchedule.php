@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
 use App\Support\Decimal;
+use Database\Factories\TariffScheduleFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
@@ -15,7 +17,8 @@ use Illuminate\Support\Carbon;
  */
 class TariffSchedule extends Model
 {
-    use LogsActivity;
+    /** @use HasFactory<TariffScheduleFactory> */
+    use HasFactory, LogsActivity;
 
     protected $fillable = [
         'name',

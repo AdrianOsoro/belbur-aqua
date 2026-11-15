@@ -432,7 +432,7 @@ new class extends Component
     <section class="space-y-3 rounded-xl border border-amber-200 bg-white p-5" aria-labelledby="due-heading">
         <div>
             <div class="flex flex-wrap items-center justify-between gap-3">
-                <flux:heading id="due-heading" size="lg">Due for disconnection · {{ number_format($due->total()) }}</flux:heading>
+                <flux:heading level="2" id="due-heading" size="lg">Due for disconnection · {{ number_format($due->total()) }}</flux:heading>
                 <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
                     <button type="button" wire:click="$set('dueFilter', 'all')" aria-pressed="{{ $dueFilter !== 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-teal-700 text-white' => $dueFilter !== 'unsent', 'text-zinc-600 hover:bg-zinc-100' => $dueFilter === 'unsent'])>All due</button>
                     <button type="button" wire:click="$set('dueFilter', 'unsent')" aria-pressed="{{ $dueFilter === 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-teal-700 text-white' => $dueFilter === 'unsent', 'text-zinc-600 hover:bg-zinc-100' => $dueFilter !== 'unsent'])>Not on field list yet <span class="opacity-75">{{ $dueUnsent }}</span></button>
@@ -540,7 +540,7 @@ new class extends Component
 
         <flux:modal name="confirm-bulk-disconnect" class="w-full max-w-lg">
             <form wire:submit="disconnectSelected" class="space-y-4">
-                <flux:heading size="lg">Disconnect {{ count($selected) }} {{ Str::plural('connection', count($selected)) }}?</flux:heading>
+                <flux:heading level="2" size="lg">Disconnect {{ count($selected) }} {{ Str::plural('connection', count($selected)) }}?</flux:heading>
                 <flux:text>Record this only for connections whose water has actually been turned off. Each is recorded on its own; any that cannot be (for example, already disconnected) are listed afterwards and the rest still go through.</flux:text>
                 @if ($bulkRows->isNotEmpty())
                     <div class="max-h-56 overflow-y-auto rounded-lg border text-sm">
@@ -607,7 +607,7 @@ new class extends Component
                     >
                         <div>
 
-                            <flux:heading size="lg">
+                            <flux:heading level="2" size="lg">
                                 {{ $selectedConnection->customer->name }}
                             </flux:heading>
 

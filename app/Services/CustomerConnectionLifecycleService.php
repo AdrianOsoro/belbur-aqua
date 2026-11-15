@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -71,7 +72,7 @@ class CustomerConnectionLifecycleService
                     $month = $offDay->day === 1 ? $offDay->startOfMonth()->subMonth() : $offDay->startOfMonth();
                     $readBefore = MeterReading::query()->whereHas('meterInstallation', fn ($q) => $q->where('connection_id', $disconnected->id))
                         ->where('reading_purpose', 'BILLING')->whereDate('billing_period', '<', $month->toDateString())->exists();
-                    $billed = Bill::query()->where('connection_id', $disconnected->id)->where('status', '!=', 'VOID')->whereDate('billing_period', '>=', $month->toDateString())->exists();
+                    $billed = Bill::query()->where('connection_id', $disconnected->id)->where('status', '!=', BillStatus::Void->value)->whereDate('billing_period', '>=', $month->toDateString())->exists();
                     // Billable as the close path judges it: a reading before, or within the connection's billing (its
                     // first month in the app had no reading before it, and imported connections were all missed).
                     $first = app(BillingService::class)->firstBillableMonth($disconnected);

@@ -101,6 +101,15 @@ it('prints and exports a whole month of bills, optionally one zone', function ()
         ->assertOk()->assertSee('1 bill')->assertSee('FIN-CON-5')->assertDontSee('FIN-CON-4');
     $this->get(route('admin.billing.run.bills.print', ['month' => '2026-13']))->assertNotFound();
 
+    // In parts (150 bills each in use): each part is its own document, with the others linked.
+    config(['billing.print_part' => 1]);
+    $this->get(route('admin.billing.run.bills.print', ['month' => '2026-10']))
+        ->assertOk()->assertSee('1 bill · part 1 of 2')->assertSee('FIN-CON-4')->assertDontSee('FIN-CON-5')->assertSee('Part 2');
+    $this->get(route('admin.billing.run.bills.print', ['month' => '2026-10', 'part' => 2]))
+        ->assertOk()->assertSee('part 2 of 2')->assertSee('FIN-CON-5')->assertDontSee('FIN-CON-4');
+    $this->get(route('admin.billing.run.bills.print', ['month' => '2026-10', 'part' => 9]))->assertOk()->assertSee('part 2 of 2');
+    config(['billing.print_part' => 150]);
+
     Livewire::test('admin.billing.billing-run')->set('month', '2026-10')->assertSee('Print all bills')
         ->call('exportBills')->assertFileDownloaded('bills-2026-10.csv');
 });

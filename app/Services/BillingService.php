@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
+use App\Events\BillIssued;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -9,7 +11,6 @@ use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
-use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -291,13 +292,13 @@ class BillingService
                 'months_covered' => $result['months_covered'],
 
                 'due_date' => $result['due_date'],
-                'status' => Decimal::compare($result['total_charges'], '0.00') === 0 ? 'PAID' : 'UNPAID',
+                'status' => Decimal::compare($result['total_charges'], '0.00') === 0 ? 'PAID' : BillStatus::Unpaid->value,
             ]);
 
             $this->paymentService->applyAvailableCredit($bill);
             $bill->refresh();
-            // Sent after commit, and never blocks the bill.
-            app(CustomerNotifications::class)->billIssued($bill);
+            // The bill text and anything else that follows: App\Reactions.
+            event(new BillIssued($bill));
 
             return $bill;
         });

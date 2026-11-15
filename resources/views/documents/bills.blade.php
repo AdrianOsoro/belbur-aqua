@@ -8,8 +8,15 @@
 <body>
     <div class="toolbar">
         <a href="{{ url()->previous() }}">Back</a>
-        <span style="margin-right:auto;padding:8px 0">{{ number_format(count($documents)) }} {{ \Illuminate\Support\Str::plural('bill', count($documents)) }}</span>
-        <button type="button" onclick="window.print()">Print all / Save as PDF</button>
+        <span style="margin-right:auto;padding:8px 0">{{ number_format(count($documents)) }} {{ \Illuminate\Support\Str::plural('bill', count($documents)) }}@if ($parts > 1) · part {{ $part }} of {{ $parts }}@endif</span>
+        @if ($parts > 1)
+            {{-- One part at a time: a whole month in one page was too much for a phone or an old computer to print. --}}
+            @for ($p = 1; $p <= $parts; $p++)
+                @if ($p === $part)<strong style="padding:8px 4px">Part {{ $p }}</strong>
+                @else<a href="{{ route('admin.billing.run.bills.print', ['month' => $month->format('Y-m'), 'part' => $p] + ($zone !== null ? ['zone' => $zone] : [])) }}">Part {{ $p }}</a>@endif
+            @endfor
+        @endif
+        <button type="button" onclick="window.print()">{{ $parts > 1 ? 'Print this part / Save as PDF' : 'Print all / Save as PDF' }}</button>
     </div>
     @forelse ($documents as $document)
         <main class="page">

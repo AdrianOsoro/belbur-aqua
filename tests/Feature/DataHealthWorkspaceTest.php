@@ -200,3 +200,22 @@ it('runs from the console command used by the nightly schedule', function () {
 
     expect(DataHealthRun::query()->sole()->status)->toBe('FINISHED');
 });
+
+it('queues again a scan whose job was lost, but not one still waiting in the queue', function () {
+    config(['queue.default' => 'database']);
+    Queue::fake();
+    $lost = DataHealthRun::query()->create(['status' => DataHealthRun::QUEUED]);
+    $this->travel(31)->minutes();
+
+    // A scan job still in the queue (behind a long import): the waiting run is left alone.
+    DB::table('jobs')->insert(['queue' => 'default', 'payload' => '{"displayName":"App\\\\Jobs\\\\RunDataHealthScan"}', 'attempts' => 0, 'available_at' => time(), 'created_at' => time()]);
+    $this->artisan('sms:recover')->assertSuccessful();
+    Queue::assertNotPushed(RunDataHealthScan::class);
+
+    // No scan job anywhere: its job was lost, so it is queued again, once.
+    DB::table('jobs')->delete();
+    $this->artisan('sms:recover')->expectsOutputToContain('scans and imports: 1')->assertSuccessful();
+    $this->artisan('sms:recover')->assertSuccessful();
+    Queue::assertPushed(RunDataHealthScan::class, fn ($job) => $job->runId === $lost->id);
+    Queue::assertPushed(RunDataHealthScan::class, 1);
+});

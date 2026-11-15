@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BillStatus;
 use App\Models\Bill;
 use App\Models\BillRevision;
 use App\Models\Connection;
@@ -327,7 +328,7 @@ class MeterReadingCorrectionService
         $finalAllocated = (string) $bill->paymentAllocations()->sum('amount');
         $status = Decimal::compare($finalAllocated, (string) $bill->total_charges) >= 0
             ? 'PAID'
-            : (Decimal::compare($finalAllocated, '0') > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
+            : (Decimal::compare($finalAllocated, '0') > 0 ? BillStatus::PartiallyPaid->value : BillStatus::Unpaid->value);
         $bill->update(['status' => $status]);
         BillRevision::create([
             'bill_id' => $bill->id,

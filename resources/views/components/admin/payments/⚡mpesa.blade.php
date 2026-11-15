@@ -349,7 +349,7 @@ new #[Title('M-Pesa payments')] class extends Component
     {{-- 1. Upload --}}
     @if (! $import)
         <form wire:submit="readStatement" class="space-y-3 rounded-xl border p-5">
-            <flux:heading size="lg">Upload a Paybill statement</flux:heading>
+            <flux:heading level="2" size="lg">Upload a Paybill statement</flux:heading>
             <flux:text>Download the statement of the collection account (KCB, or the M-Pesa portal) for the period and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Each payment is matched by the account reference the payer typed (e.g. 8104670#CUS-0042) or their phone number; the rest wait below with suggested customers. Payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
             <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />
             @error('statement')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
@@ -361,7 +361,7 @@ new #[Title('M-Pesa payments')] class extends Component
         <section class="space-y-4 rounded-xl border p-5" aria-labelledby="statement-heading">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <flux:heading id="statement-heading" size="lg">{{ $import->file_name }}</flux:heading>
+                    <flux:heading level="2" id="statement-heading" size="lg">{{ $import->file_name }}</flux:heading>
                     @php($s = $import->summary ?? [])
                     <flux:text class="mt-1">
                         {{ number_format($s['rows'] ?? 0) }} payments received ·
@@ -389,12 +389,13 @@ new #[Title('M-Pesa payments')] class extends Component
                 <flux:text>Payments marked <strong>Record</strong> are recorded for the customer shown, oldest charge first. Switch any the customer asked to go to a specific charge to <strong>Hold</strong>; they move to <em>Needs attention</em> to assign by hand.</flux:text>
                 <div class="overflow-x-auto rounded-lg border">
                     <table class="min-w-full text-left text-sm">
-                        <thead class="bg-zinc-50"><tr><th class="p-2"></th><th class="p-2">Receipt</th><th class="p-2">Paid</th><th class="p-2">Amount</th><th class="p-2">Account typed</th><th class="p-2">Customer</th><th class="p-2">Payer</th></tr></thead>
+                        <thead class="bg-zinc-50"><tr><th class="p-2">Record now</th><th class="p-2">Receipt</th><th class="p-2">Paid</th><th class="p-2">Amount</th><th class="p-2">Account typed</th><th class="p-2">Customer</th><th class="p-2">Payer</th></tr></thead>
                         <tbody>
                             @foreach ($matched as $row)
                                 <tr class="border-t" wire:key="matched-{{ $row->id }}">
                                     @php($held = in_array($row->id, array_map('intval', $hold), true))
-                                    <td class="p-2"><button type="button" wire:click="toggleHold({{ $row->id }})" aria-pressed="{{ $held ? 'false' : 'true' }}" @class(['rounded px-2 py-0.5 text-xs font-medium', 'bg-green-100 text-green-800' => ! $held, 'bg-amber-100 text-amber-800' => $held])>{{ $held ? 'Hold' : 'Record' }}</button></td>
+                                    {{-- A labelled tick box, not a pill: the pill showed the current state, so pressing "Record" put it on hold. --}}
+                                    <td class="p-2"><label class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap"><input type="checkbox" wire:click="toggleHold({{ $row->id }})" @checked(! $held) class="rounded border-zinc-300" /> {{ $held ? 'On hold' : 'Record' }}</label></td>
                                     <td class="p-2 tabular-nums">{{ $row->trans_id }}</td>
                                     <td class="p-2 whitespace-nowrap">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
                                     <td class="p-2 tabular-nums"><x-ui.money :amount="(string) $row->amount" /></td>
@@ -439,7 +440,7 @@ new #[Title('M-Pesa payments')] class extends Component
 
     {{-- 3. Needs attention --}}
     <section class="space-y-3" aria-labelledby="queue-heading">
-        <flux:heading id="queue-heading" size="lg">Needs attention · {{ number_format($queue->total()) }}</flux:heading>
+        <flux:heading level="2" id="queue-heading" size="lg">Needs attention · {{ number_format($queue->total()) }}</flux:heading>
         {{-- Refusals from the one-click actions (Assign to…, Keep as recorded) used to be drawn only inside an open form. --}}
         @if (! $assigningId && ! $ignoringId && ! $splittingId && ! $correctingId)
             @error('assign')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
@@ -522,21 +523,36 @@ new #[Title('M-Pesa payments')] class extends Component
                             <tr wire:key="split-{{ $row->id }}"><td colspan="6" class="bg-zinc-50 p-4">
                                 <form wire:submit="split" class="space-y-3">
                                     <flux:text>Split <x-ui.money :amount="(string) $row->amount" /> between customers who shared one M-Pesa payment. Each part is recorded on that customer's account, oldest charge first.</flux:text>
+                                    {{-- Who each typed number belongs to, before anything is recorded: a one-digit slip put money
+                                         on another real customer's account unseen. --}}
+                                    @php($matcher = app(\App\Mpesa\AccountMatcher::class))
                                     @foreach ($parts as $index => $part)
-                                        <div class="flex flex-wrap items-end gap-2" wire:key="part-{{ $row->id }}-{{ $index }}">
-                                            <flux:input wire:model="parts.{{ $index }}.customer" label="Customer or connection number" class="w-64" />
-                                            <flux:input wire:model.live.debounce.300ms="parts.{{ $index }}.amount" label="Amount (KES)" inputmode="decimal" class="w-40" />
-                                            @if (count($parts) > 2)<flux:button size="sm" variant="ghost" type="button" wire:click="removePart({{ $index }})">Remove</flux:button>@endif
+                                        <div class="space-y-1" wire:key="part-{{ $row->id }}-{{ $index }}">
+                                            <div class="flex flex-wrap items-end gap-2">
+                                                <flux:input wire:model.live.debounce.400ms="parts.{{ $index }}.customer" label="Customer or connection number" class="w-64" />
+                                                <flux:input wire:model.live.debounce.300ms="parts.{{ $index }}.amount" label="Amount (KES)" inputmode="decimal" class="w-40" />
+                                                @if (count($parts) > 2)<flux:button size="sm" variant="ghost" type="button" wire:click="removePart({{ $index }})">Remove</flux:button>@endif
+                                            </div>
+                                            @if (trim($part['customer'] ?? '') !== '')
+                                                @php($named = $matcher->customer($part['customer']))
+                                                <flux:text class="text-xs {{ $named ? 'text-zinc-700' : 'text-red-600' }}" aria-live="polite">
+                                                    {{ $named ? '→ '.$named->name.' ('.$named->customer_number.')' : 'No customer has this number.' }}
+                                                </flux:text>
+                                            @endif
                                         </div>
                                     @endforeach
-                                    @php($entered = collect($parts)->sum(fn ($p) => is_numeric(preg_replace('/[,\s]|KES/i', '', $p['amount'] ?? '')) ? (float) preg_replace('/[,\s]|KES/i', '', $p['amount']) : 0))
-                                    <flux:text class="text-xs">Entered KES {{ number_format($entered, 2) }} of {{ \App\Support\Decimal::format(\App\Support\Decimal::subtract((string) $row->amount, \App\Mpesa\MpesaPayments::liveTotal($row->trans_id))) }} left to place.</flux:text>
+                                    @php($available = \App\Support\Decimal::subtract((string) $row->amount, \App\Mpesa\MpesaPayments::liveTotal($row->trans_id)))
+                                    @php($entered = collect($parts)->reduce(fn ($sum, $p) => \App\Support\Decimal::add($sum, \App\Support\Decimal::fromMoneyInput((string) ($p['amount'] ?? '')) ?? '0.00'), '0.00'))
+                                    @php($left = \App\Support\Decimal::subtract($available, $entered))
+                                    <flux:text class="text-xs {{ \App\Support\Decimal::compare($left, '0') < 0 ? 'text-red-600' : '' }}">
+                                        KES {{ \App\Support\Decimal::format($entered) }} entered of KES {{ \App\Support\Decimal::format($available) }}: {{ \App\Support\Decimal::compare($left, '0') >= 0 ? 'KES '.\App\Support\Decimal::format($left).' left to place.' : 'KES '.\App\Support\Decimal::format(ltrim($left, '-')).' too much.' }}
+                                    </flux:text>
                                     @error('split')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     @error('customer')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     @error('transactionReference')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
                                     <div class="flex gap-2">
                                         <flux:button type="button" size="sm" variant="ghost" wire:click="addPart">Add a customer</flux:button>
-                                        <flux:button type="submit" size="sm" variant="primary">Record split</flux:button>
+                                        <flux:button type="submit" size="sm" variant="primary" wire:confirm="Record this M-Pesa payment on {{ collect($parts)->filter(fn ($p) => trim($p['customer'] ?? '') !== '')->count() }} customers' accounts, as shown?">Record split</flux:button>
                                         <flux:button type="button" size="sm" variant="ghost" wire:click="cancel">Cancel</flux:button>
                                     </div>
                                 </form>
@@ -573,7 +589,7 @@ new #[Title('M-Pesa payments')] class extends Component
     {{-- 4. Recently dealt with --}}
     @if ($recent->isNotEmpty())
         <section class="space-y-3" aria-labelledby="recent-heading">
-            <flux:heading id="recent-heading" size="lg">Recently dealt with</flux:heading>
+            <flux:heading level="2" id="recent-heading" size="lg">Recently dealt with</flux:heading>
             <ul class="divide-y rounded-xl border text-sm">
                 @foreach ($recent as $row)
                     <li class="p-3" wire:key="recent-{{ $row->id }}">

@@ -50,17 +50,31 @@ final class DataHealthScanner
         $previous = DataHealthRun::query()->where('status', DataHealthRun::FINISHED)->where('id', '<', $run->id)->latest('id')->first();
         $limit = max(1, (int) config('data-health.stored_findings_per_check', 1000));
 
-        foreach ($this->health->all() as $key => $check) {
-            $started = hrtime(true);
-            try {
-                $this->scanCheck($run, $previous, $key, $check, $limit, $started);
-            } catch (Throwable $exception) {
-                report($exception);
-                DataHealthResult::query()->updateOrCreate(['run_id' => $run->id, 'check_key' => $key], [
-                    'finding_count' => 0, 'new_count' => 0, 'duration_ms' => $this->elapsed($started),
-                    'error' => 'This check could not run.',
-                ]);
+        // Every check reads the same moment (review item 16): one REPEATABLE READ transaction, so a payment made
+        // while the scan runs cannot leave one check counting it and the next not. Each check is its own savepoint,
+        // so one that fails does not abort the others. (Inside a transaction already, as in tests, the isolation
+        // level is the caller's.)
+        $scan = function () use ($run, $previous, $limit): void {
+            foreach ($this->health->all() as $key => $check) {
+                $started = hrtime(true);
+                try {
+                    DB::transaction(fn () => $this->scanCheck($run, $previous, $key, $check, $limit, $started));
+                } catch (Throwable $exception) {
+                    report($exception);
+                    DataHealthResult::query()->updateOrCreate(['run_id' => $run->id, 'check_key' => $key], [
+                        'finding_count' => 0, 'new_count' => 0, 'duration_ms' => $this->elapsed($started),
+                        'error' => 'This check could not run.',
+                    ]);
+                }
             }
+        };
+        if (DB::transactionLevel() === 0) {
+            DB::transaction(function () use ($scan): void {
+                DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+                $scan();
+            });
+        } else {
+            $scan();
         }
 
         $run->update(['status' => DataHealthRun::FINISHED, 'finished_at' => now()]);

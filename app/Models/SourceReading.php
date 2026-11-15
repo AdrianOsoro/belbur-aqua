@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -23,6 +24,10 @@ use Illuminate\Support\Carbon;
  */
 class SourceReading extends Model
 {
+    // Every change in the activity log, with its value before and after: a reading corrected twice kept only the
+    // first value and the latest correction (review item 16).
+    use LogsActivity;
+
     protected $fillable = [
         'source_meter_id', 'period', 'reading_value', 'read_on', 'recorded_by', 'notes',
         'original_value', 'corrected_by', 'corrected_at', 'correction_reason',
@@ -31,6 +36,12 @@ class SourceReading extends Model
     protected function casts(): array
     {
         return ['period' => 'date', 'read_on' => 'date', 'corrected_at' => 'datetime'];
+    }
+
+    /** "EXTRACTION 2026-10" in the activity log. */
+    public function activityLabel(): ?string
+    {
+        return ($this->meter->code ?? 'Source meter').' '.$this->period->format('Y-m');
     }
 
     /** @return BelongsTo<SourceMeter, $this> */

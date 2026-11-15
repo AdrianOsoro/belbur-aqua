@@ -38,7 +38,7 @@ new class extends Component
 ?>
 
 <div>
-    <flux:heading size="lg">Bills</flux:heading>
+    <flux:heading level="2" size="lg">Bills</flux:heading>
 
     <div class="mt-3 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
         <table class="ba-table ba-table-stack w-full text-sm">

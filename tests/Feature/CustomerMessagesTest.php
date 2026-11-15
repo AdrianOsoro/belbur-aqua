@@ -62,17 +62,11 @@ it('texts the customer when a bill is issued, logging it while no provider is se
     $message = SmsMessage::query()->sole();
     expect($message->kind)->toBe('bill_issued')->and($message->subject)->toBe('bill:'.$bill->id)
         ->and($message->phone)->toBe('+254712345678')->and($message->status)->toBe('LOGGED')
-        ->and($message->body)->toBe(implode("\n", [
-            'Dear Texted 1, your Belbur Aqua water bill for October 2026 is ready.',
-            'Meter SMS-M-1: Prev 0.00 m3 -> Curr 10.00 m3 | Used 10.00 m3',
-            'Charge: KES 500.00 | Standing fee: KES 100.00 | Bill: KES 600.00',
-            'Arrears: KES 0.00 | TOTAL DUE: KES 600.00',
-            'Pay via M-Pesa: Paybill 522533, Account 8104670',
-            'Due date: 5 Nov 2026. Queries: 0720000000',
-        ]))
-        // Plain characters only, so each part holds 153 characters (3 parts, not the 5 that ³ or → would need).
+        ->and($message->body)->toBe('Texted, Belbur Aqua October 2026 water bill: meter SMS-M-1 read 10 (last 0), used 10 m3. Bill KES 600.00. '
+            .'TOTAL DUE KES 600.00. Pay by 5 Nov 2026 to M-Pesa Paybill 522533, Account 8104670#SMS1. Queries: 0720000000')
+        // Plain characters only, and 2 parts (owner, 15 Nov 2026), not the 3 the old wording took.
         ->and(MessageTemplate::parts($message->body))->toBe((int) ceil(mb_strlen($message->body) / 153))
-        ->and(MessageTemplate::parts($message->body))->toBe(3);
+        ->and(MessageTemplate::parts($message->body))->toBeLessThanOrEqual(2);
 });
 
 it('records customers without a usable number as skipped, and never blocks the bill', function () {
@@ -92,7 +86,7 @@ it('thanks the customer for a payment once, even when the payment is retried', f
     $pay();
 
     expect(SmsMessage::query()->where('kind', 'payment_received')->sole()->body)
-        ->toBe('Dear Texted 3, payment of KES 600.00 received (Ref: QK12AB34CD, 20 Nov 2026). New balance: KES 0.00. Thank you - Belbur Aqua.');
+        ->toBe('Texted, Belbur Aqua received your payment of KES 600.00 (ref QK12AB34CD, 20 Nov 2026). Your balance is now KES 0.00. Thank you.');
 });
 
 it('can switch a kind of message off', function () {
@@ -136,7 +130,7 @@ it('reminds once about recently overdue bills and warns customers due for discon
     // but together they are over 30 days overdue and above KES 1,000: one warning this month.
     expect(SmsMessage::query()->where('kind', 'overdue_reminder')->pluck('subject')->all())->toBe(['bill:'.$october->id])
         ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)
-        ->toBe('Dear Texted 8, KES 4,300.00 on your Belbur Aqua account has been overdue since 5 Sep 2026. To avoid disconnection, please pay via M-Pesa Paybill 522533, Account 8104670 promptly. Queries: 0720000000.');
+        ->toBe('Texted, KES 4,300.00 on your Belbur Aqua water account is overdue since 5 Sep 2026. Pay by 21 Nov 2026 to M-Pesa Paybill 522533, Account 8104670#SMS8 to avoid disconnection and a KES 1,000.00 reconnection fee. Queries: 0720000000');
 });
 
 it('lists customers due for disconnection and every message for administrators', function () {
@@ -161,4 +155,25 @@ it('retries a failed message', function () {
     Livewire::test('admin.messages.sms-messages')->call('retry', $message->id);
 
     Queue::assertPushed(SendSms::class, fn ($job) => $job->messageId === $message->id);
+});
+
+it('records what each text is about as columns, from its subject, and fills them in for older texts', function () {
+    expect(SmsMessage::subjectParts('bill:12'))->toBe(['bill', 12])
+        ->and(SmsMessage::subjectParts('bill:12:corrected:5'))->toBe(['bill_correction', 12])
+        ->and(SmsMessage::subjectParts('missed:9:2026-11'))->toBe(['missed', 9])
+        ->and(SmsMessage::subjectParts('opt:out'))->toBe(['opt', null])
+        ->and(SmsMessage::subjectParts(null))->toBe([null, null]);
+
+    $customer = Customer::create(['customer_number' => 'SUBJ-1', 'name' => 'Subject Customer', 'status' => 'ACTIVE', 'phone' => '0712345678']);
+    $make = fn (string $subject) => SmsMessage::query()->create(['customer_id' => $customer->id, 'kind' => 'bill_issued', 'subject' => $subject, 'body' => 'x', 'status' => 'LOGGED']);
+    $plain = $make('bill:41');
+    $corrected = $make('bill:41:corrected:7');
+    expect([$plain->subject_type, $plain->subject_id])->toBe(['bill', 41])
+        ->and([$corrected->subject_type, $corrected->subject_id])->toBe(['bill_correction', 41]);
+
+    // Texts from before the columns: the migration's SQL parses them the same way.
+    SmsMessage::query()->whereKey([$plain->id, $corrected->id])->update(['subject_type' => null, 'subject_id' => null]);
+    (require database_path('migrations/2026_12_03_000000_add_subject_columns_to_sms_messages.php'))->backfill();
+    expect([$plain->fresh()->subject_type, $plain->fresh()->subject_id])->toBe(['bill', 41])
+        ->and([$corrected->fresh()->subject_type, $corrected->fresh()->subject_id])->toBe(['bill_correction', 41]);
 });

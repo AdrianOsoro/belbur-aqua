@@ -272,7 +272,7 @@ new class extends Component
             class="space-y-5 rounded-lg border p-5"
         >
 
-            <flux:heading size="lg">
+            <flux:heading level="2" size="lg">
                 New water connection
             </flux:heading>
 

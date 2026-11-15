@@ -413,7 +413,7 @@ new class extends Component
             @if ($selectedConnection)
                 <div class="flex items-start justify-between gap-3">
                     <div>
-                        <flux:heading size="lg">{{ $selectedConnection->customer->name }}</flux:heading>
+                        <flux:heading level="2" size="lg">{{ $selectedConnection->customer->name }}</flux:heading>
                         <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
                             {{ $selectedConnection->connection_number }} <x-ui.status-badge :status="$selectedConnection->status" />
                         </div>

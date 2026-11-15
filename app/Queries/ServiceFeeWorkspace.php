@@ -2,9 +2,9 @@
 
 namespace App\Queries;
 
+use App\Enums\BillStatus;
 use App\Models\Connection;
 use App\Models\ServiceFee;
-use App\Services\AccountSettlementService;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,7 +33,7 @@ final class ServiceFeeWorkspace
                 ['required' => $required, 'paid' => $paid, 'balance' => $balance] = $this->totals($fee);
 
                 return $connection->forceFill([
-                    'fee_attention_status' => Decimal::compare($paid, '0.00', 2) > 0 ? 'PARTIALLY PAID' : 'UNPAID',
+                    'fee_attention_status' => Decimal::compare($paid, '0.00', 2) > 0 ? 'PARTIALLY PAID' : BillStatus::Unpaid->value,
                     'fee_required' => $required,
                     'fee_paid' => $paid,
                     'fee_balance' => $balance,
@@ -56,7 +56,7 @@ final class ServiceFeeWorkspace
     {
         $owed = fn ($query) => $query->whereHas('serviceFee', fn ($query) => $query->whereRaw(
             'standard_fee + piping_fee > COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_allocations.service_fee_id = service_fees.id), 0)'
-        )->whereRaw("NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.reference = CONCAT('".AccountSettlementService::WAIVE_PREFIX."', service_fees.id))"));
+        )->whereRaw('NOT EXISTS (SELECT 1 FROM account_adjustments w WHERE w.waives_service_fee_id = service_fees.id)'));
 
         return Connection::query()
             ->where(fn ($query) => match ($view) {
@@ -92,8 +92,8 @@ final class ServiceFeeWorkspace
             'paid' => $paid,
             'balance' => $fee->isWaived() ? '0.00' : $balance,
             'status' => $fee->isWaived() ? 'WAIVED' : (Decimal::compare($paid, '0.00', 2) === 0
-                ? 'UNPAID'
-                : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : 'PARTIALLY_PAID')),
+                ? BillStatus::Unpaid->value
+                : (Decimal::compare($paid, $required, 2) >= 0 ? 'PAID' : BillStatus::PartiallyPaid->value)),
             'payments' => $fee->payments()->orderByDesc('payments.paid_at')->orderByDesc('payments.id')->paginate($perPage, ['*'], $pageName),
         ];
     }

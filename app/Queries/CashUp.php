@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Enums\BillStatus;
 use App\Models\Payment;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -109,7 +110,7 @@ final class CashUp
         $rows = collect()
             // By the Nairobi day each bill was issued, as the finance report and statements: by billing month, a
             // month's journal changed when last month's bills were issued after it was sent to the accountant.
-            ->concat(DB::table('bills')->where('status', '<>', 'VOID')
+            ->concat(DB::table('bills')->where('status', '<>', BillStatus::Void->value)
                 ->where('created_at', '>=', CarbonImmutable::parse($from->toDateString().' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
                 ->where('created_at', '<', CarbonImmutable::parse($to->addDay()->toDateString().' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
                 ->groupByRaw('1')->selectRaw("CAST((created_at AT TIME ZONE 'UTC') AT TIME ZONE ? AS DATE) AS date, 'Water billed' AS kind, SUM(total_charges) AS amount", [$tz])->get())

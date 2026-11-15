@@ -77,10 +77,17 @@ final class Decimal
      * is not a clear positive-or-zero amount. Accepts what people really type: spaces, a currency word
      * ("KES 1,000", "Ksh. 500", "Sh 20"), thousands commas ("1,000,000.50"). Refuses anything ambiguous
      * rather than guessing: "1,5", "1e3", "-50", "12.345" (more than 2 decimals), letters.
+     *
+     * $signed: a balance, where a leading "-" means credit (and "+" is allowed): the one parser for opening
+     * balances too, which had two of their own on the go-live screen.
      */
-    public static function fromMoneyInput(string $input): ?string
+    public static function fromMoneyInput(string $input, bool $signed = false): ?string
     {
         $text = (string) preg_replace('/[\s\x{00A0}]+/u', '', $input);
+        $sign = '';
+        if ($signed && preg_match('/\A([+-])(.*)\z/', $text, $m) === 1) {
+            [$sign, $text] = [$m[1] === '-' ? '-' : '', $m[2]];
+        }
         $text = (string) preg_replace('/\A(?:KES|KSHS?|SH)\.?/i', '', $text);
         if (preg_match('/\A\d{1,3}(?:,\d{3})+(?:\.\d+)?\z/', $text) === 1) {
             $text = str_replace(',', '', $text);
@@ -88,8 +95,9 @@ final class Decimal
         if (preg_match('/\A\d+(?:\.\d{1,2})?\z/', $text) !== 1) {
             return null;
         }
+        $amount = self::normalize($text, 2);
 
-        return self::normalize($text, 2);
+        return $sign === '-' && self::compare($amount, '0') !== 0 ? '-'.$amount : $amount;
     }
 
     /**

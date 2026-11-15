@@ -10,8 +10,6 @@
 <meta name="theme-color" content="#0b1a3a">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-@fonts
-
 @vite(['resources/css/app.css', 'resources/js/app.js'])
 @fluxAppearance
 @include('partials.force-light')

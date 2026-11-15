@@ -67,7 +67,8 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Never served by URL: reading photos and import files go only through routes that check the role.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

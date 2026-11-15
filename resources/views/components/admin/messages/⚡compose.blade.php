@@ -217,7 +217,7 @@ new #[Title('New message')] class extends Component
     </x-ui.confirm>
 
     <section class="space-y-3" aria-labelledby="recent-campaigns">
-        <flux:heading id="recent-campaigns" size="lg">Recent announcements</flux:heading>
+        <flux:heading level="2" id="recent-campaigns" size="lg">Recent announcements</flux:heading>
         <ul class="divide-y rounded-xl border">
             @forelse ($campaigns as $campaign)
                 <li wire:key="campaign-{{ $campaign->id }}" class="space-y-1 p-4 text-sm">

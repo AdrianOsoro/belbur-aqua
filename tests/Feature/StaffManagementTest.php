@@ -97,3 +97,24 @@ it('logs changes to customers with before and after values, and shows them on th
     Livewire::test('admin.activity.activity-log')->set('type', 'Customer')
         ->assertSee('ACT-1')->assertSee('Old Name')->assertSee('New Name')->assertSee('Head Admin');
 });
+
+it('locks every administrator row before checking the acting administrator, so two cannot deadlock', function (string $action) {
+    $other = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $locks = [];
+    DB::listen(function ($query) use (&$locks) {
+        if (str_contains($query->sql, 'from "users"') && preg_match('/for (update|share)/', $query->sql, $m) === 1) {
+            $locks[] = $m[1];
+        }
+    });
+
+    match ($action) {
+        'update' => $this->staff->update($other, $agent, 'Renamed Agent', $agent->email, 'METER_AGENT'),
+        'deactivate' => $this->staff->setActive($other, $agent, false),
+        'reset' => $this->staff->resetPassword($other, $agent, 'a-new-password-1'),
+    };
+
+    // Taking a share lock on the actor first, then asking for all administrator rows, deadlocked two
+    // administrators editing staff at the same moment.
+    expect($locks[0] ?? null)->toBe('update');
+})->with(['update', 'deactivate', 'reset']);

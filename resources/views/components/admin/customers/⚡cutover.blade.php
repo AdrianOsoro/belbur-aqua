@@ -295,11 +295,9 @@ new class extends Component
         if ($sheet === null || preg_match('/\.\d{3,}\s*\z/', $typed) === 1) {
             return false;
         }
-        try {
-            return Decimal::compare(Decimal::normalize($typed, 2), $sheet) !== 0;
-        } catch (\InvalidArgumentException) {
-            return false;
-        }
+        $amount = Decimal::fromMoneyInput($typed, signed: true);
+
+        return $amount !== null && Decimal::compare($amount, $sheet) !== 0;
     }
 
     /** The account's hand adjustments need staff to say which, if any, is the opening balance (shown after a reload too). */
@@ -373,7 +371,7 @@ new class extends Component
     @endphp
     <section class="space-y-4 rounded-xl border p-5" aria-labelledby="bulk-heading">
         <div>
-            <flux:heading id="bulk-heading" size="lg">Confirm what matches the spreadsheet</flux:heading>
+            <flux:heading level="2" id="bulk-heading" size="lg">Confirm what matches the spreadsheet</flux:heading>
             <flux:text class="mt-1">Steps whose value is exactly what was imported can be confirmed together. Each is still recorded on its own, as if confirmed individually. Anything changed on this page, or missing from the spreadsheet, is left under <strong>Needs attention</strong>.</flux:text>
         </div>
 

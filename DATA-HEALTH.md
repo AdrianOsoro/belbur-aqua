@@ -11,6 +11,7 @@ The page has two parts.
 | Check | Urgency | Flags |
 | --- | --- | --- |
 | Same payment reference recorded twice | Urgent | Payments sharing a transaction reference (case and spaces ignored). Placeholders such as `M-PESA`, `cash` or `N/A` are ignored. |
+| Payment under a reversed or set-aside M-Pesa receipt | Urgent | Unreversed payments (any method) whose reference is an M-Pesa receipt that M-Pesa reversed, or that was marked "not a customer payment" on the M-Pesa page: no money may have been received. |
 | Active connections not billed | Urgent | Active, metered connections of active customers with no bill in the last `unbilled_months` completed months. |
 | Months without a tariff | Urgent | This month or the next `tariff_months_ahead` months with no tariff schedule. |
 | Unusually high water use | Review | Bills in the last `recent_months` using at least `spike_factor` times the meter's average over its previous `spike_history` bills, and at least `spike_min_increase` m³ more. |

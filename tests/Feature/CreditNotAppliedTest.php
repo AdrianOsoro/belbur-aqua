@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
@@ -7,6 +8,7 @@ use App\Models\MeterInstallation;
 use App\Models\Payment;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Services\AccountSettlementService;
 use App\Services\DataHealthService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
@@ -46,4 +48,17 @@ it('settles the accounts oldest charge first with the usual audit trail', functi
         ->and($this->health->count('credit_not_applied'))->toBe(0);
     $this->assertDatabaseHas('payment_allocation_operations', ['allocation_mode' => 'FIFO', 'amount' => '300.00']);
     $this->artisan('payments:apply-credit')->expectsOutputToContain('Every account already uses its credit.');
+});
+
+it('does not flag an undone debit, which credit is never applied to', function () {
+    $this->artisan('payments:apply-credit --apply')->assertSuccessful(); // the bill takes the 300.00
+    Payment::create(['payment_number' => 'CRED-PAY-2', 'customer_id' => $this->customer->id, 'amount' => '200.00', 'method' => 'CASH', 'paid_at' => now(), 'recorded_by' => $this->admin->id]);
+    $this->artisan('payments:apply-credit --apply')->assertSuccessful(); // and the rest of it: nothing unpaid
+    $debit = AccountAdjustment::create(['customer_id' => $this->customer->id, 'type' => 'DEBIT_ADJUSTMENT', 'amount' => '100.00',
+        'adjustment_date' => now()->toDateString(), 'reason' => 'Typed in error', 'created_by' => $this->admin->id]);
+    app(AccountSettlementService::class)->undoAdjustment($debit, 'Typed in error', $this->admin);
+    Payment::create(['payment_number' => 'CRED-PAY-3', 'customer_id' => $this->customer->id, 'amount' => '50.00', 'method' => 'CASH', 'paid_at' => now(), 'recorded_by' => $this->admin->id]);
+
+    // 50.00 of spare credit and an undone (cancelled) debit: nothing is wrong with this account.
+    expect($this->health->count('credit_not_applied'))->toBe(0);
 });

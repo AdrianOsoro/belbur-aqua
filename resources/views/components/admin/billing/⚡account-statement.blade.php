@@ -79,7 +79,7 @@ new class extends Component
         // Adjustments whose own reference was replaced by a link (UNDO-/WAIVE-/CUTOVER-): the typed one, from the reason.
         $adjustmentIds = $rows->filter(fn ($row) => in_array($row['type'], ['CREDIT_ADJUSTMENT', 'DEBIT_ADJUSTMENT', 'OPENING_BALANCE'], true))->pluck('id')->all();
         $typedRefs = \App\Models\AccountAdjustment::query()->whereKey($adjustmentIds)->where('reason', 'like', '%(ref %')
-            ->where(fn ($q) => $q->where('reference', 'like', AccountSettlementService::UNDO_PREFIX.'%')->orWhere('reference', 'like', AccountSettlementService::WAIVE_PREFIX.'%')->orWhere('reference', 'like', 'CUTOVER-%'))
+            ->where(fn ($q) => $q->whereNotNull('undoes_adjustment_id')->orWhereNotNull('waives_service_fee_id')->orWhere('reference', 'like', 'CUTOVER-%'))
             ->get(['id', 'type', 'reason'])
             ->mapWithKeys(fn ($a) => [$a->id.$a->type => 'ref '.\Illuminate\Support\Str::of($a->reason)->afterLast('(ref ')->beforeLast(')')])->all();
 
@@ -105,7 +105,7 @@ new class extends Component
 <div>
     <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
-            <flux:heading size="lg">Account statement</flux:heading>
+            <flux:heading level="2" size="lg">Account statement</flux:heading>
             <flux:text class="mt-1">Every charge and payment in date order: water bills, reconnection and new service fees, payments and adjustments.</flux:text>
         </div>
         <flux:button size="sm" icon="printer" :href="route('admin.customers.statement.print', $customer)" target="_blank">Print statement</flux:button>

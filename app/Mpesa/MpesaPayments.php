@@ -419,8 +419,8 @@ final class MpesaPayments
         } catch (UniqueConstraintViolationException) {
             return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // Safaricom retried at the same moment
         }
-        $system = $this->systemUser();
-        if ($transaction->status === MpesaTransaction::MATCHED && config('mpesa.c2b.auto_record') && $system !== null) {
+        $system = self::autoRecording() ? $this->systemUser() : null;
+        if ($transaction->status === MpesaTransaction::MATCHED && $system !== null) {
             $transaction = $this->record($transaction, Customer::query()->findOrFail($transaction->customer_id), $system);
         }
 
@@ -493,6 +493,16 @@ final class MpesaPayments
     }
 
     /** The automatic account, created on first use; null when an administrator has deactivated it. */
+    /**
+     * Whether matched paybill payments are recorded with nobody checking them. Only when callbacks are limited
+     * to Safaricom's addresses (MPESA_ALLOWED_IPS): otherwise anyone who saw the callback URL could post a
+     * payment that clears a debt and reconnects the water. Without the list they wait for an administrator.
+     */
+    public static function autoRecording(): bool
+    {
+        return (bool) config('mpesa.c2b.auto_record') && config('mpesa.c2b.allowed_ips', []) !== [];
+    }
+
     public function systemUser(): ?User
     {
         $user = Staff::automatic();

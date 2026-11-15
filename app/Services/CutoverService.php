@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AdjustmentType;
 use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\CutoverEvent;
@@ -116,11 +117,11 @@ class CutoverService
         // Not an undone debit, nor the Undo / Waive fee credits themselves: an undone debit was offered as the opening
         // balance, and linking it left the account at 0 while the checklist said it was confirmed.
         return AccountAdjustment::query()->where('customer_id', $customerId)->whereNull('category')
-            ->whereIn('type', ['OPENING_BALANCE', 'DEBIT_ADJUSTMENT', 'CREDIT_ADJUSTMENT'])
-            ->where(fn ($q) => $q->whereNull('reference')->orWhere(fn ($q) => $q->where('reference', 'not like', 'CUTOVER-%')
-                ->where('reference', 'not like', AccountSettlementService::UNDO_PREFIX.'%')->where('reference', 'not like', AccountSettlementService::WAIVE_PREFIX.'%')))
+            ->whereIn('type', [AdjustmentType::OpeningBalance->value, AdjustmentType::DebitAdjustment->value, AdjustmentType::CreditAdjustment->value])
+            ->whereNull('undoes_adjustment_id')->whereNull('waives_service_fee_id')
+            ->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('account_adjustments as undone')
-                ->whereRaw("undone.reference = CONCAT('".AccountSettlementService::UNDO_PREFIX."', account_adjustments.id)"))
+                ->whereRaw('undone.undoes_adjustment_id = account_adjustments.id'))
             ->orderBy('id')->get();
     }
 
@@ -133,7 +134,7 @@ class CutoverService
      */
     public static function handRefusal(Collection $hand, string $amount): ?string
     {
-        $typed = $hand->where('type', 'OPENING_BALANCE');
+        $typed = $hand->where('type', AdjustmentType::OpeningBalance->value);
         $typedAmount = $typed->reduce(fn (string $sum, AccountAdjustment $a) => Decimal::add($sum, (string) $a->amount), '0.00');
         if ($typed->isNotEmpty()) {
             return Decimal::compare($amount, $typedAmount) === 0 ? null
@@ -157,11 +158,9 @@ class CutoverService
         if (preg_match('/\.\d{3,}\s*\z/', trim($amount)) === 1) {
             throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance in shillings and cents (at most 2 decimals).']);
         }
-        try {
-            $amount = Decimal::normalize($amount, 2);
-        } catch (InvalidArgumentException) {
-            throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance as a plain amount, negative for credit.']);
-        }
+        // The same reading of a typed amount as the screen's (Decimal::fromMoneyInput, signed: minus is credit).
+        $amount = Decimal::fromMoneyInput($amount, signed: true)
+            ?? throw ValidationException::withMessages(['openingBalance' => 'Enter the opening balance as a plain amount, negative for credit.']);
         if (trim($reason) === '') {
             throw ValidationException::withMessages(['openingBalance' => 'Note where this balance was reconciled from.']);
         }
@@ -182,8 +181,8 @@ class CutoverService
             // typed as an opening balance, for exactly the confirmed amount), or when staff say which one it is;
             // posted on top only when staff say none of them is; otherwise asked.
             $hand = self::handAdjustments($customer->id);
-            $signed = fn (AccountAdjustment $a) => $a->type === 'CREDIT_ADJUSTMENT' ? Decimal::subtract('0', (string) $a->amount) : (string) $a->amount;
-            $typed = $hand->where('type', 'OPENING_BALANCE');
+            $signed = fn (AccountAdjustment $a) => $a->type === AdjustmentType::CreditAdjustment->value ? Decimal::subtract('0', (string) $a->amount) : (string) $a->amount;
+            $typed = $hand->where('type', AdjustmentType::OpeningBalance->value);
             $link = null;
             if ($linkAdjustmentId !== null) {
                 $chosen = $hand->firstWhere('id', $linkAdjustmentId);
@@ -207,7 +206,7 @@ class CutoverService
                         continue;
                     }
                     // (Its own typed reference is kept in the reason, where the statement still shows it.)
-                    $adjustment->update(['reference' => 'CUTOVER-'.$customer->customer_number] + ($adjustment->type === 'DEBIT_ADJUSTMENT' ? ['type' => 'OPENING_BALANCE'] : [])
+                    $adjustment->update(['reference' => 'CUTOVER-'.$customer->customer_number] + ($adjustment->type === AdjustmentType::DebitAdjustment->value ? ['type' => AdjustmentType::OpeningBalance->value] : [])
                         + (filled($adjustment->reference) && ! str_starts_with((string) $adjustment->reference, 'CUTOVER-') ? ['reason' => mb_substr($adjustment->reason, 0, 1000 - mb_strlen(' (ref '.$adjustment->reference.')')).' (ref '.$adjustment->reference.')'] : []));
                 }
 
@@ -225,7 +224,7 @@ class CutoverService
                 $negative = Decimal::compare($amount, '0') < 0;
                 $adjustment = $this->adjustments->record(
                     $customer,
-                    $negative ? 'CREDIT_ADJUSTMENT' : 'OPENING_BALANCE',
+                    $negative ? AdjustmentType::CreditAdjustment->value : AdjustmentType::OpeningBalance->value,
                     $negative ? Decimal::subtract('0', $amount) : $amount,
                     $asOf,
                     $actor,

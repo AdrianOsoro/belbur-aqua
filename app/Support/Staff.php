@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 
 /**
@@ -31,15 +32,23 @@ final class Staff
 
     /**
      * The account automatic work is recorded as (M-Pesa payments, reconnections the system runs). Created on
-     * first use: it cannot be signed in to (random password, undeliverable address).
+     * first use and found by its is_system flag, never by email: it cannot be signed in to or reset (see
+     * ActiveUserProvider), and a member of staff who takes its address does not become it.
      */
     public static function automatic(): User
     {
-        $user = User::query()->firstOrCreate(['email' => config('mpesa.c2b.system_user_email')], [
-            'name' => 'Automatic (system)', 'role' => self::ADMIN, 'active' => true, 'password' => Str::random(64),
-        ]);
-        if ($user->email_verified_at === null) {
-            $user->forceFill(['email_verified_at' => now()])->saveQuietly();
+        $user = User::query()->where('is_system', true)->first();
+        if ($user === null) {
+            $email = (string) config('mpesa.c2b.system_user_email');
+            if (User::query()->where('email', $email)->exists()) {
+                $email = 'system-'.Str::lower(Str::random(12)).'@belbur.invalid';
+            }
+            try {
+                $user = new User(['name' => 'Automatic (system)', 'email' => $email, 'role' => self::ADMIN, 'active' => true, 'password' => Str::random(64)]);
+                $user->forceFill(['is_system' => true, 'email_verified_at' => now()])->save();
+            } catch (UniqueConstraintViolationException) {
+                $user = User::query()->where('is_system', true)->firstOrFail(); // created at the same moment elsewhere
+            }
         }
 
         return $user;

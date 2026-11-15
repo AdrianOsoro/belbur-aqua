@@ -458,7 +458,7 @@ new #[Title('Jobs')] class extends Component
             <div class="space-y-4" aria-label="Job {{ $selected->number() }}" x-data="{ assignee: @js((string) $selected->assignee), dueOn: @js((string) $selected->due_on?->toDateString()), priority: @js($selected->priority), dueBad: false }">
                 <div class="flex items-start justify-between gap-2">
                     <div>
-                        <flux:heading size="lg">{{ $selected->title }}</flux:heading>
+                        <flux:heading level="2" size="lg">{{ $selected->title }}</flux:heading>
                         <flux:text>{{ $selected->number() }} · {{ $selected->typeLabel() }} · {{ WorkOrder::STATUSES[$selected->status] }}</flux:text>
                     </div>
                 </div>
@@ -531,7 +531,7 @@ new #[Title('Jobs')] class extends Component
 
     <flux:modal name="job-new" class="w-full max-w-lg">
         <form wire:submit="create" class="space-y-4">
-            <flux:heading size="lg">New job</flux:heading>
+            <flux:heading level="2" size="lg">New job</flux:heading>
             <flux:select wire:model="form.type" label="Type" placeholder="Choose">
                 @foreach (WorkOrder::TYPES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
             </flux:select>
@@ -577,7 +577,7 @@ new #[Title('Jobs')] class extends Component
 
     <flux:modal name="jobs-repeating" class="w-full max-w-2xl">
         <div class="space-y-4">
-            <flux:heading size="lg">Repeating jobs</flux:heading>
+            <flux:heading level="2" size="lg">Repeating jobs</flux:heading>
             <flux:text>Maintenance done on a cycle: flushing a tank, servicing a pump, checking a zone's valves. Each is raised as a job by itself on its due date (at 6:30 in the morning), so nothing depends on remembering.</flux:text>
             @php($repeating = \App\Models\RecurringJob::query()->orderByDesc('active')->orderBy('next_due_on')->get())
             @if ($repeating->isNotEmpty())
