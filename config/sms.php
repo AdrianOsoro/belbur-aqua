@@ -31,23 +31,23 @@ return [
     'bill_review_flagged_only' => (bool) env('SMS_BILL_REVIEW_FLAGGED_ONLY', true),
 
     // Message wording. Keep to plain characters: one character such as ³, → or an emoji makes every
-    // part of the message hold 70 characters instead of 160, roughly doubling the cost.
-    // {pay} is "Paybill 522533, Account 8104670" (config/billing.php → business).
+    // part of the message hold 70 characters instead of 160, roughly doubling the cost. Each is written to
+    // fit 2 SMS parts (306 characters) with long figures; CustomerNotifications drops "Queries" and then the
+    // name when a text would still run over (owner, 15 Nov 2026: every customer text in 2 parts).
+    // {name} is the customer's first name. {pay} is "Paybill 522533, Account 8104670#CUS0042"
+    // (config/billing.php → business).
     'templates' => [
-        'bill_issued' => "Dear {name}, your Belbur Aqua water bill for {month} is ready{estimated}.\n"
-            ."Meter {meter}: Prev {prev} m3 -> Curr {curr} m3 | Used {used} m3\n"
-            ."Charge: KES {charge} | Standing fee: KES {standing} | Bill: KES {bill}{paid}\n"
-            ."{balance}\n"
-            ."Pay via M-Pesa: {pay}\n"
-            .'Due date: {due}. Queries: {phone}',
-        'payment_received' => 'Dear {name}, payment of KES {amount} received (Ref: {ref}, {date}). New balance: KES {balance}. Thank you - Belbur Aqua.',
-        'overdue_reminder' => 'Dear {name}, your {month} water bill has KES {outstanding} unpaid, due {due}. Please pay via M-Pesa {pay} to avoid disconnection. Queries: {phone}.',
-        'arrangement_agreed' => 'Dear {name}, your Belbur Aqua payment plan is agreed: KES {total} in {count} instalments, first KES {amount} due {first_due}, plus new bills as they come. Pay via M-Pesa {pay}. Queries: {phone}.',
-        'instalment_reminder' => 'Dear {name}, your payment plan instalment of KES {amount} is due on {due}. Please pay via M-Pesa {pay} to keep your plan. Queries: {phone}.',
-        'missed_reading' => 'Dear {name}, we could not read your water meter ({reason}). Please give us access, or text a clear photo of the meter to {phone}, so your bill is not estimated - Belbur Aqua.',
-        'interruption_notice' => 'Dear {name}, water supply to {zones} will be interrupted from {start}{until} for {cause}. We apologise for the inconvenience. Queries: {phone}.',
-        'supply_restored' => 'Dear {name}, water supply to {zones} has been restored. Thank you for your patience - Belbur Aqua. Queries: {phone}.',
-        'disconnection_warning' => 'Dear {name}, KES {arrears} on your Belbur Aqua account has been overdue since {since}. To avoid disconnection, please pay via M-Pesa {pay} promptly. Queries: {phone}.',
+        'bill_issued' => '{name}, Belbur Aqua {month} water bill{estimated}: meter {meter} read {curr} (last {prev}), used {used} m3. '
+            .'Bill KES {bill}{paid}. {balance}. Pay by {due} to M-Pesa {pay}. Queries: {phone}',
+        'payment_received' => '{name}, Belbur Aqua received your payment of KES {amount} (ref {ref}, {date}). Your balance is now KES {balance}. Thank you.',
+        'overdue_reminder' => '{name}, your Belbur Aqua {month} water bill has KES {outstanding} unpaid, which was due {due}. Pay to M-Pesa {pay} to avoid disconnection. Queries: {phone}',
+        'arrangement_agreed' => '{name}, your Belbur Aqua payment plan is agreed: KES {total} in {count} instalments, the first KES {amount} due {first_due}, plus new bills. Pay to M-Pesa {pay}. Queries: {phone}',
+        'instalment_reminder' => '{name}, your Belbur Aqua plan instalment of KES {amount} is due {due}. Pay to M-Pesa {pay} to keep your plan. Queries: {phone}',
+        'missed_reading' => '{name}, Belbur Aqua could not read your water meter ({reason}). Please give us access, or text a clear photo of the meter to {phone}, so your bill is not estimated.',
+        'interruption_notice' => '{name}, Belbur Aqua: water to {zones} will be off from {start}{until} for {cause}. Sorry for the inconvenience. Queries: {phone}',
+        'supply_restored' => '{name}, Belbur Aqua: water to {zones} is back on. Thank you for your patience. Queries: {phone}',
+        // {by}: when the customer goes on the disconnection list; {fee}: the reconnection fee.
+        'disconnection_warning' => '{name}, KES {arrears} on your Belbur Aqua water account is overdue since {since}. Pay by {by} to M-Pesa {pay} to avoid disconnection and a KES {fee} reconnection fee. Queries: {phone}',
     ],
 
     // Customers texting in (Africa's Talking incoming-message callback): BAL replies with the balance.

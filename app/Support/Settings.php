@@ -92,7 +92,7 @@ final class Settings
         'sms.templates.overdue_reminder' => ['group' => 'messages', 'label' => 'Overdue reminder text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
             'placeholders' => ['{month}', '{outstanding}', '{due}']],
         'sms.templates.disconnection_warning' => ['group' => 'messages', 'label' => 'Disconnection warning text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
-            'placeholders' => ['{arrears}', '{since}']],
+            'placeholders' => ['{arrears}', '{since}', '{by}', '{fee}']],
         'sms.templates.arrangement_agreed' => ['group' => 'messages', 'label' => 'Payment plan agreed text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
             'placeholders' => ['{total}', '{count}', '{amount}', '{first_due}']],
         'sms.templates.interruption_notice' => ['group' => 'messages', 'label' => 'Interruption notice text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],

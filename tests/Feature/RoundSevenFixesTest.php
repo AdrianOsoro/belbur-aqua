@@ -44,6 +44,7 @@ use App\Services\ReconnectionService;
 use App\Services\ServiceFeeService;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
+use App\Sms\MessageTemplate;
 use App\Sms\Messenger;
 use App\Sms\SelfService;
 use App\Support\Decimal;
@@ -253,7 +254,8 @@ it('keeps the amounts, how to pay and the due date of a bill text for a very lon
 
     $body = Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh()));
 
-    expect($body)->toContain('TOTAL DUE')->toContain('Paybill 522533')->toContain('Due date:');
+    expect($body)->toContain('TOTAL DUE')->toContain('Paybill 522533')->toContain('Pay by ')
+        ->and(MessageTemplate::parts($body))->toBeLessThanOrEqual(2);
 });
 
 it('keeps a correction on Bill texts while its bill text is being sent, instead of dropping it', function () {

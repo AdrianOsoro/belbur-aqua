@@ -67,11 +67,11 @@ it('updates a waiting text when the reading is corrected, then sends one at a ti
     $installation = ($this->meter)('12', [10, 20, 30, 130]);
     SmsMessage::query()->where('status', 'HELD')->where('body', 'not like', '%October%')->update(['status' => 'SKIPPED']);
     $held = SmsMessage::query()->where('status', 'HELD')->firstOrFail();
-    expect($held->body)->toContain('Used 100.00 m3');
+    expect($held->body)->toContain('used 100 m3');
 
     $reading = $installation->readings()->latest('billing_period')->first();
     app(MeterReadingCorrectionService::class)->correct($reading, '40', $this->admin, 'Agent misread the dial');
-    expect($held->fresh()->body)->toContain('Used 10.00 m3');
+    expect($held->fresh()->body)->toContain('used 10 m3');
 
     Livewire::test('admin.messages.bill-texts')->call('sendOne', $held->id)->assertSee('All done');
     expect($held->fresh()->status)->not->toBe('HELD');

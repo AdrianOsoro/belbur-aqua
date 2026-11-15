@@ -59,6 +59,10 @@ return [
         // empty only with a Paybill of Belbur's own, where the customer number is the account.
         'mpesa_paybill' => env('BILLING_MPESA_PAYBILL', ''),
         'mpesa_account' => env('BILLING_MPESA_ACCOUNT', ''),
+        // Add "#" and the customer's number to that account (8104670#CUS0042), so each payment says who paid.
+        // KCB documents "<till>#<reference>" for Paybill 522533 (ke.kcbgroup.com, Lipa Karo guide); confirm with
+        // KCB that the reference reaches the statement, and turn off if a payment with it is ever refused.
+        'mpesa_account_reference' => (bool) env('BILLING_MPESA_ACCOUNT_REFERENCE', true),
         // Shown on printed bills, receipts and statements.
         'kra_pin' => env('BILLING_KRA_PIN', ''),
         'slogan' => env('BILLING_SLOGAN', ''),

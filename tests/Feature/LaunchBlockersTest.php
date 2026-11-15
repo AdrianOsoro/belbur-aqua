@@ -149,12 +149,12 @@ it('writes bill texts that add up, saying how much was paid and what credit cove
     $notifications = app(CustomerNotifications::class);
 
     app(PaymentService::class)->recordAndAllocate($customer, null, '200.00', 'CASH', now(), $this->admin);
-    expect($notifications->billBody($bill->fresh()))->toContain('Bill: KES 500.00 (paid KES 200.00)')
-        ->toContain('Arrears: KES 0.00 | TOTAL DUE: KES 300.00');
+    expect($notifications->billBody($bill->fresh()))->toContain('Bill KES 500.00 (KES 200.00 paid)')
+        ->toContain('Bill KES 500.00 (KES 200.00 paid). TOTAL DUE KES 300.00'); // no "Arrears KES 0.00"
 
     // An opening credit (a credit adjustment) covers more than the rest of the bill.
     app(AccountAdjustmentService::class)->record($customer, 'CREDIT_ADJUSTMENT', '450.00', Carbon::parse('2026-11-15'), $this->admin, 'Opening credit');
-    expect($notifications->billBody($bill->fresh()))->toContain('Less credit: KES 300.00 | TOTAL DUE: KES 0.00 | Credit left: KES 150.00');
+    expect($notifications->billBody($bill->fresh()))->toContain('Less credit KES 300.00. TOTAL DUE KES 0.00. Credit left KES 150.00');
 });
 
 it('keeps test mode in charge of texts written while sending was paused', function () {

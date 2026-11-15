@@ -27,6 +27,9 @@ use Throwable;
  */
 final class CustomerNotifications
 {
+    /** Customer texts are kept to 2 SMS parts (owner, 15 Nov 2026); Messenger::MAX_PARTS stays the hard limit. */
+    public const TARGET_PARTS = 2;
+
     public function __construct(private Messenger $messenger, private AccountService $accounts) {}
 
     public function billIssued(Bill $bill): void
@@ -103,24 +106,25 @@ final class CustomerNotifications
         // says so, instead of "Arrears 0.00 | TOTAL DUE 0.00" under a bill (texts were sent that did not add up).
         $other = Decimal::subtract($total, $outstanding);
         $arrears = Decimal::compare($other, '0') > 0 ? $other : '0.00';
-        $balanceLine = Decimal::compare($other, '0') >= 0
-            ? 'Arrears: KES '.Decimal::format($other).' | TOTAL DUE: KES '.Decimal::format($total)
-                // A bill paid in full with money left over: say so (it read "TOTAL DUE 0.00" with no word of credit).
-                .(Decimal::compare($balance, '0') < 0 ? ' | Credit left: KES '.Decimal::format(Decimal::subtract('0', $balance)) : '')
-            : 'Less credit: KES '.Decimal::format(Decimal::subtract('0', $other)).' | TOTAL DUE: KES '.Decimal::format($total)
-                .(Decimal::compare($balance, '0') < 0 ? ' | Credit left: KES '.Decimal::format(Decimal::subtract('0', $balance)) : '');
+        // (No "|": each counts as two characters in an SMS.) Arrears only when there are some.
+        $balanceLine = (Decimal::compare($other, '0') > 0 ? 'Arrears KES '.Decimal::format($other).'. '
+                : (Decimal::compare($other, '0') < 0 ? 'Less credit KES '.Decimal::format(Decimal::subtract('0', $other)).'. ' : ''))
+            .'TOTAL DUE KES '.Decimal::format($total)
+            // A bill paid in full with money left over: say so (it read "TOTAL DUE 0.00" with no word of credit).
+            .(Decimal::compare($balance, '0') < 0 ? '. Credit left KES '.Decimal::format(Decimal::subtract('0', $balance)) : '');
 
         return $this->render('bill_issued', $customer, [
             '{month}' => $bill->billing_period->format('F Y'),
-            '{estimated}' => $bill->meterReading?->is_estimated ? ' (ESTIMATED: meter not read)' : '',
+            '{estimated}' => $bill->meterReading?->is_estimated ? ' (ESTIMATED)' : '',
             '{meter}' => (string) ($bill->meterReading?->meterInstallation?->meter->meter_number ?? ''),
-            '{prev}' => Decimal::format((string) $bill->previous_reading, 2),
-            '{curr}' => Decimal::format((string) $bill->current_reading, 2),
-            '{used}' => Decimal::format((string) $bill->consumption, 2),
+            // Whole readings without ".00": the dial shows 1245, not 1,245.00.
+            '{prev}' => self::reading((string) $bill->previous_reading),
+            '{curr}' => self::reading((string) $bill->current_reading),
+            '{used}' => self::reading((string) $bill->consumption),
             '{charge}' => Decimal::format((string) $bill->consumption_charge),
             '{standing}' => Decimal::format((string) $bill->standing_fee).((int) $bill->months_covered > 1 ? ' for '.$bill->months_covered.' months' : ''),
             '{bill}' => Decimal::format((string) $bill->total_charges),
-            '{paid}' => Decimal::compare($paid, '0') > 0 ? ' (paid KES '.Decimal::format($paid).')' : '',
+            '{paid}' => Decimal::compare($paid, '0') > 0 ? ' (KES '.Decimal::format($paid).' paid)' : '',
             '{balance}' => $balanceLine,
             '{arrears}' => Decimal::format($arrears),
             '{total}' => Decimal::format($total),
@@ -171,7 +175,13 @@ final class CustomerNotifications
 
     public function warningBody(Customer $customer, string $overdue, string $since): string
     {
-        return $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since]);
+        // The day the customer goes on the disconnection list (the field list, AUTOMATION.md): when that is
+        // switched off, a week, so the text never promises a date nobody keeps.
+        $days = (int) config('billing.collections.auto_field_after_days', 3);
+
+        return $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since,
+            '{by}' => BusinessDate::today()->addDays($days > 0 ? $days : 7)->format('j M Y'),
+            '{fee}' => Decimal::format((string) config('billing.reconnection_fee', '1000.00'))]);
     }
 
     /** One warning per debt (its oldest due date) while the customer stays on the disconnection list. */
@@ -317,35 +327,50 @@ final class CustomerNotifications
     private function render(string $kind, Customer $customer, array $values, ?string $name = null): string
     {
         $balance = $this->accounts->accountBalance($customer);
-        $text = strtr((string) config('sms.templates.'.$kind, ''), $values + [
-            '{name}' => $name ?? $customer->name,
+        $pay = PaymentInstructions::text($customer);
+        $template = (string) config('sms.templates.'.$kind, '');
+        if ($pay === '') {
+            // No Paybill set: the sentence saying how to pay goes, not just the placeholder.
+            $template = (string) preg_replace('/[^.]*\{pay\}[^.]*\.\s*/', '', $template);
+        }
+        $text = strtr($template, $values + [
+            '{name}' => $name ?? self::firstName($customer),
             '{customer_number}' => (string) $customer->customer_number,
             // A customer in credit read "New balance: KES -6,084.31": say it in words.
             '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
-            '{pay}' => PaymentInstructions::text($customer),
+            '{pay}' => $pay,
             '{phone}' => (string) config('billing.business.phone', ''),
         ]);
 
         // Tidy what an empty setting leaves behind, e.g. "Queries: ." when no phone is configured.
         $text = trim((string) preg_replace(['/ ?Queries: ?\.?$/m', '/Pay via M-Pesa:? ?(\n|$)/'], ['', '$1'], $text));
-        // Too long for one text (a long name, a two-month fee line): the least needed words go first, the
-        // "Queries" phone then the full name, so the amounts, how to pay and the due date always fit (cutting
-        // from the end dropped the due date).
-        $fits = fn (string $body) => mb_strlen($plain = Messenger::plain($body, cut: false)) <= Messenger::MAX_LENGTH && MessageTemplate::parts($plain) <= Messenger::MAX_PARTS;
+        // Over 2 SMS parts (a long name, large figures, a long account reference): the least needed words go
+        // first, the "Queries" phone and then the name, so the amounts, how to pay and the due date stay.
+        $fits = fn (string $body) => mb_strlen($plain = Messenger::plain($body, cut: false)) <= Messenger::MAX_LENGTH && MessageTemplate::parts($plain) <= self::TARGET_PARTS;
         if (! $fits($text)) {
             $text = trim((string) preg_replace('/ ?Queries: ?[^\n]*$/m', '', $text));
         }
         if (! $fits($text) && $name === null) {
-            $first = (string) strtok(trim($customer->name), ' /,');
-            foreach (array_filter([$first !== '' && $first !== trim($customer->name) ? $first : null, 'customer']) as $shorter) {
-                $short = $this->render($kind, $customer, $values, $shorter);
-                if ($fits($short) || $shorter === 'customer') {
-                    return $short;
-                }
-            }
+            return $this->render($kind, $customer, $values, 'Customer');
         }
 
         return $text;
+    }
+
+    /** A meter figure as on the dial: "1245" or "1245.5", never "1,245.00". */
+    private static function reading(string $value): string
+    {
+        $plain = Decimal::normalize($value, 2);
+
+        return str_contains($plain, '.') ? rtrim(rtrim($plain, '0'), '.') : $plain;
+    }
+
+    /** The first word of the customer's name ("Mary" for "Mary Wanjiku Kamau"), as texts address them. */
+    private static function firstName(Customer $customer): string
+    {
+        $first = (string) strtok(trim((string) $customer->name), ' /,');
+
+        return $first !== '' ? $first : 'Customer';
     }
 
     /** A phone shared by two accounts already told about this (one notice per phone, not per account). */

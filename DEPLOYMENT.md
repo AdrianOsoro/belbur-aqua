@@ -321,7 +321,15 @@ Deploy outside 01:30–02:30 (backup and data health scan) and 08:30–09:45 (th
 
 ## 12. M-Pesa payments
 
-Belbur collects through **KCB's Paybill 522533** into bank account **8104670**, so every customer types the same account number. Bills and texts say "Paybill 522533, Account 8104670" (`BILLING_MPESA_PAYBILL`, `BILLING_MPESA_ACCOUNT`) and show the customer's own number for reference.
+Belbur collects through **KCB's Paybill 522533** into **8104670**. Bills and texts tell each customer to pay to that account followed by `#` and their own customer number, letters and digits only: "Paybill 522533, Account 8104670#CUS0042" (`BILLING_MPESA_PAYBILL`, `BILLING_MPESA_ACCOUNT`; `BILLING_MPESA_ACCOUNT_REFERENCE=false` drops the suffix). KCB documents this `<till>#<reference>` form for Paybill 522533 (its Lipa Karo guide gives `12345#John24810`), and KCB says 522533 is for till payments, so 8104670 is most likely Belbur's Lipa na KCB till number.
+
+**Confirm with KCB before go-live** (relationship manager, or buni@kcbgroup.com):
+
+- that 8104670 is the till behind 522533;
+- that the `#CUS0042` part shows on the statement, and in KCB Buni payment notifications (`customerReference`) if those are used later;
+- the longest account reference KCB accepts.
+
+Then make a small test payment with the suffix. If KCB refuses it, set `BILLING_MPESA_ACCOUNT_REFERENCE=false`.
 
 **Statement import (now):** Payments → M-Pesa payments takes the collection account statement saved as CSV (KCB's statement, or an M-Pesa portal export). It finds the M-Pesa code, payer phone and name in each line and matches the customer by, in order: an account reference such as `8104670#CUS-0042` (if KCB passes it through), the payer's full phone number (exactly one customer), otherwise it waits under *Needs attention* with customers suggested by name. One M-Pesa payment can be **split** between several customers (someone paying for more than one meter). Nothing is recorded until an administrator confirms, and a receipt is never recorded twice for the same customer.
 
