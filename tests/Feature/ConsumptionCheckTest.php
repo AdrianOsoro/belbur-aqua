@@ -1,9 +1,6 @@
 <?php
 
 use App\Models\Bill;
-use App\Models\Connection;
-use App\Models\Customer;
-use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\TariffSchedule;
 use App\Models\User;
@@ -21,12 +18,8 @@ beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
     config(['sms.send.bill_issued' => false]);
     $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
-    $tariff = TariffSchedule::create(['name' => 'CC', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id]);
-    $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
-    $customer = Customer::create(['customer_number' => 'CC-1', 'name' => 'Check Customer', 'status' => 'ACTIVE', 'phone' => '0712345678']);
-    $connection = Connection::create(['connection_number' => 'CC-CON-1', 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
-    $this->installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'CC-M-1', 'status' => 'INSTALLED'])->id,
-        'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
+    TariffSchedule::factory()->create();
+    $this->installation = MeterInstallation::factory()->create();
     $this->read = fn (string $month, string $value): ?Bill => app(ReadingService::class)->record($this->installation, Carbon::parse($month), Carbon::parse($month)->addDays(27), $value, $this->admin);
     $this->check = app(ConsumptionCheck::class);
 });

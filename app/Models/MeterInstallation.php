@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use Database\Factories\MeterInstallationFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,7 +18,8 @@ use Illuminate\Support\Carbon;
  */
 class MeterInstallation extends Model
 {
-    use LogsActivity;
+    /** @use HasFactory<MeterInstallationFactory> */
+    use HasFactory, LogsActivity;
 
     protected $fillable = [
         'connection_id',

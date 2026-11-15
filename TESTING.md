@@ -225,3 +225,14 @@ When several agents are working in this checkout, the parent/coordinator must sc
 Keep development, test and production data separate throughout the project. Tests create their own fixtures and may rebuild the dedicated test schema; never put manually entered or real customer records into `belbur_aqua_test`.
 
 For deployment, prefer a fresh production database with reviewed migrations, a separate least-privileged application login, an independent application key, `APP_ENV=production`, and `APP_DEBUG=false`. Do not copy development/test users, sessions, passkeys or fake financial records into it. Never run destructive test/reset commands such as `migrate:fresh`, `db:wipe`, or development seeders against production. Run the PHP and browser suites in development/CI before deployment, and establish backups before entering real customer/payment data.
+
+## Factories
+
+Most billing tests can start from factories instead of building every row by hand:
+
+```php
+TariffSchedule::factory()->flatRate('50')->standingFee('100')->create(); // domestic, from 1 Jan 2026, due in 15 days
+$installation = MeterInstallation::factory()->create();                  // customer, active connection, meter reading 0
+```
+
+`Customer::factory()`, `Connection::factory()`, `Meter::factory()` and `User::factory()` exist too. `tests/Feature/FactoriesTest.php` shows a bill made from them.
