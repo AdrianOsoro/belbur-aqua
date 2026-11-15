@@ -94,6 +94,12 @@ jobs:
       - name: Build frontend assets
         run: npm run build
 
+      # The project's own Python tooling: the disposable-PostgreSQL test runner and the developer bridge.
+      - name: Run Python tooling tests
+        run: |
+          python3 -B -m unittest discover -s tests/Support -p 'test_isolated_postgres.py'
+          (cd tools/belbur-bridge && python3 -B -m unittest test_worker)
+
       - name: Check PHP dependencies for security advisories
         run: composer audit --locked --no-interaction
 
