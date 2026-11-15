@@ -162,6 +162,28 @@ new class extends Component
         });
     }
 
+    /** The one connection waiting in the "Estimate" confirmation. */
+    #[\Livewire\Attributes\Locked]
+    public ?int $estimatingConnectionId = null;
+
+    /** Open the confirmation for estimating one connection's bill; nothing is billed until confirmEstimate(). */
+    public function askEstimate(int $connectionId): void
+    {
+        $this->resetValidation();
+        $this->estimatingConnectionId = Connection::query()->findOrFail($connectionId)->id;
+        Flux::modal('confirm-estimate-one')->show();
+    }
+
+    public function confirmEstimate(EstimationService $estimates): void
+    {
+        $connectionId = $this->estimatingConnectionId;
+        $this->estimatingConnectionId = null;
+        Flux::modal('confirm-estimate-one')->close();
+        if ($connectionId !== null) {
+            $this->estimate($connectionId, $estimates);
+        }
+    }
+
     public function estimate(int $connectionId, EstimationService $estimates): void
     {
         $this->resetValidation();
@@ -268,10 +290,11 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="Billing run" description="Check a month's bills, record any missing meter readings, then close the month so its bills cannot change." />
-        <flux:input type="month" wire:model.live="month" label="Billing month" max="{{ $maxMonth }}" class="w-48" />
-    </div>
+    <x-ui.page-header title="Billing run" description="Check a month's bills, record any missing meter readings, then close the month so its bills cannot change.">
+        <x-slot:actions>
+            <flux:input type="month" wire:model.live="month" label="Billing month" max="{{ $maxMonth }}" class="w-48" />
+        </x-slot:actions>
+    </x-ui.page-header>
 
     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div class="rounded-xl border p-4">
@@ -290,7 +313,7 @@ new class extends Component
         </div>
         <div class="rounded-xl border p-4">
             <div class="text-sm text-zinc-500">Connections missing a reading</div>
-            <div class="mt-1 text-xl font-semibold {{ $summary['missing_readings'] > 0 ? 'text-amber-600' : '' }}">{{ number_format($summary['missing_readings']) }}</div>
+            <div class="mt-1 text-xl font-semibold {{ $summary['missing_readings'] > 0 ? 'text-amber-700' : '' }}">{{ number_format($summary['missing_readings']) }}</div>
         </div>
         <div @class(['rounded-xl border p-4', 'border-amber-300 bg-amber-50' => $summary['estimated'] > 0])>
             <div class="text-sm text-zinc-500">Bills on estimated readings</div>
@@ -315,12 +338,13 @@ new class extends Component
     @error('estimate')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
     @php($estimating = \App\Jobs\EstimateMissingReadings::state($periodDate->toDateString()))
     @if ($estimating !== null && $estimating['status'] === 'running')
-        <div wire:poll.3s="showEstimateResult" role="status" class="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-700">
-            <flux:icon.loading class="size-4" /> Estimating the missing readings in the background. This page shows the result when it is done; you can leave it meanwhile.
-        </div>
+        <x-ui.notice variant="info" wire:poll.3s="showEstimateResult">
+            <span class="flex items-center gap-2"><flux:icon.loading class="size-4 shrink-0" /> Estimating the missing readings in the background. This page shows the result when it is done; you can leave it meanwhile.</span>
+        </x-ui.notice>
     @endif
     @if ($estimateResult)
-        <div role="status" class="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+        <x-ui.notice variant="warning">
+            <div class="space-y-2">
             <p><strong>{{ count($estimateResult['estimated']) }} {{ Str::plural('bill', count($estimateResult['estimated'])) }} issued on ESTIMATED readings.</strong> Each is marked estimated on the bill and the customer's account; the next actual reading settles the difference.</p>
             @if ($estimateResult['skipped'])
                 <p>Could not estimate (these still need reading):</p>
@@ -328,7 +352,8 @@ new class extends Component
                     @foreach ($estimateResult['skipped'] as $connection => $why)<li><span class="tabular-nums">{{ $connection }}</span>: {{ $why }}</li>@endforeach
                 </ul>
             @endif
-        </div>
+            </div>
+        </x-ui.notice>
     @endif
 
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="missing-readings">
@@ -349,31 +374,31 @@ new class extends Component
                     <p>When the meter is next read, the actual reading settles the difference automatically.</p>
                 </x-ui.confirm>
             @endif
-            <div class="overflow-x-auto rounded-lg border">
-                <table class="ba-table-stack min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50 dark:bg-zinc-800">
-                        <tr><th class="p-2">Customer</th><th class="p-2">Connection</th><th class="p-2">Zone</th><th class="p-2">Why not read</th><th class="p-2"><span class="sr-only">Actions</span></th></tr>
+            <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <thead>
+                        <tr><th scope="col">Customer</th><th scope="col">Connection</th><th scope="col">Zone</th><th scope="col">Why not read</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
                     </thead>
                     <tbody>
                         @foreach ($missing as $connection)
-                            <tr class="border-t" wire:key="missing-{{ $connection->id }}">
-                                <td data-label="Customer" class="p-2">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
-                                <td data-label="Connection" class="p-2 tabular-nums">{{ $connection->connection_number }}</td>
-                                <td data-label="Zone" class="p-2">{{ $connection->zone ?? '—' }}</td>
-                                <td data-label="Why not read" class="p-2">
+                            <tr wire:key="missing-{{ $connection->id }}">
+                                <td data-label="Customer">{{ $connection->customer_name }} <span class="text-zinc-500">· {{ $connection->customer_number }}</span></td>
+                                <td data-label="Connection" class="tabular-nums">{{ $connection->connection_number }}</td>
+                                <td data-label="Zone">{{ $connection->zone ?? '—' }}</td>
+                                <td data-label="Why not read" class="whitespace-normal">
                                     @if ($connection->missed_reason)
                                         <span @class(['font-medium', 'text-red-700' => in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true), 'text-amber-700' => ! in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true)])>{{ \App\Models\MissedReading::label($connection->missed_reason) }}</span>
                                         @if ($connection->missed_notes)<span class="block text-xs text-zinc-500">{{ Str::limit($connection->missed_notes, 80) }}</span>@endif
                                         @if (in_array($connection->missed_reason, \App\Models\MissedReading::METER_FAULTS, true))<span class="block text-xs text-red-700">Meter needs replacing</span>@endif
                                     @else
-                                        <span class="text-zinc-400">Not reported</span>
+                                        <span class="text-zinc-500">Not reported</span>
                                     @endif
                                 </td>
-                                <td class="ba-table-actions p-2 text-right">
+                                <td class="ba-table-actions text-right">
                                     @if ($summary['status'] !== 'CLOSED')
                                         <div class="flex flex-wrap justify-end gap-2">
                                             <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id, 'readingDate' => $readingDate, 'billingPeriod' => $periodDate->toDateString()])">Record reading</flux:button>
-                                            <flux:button size="sm" variant="ghost" wire:click="estimate({{ $connection->id }})" wire:confirm="Bill this connection on an ESTIMATED reading (its recent average)?">Estimate</flux:button>
+                                            <flux:button size="sm" variant="ghost" wire:click="askEstimate({{ $connection->id }})">Estimate</flux:button>
                                         </div>
                                     @endif
                                 </td>
@@ -383,6 +408,22 @@ new class extends Component
                 </table>
             </div>
             {{ $missing->links() }}
+            @php($estimateConnection = $estimatingConnectionId ? \App\Models\Connection::query()->with('customer:id,name,customer_number')->find($estimatingConnectionId) : null)
+            @php($estimatePreview = $estimateConnection ? app(\App\Services\EstimationService::class)->preview($estimateConnection, $periodDate) : null)
+            <x-ui.confirm name="confirm-estimate-one" title="Bill {{ $estimateConnection?->connection_number }} on an estimate?" action="confirmEstimate" confirmLabel="Issue estimated bill">
+                <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                    <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $estimateConnection?->customer?->name }} · {{ $estimateConnection?->customer?->customer_number }}</dd>
+                    <dt class="text-zinc-500">Month</dt><dd>{{ $periodLabel }}</dd>
+                    @if ($estimatePreview !== null && ! isset($estimatePreview['error']))
+                        <dt class="text-zinc-500">Basis</dt><dd>{{ $estimatePreview['basis'] }}</dd>
+                    @endif
+                </dl>
+                @if (isset($estimatePreview['error']))
+                    <x-ui.notice variant="warning">{{ $estimatePreview['error'] }}</x-ui.notice>
+                @else
+                    <p>The bill is issued now on the meter's recent average and marked <strong>ESTIMATED</strong>. The next actual reading settles the difference.</p>
+                @endif
+            </x-ui.confirm>
         @endif
     </section>
 
@@ -401,14 +442,14 @@ new class extends Component
             <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill {{ \Illuminate\Support\Str::plural('text', $heldTexts->total()) }}?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
                 <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
             </x-ui.confirm>
-            <div class="overflow-x-auto rounded-lg border">
-                <table class="ba-table-stack min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Message</th><th class="p-2">Size</th><th class="p-2"><span class="sr-only">Actions</span></th></tr></thead>
+            <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <thead><tr><th scope="col">Customer</th><th scope="col">Message</th><th scope="col">Size</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
                     <tbody>
                         @foreach ($heldTexts as $text)
-                            <tr class="border-t align-top" wire:key="held-{{ $text->id }}">
-                                <td data-label="Customer" class="p-2 whitespace-nowrap">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
-                                <td class="p-2 max-sm:!block max-sm:!text-left">
+                            <tr class="align-top" wire:key="held-{{ $text->id }}">
+                                <td data-label="Customer" class="ba-stack-title">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
+                                <td class="whitespace-normal sm:min-w-72 max-sm:!block max-sm:!text-left">
                                     @if ($editingTextId === $text->id)
                                         <form wire:submit="saveText" class="space-y-2">
                                             <flux:textarea wire:model="textBody" rows="6" />
@@ -422,10 +463,12 @@ new class extends Component
                                         @endif
                                     @endif
                                 </td>
-                                <td data-label="Size" class="p-2 whitespace-nowrap text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
-                                <td class="ba-table-actions p-2 whitespace-nowrap space-x-4">
-                                    <button type="button" class="text-xs underline" wire:click="editText({{ $text->id }})">Edit</button>
-                                    <button type="button" class="text-xs underline" wire:click="skipText({{ $text->id }})">Skip</button>
+                                <td data-label="Size" class="text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
+                                <td class="ba-table-actions text-right">
+                                    <div class="flex justify-end gap-2">
+                                        <flux:button size="sm" variant="ghost" wire:click="editText({{ $text->id }})">Edit</flux:button>
+                                        <flux:button size="sm" variant="ghost" wire:click="skipText({{ $text->id }})">Skip</flux:button>
+                                    </div>
                                 </td>
                             </tr>
                         @endforeach
@@ -440,17 +483,17 @@ new class extends Component
         <section class="space-y-3 rounded-xl border border-amber-300 p-5" aria-labelledby="estimated-bills">
             <flux:heading level="2" id="estimated-bills" size="lg">Bills on estimated readings · {{ $periodLabel }}</flux:heading>
             <flux:text>These meters were not read; their bills use an estimate. Read them next month: the actual reading settles the difference, and an estimate that was too high is lowered automatically.</flux:text>
-            <div class="overflow-x-auto rounded-lg border">
-                <table class="ba-table-stack min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="p-2">Bill</th><th class="p-2">Connection</th><th class="p-2">Estimated use</th><th class="p-2">Basis</th></tr></thead>
+            <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <thead><tr><th scope="col">Customer</th><th scope="col">Bill</th><th scope="col">Connection</th><th scope="col">Estimated use</th><th scope="col">Basis</th></tr></thead>
                     <tbody>
                         @foreach ($estimatedBills as $bill)
-                            <tr class="border-t" wire:key="estimated-{{ $bill->id }}">
-                                <td data-label="Customer" class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
-                                <td data-label="Bill" class="p-2"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
-                                <td data-label="Connection" class="p-2 tabular-nums">{{ $bill->connection_number }}</td>
-                                <td data-label="Estimated use" class="p-2 tabular-nums">{{ number_format((float) $bill->consumption, 2) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
-                                <td data-label="Basis" class="p-2 text-zinc-600">{{ $bill->estimate_basis }}</td>
+                            <tr wire:key="estimated-{{ $bill->id }}">
+                                <td data-label="Customer"><a class="font-medium text-teal-700 underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
+                                <td data-label="Bill"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
+                                <td data-label="Connection" class="tabular-nums">{{ $bill->connection_number }}</td>
+                                <td data-label="Estimated use" class="tabular-nums">{{ \App\Support\Decimal::quantity((string) $bill->consumption) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
+                                <td data-label="Basis" class="whitespace-normal text-zinc-600">{{ $bill->estimate_basis }}</td>
                             </tr>
                         @endforeach
                     </tbody>
@@ -496,8 +539,10 @@ new class extends Component
                 <p>Once closed, the month's bills are frozen. Later corrections go in as account adjustments.</p>
             </x-ui.confirm>
         @endif
-        @error('reason')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
-        @error('month')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+        {{-- The reason box and the month picker show their own errors; only a reason asked for with no box on screen needs one here. --}}
+        @if ($summary['status'] !== 'CLOSED' && ! ($roundDone && $summary['missing_readings'] > 0))
+            <flux:error name="reason" />
+        @endif
     </section>
 
     @if ($events->isNotEmpty())

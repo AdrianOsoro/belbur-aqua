@@ -48,7 +48,7 @@ it('prints a receipt showing what the payment settled and any credit left', func
         ->assertOk()
         ->assertSeeInOrder(['Payment receipt', $payment->payment_number, 'Amina Wanjiku', 'M-Pesa', 'QX2', 'Cashier One'])
         ->assertSeeInOrder(['Water bill '.$this->bill->bill_number, 'KES 600.00', 'Held as account credit', 'KES 100.00', 'Amount received', 'KES 700.00'])
-        ->assertSee('KES 100.00 in credit');
+        ->assertSee('KES 100.00 credit');
 });
 
 it('keeps printed documents for administrators only', function () {

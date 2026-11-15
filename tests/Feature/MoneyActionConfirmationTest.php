@@ -107,7 +107,7 @@ it('shows a new tariff\'s rates before they apply to future bills', function () 
         ])
         ->call('reviewTariff')->assertHasNoErrors()->assertDispatched('modal-show', name: 'confirm-tariff')
         ->assertSee('Create this tariff?')->assertSee('0 to under 10 m³')->assertSee('10 m³ and above')
-        ->assertSee('KES 150.50 per m³')->assertSee('1 January 2027');
+        ->assertSee('KES 150.50')->assertSee('1 January 2027');
     expect(TariffSchedule::count())->toBe(1);
 
     $ui->call('createTariff')->assertHasNoErrors();

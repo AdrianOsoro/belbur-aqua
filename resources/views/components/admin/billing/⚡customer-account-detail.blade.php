@@ -299,14 +299,14 @@ new class extends CustomerEditingComponent
     @endif
 
     @if ($showDeactivateConfirmation && $deactivatingCustomerId === $customer->id)
-        <div class="space-y-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900" role="alertdialog" aria-labelledby="deactivate-heading">
-            <p id="deactivate-heading" class="font-semibold">Deactivate {{ $customer->name }}?</p>
-            <p>They leave the default customer list. Bills, payments, connections, meters and all history are kept, and they can be reactivated at any time.</p>
-            <div class="flex gap-2">
+        <x-ui.notice variant="error">
+            <p class="font-semibold">Deactivate {{ $customer->name }}?</p>
+            <p class="mt-1">They leave the default customer list. Bills, payments, connections, meters and all history are kept, and they can be reactivated at any time.</p>
+            <x-slot:actions>
                 <flux:button size="sm" variant="ghost" wire:click="cancelDeactivateCustomer">Cancel</flux:button>
                 <flux:button size="sm" variant="danger" wire:click="deactivateCustomer">Confirm deactivation</flux:button>
-            </div>
-        </div>
+            </x-slot:actions>
+        </x-ui.notice>
     @endif
 
     {{-- What needs attention, and what the team noted --}}

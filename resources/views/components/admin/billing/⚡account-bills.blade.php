@@ -68,7 +68,7 @@ new class extends Component
                     <tr>
                         <td data-label="Month" class="font-medium text-zinc-900">{{ $bill->billing_period->format('M Y') }}</td>
                         <td data-label="Connection">{{ $bill->connection->connection_number }}</td>
-                        <td data-label="Water used" class="text-right tabular-nums">{{ Decimal::format((string) $bill->consumption, 4) }} m³</td>
+                        <td data-label="Water used" class="text-right tabular-nums">{{ Decimal::quantity((string) $bill->consumption) }} m³</td>
                         <td data-label="Bill" class="text-right"><x-ui.money :amount="(string) $bill->total_charges" /></td>
                         <td data-label="Paid" class="text-right"><x-ui.money :amount="$allocated" /></td>
                         <td data-label="Still due" @class(['text-right', 'font-semibold text-amber-700' => $overdue, 'font-semibold text-zinc-900' => ! $overdue && Decimal::compare($outstanding, '0') > 0])><x-ui.money :amount="$outstanding" /></td>

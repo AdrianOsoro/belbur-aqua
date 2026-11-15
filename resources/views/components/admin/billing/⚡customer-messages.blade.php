@@ -79,7 +79,7 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <section class="space-y-3 rounded-xl border p-5" aria-labelledby="send-heading">
+    <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="send-heading">
         <flux:heading level="2" id="send-heading" size="lg">Send a text message</flux:heading>
         @if ($phone === null)
             <x-ui.notice variant="warning">This customer has no usable mobile number, so messages cannot reach them. Add one on the Customers page.</x-ui.notice>
@@ -95,7 +95,7 @@ new class extends Component
         </form>
     </section>
 
-    <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
+    <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white p-4">
         <flux:text>
             @if ($customer->sms_opt_out)
                 <strong>Announcements are off</strong> for this customer. Bills, receipts, reminders and warnings are still sent.
@@ -108,7 +108,7 @@ new class extends Component
 
     <section class="space-y-3" aria-labelledby="history-heading">
         <flux:heading level="2" id="history-heading" size="lg">Messages to this customer</flux:heading>
-        <ul class="divide-y rounded-xl border">
+        <ul class="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white">
             @forelse ($messages as $message)
                 <li wire:key="customer-sms-{{ $message->id }}" class="space-y-1 p-4 text-sm">
                     <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-500">

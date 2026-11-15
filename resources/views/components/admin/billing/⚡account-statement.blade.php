@@ -5,8 +5,10 @@ use App\Queries\BillingDocuments;
 use App\Services\AccountService;
 use App\Services\AccountSettlementService;
 use App\Support\Decimal;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -33,9 +35,38 @@ new class extends Component
         //
     }
 
-    /**
-     * Load the customer's chronological ledger.
-     */
+    /** The statement action waiting in the confirmation dialog: 'undo' a hand debit or 'waive' a new-service fee. */
+    #[Locked]
+    public ?string $pendingAction = null;
+
+    #[Locked]
+    public ?int $pendingId = null;
+
+    /** The credit already typed that the administrator says cancelled the charge (no new credit is added). */
+    #[Locked]
+    public ?int $pendingLinkId = null;
+
+    /** Open the confirmation for one row's Undo, Waive fee or Link; nothing changes until confirmSettlement(). */
+    public function ask(string $action, int $id, ?int $linkCreditId = null): void
+    {
+        abort_unless(in_array($action, ['undo', 'waive'], true), 404);
+        $this->pendingAction = $action;
+        $this->pendingId = $id;
+        $this->pendingLinkId = $linkCreditId;
+        Flux::modal('confirm-settlement')->show();
+    }
+
+    public function confirmSettlement(AccountSettlementService $settlement): void
+    {
+        [$action, $id, $link] = [$this->pendingAction, $this->pendingId, $this->pendingLinkId];
+        $this->reset('pendingAction', 'pendingId', 'pendingLinkId');
+        Flux::modal('confirm-settlement')->close();
+        if ($action === null || $id === null) {
+            return;
+        }
+        $action === 'undo' ? $this->undo($id, $settlement, $link) : $this->waiveFee($id, $settlement, $link);
+    }
+
     /** $linkCreditId: the credit already typed that the administrator says cancelled it (no new credit added). */
     public function undo(int $adjustmentId, AccountSettlementService $settlement, ?int $linkCreditId = null): void
     {
@@ -129,7 +160,7 @@ new class extends Component
             <tbody>
                 @forelse ($ledger as $entry)
                     <tr>
-                        <td data-label="Date" class="whitespace-nowrap">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('d M Y') }}</td>
+                        <td data-label="Date" class="whitespace-nowrap">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('j M Y') }}</td>
                         <td data-label="Entry" class="font-medium text-zinc-900">{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}</td>
                         <td data-label="Reference">
                             <div class="flex flex-wrap items-center gap-1">
@@ -137,16 +168,14 @@ new class extends Component
                             {{-- A linked or go-live credit's own typed reference, kept in its reason. --}}
                             @if (isset($typedRefs[$entry['id'].$entry['type']]))<span class="text-xs text-zinc-500">({{ $typedRefs[$entry['id'].$entry['type']] }})</span>@endif
                             @if ($entry['type'] === 'DEBIT_ADJUSTMENT' && array_key_exists($entry['id'], $undoable))
-                                @php($links = $undoable[$entry['id']])
-                                <flux:button size="xs" variant="ghost" wire:click="undo({{ $entry['id'] }})" wire:confirm="Undo this debit of KES {{ Decimal::format($entry['debit']) }}? A matching credit is added; use it only for a debit entered by mistake.{{ $links->isNotEmpty() ? ' If a credit of the same amount typed since ('.$links->map(fn ($l) => 'ADJ-'.$l->id)->implode(', ').') already cancelled it, use Link instead.' : '' }}">Undo</flux:button>
-                                @foreach ($links as $link)
-                                    <flux:button size="xs" variant="ghost" wire:click="undo({{ $entry['id'] }}, {{ $link->id }})" wire:confirm="Link the credit ADJ-{{ $link->id }} (KES {{ Decimal::format((string) $link->amount) }}, {{ $link->adjustment_date->format('j M Y') }}: {{ \Illuminate\Support\Str::limit($link->reason, 60) }}) as the one that cancelled this debit? No new credit is added. Only if that credit was for this debit.">Link ADJ-{{ $link->id }}</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="ask('undo', {{ $entry['id'] }})">Undo</flux:button>
+                                @foreach ($undoable[$entry['id']] as $link)
+                                    <flux:button size="sm" variant="ghost" wire:click="ask('undo', {{ $entry['id'] }}, {{ $link->id }})">Link ADJ-{{ $link->id }}</flux:button>
                                 @endforeach
                             @elseif ($entry['type'] === 'SERVICE_FEE' && array_key_exists($entry['id'], $waivable))
-                                @php($links = $waivable[$entry['id']])
-                                <flux:button size="xs" variant="ghost" wire:click="waiveFee({{ $entry['id'] }})" wire:confirm="Waive this new-service fee of KES {{ Decimal::format($entry['debit']) }}? The application was closed before installation; a matching credit is added.{{ $links->isNotEmpty() ? ' If a credit of the same amount typed since ('.$links->map(fn ($l) => 'ADJ-'.$l->id)->implode(', ').') already cancelled it, use Link instead.' : '' }}">Waive fee</flux:button>
-                                @foreach ($links as $link)
-                                    <flux:button size="xs" variant="ghost" wire:click="waiveFee({{ $entry['id'] }}, {{ $link->id }})" wire:confirm="Link the credit ADJ-{{ $link->id }} (KES {{ Decimal::format((string) $link->amount) }}, {{ $link->adjustment_date->format('j M Y') }}: {{ \Illuminate\Support\Str::limit($link->reason, 60) }}) as the one that cancelled this fee? No new credit is added. Only if that credit was for this fee.">Link ADJ-{{ $link->id }}</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="ask('waive', {{ $entry['id'] }})">Waive fee</flux:button>
+                                @foreach ($waivable[$entry['id']] as $link)
+                                    <flux:button size="sm" variant="ghost" wire:click="ask('waive', {{ $entry['id'] }}, {{ $link->id }})">Link ADJ-{{ $link->id }}</flux:button>
                                 @endforeach
                             @endif
                             </div>
@@ -156,7 +185,7 @@ new class extends Component
                         <td data-label="Paid" class="text-right">@if (Decimal::compare($entry['credit'], '0') > 0)<x-ui.money :amount="$entry['credit']" class="text-green-700" />@else <span class="text-zinc-500">—</span> @endif</td>
                         <td data-label="Balance" class="text-right font-medium">
                             @if (Decimal::compare($entry['balance'], '0') < 0)
-                                <x-ui.money :amount="ltrim($entry['balance'], '-')" /> CR
+                                <x-ui.money :amount="ltrim($entry['balance'], '-')" /> credit
                             @else
                                 <x-ui.money :amount="$entry['balance']" />
                             @endif
@@ -168,6 +197,40 @@ new class extends Component
             </tbody>
         </table>
     </div>
+
+    @php
+        $pendingCharge = match ($pendingAction) {
+            'undo' => \App\Models\AccountAdjustment::query()->where('customer_id', $customerId)->find($pendingId),
+            'waive' => \App\Models\ServiceFee::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $customerId))->find($pendingId),
+            default => null,
+        };
+        $pendingAmount = $pendingCharge === null ? '0.00'
+            : ($pendingAction === 'undo' ? (string) $pendingCharge->amount : Decimal::add((string) $pendingCharge->standard_fee, (string) $pendingCharge->piping_fee));
+        $pendingLink = $pendingLinkId ? \App\Models\AccountAdjustment::query()->where('customer_id', $customerId)->find($pendingLinkId) : null;
+        $pendingWhat = $pendingAction === 'undo' ? 'debit' : 'new-service fee';
+    @endphp
+    <x-ui.confirm name="confirm-settlement"
+        :title="$pendingLink ? 'Link ADJ-'.$pendingLink->id.' to this '.$pendingWhat.'?' : ($pendingAction === 'undo' ? 'Undo this debit?' : 'Waive this new-service fee?')"
+        action="confirmSettlement"
+        :confirmLabel="$pendingLink ? 'Link credit' : ($pendingAction === 'undo' ? 'Undo debit' : 'Waive fee')">
+        <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+            <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $customer->name }} · {{ $customer->customer_number }}</dd>
+            <dt class="text-zinc-500">{{ ucfirst($pendingWhat) }}</dt><dd><x-ui.money :amount="$pendingAmount" class="font-semibold text-zinc-900" />@if ($pendingCharge?->created_at) · {{ $pendingCharge->created_at->format('j M Y') }}@endif</dd>
+            @if ($pendingLink)
+                <dt class="text-zinc-500">Credit</dt><dd>ADJ-{{ $pendingLink->id }} · <x-ui.money :amount="(string) $pendingLink->amount" /> · {{ $pendingLink->adjustment_date->format('j M Y') }}: {{ \Illuminate\Support\Str::limit($pendingLink->reason, 80) }}</dd>
+            @endif
+        </dl>
+        @if ($pendingLink)
+            <p>That credit is marked as the one that cancelled this {{ $pendingWhat }}. <strong>No new credit is added.</strong> Do this only if the credit was typed for this {{ $pendingWhat }}.</p>
+        @elseif ($pendingAction === 'undo')
+            <p>A matching credit is added, so the customer owes this much less. Use it only for a debit entered by mistake.</p>
+        @else
+            <p>The application was closed before installation. A matching credit is added, so the customer owes this much less.</p>
+        @endif
+        @if (! $pendingLink && $pendingCharge && (($pendingAction === 'undo' ? $undoable : $waivable)[$pendingCharge->id] ?? collect())->isNotEmpty())
+            <p class="font-medium text-amber-800">A credit of the same amount was typed since. If it already cancelled this {{ $pendingWhat }}, go back and use Link instead.</p>
+        @endif
+    </x-ui.confirm>
 
     @if ($ledger->hasPages())
         <div class="mt-4">{{ $ledger->links() }}</div>

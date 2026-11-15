@@ -105,7 +105,7 @@ it('says why a single meter could not be estimated where the admin is looking', 
     MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'WP-M-2', 'status' => 'INSTALLED'])->id,
         'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
 
-    Livewire::test('admin.billing.billing-run')->set('month', '2026-10')->call('estimate', $connection->id)
+    Livewire::test('admin.billing.billing-run')->set('month', '2026-10')->call('askEstimate', $connection->id)->call('confirmEstimate')
         ->assertHasErrors('estimate')
         ->assertDispatched('toast', type: 'error', message: 'Not estimated: No bill from an actual reading yet, so there is nothing to base an estimate on.');
 });

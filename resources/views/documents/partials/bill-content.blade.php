@@ -39,7 +39,7 @@
     <table>
         <thead><tr><th>Charges</th><th class="num">Amount</th></tr></thead>
         <tbody>
-            <tr><td>Water: {{ \App\Support\Decimal::format((string) $bill->consumption, 4) }} m³ × {{ $money((string) $bill->rate_per_m3) }}/m³</td><td class="num">{{ $money((string) $bill->consumption_charge) }}</td></tr>
+            <tr><td>Water: {{ \App\Support\Decimal::quantity((string) $bill->consumption) }} m³ × {{ $money((string) $bill->rate_per_m3) }}/m³</td><td class="num">{{ $money((string) $bill->consumption_charge) }}</td></tr>
             <tr><td>Standing fee{{ (int) $bill->months_covered > 1 ? ' ('.$bill->months_covered.' months: no reading for '.($bill->months_covered - 1).' '.\Illuminate\Support\Str::plural('month', $bill->months_covered - 1).')' : '' }}</td><td class="num">{{ $money((string) $bill->standing_fee) }}</td></tr>
             <tr class="total"><td>Bill total</td><td class="num">{{ $money((string) $bill->total_charges) }}</td></tr>
             <tr><td>Paid towards this bill</td><td class="num">{{ $money($paid) }}</td></tr>
@@ -53,7 +53,7 @@
     <div class="note">
         <div><strong>Account balance today:</strong>
             @if (\App\Support\Decimal::compare($accountBalance, '0') > 0) {{ $money($accountBalance) }} owed
-            @elseif (\App\Support\Decimal::compare($accountBalance, '0') < 0) {{ $money(ltrim($accountBalance, '-')) }} in credit
+            @elseif (\App\Support\Decimal::compare($accountBalance, '0') < 0) {{ $money(ltrim($accountBalance, '-')) }} credit
             @else settled
             @endif
         </div>

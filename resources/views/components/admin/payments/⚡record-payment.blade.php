@@ -502,12 +502,12 @@ new class extends Component
                     @foreach ($today as $todayPayment)
                         <li class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm" wire:key="today-{{ $todayPayment->id }}">
                             <span class="min-w-0">
-                                <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $todayPayment->customer_id) }}" wire:navigate>{{ $todayPayment->customer?->name }}</a>
+                                <a class="ba-touch-link font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $todayPayment->customer_id) }}" wire:navigate>{{ $todayPayment->customer?->name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $todayPayment->paid_at->setTimezone(\App\Support\BusinessDate::timezone())->format('H:i') }} · {{ \App\Models\Payment::methodLabel($todayPayment->method) }}@if ($todayPayment->transaction_reference) · {{ $todayPayment->transaction_reference }}@endif</span>
                             </span>
                             <span class="flex items-center gap-3">
                                 <x-ui.money :amount="(string) $todayPayment->amount" class="font-semibold" />
-                                <flux:button size="xs" variant="ghost" icon="printer" :href="route('admin.payments.receipt', $todayPayment)" target="_blank">Receipt</flux:button>
+                                <flux:button size="sm" variant="ghost" icon="printer" :href="route('admin.payments.receipt', $todayPayment)" target="_blank">Receipt</flux:button>
                             </span>
                         </li>
                     @endforeach
@@ -606,8 +606,8 @@ new class extends Component
                 @if ($targeted)
                     <flux:textarea wire:model="allocationReason" label="Why pay this charge first?" rows="2" description="Saved with the payment so other staff can see why it was applied this way." />
                 @endif
-                @error('target')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
-                @error('selectedBillId')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                <flux:error name="target" />
+                <flux:error name="selectedBillId" />
 
                 <div class="border-t border-zinc-100 pt-3">
                     <flux:button size="sm" variant="ghost" wire:click="viewAllocationHistory" icon="clock">{{ $showAllocationHistory ? 'Hide' : 'Show' }} how past payments were applied</flux:button>
@@ -631,10 +631,11 @@ new class extends Component
             </section>
 
             {{-- 3. Payment details --}}
-            <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
+            {{-- First on a phone: the amount is the one step every payment needs; choosing a charge is optional. --}}
+            <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 max-lg:order-first lg:col-span-2" aria-labelledby="payment-details">
                 <flux:heading level="2" id="payment-details" size="lg">Payment details</flux:heading>
                 <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
-                @error('confirmRepeat')<div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><flux:checkbox wire:model="confirmRepeat" label="This is another payment" /></div>@enderror
+                <x-admin.billing.repeat-check label="This is another payment" />
                 <flux:select wire:model="method" label="Method">
                     @foreach ($methodLabels as $value => $label)
                         <flux:select.option :value="$value">{{ $label }}</flux:select.option>
@@ -642,7 +643,7 @@ new class extends Component
                 </flux:select>
                 <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
                 @if ($referenceInUse)
-                    <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                    <x-ui.notice variant="warning">
                         @if (isset($referenceInUse['message']))
                             {{ $referenceInUse['message'] }}
                             @if ($referenceInUse['confirm'])<flux:checkbox wire:model="differentPayment" :label="$referenceInUse['confirm']" class="mt-2" />@endif
@@ -657,7 +658,7 @@ new class extends Component
                         @else
                             <flux:checkbox wire:model="differentPayment" label="This is a different payment with the same reference" class="mt-2" />
                         @endif
-                    </div>
+                    </x-ui.notice>
                 @endif
                 <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
 

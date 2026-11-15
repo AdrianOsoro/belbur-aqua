@@ -90,7 +90,7 @@ new #[Title('Financial reports')] class extends Component
         <flux:text>Unpaid charges by how long they have been overdue: water bills from their due date; fees and adjustments from the day they were charged. Credit a customer holds is shown in their account balance.</flux:text>
         <dl class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
             @foreach ($bands as $key => [$label])
-                <div class="rounded-xl border p-3"><dt class="text-xs text-zinc-500">{{ $label }}</dt><dd class="mt-1 font-semibold"><x-ui.money :amount="$totals[$key]" /></dd></div>
+                <div class="rounded-xl border border-zinc-200 bg-white p-3"><dt class="text-xs text-zinc-500">{{ $label }}</dt><dd class="mt-1 font-semibold"><x-ui.money :amount="$totals[$key]" /></dd></div>
             @endforeach
             <div class="rounded-xl border border-zinc-400 p-3"><dt class="text-xs text-zinc-500">Total owed · {{ number_format((int) $totals['customers']) }} customers</dt><dd class="mt-1 font-semibold"><x-ui.money :amount="$totals['total']" /></dd></div>
         </dl>
@@ -102,19 +102,21 @@ new #[Title('Financial reports')] class extends Component
             </flux:select>
             <flux:button icon="arrow-down-tray" wire:click="exportAged">Export CSV</flux:button>
         </div>
-        <div class="overflow-x-auto rounded-xl border">
-            <table class="ba-table-stack min-w-full text-right text-sm">
-                <thead class="bg-zinc-50"><tr><th class="p-3 text-left">Customer</th><th class="p-3">Total owed</th>@foreach ($bands as [$label])<th class="p-3">{{ $label }}</th>@endforeach<th class="p-3">Balance</th></tr></thead>
-                <tbody class="divide-y">
+        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <caption class="sr-only">Unpaid charges by customer and how long they are overdue</caption>
+                <thead><tr><th scope="col">Customer</th><th scope="col" class="text-right">Total owed</th>@foreach ($bands as [$label])<th scope="col" class="text-right">{{ $label }}</th>@endforeach<th scope="col" class="text-right">Balance</th></tr></thead>
+                <tbody>
                     @forelse ($aged as $row)
                         <tr wire:key="aged-{{ $row->id }}">
-                            <td data-label="Customer" class="p-3 text-left"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
-                            <td data-label="Total owed" class="p-3 font-semibold tabular-nums">{{ number_format((float) $row->total, 2) }}</td>
+                            <td data-label="Customer"><a class="font-medium text-teal-700 underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
+                            <td data-label="Total owed" class="text-right font-semibold"><x-ui.money :amount="(string) $row->total" /></td>
                             @foreach ($bands as $band => [$label])
+                                @php($bandSign = \App\Support\Decimal::compare((string) ($row->{$band} ?? '0'), '0'))
                                 {{-- On a phone only the bands with money in them are listed. --}}
-                                <td data-label="{{ $label }}" @class(['p-3 tabular-nums', 'text-zinc-400 max-sm:hidden' => (float) $row->{$band} === 0.0, 'text-red-700' => $band === 'days_90_plus' && (float) $row->{$band} > 0])>{{ number_format((float) $row->{$band}, 2) }}</td>
+                                <td data-label="{{ $label }}" @class(['text-right', 'text-zinc-500 max-sm:hidden' => $bandSign === 0, 'text-red-700' => $band === 'days_90_plus' && $bandSign > 0])><x-ui.money :amount="(string) ($row->{$band} ?? '0')" /></td>
                             @endforeach
-                            <td data-label="Balance" class="p-3 tabular-nums"><x-ui.money :amount="(string) $row->balance" balance /></td>
+                            <td data-label="Balance" class="text-right"><x-ui.money :amount="(string) $row->balance" balance /></td>
                         </tr>
                     @empty
                         <tr><td colspan="8" class="p-0 text-left"><div class="ba-empty"><strong>Nobody owes money.</strong><span>Every charge is paid.</span></div></td></tr>
@@ -133,19 +135,20 @@ new #[Title('Financial reports')] class extends Component
             <flux:button icon="arrow-down-tray" wire:click="exportCollections">Export CSV</flux:button>
         </div>
         <flux:text>Billed: water bills by the month they were issued (a September bill issued in October counts in October), plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month, less payments reversed in it. Efficiency above 100% means arrears were paid off.</flux:text>
-        <div class="overflow-x-auto rounded-xl border">
-            <table class="min-w-full text-right text-sm">
-                <thead class="bg-zinc-50"><tr><th class="p-3 text-left">Month</th><th class="p-3">Water bills issued</th><th class="p-3">Fees</th><th class="p-3">Adjustments</th><th class="p-3">Total billed</th><th class="p-3">Collected</th><th class="p-3">Efficiency</th></tr></thead>
-                <tbody class="divide-y">
+        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <caption class="sr-only">Billing and collections by month</caption>
+                <thead><tr><th scope="col">Month</th><th scope="col" class="text-right">Water bills issued</th><th scope="col" class="text-right">Fees</th><th scope="col" class="text-right">Adjustments</th><th scope="col" class="text-right">Total billed</th><th scope="col" class="text-right">Collected</th><th scope="col" class="text-right">Efficiency</th></tr></thead>
+                <tbody>
                     @foreach ($collections as $row)
                         <tr wire:key="month-{{ $row['month']->format('Y-m') }}">
-                            <td class="p-3 text-left">{{ $row['month']->format('F Y') }}</td>
-                            <td class="p-3 tabular-nums">{{ number_format((float) $row['water'], 2) }}</td>
-                            <td class="p-3 tabular-nums">{{ number_format((float) $row['fees'], 2) }}</td>
-                            <td class="p-3 tabular-nums">{{ number_format((float) $row['adjustments'], 2) }}</td>
-                            <td class="p-3 font-semibold tabular-nums">{{ number_format((float) $row['billed'], 2) }}</td>
-                            <td class="p-3 tabular-nums text-green-700">{{ number_format((float) $row['collected'], 2) }}</td>
-                            <td @class(['p-3 tabular-nums', 'text-amber-700' => $row['efficiency'] !== null && (float) $row['efficiency'] < 80])>{{ $row['efficiency'] !== null ? $row['efficiency'].'%' : ($row['partial'] ? 'month so far' : '—') }}</td>
+                            <td data-label="Month" class="ba-stack-title font-medium text-zinc-900">{{ $row['month']->format('F Y') }}</td>
+                            <td data-label="Water bills issued" class="text-right"><x-ui.money :amount="(string) $row['water']" /></td>
+                            <td data-label="Fees" class="text-right"><x-ui.money :amount="(string) $row['fees']" /></td>
+                            <td data-label="Adjustments" class="text-right"><x-ui.money :amount="(string) $row['adjustments']" /></td>
+                            <td data-label="Total billed" class="text-right font-semibold"><x-ui.money :amount="(string) $row['billed']" /></td>
+                            <td data-label="Collected" class="text-right text-green-700"><x-ui.money :amount="(string) $row['collected']" /></td>
+                            <td data-label="Efficiency" @class(['text-right tabular-nums', 'text-amber-700' => $row['efficiency'] !== null && (float) $row['efficiency'] < 80])>{{ $row['efficiency'] !== null ? $row['efficiency'].'%' : ($row['partial'] ? 'month so far' : '—') }}</td>
                         </tr>
                     @endforeach
                 </tbody>

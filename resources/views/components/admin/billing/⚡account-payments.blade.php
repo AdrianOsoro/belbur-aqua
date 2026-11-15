@@ -116,7 +116,7 @@ new class extends Component
             </thead>
             <tbody>
                 @forelse ($payments as $payment)
-                    <tr @class(['text-zinc-400' => $payment->reversed_at])>
+                    <tr @class(['text-zinc-500' => $payment->reversed_at])>
                         <td data-label="Received">
                             {{ $payment->paid_at->timezone($tz)->format('d M Y H:i') }}
                             @if ($payment->transferredFrom)
@@ -181,7 +181,7 @@ new class extends Component
                     @else
                         <p>Use this for a duplicate entry, a bounced cheque or money that never arrived. The payment stays on the statement, marked reversed; the bills it paid open again and the customer owes that amount once more.</p>
                         @if ($splitShares->isNotEmpty())
-                            <div role="alert" class="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                            <x-ui.notice variant="warning"><div class="space-y-1">
                                 <p><strong>This M-Pesa receipt was recorded in {{ $splitShares->count() }} parts{{ $splitShares->pluck('customer_id')->unique()->count() > 1 ? ' for '.$splitShares->pluck('customer_id')->unique()->count().' customers' : '' }}.</strong> Reversing it reverses every share and sends the receipt back to M-Pesa payments to split again:</p>
                                 <ul class="list-disc pl-5">
                                     @foreach ($splitShares as $share)
@@ -189,7 +189,7 @@ new class extends Component
                                     @endforeach
                                 </ul>
                                 <p>If only this share is on the wrong account, use <strong>Move</strong> instead.</p>
-                            </div>
+                            </div></x-ui.notice>
                         @elseif ($selected->method === 'MPESA')
                             <p class="text-amber-800">If this M-Pesa money really arrived, use <strong>Move</strong> instead. A reversed M-Pesa receipt goes back to M-Pesa payments for review.</p>
                         @endif
@@ -205,9 +205,9 @@ new class extends Component
                     @else
                         <flux:input wire:model.live.debounce.300ms="customerSearch" label="Customer the payment belongs to" icon="magnifying-glass" placeholder="Name, customer number, phone or meter" />
                         @if ($matches->isNotEmpty())
-                            <ul class="divide-y rounded-lg border">
+                            <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
                                 @foreach ($matches as $match)
-                                    <li><button type="button" wire:click="chooseCustomer({{ $match->id }})" class="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">
+                                    <li><button type="button" wire:click="chooseCustomer({{ $match->id }})" class="w-full px-3 py-3 text-left text-sm hover:bg-teal-50 focus-visible:bg-teal-50">
                                         <strong>{{ $match->name }}</strong> · {{ $match->customer_number }}@if ($match->phone) · {{ $match->phone }}@endif
                                     </button></li>
                                 @endforeach
@@ -221,7 +221,7 @@ new class extends Component
                 <flux:textarea wire:model="reason" label="Reason" rows="2" placeholder="{{ $mode === 'move' ? 'e.g. Customer typed a neighbour\'s account number' : 'e.g. Entered twice; cheque returned unpaid' }}" />
                 {{-- Any refusal the service gives (a reference rule, a closed month): it used to be hidden, so nothing seemed to happen. --}}
                 @foreach (['transactionReference', 'paidAt', 'amount', 'billingPeriod', 'customer'] as $field)
-                    @error($field)<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                    <flux:error :name="$field" />
                 @endforeach
                 <flux:error name="payment" />
 
