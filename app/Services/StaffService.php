@@ -39,8 +39,10 @@ class StaffService
         $this->assertRole($role);
 
         return DB::transaction(function () use ($actor, $user, $name, $email, $role) {
-            $actor = Staff::admin($actor);
+            // Every administrator row first, in one order, then the actor's own check: checking the actor first
+            // (a share lock) and then locking all administrators let two administrators deadlock (review item 16).
             $user = $this->lockedAdmins($user);
+            $actor = Staff::admin($actor);
             $this->assertNotSystem($user);
             if ($user->is($actor) && $role !== Staff::ADMIN) {
                 throw ValidationException::withMessages(['role' => 'You cannot remove your own administrator role. Ask another administrator.']);
@@ -62,8 +64,8 @@ class StaffService
     public function setActive(User $actor, User $user, bool $active): User
     {
         return DB::transaction(function () use ($actor, $user, $active) {
+            $user = $this->lockedAdmins($user); // first: see update()
             $actor = Staff::admin($actor);
-            $user = $this->lockedAdmins($user);
             $this->assertNotSystem($user);
             if (! $active) {
                 if ($user->is($actor)) {
@@ -86,8 +88,9 @@ class StaffService
     public function resetPassword(User $actor, User $user, string $password): void
     {
         DB::transaction(function () use ($actor, $user, $password) {
+            // (Two administrators resetting each other's passwords deadlocked the same way: see update().)
+            $user = $this->lockedAdmins($user);
             Staff::admin($actor);
-            $user = User::query()->lockForUpdate()->findOrFail($user->id);
             $this->assertNotSystem($user);
             $user->update(['password' => $password]);
             $this->endSessions($user);

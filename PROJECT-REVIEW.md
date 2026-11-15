@@ -23,7 +23,7 @@ Checked against the code on branch `launch-blockers` at `af50f17`. The findings 
 | 13 | Water balance mixes billing periods with measurement intervals | Fixed: household water is counted by month of use (catch-up bills shared evenly, labelled), measured and estimated shown apart, coverage per month, each month firm or provisional with reasons, and a 3-month figure. |
 | 14 | Backup restore check does not cover files | **Partly fixed**: the weekly restore check also checks the restored money (no payment or bill allocated beyond its amount) and that the 20 newest meter photos the restored database refers to are in the file backup. **Open**: a per-backup file manifest with hashes, and a timed full rehearsal (database, files and APP_KEY). |
 | 15 | Background activity has no actor | **Fixed for automation** in `af50f17` (logged as Automatic (system)). **Open** for customer imports. |
-| 16 | Additional gaps | Reminder retry and selection are aligned (fixed). The other items are **not rechecked**. |
+| 16 | Additional gaps | Fixed: reminder retry and selection are aligned; the staff-mutation deadlock (administrator rows are now locked first, in one order, before the actor's check); the billing gap query loads status history once. The other items are **not rechecked**. |
 
 Workflow automation added since this review is described in `AUTOMATION.md`.
 
