@@ -185,7 +185,7 @@ describe('Safaricom notifications (Daraja C2B)', function () {
 
         $payment = Payment::query()->where('transaction_reference', 'RKTQDM7W6S')->sole();
         expect($payment->customer_id)->toBe($this->alice->id)
-            ->and($payment->recordedBy->name ?? User::find($payment->recorded_by)->name)->toBe('M-Pesa (automatic)')
+            ->and($payment->recordedBy->name ?? User::find($payment->recorded_by)->name)->toBe('Automatic (system)')
             ->and(MpesaTransaction::query()->sole()->status)->toBe('RECORDED');
     });
 

@@ -25,6 +25,10 @@ return [
     // Bill texts wait on the billing run for an administrator to review, edit or skip, then send all
     // (as with the SMS_Review sheet). Set to false to send each bill text as soon as the bill exists.
     'bill_review' => (bool) env('SMS_BILL_REVIEW', true),
+    // With review on, hold only the bill texts worth checking (estimated; unusually high, low or zero use; an agent's
+    // reading with no photo; a first bill; a corrected bill). A normal bill texts the customer as soon as it is
+    // issued (owner's policy, 15 Nov 2026).
+    'bill_review_flagged_only' => (bool) env('SMS_BILL_REVIEW_FLAGGED_ONLY', true),
 
     // Message wording. Keep to plain characters: one character such as ³, → or an emoji makes every
     // part of the message hold 70 characters instead of 160, roughly doubling the cost.

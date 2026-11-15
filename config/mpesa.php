@@ -15,9 +15,10 @@ return [
         'callback_token' => env('MPESA_CALLBACK_TOKEN'),
         // Optional: only accept callbacks from these addresses (Safaricom publishes its ranges).
         'allowed_ips' => array_filter(explode(',', (string) env('MPESA_ALLOWED_IPS', ''))),
-        // Record matched payments straight away as this staff account (php artisan mpesa:system-user);
+        // Record matched payments straight away as the automatic account (created when first needed);
         // when off, matched payments wait on the M-Pesa page for an administrator to confirm.
-        'auto_record' => (bool) env('MPESA_C2B_AUTO_RECORD', false),
+        // Owner's policy (15 Nov 2026): on.
+        'auto_record' => (bool) env('MPESA_C2B_AUTO_RECORD', true),
         'system_user_email' => env('MPESA_SYSTEM_USER_EMAIL', 'mpesa-automatic@belbur.invalid'),
     ],
 

@@ -36,7 +36,7 @@ new #[Title('Settings')] class extends Component
 
     public function mount(): void
     {
-        if (! in_array($this->tab, ['business', 'collections', 'messages', 'zones'], true)) {
+        if (! in_array($this->tab, ['business', 'collections', 'automation', 'messages', 'zones'], true)) {
             $this->tab = 'business';
         }
         $this->loadValues();
@@ -187,7 +187,7 @@ new #[Title('Settings')] class extends Component
         $saved = Settings::saved();
 
         return [
-            'groups' => ['business' => 'Business details', 'collections' => 'Collections and billing', 'messages' => 'Text messages', 'zones' => 'Zones'],
+            'groups' => ['business' => 'Business details', 'collections' => 'Collections and billing', 'automation' => 'Automation', 'messages' => 'Text messages', 'zones' => 'Zones'],
             'saved' => $saved,
             'zones' => $this->tab === 'zones'
                 ? Zone::query()->orderBy('sort_order')->orderBy('name')->get()->each(function (Zone $zone) {
@@ -215,6 +215,27 @@ new #[Title('Settings')] class extends Component
         <form wire:submit="save('{{ $tab }}')" class="max-w-3xl space-y-5">
             @if ($tab === 'collections')
                 <x-ui.notice variant="info">These rules decide who is reminded, who appears as due for disconnection and how estimates are made. Customers on an active payment plan or hold are left out either way.</x-ui.notice>
+            @endif
+            @if ($tab === 'automation')
+                <x-ui.notice variant="info">Routine work the system does for you, so you only handle the exceptions. Each one checks the records again just before it acts, never does the same thing twice, and is in the activity log as "Automatic (system)". What it cannot finish comes to you on the Today list.</x-ui.notice>
+                <div class="divide-y rounded-lg border text-sm" aria-label="Automations">
+                    @foreach (\App\Support\Automation::definitions() as $name => $auto)
+                        @php($on = \App\Support\Automation::enabled($name))
+                        @php($last = \App\Support\Automation::lastRun($name))
+                        <div class="space-y-1 px-3 py-2" wire:key="automation-{{ $name }}">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-medium">{{ $auto['label'] }}</span>
+                                <span @class(['rounded px-2 py-0.5 text-xs font-medium', 'bg-green-100 text-green-800' => $on && ! $last?->failed, 'bg-red-100 text-red-800' => $on && $last?->failed, 'bg-zinc-100 text-zinc-600' => ! $on])>
+                                    {{ ! $on ? 'Off' : ($last?->failed ? 'Failed' : 'On') }}
+                                </span>
+                            </div>
+                            <p class="text-xs text-zinc-600">{{ $auto['does'] }}</p>
+                            <p class="text-xs text-zinc-500">{{ $auto['runs'] }}.
+                                @if ($last) Last run {{ $last->started_at->timezone(\App\Support\BusinessDate::timezone())->format('j M H:i') }}: {{ $last->summary }} @elseif ($on) Not run yet. @endif
+                                Exceptions: {{ $auto['exceptions'] }}</p>
+                        </div>
+                    @endforeach
+                </div>
             @endif
             @foreach (Settings::group($tab) as $key => $definition)
                 @php($field = Settings::field($key))

@@ -278,6 +278,7 @@ new class extends CustomerEditingComponent
                 @if ($customer->status === 'ACTIVE')
                     <flux:menu.separator />
                     @unless ($onPlan)
+                        <flux:menu.item icon="hand-raised" x-on:click="$dispatch('open-collections', { what: 'promise' })">Record a promise to pay</flux:menu.item>
                         <flux:menu.item icon="calendar" x-on:click="$dispatch('open-collections', { what: 'plan' })">Agree a payment plan</flux:menu.item>
                     @endunless
                     <flux:menu.item icon="pause-circle" x-on:click="$dispatch('open-collections', { what: 'hold' })">Pause collections</flux:menu.item>

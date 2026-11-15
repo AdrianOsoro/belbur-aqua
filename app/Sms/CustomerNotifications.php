@@ -10,6 +10,7 @@ use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
+use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
@@ -32,8 +33,10 @@ final class CustomerNotifications
     {
         $this->safely('bill_issued', function () use ($bill) {
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
-            $this->messenger->queue($customer, 'bill_issued', $this->billBody($bill), 'bill:'.$bill->id,
-                hold: (bool) config('sms.bill_review', true));
+            // Held for review, or only when it looks worth checking (a normal bill texts the customer straight away).
+            $hold = (bool) config('sms.bill_review', true)
+                && (! config('sms.bill_review_flagged_only', true) || app(BillTextInbox::class)->needsReview($bill));
+            $this->messenger->queue($customer, 'bill_issued', $this->billBody($bill), 'bill:'.$bill->id, hold: $hold);
         });
     }
 

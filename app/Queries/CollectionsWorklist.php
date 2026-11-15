@@ -60,7 +60,11 @@ final class CollectionsWorklist
             // warning used to count, and the field job then said "warned" when nobody was.
             ->selectSub($this->standingWarnings(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
                 // Paused, held or only logged (texts not live yet) has not reached anyone either.
-                ->where(fn ($q) => self::whereReached($q))), 'warned_at')
+                ->where(fn ($q) => self::whereReached($q))
+                // Nor one still waiting in the queue or being handed over: with the queue worker stopped, a warning
+                // queued days ago started the field countdown and the crew went to someone never warned. (Still
+                // "reached" for not warning twice, in CustomerNotifications.)
+                ->whereNotIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING])), 'warned_at')
             // A warning that could never reach them (no mobile number, or one the network refuses for good): the
             // field countdown runs from that attempt, or such a customer never reached the field list.
             // (Counted like a warning sent: about this debt, since collections resumed, and still standing. From the
@@ -233,7 +237,7 @@ final class CollectionsWorklist
         if ($jobs->isEmpty()) {
             return 0;
         }
-        $due = DB::query()->fromSub($this->dueForDisconnection(), 'due')->whereIn('id', $jobs->pluck('customer_id')->filter()->unique())->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $due = DB::query()->fromSub($this->dueForDisconnection($customerId === null ? null : [$customerId]), 'due')->whereIn('id', $jobs->pluck('customer_id')->filter()->unique())->pluck('id')->map(fn ($id) => (int) $id)->all();
         $closed = 0;
         foreach ($jobs as $job) {
             if ($job->customer_id !== null && ! in_array((int) $job->customer_id, $due, true)) {

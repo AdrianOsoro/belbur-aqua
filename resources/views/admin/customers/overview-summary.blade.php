@@ -13,7 +13,7 @@
         ['group' => 'due_disconnection', 'label' => 'Due for disconnection', 'value' => number_format($attention['due_disconnection']), 'note' => config('billing.collections.disconnect_after_days', 30).'+ days overdue', 'icon' => 'exclamation-triangle', 'tone' => 'text-red-700 bg-red-50', 'on' => $flag === 'due_disconnection'],
     ];
     $shortcuts = [
-        ['group' => 'no_phone', 'label' => 'No phone number', 'count' => $attention['no_phone'], 'icon' => 'phone-x-mark'],
+        ['group' => 'no_phone', 'label' => 'No working phone number', 'count' => $attention['no_phone'], 'icon' => 'phone-x-mark'],
         ['group' => 'estimated', 'label' => 'Last bill estimated', 'count' => $attention['estimated'], 'icon' => 'calculator'],
         ['group' => 'inactive', 'label' => 'Inactive customers', 'count' => $stats['inactive'], 'icon' => 'archive-box'],
     ];

@@ -2,15 +2,19 @@
 
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\ReconnectionRequest;
 use App\Models\WorkOrder;
 use App\Models\Zone;
 use App\Queries\CustomerDirectory;
+use App\Services\ConnectionStatusService;
+use App\Services\ReconnectionService;
 use App\Services\WorkOrderService;
 use App\Support\BusinessDate;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -55,6 +59,9 @@ new #[Title('Jobs')] class extends Component
     public string $outcome = '';
 
     public $photo = null;
+
+    /** The day the water was turned on or off, for a reconnection or disconnection job. */
+    public string $doneOn = '';
 
     public function boot(): void
     {
@@ -108,6 +115,43 @@ new #[Title('Jobs')] class extends Component
         $this->form['zone'] = (string) ($this->form['connection_id'] ? Connection::query()->whereKey($this->form['connection_id'])->value('zone') : '');
     }
 
+    /** Repeating maintenance (raised as jobs by itself on each due date). */
+    public array $repeat = ['id' => null, 'type' => 'MAINTENANCE', 'title' => '', 'description' => '', 'zone' => '', 'assignee' => '', 'every_days' => '30', 'next_due_on' => ''];
+
+    public function openRepeating(): void
+    {
+        $this->editRepeating(null);
+        Flux::modal('jobs-repeating')->show();
+    }
+
+    public function editRepeating(?int $id): void
+    {
+        $this->resetValidation();
+        $job = $id ? \App\Models\RecurringJob::query()->findOrFail($id) : null;
+        $this->repeat = $job === null
+            ? ['id' => null, 'type' => 'MAINTENANCE', 'title' => '', 'description' => '', 'zone' => '', 'assignee' => '', 'every_days' => '30', 'next_due_on' => BusinessDate::today()->toDateString()]
+            : ['id' => $job->id, 'type' => $job->type, 'title' => $job->title, 'description' => (string) $job->description, 'zone' => (string) $job->zone,
+                'assignee' => (string) $job->assignee, 'every_days' => (string) $job->every_days, 'next_due_on' => $job->next_due_on->toDateString()];
+    }
+
+    public function saveRepeating(\App\Services\RecurringJobService $service): void
+    {
+        $existing = $this->repeat['id'] ? \App\Models\RecurringJob::query()->findOrFail($this->repeat['id']) : null;
+        try {
+            $service->save($this->repeat, Auth::user(), $existing);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages(collect($e->errors())->mapWithKeys(fn ($messages, $key) => ['repeat.'.$key => $messages])->all());
+        }
+        $this->dispatch('toast', message: $existing ? 'Repeating job saved.' : 'Repeating job added: it is raised by itself on each due date.', type: 'success');
+        $this->editRepeating(null);
+    }
+
+    public function toggleRepeating(int $id, \App\Services\RecurringJobService $service): void
+    {
+        $job = \App\Models\RecurringJob::query()->findOrFail($id);
+        $service->setActive($job, ! $job->active, Auth::user());
+    }
+
     public function create(WorkOrderService $service): void
     {
         $order = $service->create($this->form, Auth::user());
@@ -123,6 +167,7 @@ new #[Title('Jobs')] class extends Component
         $this->showDetail = true;
         $this->doneMessage = null;
         $this->reset('outcome', 'photo');
+        $this->doneOn = BusinessDate::today()->toDateString();
         $this->resetValidation();
     }
 
@@ -161,6 +206,39 @@ new #[Title('Jobs')] class extends Component
             }
         }
         $this->reset('outcome', 'photo');
+    }
+
+    /**
+     * A reconnection or disconnection job done in the field: records the actual result here (the water is on, or
+     * off), which also closes the job. Before, the job sent the admin to another page to do it.
+     */
+    public function recordFieldResult(ReconnectionService $reconnections, ConnectionStatusService $statuses): void
+    {
+        $this->validate([
+            'doneOn' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
+            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
+        ], ['doneOn.before_or_equal' => 'The date cannot be in the future.'], ['doneOn' => 'date']);
+        $queue = $this->queue();
+        $job = WorkOrder::query()->with('connection')->findOrFail($this->openId);
+        $connection = $job->connection ?? throw ValidationException::withMessages(['outcome' => 'This job has no connection.']);
+        $date = \Carbon\CarbonImmutable::parse($this->doneOn);
+        $note = trim($this->outcome) ?: null;
+        $this->sayIfClosedMeanwhile(function () use ($job, $connection, $date, $note, $reconnections, $statuses) {
+            if ($job->type === 'RECONNECTION' && $connection->status === 'DISCONNECTED') {
+                $request = ReconnectionRequest::query()->where('connection_id', $connection->id)->where('status', 'APPROVED')->latest('id')->first()
+                    ?? throw ValidationException::withMessages(['outcome' => 'This reconnection is not approved (the customer may still owe, or the approval was withdrawn). Check the account before turning the water on.']);
+                $reconnections->confirm($request, $date, Auth::user(), $note);
+            } elseif ($job->type === 'DISCONNECTION' && $connection->status === 'ACTIVE') {
+                $statuses->disconnect($connection, $date, 'Non-payment of bills', Auth::user(), $note, (string) Str::uuid(), $connection->statusEvents()->orderByDesc('id')->value('id'));
+            } else {
+                throw ValidationException::withMessages(['outcome' => 'The connection is already '.strtolower($connection->status).': complete the job instead.']);
+            }
+        });
+        if ($this->photo) {
+            WorkOrder::query()->whereKey($job->id)->update(['photo_path' => $this->photo->store('jobs/'.now()->format('Y/m'), 'reading-photos')]);
+        }
+        $this->reset('outcome', 'photo');
+        $this->advance($queue, ($job->type === 'RECONNECTION' ? 'Reconnected ' : 'Disconnected ').$connection->connection_number.': job done.');
     }
 
     public function cancel(WorkOrderService $service): void
@@ -297,6 +375,7 @@ new #[Title('Jobs')] class extends Component
     <x-ui.page-header title="Jobs" description="Field work and customer requests: leaks, no water, meters to check, disconnections and reconnections to carry out.">
         <x-slot:actions>
             <flux:button :href="route('admin.jobs.print', array_filter(['zone' => $zone, 'type' => $type]))" target="_blank" icon="printer">Print field list</flux:button>
+            <flux:button icon="arrow-path" wire:click="openRepeating">Repeating jobs</flux:button>
             <flux:button variant="primary" icon="plus" wire:click="startNew">New job</flux:button>
         </x-slot:actions>
     </x-ui.page-header>
@@ -392,10 +471,19 @@ new #[Title('Jobs')] class extends Component
                 @if ($selected->description)<p class="whitespace-pre-line text-sm text-zinc-700">{{ $selected->description }}</p>@endif
                 <p class="text-xs text-zinc-500">Raised {{ $selected->created_at->timezone(BusinessDate::timezone())->format('j M Y H:i') }} by {{ $selected->creator?->name }}@if ($selected->source) (automatically) @endif</p>
 
-                @if ($selected->type === 'RECONNECTION' && $selected->connection_id && $selected->isOpen())
-                    <flux:button size="sm" :href="route('admin.reconnections.index', ['connection' => $selected->connection_id])" wire:navigate>Confirm on Reconnections</flux:button>
-                @elseif ($selected->type === 'DISCONNECTION' && $selected->connection_id && $selected->isOpen())
-                    <flux:button size="sm" :href="route('admin.disconnections.index', ['connection' => $selected->connection_id])" wire:navigate>Record on Disconnections</flux:button>
+                @php($fieldResult = $selected->isOpen() && $selected->connection && (($selected->type === 'RECONNECTION' && $selected->connection->status === 'DISCONNECTED') || ($selected->type === 'DISCONNECTION' && $selected->connection->status === 'ACTIVE')))
+                @if ($fieldResult)
+                    {{-- Recorded here: the job used to send the admin to Reconnections or Disconnections to do it. --}}
+                    <div class="space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3">
+                        <flux:heading size="sm">{{ $selected->type === 'RECONNECTION' ? 'Water back on?' : 'Water turned off?' }}</flux:heading>
+                        <flux:input type="date" wire:model="doneOn" label="{{ $selected->type === 'RECONNECTION' ? 'Reconnected on' : 'Disconnected on' }}" size="sm" :max="$today" />
+                        <flux:textarea wire:model="outcome" label="Note (optional)" rows="2" />
+                        <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo (optional)" size="sm" />
+                        <flux:error name="outcome" />
+                        <flux:button size="sm" variant="primary" wire:click="recordFieldResult" wire:confirm="{{ $selected->type === 'RECONNECTION' ? 'Record that the water is back on? The connection becomes active and this job closes.' : 'Record that the water is off? The connection becomes disconnected and this job closes.' }}">
+                            {{ $selected->type === 'RECONNECTION' ? 'Record reconnection' : 'Record disconnection' }}
+                        </flux:button>
+                    </div>
                 @elseif ($selected->type === 'METER_FAULT' && $selected->customer_id && $selected->isOpen())
                     <flux:button size="sm" :href="route('admin.billing.accounts.show', ['customer' => $selected->customer_id, 'tab' => 'connections'])" wire:navigate>Replace meter</flux:button>
                 @endif
@@ -414,11 +502,14 @@ new #[Title('Jobs')] class extends Component
                         <flux:button size="sm" variant="ghost" wire:click="setStatus('IN_PROGRESS')">Mark in progress</flux:button>
                     @endif
                     <div class="space-y-2 border-t pt-3">
-                        <flux:textarea wire:model="outcome" label="What was done" rows="2" />
+                        @if ($fieldResult)<flux:text class="text-xs">Not done? Cancel the job with a reason:</flux:text>@endif
+                        @unless ($fieldResult)<flux:textarea wire:model="outcome" label="What was done" rows="2" />@endunless
+                        @unless ($fieldResult)
                         <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo (optional)" size="sm" />
                         <flux:error name="outcome" />
+                        @endunless
                         <div class="flex gap-2">
-                            <flux:button size="sm" variant="primary" wire:click="complete">Complete</flux:button>
+                            @unless ($fieldResult)<flux:button size="sm" variant="primary" wire:click="complete">Complete</flux:button>@endunless
                             <flux:button size="sm" variant="ghost" wire:click="cancel">Cancel job</flux:button>
                         </div>
                     </div>
@@ -482,5 +573,50 @@ new #[Title('Jobs')] class extends Component
                 <flux:button type="submit" variant="primary">Raise job</flux:button>
             </div>
         </form>
+    </flux:modal>
+
+    <flux:modal name="jobs-repeating" class="w-full max-w-2xl">
+        <div class="space-y-4">
+            <flux:heading size="lg">Repeating jobs</flux:heading>
+            <flux:text>Maintenance done on a cycle: flushing a tank, servicing a pump, checking a zone's valves. Each is raised as a job by itself on its due date (at 6:30 in the morning), so nothing depends on remembering.</flux:text>
+            @php($repeating = \App\Models\RecurringJob::query()->orderByDesc('active')->orderBy('next_due_on')->get())
+            @if ($repeating->isNotEmpty())
+                <div class="divide-y rounded-lg border text-sm">
+                    @foreach ($repeating as $r)
+                        <div class="flex items-center justify-between gap-2 px-3 py-2" wire:key="repeat-{{ $r->id }}">
+                            <div @class(['opacity-50' => ! $r->active])>
+                                <p class="font-medium">{{ $r->title }}</p>
+                                <p class="text-xs text-zinc-500">Every {{ $r->every_days }} days{{ $r->zone ? ' · '.$r->zone : '' }}{{ $r->assignee ? ' · '.$r->assignee : '' }} · {{ $r->active ? 'next '.$r->next_due_on->format('j M Y') : 'paused' }}</p>
+                            </div>
+                            <div class="flex gap-1">
+                                <flux:button size="xs" variant="ghost" wire:click="editRepeating({{ $r->id }})">Edit</flux:button>
+                                <flux:button size="xs" variant="ghost" wire:click="toggleRepeating({{ $r->id }})">{{ $r->active ? 'Pause' : 'Resume' }}</flux:button>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+            <form wire:submit="saveRepeating" class="space-y-3 rounded-lg border bg-zinc-50 p-3">
+                <flux:heading size="sm">{{ $repeat['id'] ? 'Edit repeating job' : 'Add a repeating job' }}</flux:heading>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <flux:select wire:model="repeat.type" label="Type">
+                        @foreach (\App\Services\RecurringJobService::typeOptions() as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+                    </flux:select>
+                    <flux:input wire:model="repeat.title" label="What is done" placeholder="e.g. Flush the main tank" />
+                    <flux:input wire:model="repeat.every_days" type="number" min="1" max="366" label="Every (days)" />
+                    <flux:input wire:model="repeat.next_due_on" type="date" label="Next due" />
+                    <flux:select wire:model="repeat.zone" label="Zone (optional)">
+                        <flux:select.option value="">Whole network</flux:select.option>
+                        @foreach ($zones as $z)<flux:select.option :value="$z">{{ $z }}</flux:select.option>@endforeach
+                    </flux:select>
+                    <flux:input wire:model="repeat.assignee" label="Who (optional)" />
+                </div>
+                <flux:textarea wire:model="repeat.description" label="Notes (optional)" rows="2" />
+                <div class="flex justify-end gap-2">
+                    @if ($repeat['id'])<flux:button variant="ghost" wire:click="editRepeating(null)">New instead</flux:button>@endif
+                    <flux:button type="submit" variant="primary">{{ $repeat['id'] ? 'Save' : 'Add' }}</flux:button>
+                </div>
+            </form>
+        </div>
     </flux:modal>
 </div>

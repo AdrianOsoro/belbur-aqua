@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Connection;
 use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
+use App\Models\Payment;
 use App\Models\PaymentAllocationAdjustment;
 use App\Models\ReconnectionRequest;
 use App\Models\User;
@@ -112,7 +113,7 @@ class ReconnectionService
             app(WorkOrderService::class)->raise('reconnection:'.$request->id, [
                 'type' => 'RECONNECTION', 'connection_id' => $connection->id, 'priority' => 'URGENT',
                 'title' => 'Reconnect '.$connection->connection_number,
-                'description' => 'Approved reconnection '.$request->request_number.'. Confirm it on Reconnections once the water is back on.',
+                'description' => 'Approved reconnection '.$request->request_number.'. Once the water is back on, press Record reconnection on this job.',
             ], $actor);
 
             return $request;
@@ -274,6 +275,81 @@ class ReconnectionService
         }
 
         return $withdrawn;
+    }
+
+    /** A disconnection for unpaid bills (the reason staff give; not a customer moving out or a vacant house). */
+    public const ARREARS_REASON = '/non[-\s]?payment|arrears|unpaid|overdue|debt/i';
+
+    /**
+     * Run a customer's reconnections forward on their own (billing.reconnection_automatic): for a connection
+     * disconnected for unpaid bills, a payment since the disconnection with no overdue water left opens the
+     * request (the fee is charged and any credit applied to it); once the fee is paid too, it is approved and
+     * the urgent field job raised. Staff only confirm the water is back on. Anything that does not qualify is
+     * left for staff, as before. Returns what was done.
+     *
+     * @return array{requested: int, approved: int}
+     */
+    public function advanceAutomatically(Customer $customer): array
+    {
+        $done = ['requested' => 0, 'approved' => 0];
+        if (! config('billing.reconnection_automatic', false)) {
+            return $done;
+        }
+        $system = Staff::automatic();
+        $connections = Connection::query()->where('customer_id', $customer->id)->where('status', 'DISCONNECTED')->orderBy('id')->get();
+        foreach ($connections as $connection) {
+            try {
+                $request = ReconnectionRequest::query()->where('connection_id', $connection->id)->whereIn('status', ['PENDING', 'APPROVED'])->first();
+                if ($request === null) {
+                    $event = $connection->statusEvents()->where('event_type', 'DISCONNECTION')->orderByDesc('id')->first();
+                    $paidSince = $event !== null && Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')
+                        ->where('created_at', '>', $event->created_at)->exists();
+                    // A request staff cancelled for this disconnection (the customer does not want the water back) is
+                    // their decision: the next payment does not open another one and charge the fee again.
+                    $cancelled = $event !== null && ReconnectionRequest::query()->where('connection_id', $connection->id)
+                        ->where('disconnection_event_id', $event->id)->where('status', 'CANCELLED')->exists();
+                    if ($event === null || $cancelled || preg_match(self::ARREARS_REASON, (string) $event->reason) !== 1 || ! $paidSince
+                        || Customer::query()->whereKey($customer->id)->value('status') !== 'ACTIVE'
+                        || Decimal::compare($this->accounts->overdueWaterArrears($customer->fresh()), '0') > 0) {
+                        continue;
+                    }
+                    $request = $this->request($connection, $system, 'Requested automatically: the customer paid the overdue water bills.', $event->id, (string) Str::uuid());
+                    ActivityLog::record('requested automatically', $request, [], 'Reconnection requested automatically for '.$connection->connection_number.': overdue water paid. KES '.Decimal::format((string) $request->fee_amount).' fee charged.');
+                    $done['requested']++;
+                }
+                if ($request->status === 'PENDING'
+                    && Decimal::compare($this->accounts->overdueWaterArrears($customer->fresh()), '0') <= 0
+                    && Decimal::compare($this->feeOutstanding($request->fresh()), '0') <= 0) {
+                    $this->approve($request, $system);
+                    ActivityLog::record('approved automatically', $request, [], 'Reconnection approved automatically for '.$connection->connection_number.': overdue water and the fee are paid. Urgent field job raised.');
+                    $done['approved']++;
+                }
+            } catch (ValidationException) {
+                // Changed meanwhile (another admin, a reversal): left for staff, as without automation.
+            }
+        }
+
+        return $done;
+    }
+
+    /**
+     * Customers whose reconnection may now move on: a pending request, or a connection disconnected for unpaid
+     * bills with a payment since. For the scheduled sweep, which catches anything the after-payment run missed.
+     *
+     * @return list<int>
+     */
+    public function automaticCandidates(): array
+    {
+        $pending = ReconnectionRequest::query()->where('status', 'PENDING')->pluck('customer_id');
+        $paidSince = DB::table('connections as c')->where('c.status', 'DISCONNECTED')
+            // No request at all since the disconnection (an open one is in $pending; a cancelled one stands).
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('reconnection_requests as r')->whereColumn('r.connection_id', 'c.id')
+                ->whereRaw("r.disconnection_event_id = (SELECT MAX(e.id) FROM connection_status_events e WHERE e.connection_id = c.id AND e.event_type = 'DISCONNECTION')"))
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('payments as p')->whereColumn('p.customer_id', 'c.customer_id')->whereNull('p.reversed_at')
+                ->whereRaw("p.created_at > (SELECT MAX(e.created_at) FROM connection_status_events e WHERE e.connection_id = c.id AND e.event_type = 'DISCONNECTION')"))
+            ->pluck('c.customer_id');
+
+        return array_values($pending->merge($paidSince)->map(fn ($id): int => (int) $id)->unique()->sort()->all());
     }
 
     private function locked(ReconnectionRequest $request, callable $operation): mixed

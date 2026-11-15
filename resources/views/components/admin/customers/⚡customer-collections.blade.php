@@ -34,6 +34,9 @@ new class extends Component
 
     public bool $planNotify = true;
 
+    /** A promise to pay by one date: a one-instalment plan, with its own wording. */
+    public bool $promise = false;
+
     public string $holdUntil = '';
 
     public string $holdReason = '';
@@ -60,6 +63,11 @@ new class extends Component
         $this->planTotal = Decimal::compare($balance, '0') > 0 ? $balance : '';
         $this->planFirstDue = BusinessDate::today()->addDays(7)->toDateString();
         $this->planNotes = '';
+        // A promise to pay is a plan of one instalment: reminders and the disconnection list wait until its date
+        // (and the grace days), it closes by itself once the money comes in, and a missed one comes back to the
+        // admin as a broken plan on the Today list.
+        $this->promise = $what === 'promise';
+        $this->planCount = $this->promise ? '1' : '3';
         Flux::modal('collections-plan')->show();
     }
 
@@ -75,7 +83,9 @@ new class extends Component
         $service->createPlan(Customer::query()->findOrFail($this->customerId), (string) $this->planTotal, (int) $this->planCount,
             Carbon::parse($this->planFirstDue), $this->planFrequency, Auth::user(), $this->planNotes, $this->planNotify);
         Flux::modal('collections-plan')->close();
-        $this->dispatch('toast', message: 'Payment plan agreed. Reminders and disconnection are paused while it is kept.', type: 'success');
+        $this->dispatch('toast', message: $this->promise
+            ? 'Promise recorded. Reminders and disconnection wait until '.Carbon::parse($this->planFirstDue)->format('j M').'; it closes by itself when they pay, and comes back to you if they do not.'
+            : 'Payment plan agreed. Reminders and disconnection are paused while it is kept.', type: 'success');
         $this->dispatch('account-adjustment-recorded');
     }
 
@@ -218,9 +228,19 @@ new class extends Component
 
     <flux:modal name="collections-plan" class="w-full max-w-lg">
         <form wire:submit="createPlan" class="space-y-4">
+            @if ($promise)
+                <flux:heading size="lg">Promise to pay</flux:heading>
+                <flux:text>Until the date (and {{ CollectionAgreementService::GRACE_DAYS }} grace days) they get no overdue reminders and are not listed for disconnection. When the money comes in the promise closes by itself; if it does not, it shows on the Today list for a call and collections resume.</flux:text>
+                {{-- Keyed apart from the plan's fields: unkeyed, the page reused the plan's Instalments box as "Pay by",
+                     and the date showed empty. --}}
+                <div class="grid gap-3 sm:grid-cols-2" wire:key="promise-fields">
+                    <flux:input wire:model.live.debounce.400ms="planTotal" type="number" step="0.01" label="Amount promised (KES)" />
+                    <flux:input wire:model.live="planFirstDue" type="date" label="Pay by" />
+                </div>
+            @else
             <flux:heading size="lg">Agree a payment plan</flux:heading>
             <flux:text>While the customer keeps to the plan they get no overdue reminders and are not listed for disconnection. New bills must still be paid on top. A missed instalment ends the plan.</flux:text>
-            <div class="grid gap-3 sm:grid-cols-2">
+            <div class="grid gap-3 sm:grid-cols-2" wire:key="plan-fields">
                 <flux:input wire:model.live.debounce.400ms="planTotal" type="number" step="0.01" label="Amount the plan clears (KES)" />
                 <flux:input wire:model.live="planCount" type="number" min="1" max="{{ CollectionAgreementService::MAX_INSTALMENTS }}" label="Instalments" />
                 <flux:select wire:model.live="planFrequency" label="Every">
@@ -230,7 +250,8 @@ new class extends Component
                 </flux:select>
                 <flux:input wire:model.live="planFirstDue" type="date" label="First instalment due" />
             </div>
-            @if ($preview !== [])
+            @endif
+            @if ($preview !== [] && ! $promise)
                 <div class="max-h-40 overflow-y-auto rounded-lg border text-sm">
                     @foreach ($preview as $row)
                         <div class="flex justify-between border-b px-3 py-1 last:border-0"><span>{{ $row['due'] }}</span><span class="tabular-nums">KES {{ Decimal::format($row['amount']) }}</span></div>
@@ -238,10 +259,10 @@ new class extends Component
                 </div>
             @endif
             <flux:input wire:model="planNotes" label="Notes (optional)" placeholder="e.g. Agreed by phone; pays after salary" />
-            <flux:checkbox wire:model="planNotify" label="Text the customer the plan" />
+            <flux:checkbox wire:model="planNotify" :label="$promise ? 'Text the customer the promise' : 'Text the customer the plan'" />
             <div class="flex justify-end gap-2">
                 <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
-                <flux:button type="submit" variant="primary">Agree plan</flux:button>
+                <flux:button type="submit" variant="primary">{{ $promise ? 'Record promise' : 'Agree plan' }}</flux:button>
             </div>
         </form>
     </flux:modal>

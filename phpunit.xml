@@ -43,5 +43,13 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- The automation switches (Settings, Automation) stay off in tests unless a test turns one on: most tests
+             exercise the manual steps; tests/Feature/WorkflowAutomationTest.php covers the automatic ones. -->
+        <env name="BILLING_RECONNECTION_AUTOMATIC" value="false" force="true"/>
+        <env name="BILLING_AUTO_FIELD_AFTER_DAYS" value="0" force="true"/>
+        <env name="SMS_BILL_REVIEW_FLAGGED_ONLY" value="false" force="true"/>
+        <env name="MPESA_C2B_AUTO_RECORD" value="false" force="true"/>
+        <env name="BILLING_ESTIMATE_AUTO_AFTER_DAYS" value="0" force="true"/>
+        <env name="BILLING_AUTO_CLOSE_AFTER_DAYS" value="0" force="true"/>
     </php>
 </phpunit>

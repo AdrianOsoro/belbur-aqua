@@ -548,6 +548,8 @@ it('does not count a warning about one debt for a different one that fell due th
     expect($warnedAt())->toBeNull();
     app(CustomerNotifications::class)->disconnectionWarning($customer, '1200.00', '17 Sep 2026');
     expect(SmsMessage::query()->where('subject', 'customer:'.$customer->id.':2026-09-17')->exists())->toBeTrue();
+    // Counted for the field list once it has gone out (one still in the queue has reached nobody).
+    SmsMessage::query()->where('subject', 'customer:'.$customer->id.':2026-09-17')->update(['status' => SmsMessage::SENT, 'sent_at' => now()]);
 
     // Just after midnight on 17 Oct in Nairobi it is about this debt.
     $warning('2026-10-16 21:30:00');

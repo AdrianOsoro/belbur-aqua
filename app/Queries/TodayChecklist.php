@@ -12,6 +12,7 @@ use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Services\AccountService;
 use App\Services\ReconnectionService;
+use App\Services\RecurringJobService;
 use App\Sms\SmsGateway;
 use App\Support\BackupStatus;
 use App\Support\BusinessDate;
@@ -129,7 +130,7 @@ final class TodayChecklist
             fn () => $paidUp->take(self::ROWS)->map(fn ($request) => ['label' => $request->customer->name, 'detail' => $request->customer->customer_number.' · '.$request->connection?->connection_number, 'url' => route('admin.reconnections.index', ['connection' => $request->connection_id])])->all());
 
         $approved = DB::table('reconnection_requests')->where('status', 'APPROVED')->count();
-        $add('approved', $approved > 0, 'blue', 'arrow-path', $approved.' approved '.($approved > 1 ? 'reconnections' : 'reconnection').' to confirm once the water is on.', 'Work through the list', route('admin.reconnections.index', ['show' => 'started', 'start' => 1]),
+        $add('approved', $approved > 0, 'blue', 'arrow-path', $approved.' approved '.($approved > 1 ? 'reconnections' : 'reconnection').' to record once the water is on.', 'Work through the jobs', route('admin.jobs.index', ['type' => 'RECONNECTION', 'start' => 1]),
             fn () => DB::table('reconnection_requests as r')->join('connections as c', 'c.id', '=', 'r.connection_id')->join('customers as cu', 'cu.id', '=', 'c.customer_id')
                 ->where('r.status', 'APPROVED')->orderBy('r.updated_at')->limit(self::ROWS)->get(['c.id', 'c.connection_number', 'cu.name', 'cu.customer_number', 'r.updated_at'])
                 ->map(fn ($row) => ['label' => $row->name, 'detail' => $row->customer_number.' · '.$row->connection_number.' · approved '.CarbonImmutable::parse($row->updated_at)->format('j M'), 'url' => route('admin.reconnections.index', ['connection' => $row->id])])->all());
@@ -165,6 +166,18 @@ final class TodayChecklist
             (string) DB::table('cash_deposits')->sum('amount'),
         ), (string) DB::table('account_adjustments')->where('category', 'REFUND')->where('refund_method', 'CASH')->sum('amount'));
         $add('cash', Decimal::compare($cash, '5000') >= 0, 'blue', 'banknotes', 'KES '.Decimal::format($cash).' cash received is not recorded as banked.', 'Cash-up', route('admin.reports.finance', ['tab' => 'cashup']));
+
+        // Numbers that do not work: reminders, warnings and receipts cannot reach these customers until corrected.
+        $badPhones = DB::table('customers')->where('status', 'ACTIVE')->whereIn('id', CustomerDirectory::failedPhones())->count();
+        $add('bad-phones', $badPhones > 0, 'amber', 'phone-x-mark', $badPhones.' '.($badPhones > 1 ? 'customers\' phone numbers do' : 'customer\'s phone number does').' not work: texts cannot reach them. Correct the numbers.',
+            'Go through them', route('admin.customers.index', ['flag' => 'no_phone']));
+
+        // The same trouble at one connection again and again: find the cause instead of sending another patch.
+        $repeated = app(RecurringJobService::class)->repeatedFaults();
+        $add('repeat-faults', $repeated->isNotEmpty(), 'amber', 'wrench-screwdriver', $repeated->count().' '.($repeated->count() > 1 ? 'connections have' : 'connection has').' had 3 or more fault jobs in 90 days: look for the cause.',
+            'See them', route('admin.jobs.index', ['show' => 'closed']),
+            fn () => $repeated->take(self::ROWS)->map(fn ($row) => ['label' => $row->name, 'detail' => $row->connection_number.' · '.$row->faults.' fault jobs in 90 days',
+                'url' => route('admin.billing.accounts.show', ['customer' => $row->customer_id, 'tab' => 'connections'])])->all());
 
         $order = ['red' => 0, 'amber' => 1, 'green' => 2, 'blue' => 3];
         usort($items, fn ($a, $b) => $order[$a['tone']] <=> $order[$b['tone']]);

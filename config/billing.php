@@ -2,6 +2,10 @@
 
 return [
     'reconnection_fee' => '1000.00',
+    // Reconnections run themselves (owner's policy, 15 Nov 2026): a disconnected customer who pays after the
+    // disconnection and owes no overdue water gets a reconnection request (the fee is charged); once the fee
+    // is paid too it is approved and an urgent field job raised. Staff only confirm the water is back on.
+    'reconnection_automatic' => (bool) env('BILLING_RECONNECTION_AUTOMATIC', true),
 
     // Estimated billing for meters that could not be read (Billing run → Estimate). The estimate is
     // the meter's average use over its last `history_bills` bills from actual readings; a meter may be
@@ -13,7 +17,15 @@ return [
     'estimation' => [
         'history_bills' => (int) env('BILLING_ESTIMATE_HISTORY_BILLS', 3),
         'max_consecutive' => (int) env('BILLING_ESTIMATE_MAX_CONSECUTIVE', 2),
+        // Bill the meters still unread this many days after the reading day on estimates, automatically
+        // (billing:month-end). 0 leaves it to the administrator (Billing run → Estimate all).
+        // Owner's choice (15 Nov 2026): 3 days, so the agent can finish late meters first.
+        'auto_after_days' => (int) env('BILLING_ESTIMATE_AUTO_AFTER_DAYS', 3),
     ],
+    // Close a finished month this many days after the reading day, automatically, once every meter is billed and
+    // no bill text waits for review. 0 leaves it to the administrator (Billing run → Close month).
+    // Owner's choice (15 Nov 2026): 7 days, a week after estimating to approve held texts and fix misreads.
+    'auto_close_after_days' => (int) env('BILLING_AUTO_CLOSE_AFTER_DAYS', 7),
 
     // Collections (business rules decided 2026-11-12: no late penalty, reminders only).
     'collections' => [
@@ -31,7 +43,8 @@ return [
         // not message every old debt at once (older debt gets the disconnection warning instead).
         // Days after the disconnection warning text before a customer still due is put on the field job
         // list automatically. 0 leaves it to the administrator (Disconnections → Send to field).
-        'auto_field_after_days' => (int) env('BILLING_AUTO_FIELD_AFTER_DAYS', 0),
+        // Owner's policy (15 Nov 2026): 3 days.
+        'auto_field_after_days' => (int) env('BILLING_AUTO_FIELD_AFTER_DAYS', 3),
         'reminder_window_days' => (int) env('BILLING_REMINDER_WINDOW_DAYS', 30),
     ],
 
