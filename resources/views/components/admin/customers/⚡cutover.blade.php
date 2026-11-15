@@ -212,42 +212,37 @@ new class extends Component
             }
         }
 
-        @set_time_limit(300);
-        $actor = Auth::user();
-        $failures = [];
-        // Steps another administrator confirmed while this ran (two bulk confirms at once): done, not failed.
-        $byOthers = 0;
-        $installations = MeterInstallation::query()->whereKey(array_keys($review['readings']))->get()->keyBy('id');
-        foreach ($review['readings'] as $installationId => $reading) {
-            try {
-                $cutover->verifyOpeningReading($installations[$installationId], $reading['value'], $actor);
-            } catch (ValidationException $exception) {
-                if (CutoverEvent::query()->where('meter_installation_id', $installationId)->where('type', CutoverEvent::OPENING_READING)->exists()) {
-                    $byOthers++;
-                } else {
-                    $failures[$reading['customer_id']][] = 'Opening reading: '.collect($exception->errors())->flatten()->first();
-                }
-            }
-        }
-        $customers = Customer::query()->whereKey(array_keys($review['balances']))->get()->keyBy('id');
-        $asOf = Carbon::parse($this->balanceAsOf);
-        foreach ($review['balances'] as $customerId => $amount) {
-            try {
-                $cutover->confirmOpeningBalance($customers[$customerId], $amount, $asOf, $actor, $this->balanceSource);
-            } catch (ValidationException $exception) {
-                if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
-                    $byOthers++;
-                } else {
-                    $failures[$customerId][] = 'Opening balance: '.collect($exception->errors())->flatten()->first();
-                }
-            }
-        }
+        Flux::modal('confirm-bulk')->close();
+        if (! \App\Jobs\ConfirmGoLiveSteps::start($review['readings'], $review['balances'], $this->balanceAsOf, $this->balanceSource, Auth::user())) {
+            $this->dispatch('toast', type: 'warning', message: 'Confirming is already running: this page shows the result when it finishes.');
 
+            return;
+        }
+        $this->bulkShown = false;
+        $this->showBulkResult();
+    }
+
+    /** Whether the finished bulk confirmation's result was given (polled while it runs). */
+    public bool $bulkShown = false;
+
+    public function showBulkResult(): void
+    {
+        $state = \App\Jobs\ConfirmGoLiveSteps::state();
+        if ($state === null || $this->bulkShown || $state['status'] === 'running') {
+            return;
+        }
+        $this->bulkShown = true;
+        if ($state['status'] === 'failed') {
+            $this->dispatch('toast', type: 'error', message: 'Confirming stopped before finishing. What it confirmed is kept; check the summary again and confirm the rest.');
+
+            return;
+        }
+        $failures = $state['failures'];
+        $done = $state['done'];
+        $byOthers = $state['byOthers'];
         $this->batchFailures = $failures + $this->batchFailures;
         $failedSteps = array_sum(array_map('count', $failures));
-        $done = count($review['readings']) + count($review['balances']) - $failedSteps - $byOthers;
         $others = $byOthers > 0 ? " {$byOthers} ".($byOthers === 1 ? 'was' : 'were').' already confirmed by another administrator meanwhile.' : '';
-        Flux::modal('confirm-bulk')->close();
         $this->dispatch('toast', type: $failures === [] ? 'success' : 'warning', message: $failures === []
             ? "Confirmed {$done} go-live steps.".$others
             : "Confirmed {$done} go-live steps; {$failedSteps} could not be confirmed and are listed under Needs attention.".$others);
@@ -260,12 +255,10 @@ new class extends Component
     /** Whether the total the administrator typed equals the imported spreadsheet total. */
     private function totalAgrees(string $importedTotal): bool
     {
-        $typed = preg_replace('/(KES|KSH|,|\s)/i', '', $this->expectedTotal) ?? '';
-        try {
-            return $typed !== '' && Decimal::compare(Decimal::normalize($typed, 2), $importedTotal) === 0;
-        } catch (\InvalidArgumentException) {
-            return false;
-        }
+        // The same reading of a typed amount as everywhere else (a total can be negative: credit outweighs debt).
+        $typed = Decimal::fromMoneyInput($this->expectedTotal, signed: true);
+
+        return $typed !== null && Decimal::compare($typed, $importedTotal) === 0;
     }
 
     /**
@@ -430,6 +423,12 @@ new class extends Component
         @error('bulk')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
         @error('expectedTotal')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
 
+        @php($bulkRun = \App\Jobs\ConfirmGoLiveSteps::state())
+        @if ($bulkRun !== null && $bulkRun['status'] === 'running')
+            <div wire:poll.3s="showBulkResult" role="status" class="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-700">
+                <flux:icon.loading class="size-4" /> Confirming the matching go-live steps in the background. This page shows the result when it is done.
+            </div>
+        @endif
         <x-ui.confirm name="confirm-bulk" title="Confirm these go-live steps?" action="confirmMatching('{{ $review['fingerprint'] }}')" confirmLabel="Confirm all">
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                 <dt class="text-zinc-500">Opening readings verified as imported</dt><dd class="font-medium">{{ number_format($bulkReadings) }}</dd>

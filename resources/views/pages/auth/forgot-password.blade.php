@@ -5,6 +5,7 @@
         <!-- Session Status -->
         <x-auth-session-status class="text-center" :status="session('status')" />
 
+        @if (\App\Support\SystemHealth::emailWorks())
         <form method="POST" action="{{ route('password.email') }}" class="flex flex-col gap-6">
             @csrf
 
@@ -22,6 +23,12 @@
                 {{ __('Email password reset link') }}
             </flux:button>
         </form>
+        @else
+            {{-- (Email is not set up on this server yet: the form said a link was sent, and none ever came.) --}}
+            <flux:callout icon="information-circle" color="sky">
+                <flux:callout.text>Password reset emails are not set up yet. Ask an administrator to set a temporary password for you (Administration → Staff → Reset password), then change it under Settings after you sign in.</flux:callout.text>
+            </flux:callout>
+        @endif
 
         <div class="space-x-1 rtl:space-x-reverse text-center text-sm text-zinc-400">
             <span>{{ __('Or, return to') }}</span>

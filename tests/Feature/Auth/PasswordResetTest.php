@@ -63,3 +63,11 @@ test('password can be reset with valid token', function () {
         return true;
     });
 });
+
+test('says to ask an administrator instead of promising an email while email is not set up', function () {
+    config(['monitoring.expected' => true, 'mail.default' => 'log']);
+    $this->get(route('password.request'))->assertOk()->assertSee('Password reset emails are not set up yet')->assertDontSee('Email password reset link');
+
+    config(['mail.default' => 'smtp']);
+    $this->get(route('password.request'))->assertOk()->assertSee('Email password reset link');
+});

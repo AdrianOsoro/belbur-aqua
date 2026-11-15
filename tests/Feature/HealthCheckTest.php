@@ -48,3 +48,8 @@ it('sends a test email, and refuses when emails only go to the log', function ()
     config(['mail.default' => 'smtp']);
     $this->artisan('mail:test', ['to' => 'owner@example.test'])->expectsOutputToContain('Sent to owner@example.test')->assertSuccessful();
 });
+
+it('keeps every page out of search engines', function () {
+    $this->get(route('login'))->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+    expect(file_get_contents(public_path('robots.txt')))->toContain("Disallow: /\n");
+});

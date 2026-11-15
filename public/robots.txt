@@ -1,2 +1,3 @@
+# Belbur Aqua is a staff-only system: nothing here belongs in search results.
 User-agent: *
-Disallow:
+Disallow: /

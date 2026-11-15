@@ -170,8 +170,8 @@ server {
     location ~ \.php$ {
         include snippets/fastcgi-php.conf;
         fastcgi_pass unix:/run/php/php8.4-fpm.sock;
-        # A little above the longest page action (300 s, e.g. confirming opening balances): a shorter limit
-        # shows the administrator an error while the work carries on, inviting a second run.
+        # Long bulk work (estimating, go-live confirmations) runs in the queue; this limit is a safety margin
+        # above any page action, so the administrator never sees an error while work carries on behind it.
         fastcgi_read_timeout 310;
     }
     location ~ /\.(?!well-known) { deny all; }

@@ -22,6 +22,12 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # Major versions change behaviour and need deliberate work (openspout 5 reads cells differently; vite-plus 1
+    # has a peer conflict): upgrade those by hand, not from an automatic pull request that cannot pass.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -33,3 +39,9 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # Major versions change behaviour and need deliberate work (openspout 5 reads cells differently; vite-plus 1
+    # has a peer conflict): upgrade those by hand, not from an automatic pull request that cannot pass.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
