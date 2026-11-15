@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Activity;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -240,4 +241,15 @@ it('gives a 3-month non-revenue water figure once three months are known', funct
     expect($july['nrw3'])->toBeNull()->and($august['nrw3'])->toBeNull()
         // (300 pumped - 210 billed) / 300
         ->and($september['nrw3'])->toBe(30.0);
+});
+
+it('keeps every correction of a source reading, not only the first value and the latest', function () {
+    SourceMeter::where('code', 'EXTRACTION')->first()->update(['opening_reading' => '1000.0000']);
+    $reading = $this->sources->recordMonth(['EXTRACTION' => '1100'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $this->agent)[0] ?? SourceReading::query()->sole();
+    $this->sources->correct($reading, '1110', 'Misread the dial', $this->admin);
+    $this->sources->correct($reading->fresh(), '1105', 'Checked again', $this->admin);
+
+    $changes = Activity::query()->where('subject_type', 'SourceReading')->where('action', 'updated')->orderBy('id')->get()
+        ->map(fn ($entry) => $entry->changes['reading_value'] ?? null)->all();
+    expect($changes)->toBe([['1100.0000', '1110.0000'], ['1110.0000', '1105.0000']]);
 });
