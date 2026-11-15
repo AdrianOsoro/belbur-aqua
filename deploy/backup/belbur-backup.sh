@@ -65,13 +65,23 @@ key="db/$(date -u +%Y/%m)/$name"
 aws s3 cp "$dump" "s3://$BACKUP_BUCKET/$key" --only-show-errors
 aws s3 cp "$dump.sha256" "s3://$BACKUP_BUCKET/$key.sha256" --only-show-errors
 
+step="listing meter photos and import files with their checksums"
+# The manifest says which files this backup should have, so the weekly restore check can prove they are all
+# in S3 and unchanged (review item 14). Made before the upload: a file it lists is uploaded below.
+manifest="$LOCAL_DIR/belbur-$stamp.files.sha256"
+(cd "$FILES_DIR" && find . -type f ! -path './livewire-tmp/*' -print0 | sort -z | xargs -0 -r sha256sum --) \
+    | sed 's|  \./|  |' > "$manifest.partial"
+mv "$manifest.partial" "$manifest"
+files=$(wc -l < "$manifest" | tr -d ' ')
+
 step="uploading meter photos and import files to S3"
 # Never --delete: a file removed on the server stays in the backup.
 aws s3 sync "$FILES_DIR" "s3://$BACKUP_BUCKET/files/" --exclude "livewire-tmp/*" --only-show-errors
+aws s3 cp "$manifest" "s3://$BACKUP_BUCKET/${key%.dump}.files.sha256" --only-show-errors
 
 step="removing local copies older than $KEEP_LOCAL_DAYS days"
-find "$LOCAL_DIR" -maxdepth 1 -name 'belbur-*.dump*' -mtime +"$KEEP_LOCAL_DAYS" -delete
+find "$LOCAL_DIR" -maxdepth 1 -name 'belbur-*' -mtime +"$KEEP_LOCAL_DAYS" -delete
 
 trap - ERR
 echo "$(date -u +%FT%TZ) backup OK: s3://$BACKUP_BUCKET/$key ($size bytes, $tables tables)"
-report OK "$size" "s3://$BACKUP_BUCKET/$key" "$tables tables; meter photos and import files synced."
+report OK "$size" "s3://$BACKUP_BUCKET/$key" "$tables tables; $files meter photos and import files synced, with their checksums."

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Weekly proof that the backups work: download the newest database backup from S3, verify its checksum,
 # restore it into a scratch database, check that customers, bills, payments and readings are all there, that
-# its money adds up and that the newest meter photos it refers to are in the file backup, then delete the
-# scratch database and report to the app's Backups page.
+# its money adds up, that the newest meter photos it refers to are in the file backup, and that every file in the
+# backup's manifest is in S3 (a sample downloaded and checked against its checksum), then delete the scratch
+# database and report to the app's Backups page.
 #
 # Runs as root from /etc/cron.d/belbur-backup. Never touches the live database except to count rows.
 # Settings: /etc/belbur-backup.env. See DEPLOYMENT.md §8.
@@ -124,7 +125,32 @@ while IFS= read -r photo; do
     photos_checked=$((photos_checked + 1))
 done < <(scratch_sql "SELECT photo_path FROM meter_readings WHERE photo_path IS NOT NULL AND created_at <= TIMESTAMPTZ '$taken' - INTERVAL '$MARGIN_MINUTES minutes' ORDER BY created_at DESC LIMIT 20")
 
+# Every file the backup's manifest lists is in S3, and a random sample of them is downloaded and must match its
+# checksum. The manifest is as untrusted as the dump: only plain paths are used, each as one quoted argument.
+step="downloading the file manifest ${key%.dump}.files.sha256"
+aws s3 cp "s3://$BACKUP_BUCKET/${key%.dump}.files.sha256" "$work/files.sha256" --only-show-errors
+step="checking every file in the manifest is in the file backup"
+cut -c67- "$work/files.sha256" | LC_ALL=C sort > "$work/expected.txt"
+aws s3 ls "s3://$BACKUP_BUCKET/files/" --recursive | sed -E 's|^[0-9-]+ [0-9:]+ +[0-9]+ files/||' | LC_ALL=C sort > "$work/stored.txt"
+missing=$(LC_ALL=C comm -23 "$work/expected.txt" "$work/stored.txt" | wc -l | tr -d ' ')
+if [ "$missing" != "0" ]; then
+    step="checking files: $missing listed in the manifest are missing from s3://$BACKUP_BUCKET/files/, first $(LC_ALL=C comm -23 "$work/expected.txt" "$work/stored.txt" | head -n 1)"
+    false
+fi
+files_listed=$(wc -l < "$work/expected.txt" | tr -d ' ')
+step="downloading a sample of files and checking their checksums"
+files_hashed=0
+while read -r hash path; do
+    [[ "$hash" =~ ^[0-9a-f]{64}$ && "$path" =~ ^[A-Za-z0-9/_.-]+$ && "$path" != *..* ]] || continue
+    aws s3 cp "s3://$BACKUP_BUCKET/files/$path" "$work/sample" --only-show-errors
+    if [ "$(sha256sum < "$work/sample" | cut -c1-64)" != "$hash" ]; then
+        step="checking files: $path in s3://$BACKUP_BUCKET/files/ does not match its checksum"
+        false
+    fi
+    files_hashed=$((files_hashed + 1))
+done < <(shuf -n 20 "$work/files.sha256")
+
 trap - ERR
-detail="Restored $(basename "$key") (taken $taken): $(IFS=,; echo "${summary[*]}" | sed 's/,/, /g'). Newest payment: $latest_payment. Money adds up; $photos_checked newest meter photos found in the file backup."
+detail="Restored $(basename "$key") (taken $taken): $(IFS=,; echo "${summary[*]}" | sed 's/,/, /g'). Newest payment: $latest_payment. Money adds up; $photos_checked newest meter photos found in the file backup; all $files_listed files in its manifest are in S3 and $files_hashed sampled files match their checksums."
 echo "$(date -u +%FT%TZ) restore check OK: $detail"
 report OK "s3://$BACKUP_BUCKET/$key" "$detail"
