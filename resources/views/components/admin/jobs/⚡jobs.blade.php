@@ -387,15 +387,13 @@ new #[Title('Jobs')] class extends Component
     </x-ui.page-header>
 
     @if ($doneMessage && ! $showDetail)
-        <div role="status" class="flex items-start gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm font-medium text-green-900">
-            <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-5 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
-        </div>
+        <x-ui.notice>{{ $doneMessage }}</x-ui.notice>
     @endif
 
     <div class="grid gap-3 sm:grid-cols-3">
-        <button type="button" wire:click="$set('show', 'open')" class="ba-card p-4 text-left"><div class="text-sm text-zinc-500">Open</div><div class="mt-1 text-xl font-semibold">{{ number_format($counts['open']) }}</div></button>
-        <button type="button" wire:click="$set('show', 'overdue')" class="ba-card p-4 text-left"><div class="text-sm text-zinc-500">Past their date</div><div @class(['mt-1 text-xl font-semibold', 'text-red-700' => $counts['overdue'] > 0])>{{ number_format($counts['overdue']) }}</div></button>
-        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Urgent</div><div @class(['mt-1 text-xl font-semibold', 'text-amber-700' => $counts['urgent'] > 0])>{{ number_format($counts['urgent']) }}</div></div>
+        <button type="button" wire:click="$set('show', 'open')" aria-pressed="{{ $show === 'open' ? 'true' : 'false' }}" @class(['ba-card p-4 text-left', 'ring-2 ring-teal-700/40' => $show === 'open'])><div class="text-sm text-zinc-500">Open</div><div class="mt-1 text-xl font-semibold">{{ number_format($counts['open']) }}</div></button>
+        <button type="button" wire:click="$set('show', 'overdue')" aria-pressed="{{ $show === 'overdue' ? 'true' : 'false' }}" @class(['ba-card p-4 text-left', 'ring-2 ring-teal-700/40' => $show === 'overdue'])><div class="text-sm text-zinc-500">Past their date</div><div @class(['mt-1 text-xl font-semibold', 'text-red-700' => $counts['overdue'] > 0])>{{ number_format($counts['overdue']) }}</div></button>
+        <button type="button" wire:click="$set('show', 'urgent')" aria-pressed="{{ $show === 'urgent' ? 'true' : 'false' }}" @class(['ba-card p-4 text-left', 'ring-2 ring-teal-700/40' => $show === 'urgent'])><div class="text-sm text-zinc-500">Urgent</div><div @class(['mt-1 text-xl font-semibold', 'text-amber-700' => $counts['urgent'] > 0])>{{ number_format($counts['urgent']) }}</div></button>
     </div>
 
     <div class="flex flex-wrap items-end gap-3">
@@ -427,19 +425,20 @@ new #[Title('Jobs')] class extends Component
                     @forelse ($orders as $order)
                         <tr wire:key="job-{{ $order->id }}" wire:click="open({{ $order->id }})" @class(['cursor-pointer hover:bg-zinc-50', 'bg-teal-50' => $openId === $order->id])>
                             <td data-label="Job">
-                                <span class="font-medium">{{ $order->title }}</span>
+                                {{-- A real button, so the job opens from the keyboard too (the row click is a mouse shortcut). --}}
+                                <button type="button" class="ba-touch-link text-left font-medium text-zinc-900 hover:underline" wire:click.stop="open({{ $order->id }})">{{ $order->title }}</button>
                                 <span class="block text-xs text-zinc-500">{{ $order->number() }} · {{ $order->typeLabel() }}@if ($order->zone) · {{ $order->zone }}@endif</span>
                             </td>
                             <td data-label="Customer">{{ $order->customer?->name ?? '—' }}@if ($order->connection)<span class="block text-xs text-zinc-500">{{ $order->connection->connection_number }}</span>@endif</td>
                             <td data-label="Who">{{ $order->assignee ?? 'Not assigned' }}</td>
                             <td data-label="By" @class(['whitespace-nowrap', 'font-medium text-red-700' => $order->isOpen() && $order->due_on && $order->due_on->toDateString() < $today])>{{ $order->due_on?->format('j M') ?? '—' }}</td>
                             <td data-label="Status">
-                                @if ($order->priority === 'URGENT' && $order->isOpen())<span class="mr-1 rounded bg-red-50 px-1.5 text-xs font-medium text-red-800">Urgent</span>@endif
-                                {{ WorkOrder::STATUSES[$order->status] }}
+                                @if ($order->priority === 'URGENT' && $order->isOpen())<flux:badge size="sm" color="red" class="mr-1">Urgent</flux:badge>@endif
+                                <x-ui.status-badge :status="$order->status" />
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="5" class="p-6 text-center text-zinc-500">No jobs here.</td></tr>
+                        <tr><td colspan="5" class="p-0"><div class="ba-empty"><strong>No jobs here.</strong><span>Try another filter, or raise a new job.</span></div></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -449,9 +448,7 @@ new #[Title('Jobs')] class extends Component
         <flux:modal name="job-detail" variant="flyout" class="w-full max-w-xl" wire:model.self="showDetail" wire:close="closeJob">
         @if ($selected)
                 @if ($doneMessage)
-                    <div role="status" class="mb-4 flex items-start gap-2 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-sm font-medium text-green-900">
-                        <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-4 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
-                    </div>
+                    <x-ui.notice class="mb-4">{{ $doneMessage }}</x-ui.notice>
                 @endif
             @php($jobPosition = array_search($selected->id, $jobQueue, true))
             @if ($jobPosition !== false)
@@ -546,7 +543,7 @@ new #[Title('Jobs')] class extends Component
             @if ($formCustomer)
                 <div class="flex items-center justify-between rounded-lg border bg-zinc-50 px-3 py-2 text-sm">
                     <span><strong>{{ $formCustomer->name }}</strong> · {{ $formCustomer->customer_number }}</span>
-                    <flux:button size="xs" variant="ghost" wire:click="chooseCustomer(null)">Change</flux:button>
+                    <flux:button size="sm" variant="ghost" wire:click="chooseCustomer(null)">Change</flux:button>
                 </div>
                 @if ($formConnections->count() > 1)
                     <flux:select wire:model="form.connection_id" label="Connection">
@@ -595,8 +592,8 @@ new #[Title('Jobs')] class extends Component
                                 <p class="text-xs text-zinc-500">Every {{ $r->every_days }} days{{ $r->zone ? ' · '.$r->zone : '' }}{{ $r->assignee ? ' · '.$r->assignee : '' }} · {{ $r->active ? 'next '.$r->next_due_on->format('j M Y') : 'paused' }}</p>
                             </div>
                             <div class="flex gap-1">
-                                <flux:button size="xs" variant="ghost" wire:click="editRepeating({{ $r->id }})">Edit</flux:button>
-                                <flux:button size="xs" variant="ghost" wire:click="toggleRepeating({{ $r->id }})">{{ $r->active ? 'Pause' : 'Resume' }}</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="editRepeating({{ $r->id }})">Edit</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="toggleRepeating({{ $r->id }})">{{ $r->active ? 'Pause' : 'Resume' }}</flux:button>
                             </div>
                         </div>
                     @endforeach

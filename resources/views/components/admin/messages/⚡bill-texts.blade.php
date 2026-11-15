@@ -314,7 +314,7 @@ new #[Title('Bill texts to approve')] class extends Component
     </div>
 
     @if ($total === 0)
-        <div class="rounded-xl border border-green-300 bg-green-50 px-4 py-6 text-center text-sm font-medium text-green-900">All done: no bill texts are waiting for approval.</div>
+        <div class="ba-empty"><strong>All done: no bill texts are waiting for approval.</strong><span>Bills that look unusual appear here when they are issued.</span></div>
     @else
         @if (count($selected) > 0)
             <div class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2 text-sm">
@@ -330,7 +330,7 @@ new #[Title('Bill texts to approve')] class extends Component
                 <caption class="sr-only">Bill texts waiting for approval</caption>
                 <thead>
                     <tr>
-                        <th scope="col" class="w-10"><button type="button" class="text-xs font-medium text-teal-700 hover:underline" wire:click="selectPage({{ json_encode($texts->pluck('id')->all()) }})">All</button></th>
+                        <th scope="col" class="w-10"><button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" aria-label="Tick every text on this page" wire:click="selectPage({{ json_encode($texts->pluck('id')->all()) }})">All</button></th>
                         <th scope="col">Customer</th>
                         <th scope="col">Reading</th>
                         <th scope="col" class="text-right">Used</th>
@@ -342,7 +342,8 @@ new #[Title('Bill texts to approve')] class extends Component
                 <tbody>
                     @forelse ($texts as $text)
                         <tr wire:key="bill-text-{{ $text->id }}" @class(['bg-amber-50/60' => $text->warning])>
-                            <td><input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $text->id }}" aria-label="Tick {{ $text->customer_name }}"></td>
+                            {{-- The label pads the 16px box to a thumb-sized hit area. --}}
+                            <td><label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $text->id }}" aria-label="Tick {{ $text->customer_name }}"></label></td>
                             {{-- (Customer and reading wrap too: with them on one line each, Send and the menu were off-screen at 1440px.) --}}
                             <td data-label="Customer" class="min-w-44 !whitespace-normal">
                                 <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $text->customer_id) }}" wire:navigate>{{ $text->customer_name }}</a>
@@ -351,7 +352,7 @@ new #[Title('Bill texts to approve')] class extends Component
                             <td data-label="Reading" class="min-w-40 !whitespace-normal">
                                 {{ Decimal::format((string) $text->previous_reading, 2) }} → <strong>{{ Decimal::format((string) $text->current_reading, 2) }}</strong>
                                 <span class="block text-xs text-zinc-500">Meter {{ $text->meter_number }} · {{ \Carbon\Carbon::parse($text->reading_date)->format('j M') }}@if ($text->read_by) · {{ $text->read_by }}@endif</span>
-                                @if ($text->photo_path)<a class="text-xs text-teal-700 underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
+                                @if ($text->photo_path)<a class="ba-tap text-xs text-teal-700 underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
                             </td>
                             <td data-label="Used" class="whitespace-nowrap text-right">
                                 <strong>{{ Decimal::format((string) $text->consumption, 1) }} m³</strong>
@@ -366,7 +367,7 @@ new #[Title('Bill texts to approve')] class extends Component
                                     <span class="text-xs text-green-700">Looks right</span>
                                 @endif
                                 <details class="mt-1 text-xs">
-                                    <summary class="cursor-pointer text-teal-700">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
+                                    <summary class="ba-tap cursor-pointer text-teal-700">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
                                     @if ($text->error)<p class="mt-1 text-xs font-medium text-amber-800">{{ $text->error }}</p>@endif
                                     <p class="mt-1 max-w-md whitespace-pre-line rounded bg-zinc-50 p-2 text-zinc-700">{{ $text->body }}</p>
                                 </details>
@@ -384,7 +385,7 @@ new #[Title('Bill texts to approve')] class extends Component
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="7" class="p-6 text-center text-zinc-500">{{ $flagged ? 'Nothing here looks wrong.' : 'No texts match.' }}</td></tr>
+                        <tr><td colspan="7" class="p-0"><div class="ba-empty"><strong>{{ $flagged ? 'Nothing here looks wrong.' : 'No texts match.' }}</strong><span>{{ $flagged ? 'Show all to see the texts that look right.' : 'Try another search, month or zone.' }}</span></div></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -422,7 +423,7 @@ new #[Title('Bill texts to approve')] class extends Component
             @php($editPlain = \App\Sms\Messenger::plain($editBody, false))
             @php($editParts = \App\Sms\MessageTemplate::parts($editPlain))
             <flux:text class="text-xs" aria-live="polite">
-                <span @class(['font-medium text-red-600' => mb_strlen($editPlain) > \App\Sms\Messenger::MAX_LENGTH || $editParts > \App\Sms\Messenger::MAX_PARTS])>{{ number_format(mb_strlen($editPlain)) }} characters, {{ $editParts }} SMS {{ Str::plural('part', $editParts) }}</span>
+                <span @class(['font-medium text-red-700' => mb_strlen($editPlain) > \App\Sms\Messenger::MAX_LENGTH || $editParts > \App\Sms\Messenger::MAX_PARTS])>{{ number_format(mb_strlen($editPlain)) }} characters, {{ $editParts }} SMS {{ Str::plural('part', $editParts) }}</span>
                 (at most {{ \App\Sms\Messenger::MAX_PARTS }}).
             </flux:text>
             <div class="flex justify-end gap-2">

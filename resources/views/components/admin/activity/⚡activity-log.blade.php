@@ -79,25 +79,26 @@ new #[Title('Activity log')] class extends Component
         @endif
     </div>
 
-    <div class="overflow-x-auto rounded-xl border">
-        <table class="min-w-full text-left text-sm">
-            <thead class="bg-zinc-50"><tr><th class="p-3">When</th><th class="p-3">Who</th><th class="p-3">What</th><th class="p-3">Changes</th></tr></thead>
-            <tbody class="divide-y">
+    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Activity, newest first</caption>
+            <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">Changes</th></tr></thead>
+            <tbody>
                 @forelse ($entries as $entry)
                     <tr wire:key="activity-{{ $entry->id }}" class="align-top">
-                        <td class="p-3 whitespace-nowrap">{{ $entry->created_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                        <td class="p-3">{{ $entry->actor?->name ?? 'System' }}</td>
-                        <td class="p-3">
+                        <td data-label="When" class="whitespace-nowrap">{{ $entry->created_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
+                        <td data-label="Who">{{ $entry->actor?->name ?? 'System' }}</td>
+                        <td data-label="What" class="!whitespace-normal">
                             <div><span class="font-medium">{{ \Illuminate\Support\Str::headline($entry->subject_type) }}</span> {{ $entry->subject_label ?? ($entry->subject_id ? '#'.$entry->subject_id : '') }}</div>
                             <div class="text-xs text-zinc-500">{{ $entry->description ?? \Illuminate\Support\Str::headline($entry->action) }}</div>
                         </td>
-                        <td class="p-3">
+                        <td data-label="Changes" class="!whitespace-normal">
                             @if ($entry->changes)
                                 <ul class="space-y-0.5 text-xs">
                                     @foreach ($entry->changes as $field => [$before, $after])
                                         @continue(in_array($field, \App\Support\ActivityPresenter::HIDDEN, true))
                                         <li><span class="text-zinc-500">{{ \App\Support\ActivityPresenter::field((string) $field) }}:</span>
-                                            @if ($entry->action !== 'created')<span class="line-through decoration-zinc-400">{{ \App\Support\ActivityPresenter::value((string) $field, $before) }}</span> → @endif
+                                            @if ($entry->action !== 'created')<span class="text-zinc-600 line-through decoration-zinc-400">{{ \App\Support\ActivityPresenter::value((string) $field, $before) }}</span> → @endif
                                             {{ \App\Support\ActivityPresenter::value((string) $field, $after) }}</li>
                                     @endforeach
                                 </ul>

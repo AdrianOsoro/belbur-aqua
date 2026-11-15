@@ -32,14 +32,14 @@
             <div x-show="!showRecoveryInput">
                 <x-auth-header
                     :title="__('Authentication code')"
-                    :description="__('Enter the authentication code provided by your authenticator application.')"
+                    :description="__('Enter the 6-digit code shown in your authenticator app.')"
                 />
             </div>
 
             <div x-show="showRecoveryInput">
                 <x-auth-header
                     :title="__('Recovery code')"
-                    :description="__('Please confirm access to your account by entering one of your emergency recovery codes.')"
+                    :description="__('Enter one of the recovery codes you saved when you turned on two-factor sign-in. Each code works once.')"
                 />
             </div>
 
@@ -53,7 +53,7 @@
                                 x-model="code"
                                 length="6"
                                 name="code"
-                                label="OTP Code"
+                                label="Code from your app"
                                 label:sr-only
                                 class="mx-auto"
                              />
@@ -68,15 +68,12 @@
                                 x-ref="recovery_code"
                                 x-bind:required="showRecoveryInput"
                                 autocomplete="one-time-code"
+                                aria-label="Recovery code"
                                 x-model="recovery_code"
                             />
                         </div>
 
-                        @error('recovery_code')
-                            <flux:text color="red">
-                                {{ $message }}
-                            </flux:text>
-                        @enderror
+                        <flux:error name="recovery_code" />
                     </div>
 
                     <flux:button
@@ -89,11 +86,9 @@
                 </div>
 
                 <div class="mt-5 space-x-0.5 text-sm leading-5 text-center">
-                    <span class="opacity-50">{{ __('or you can') }}</span>
-                    <div class="inline font-medium underline cursor-pointer opacity-80">
-                        <span x-show="!showRecoveryInput" @click="toggleInput()">{{ __('login using a recovery code') }}</span>
-                        <span x-show="showRecoveryInput" @click="toggleInput()">{{ __('login using an authentication code') }}</span>
-                    </div>
+                    <span class="text-zinc-600">{{ __('Lost your phone?') }}</span>
+                    <button type="button" class="ba-tap-button inline font-medium text-zinc-900 underline" x-show="!showRecoveryInput" @click="toggleInput()">{{ __('Use a recovery code') }}</button>
+                    <button type="button" class="ba-tap-button inline font-medium text-zinc-900 underline" x-show="showRecoveryInput" @click="toggleInput()">{{ __('Use the code from your app') }}</button>
                 </div>
             </form>
         </div>

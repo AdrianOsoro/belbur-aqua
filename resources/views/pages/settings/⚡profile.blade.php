@@ -3,7 +3,6 @@
 use App\Concerns\PasswordValidationRules;
 use App\Models\User;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
-use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Validation\Rule;
@@ -65,7 +64,7 @@ new #[Title('Profile settings')] class extends Component {
             }
         });
 
-        Flux::toast(variant: 'success', text: __('Profile updated.'));
+        $this->dispatch('toast', message: __('Profile updated.'), type: 'success');
     }
 
     /**
@@ -98,7 +97,7 @@ new #[Title('Profile settings')] class extends Component {
 
     <flux:heading level="2" class="sr-only">{{ __('Profile settings') }}</flux:heading>
 
-    <x-pages::settings.layout :heading="__('Profile')" :subheading="__('Update your name and email address')">
+    <x-pages::settings.layout :heading="__('Profile')" :subheading="__('Your name, and the email address you sign in with.')">
         <form wire:submit="updateProfileInformation" class="my-6 w-full space-y-6">
             <flux:input wire:model="name" :label="__('Name')" type="text" required autofocus autocomplete="name" />
 
@@ -107,18 +106,20 @@ new #[Title('Profile settings')] class extends Component {
 
                 @if ($this->hasUnverifiedEmail)
                     <div>
-                        <flux:text class="mt-4">
-                            {{ __('Your email address is unverified.') }}
-
-                            <flux:link class="text-sm cursor-pointer" wire:click.prevent="resendVerificationNotification">
-                                {{ __('Click here to re-send the verification email.') }}
-                            </flux:link>
-                        </flux:text>
-
-                        @if (session('status') === 'verification-link-sent')
-                            <flux:text class="mt-2 font-medium !dark:text-green-400 !text-green-600">
-                                {{ __('A new verification link has been sent to your email address.') }}
+                        @if (\App\Support\SystemHealth::emailWorks())
+                            <flux:text class="mt-4">
+                                {{ __('This email address has not been confirmed yet.') }}
+                                <flux:link class="ba-tap cursor-pointer text-sm" wire:click.prevent="resendVerificationNotification">
+                                    {{ __('Send the confirmation email again') }}
+                                </flux:link>
                             </flux:text>
+
+                            @if (session('status') === 'verification-link-sent')
+                                <x-ui.notice class="mt-2">{{ __('A new confirmation link has been sent to your email address.') }}</x-ui.notice>
+                            @endif
+                        @else
+                            {{-- (Email is not set up on this server yet: a resend link would promise an email that never comes.) --}}
+                            <flux:text class="mt-4">{{ __('This email address has not been confirmed yet. Emails are not set up on this system yet, so no confirmation email can be sent.') }}</flux:text>
                         @endif
                     </div>
                 @endif
@@ -127,19 +128,16 @@ new #[Title('Profile settings')] class extends Component {
             <flux:input
                 wire:model="current_password"
                 :label="__('Current password')"
-                :description="__('Required only when changing your email address.')"
+                :description="__('Needed only if you change your email address.')"
                 type="password"
                 autocomplete="current-password"
                 viewable
             />
 
             <div class="flex items-center gap-4">
-                <div class="flex items-center justify-end">
-                    <flux:button variant="primary" type="submit" class="w-full" data-test="update-profile-button">
-                        {{ __('Save') }}
-                    </flux:button>
-                </div>
-
+                <flux:button variant="primary" type="submit" data-test="update-profile-button">
+                    {{ __('Save') }}
+                </flux:button>
             </div>
         </form>
 

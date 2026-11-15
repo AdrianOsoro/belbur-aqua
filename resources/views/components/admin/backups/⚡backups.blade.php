@@ -57,16 +57,17 @@ new #[Title('Backups')] class extends Component
         </div>
     </div>
 
-    <div class="overflow-x-auto rounded-xl border">
-        <table class="min-w-full text-left text-sm">
-            <thead class="bg-zinc-50"><tr><th class="p-3">Finished</th><th class="p-3">What</th><th class="p-3">Result</th><th class="p-3">Details</th></tr></thead>
-            <tbody class="divide-y">
+    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Backups and restore checks, newest first</caption>
+            <thead><tr><th scope="col">Finished</th><th scope="col">What</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
+            <tbody>
                 @forelse ($reports as $report)
                     <tr wire:key="backup-{{ $report->id }}" class="align-top">
-                        <td class="p-3 whitespace-nowrap">{{ $report->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                        <td class="p-3">{{ $report->kind === 'BACKUP' ? 'Nightly backup' : 'Restore check' }}<div class="text-xs text-zinc-500">{{ $report->source }}</div></td>
-                        <td class="p-3"><flux:badge size="sm" :color="$report->status === 'OK' ? 'green' : 'red'">{{ $report->status === 'OK' ? 'OK' : 'Failed' }}</flux:badge></td>
-                        <td class="p-3 max-w-xl text-xs">
+                        <td data-label="Finished" class="whitespace-nowrap">{{ $report->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
+                        <td data-label="What">{{ $report->kind === 'BACKUP' ? 'Nightly backup' : 'Restore check' }}<div class="text-xs text-zinc-500">{{ $report->source }}</div></td>
+                        <td data-label="Result"><flux:badge size="sm" :color="$report->status === 'OK' ? 'green' : 'red'">{{ $report->status === 'OK' ? 'OK' : 'Failed' }}</flux:badge></td>
+                        <td data-label="Details" class="max-w-xl break-words text-xs !whitespace-normal">
                             @if ($report->size_bytes){{ Number::fileSize($report->size_bytes, precision: 1) }} · @endif{{ $report->location }}
                             @if ($report->detail)<div class="text-zinc-600">{{ $report->detail }}</div>@endif
                         </td>

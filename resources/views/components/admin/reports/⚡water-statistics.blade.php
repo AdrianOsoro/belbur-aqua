@@ -90,6 +90,9 @@ new class extends Component
         'domestic' => '#6250d6',
         'distribution' => '#eda100',
         'transmission' => '#e34948',
+        // Money has its own pair, so "billed" is not teal in one chart and blue in the next.
+        'moneyBilled' => '#64748b',
+        'moneyPaid' => '#15803d',
     ];
     $n = fn (?string $v) => $v === null ? null : (float) $v;
     $s = $selected;
@@ -119,13 +122,14 @@ new class extends Component
 @endphp
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-end justify-between gap-4">
-        <x-ui.page-header title="Water statistics" description="How much water was pumped, billed and lost, and how the money followed it. Figures come from the source meters and every customer's bills." />
-        <div class="flex flex-wrap items-end gap-2">
-            <div class="w-44"><flux:input type="month" wire:model.live="month" label="Month" :max="$maxMonth" /></div>
-            <flux:button icon="arrow-up-circle" :href="route('readings.source')" wire:navigate>Source meters</flux:button>
-        </div>
-    </div>
+    <x-ui.page-header title="Water statistics" description="How much water was pumped, billed and lost, and how the money followed it. Figures come from the source meters and every customer's bills.">
+        <x-slot:actions>
+            <div class="flex flex-wrap items-end gap-2">
+                <div class="w-44"><flux:input type="month" wire:model.live="month" label="Month" :max="$maxMonth" /></div>
+                <flux:button icon="arrow-up-circle" :href="route('readings.source')" wire:navigate>Source meters</flux:button>
+            </div>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     @if (! $hasSourceMeters)
         <x-ui.notice variant="info">
@@ -239,8 +243,8 @@ new class extends Component
         </div>
         <x-chart.columns :labels="collect($billing)->map(fn ($m) => $m['period']->format('M Y'))->all()" unit="kes" caption="Water bills and payments by month (KES)" :highlight="count($billing) - 1"
             :series="[
-                ['name' => 'Billed', 'color' => $colors['extracted'], 'values' => collect($billing)->map(fn ($m) => (float) $m['billed'])->all()],
-                ['name' => 'Paid', 'color' => $colors['billed'], 'values' => collect($billing)->map(fn ($m) => (float) $m['paid'])->all()],
+                ['name' => 'Billed', 'color' => $colors['moneyBilled'], 'values' => collect($billing)->map(fn ($m) => (float) $m['billed'])->all()],
+                ['name' => 'Paid', 'color' => $colors['moneyPaid'], 'values' => collect($billing)->map(fn ($m) => (float) $m['paid'])->all()],
             ]" />
     </section>
 

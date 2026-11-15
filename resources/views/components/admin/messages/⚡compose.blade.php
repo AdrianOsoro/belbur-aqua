@@ -162,13 +162,15 @@ new #[Title('New message')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="New message" description="Send an announcement to a group of customers, such as a supply interruption or a payment reminder." />
-        <flux:button :href="route('admin.messages.index')" wire:navigate>All messages</flux:button>
-    </div>
+    <x-ui.page-header title="New message" description="Send an announcement to a group of customers, such as a supply interruption or a payment reminder.">
+        <x-slot:actions>
+            <flux:button :href="route('admin.messages.index')" wire:navigate>All messages</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     <form wire:submit="review" class="space-y-4 rounded-xl border p-5">
         <div class="grid gap-4 md:grid-cols-3">
+            {{-- (A labelled select shows its own "audience" error: repeated under the form, it showed twice.) --}}
             <flux:select wire:model.live="audience" label="Send to">
                 @foreach ($audiences as $value => $name)<flux:select.option :value="$value">{{ $name }}</flux:select.option>@endforeach
             </flux:select>
@@ -198,11 +200,10 @@ new #[Title('New message')] class extends Component
         {{-- The limit shows while typing, not only after pressing send. --}}
         @php $length = mb_strlen(trim($body)); $max = \App\Sms\Messenger::MAX_LENGTH; @endphp
         <flux:text class="text-xs">Placeholders filled in for each customer: {{ implode(', ', \App\Sms\MessageTemplate::PLACEHOLDERS) }}.
-            <span @class(['font-medium text-red-600' => $length > $max])>{{ number_format($length) }} of {{ number_format($max) }} characters</span>@if ($length > 0), about {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }} per customer @endif.</flux:text>
+            <span @class(['font-medium text-red-700' => $length > $max])>{{ number_format($length) }} of {{ number_format($max) }} characters</span>@if ($length > 0), about {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }} per customer @endif.</flux:text>
         @if ($length > $max)
-            <flux:text class="text-xs text-red-600">Too long by {{ number_format($length - $max) }} {{ \Illuminate\Support\Str::plural('character', $length - $max) }}: shorten the message before sending.</flux:text>
+            <flux:text class="text-xs text-red-700" role="alert">Too long by {{ number_format($length - $max) }} {{ \Illuminate\Support\Str::plural('character', $length - $max) }}: shorten the message before sending.</flux:text>
         @endif
-        @error('audience')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
         <flux:button type="submit" variant="primary" icon="paper-airplane">Review and send</flux:button>
     </form>
 
@@ -226,7 +227,7 @@ new #[Title('New message')] class extends Component
                     <div>{{ $campaign->body }}</div>
                 </li>
             @empty
-                <li class="p-4 text-sm text-zinc-500">No announcements yet.</li>
+                <li class="p-0"><div class="ba-empty border-0"><strong>No announcements yet.</strong><span>Announcements you send appear here.</span></div></li>
             @endforelse
         </ul>
     </section>

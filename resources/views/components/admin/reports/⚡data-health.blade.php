@@ -74,6 +74,8 @@ new class extends Component
         $this->check = $health->get($key)->key();
         $this->reset('acknowledging', 'reason', 'showAcknowledged');
         $this->resetPage('findingsPage');
+        // The findings render below every card: bring them into view (on a phone they were a long scroll away).
+        $this->js("setTimeout(() => { const h = document.getElementById('findings-heading'); h?.scrollIntoView({ behavior: 'smooth', block: 'start' }); h?.focus({ preventScroll: true }); }, 50)");
     }
 
     public function updatedShowAcknowledged(): void
@@ -198,22 +200,23 @@ new class extends Component
 @endphp
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="Data health" description="Problems in the records that someone should fix or confirm, checked every night. This page never changes billing or payment records." />
-        <flux:button type="button" wire:click="rescan" icon="arrow-path" :disabled="$scan !== null">Re-run checks</flux:button>
-    </div>
+    <x-ui.page-header title="Data health" description="Problems in the records that someone should fix or confirm, checked every night. This page never changes billing or payment records.">
+        <x-slot:actions>
+            <flux:button type="button" wire:click="rescan" icon="arrow-path" :disabled="$scan !== null">Re-run checks</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     @if ($scan)
-        <div wire:poll.3s="checkScan" role="status" class="rounded-lg border border-sky-300 bg-sky-50 p-4 text-sm text-sky-900">
+        <x-ui.notice variant="info" wire:poll.3s="checkScan">
             {{ $scan->status === 'QUEUED' ? 'Checks queued, waiting to start…' : 'Running checks… this page updates when they finish.' }}
             @if ($scan->status === 'QUEUED' && $scan->created_at?->lt(now()->subMinutes(2)))
                 <strong>Not started after two minutes:</strong> the background queue worker may not be running.
             @endif
-        </div>
+        </x-ui.notice>
     @endif
 
     @if (! $run)
-        <div class="ba-empty rounded-xl border">
+        <div class="ba-empty">
             <strong>No checks have run yet.</strong>
             <span>They run every night at 02:00. Run them now to see today's results.</span>
         </div>
@@ -225,10 +228,10 @@ new class extends Component
         </flux:text>
 
         @if ($summary['integrityFailures'] > 0)
-            <div role="alert" class="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+            <x-ui.notice variant="error">
                 <strong>{{ number_format($summary['integrityFailures']) }} system integrity {{ Str::plural('problem', $summary['integrityFailures']) }} found.</strong>
                 The software broke one of its own rules. Do not edit these records by hand: export the findings under <em>System integrity</em> and send them to support.
-            </div>
+            </x-ui.notice>
         @endif
 
         <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -266,7 +269,7 @@ new class extends Component
                     @endforeach
                 </div>
             @else
-                <flux:text>No data issues need attention.</flux:text>
+                <div class="ba-empty"><strong>No data issues need attention.</strong><span>The checks run again tonight at 02:00.</span></div>
             @endif
             @if ($clearIssueChecks)
                 <flux:text class="text-xs">No problems found: {{ collect($clearIssueChecks)->map(fn ($c) => $c['check']->label())->join(', ', ' and ') }}.</flux:text>
