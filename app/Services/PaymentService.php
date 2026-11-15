@@ -465,6 +465,67 @@ class PaymentService
         return true;
     }
 
+    /**
+     * The payment (or M-Pesa receipt) already carrying a typed reference, described for Record payment's warning
+     * and confirmation box; null when unused. What the screen warns about before saving: assertReferenceUnused()
+     * still decides when it is saved.
+     *
+     * @return array{label: string, same_customer: bool, message?: string, confirm?: string|null}|null
+     */
+    public function referenceInUse(string $method, string $typed, ?int $customerId): ?array
+    {
+        $key = strtoupper(trim((string) preg_replace('/\s+/', $method === 'MPESA' ? '' : ' ', $typed)));
+        if (mb_strlen($key) < 4) {
+            return null;
+        }
+        // A reversed payment no longer uses its code: "reverse, then record correctly" must work.
+        $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', $method)
+            ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
+        if ($existing->isEmpty()) {
+            // A bank or cash reference that is a known M-Pesa receipt code: confirm it is a different payment
+            // (the server asks; the screen offered no way to confirm).
+            if ($method !== 'MPESA' && (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])->exists()
+                || Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->exists())) {
+                return ['label' => 'the M-Pesa receipt '.$key, 'same_customer' => false,
+                    'message' => $key.' is an M-Pesa receipt code. If this money came by M-Pesa, choose M-Pesa; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa code already recorded as a bank or cash payment: most likely the same money (the server
+            // asks to confirm; the screen offered no box, so a different payment could never be recorded).
+            if ($method === 'MPESA' && ($other = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', '!=', 'MPESA')
+                ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->first()) !== null) {
+                return ['label' => $other->payment_number, 'same_customer' => false,
+                    'message' => $key.' is already recorded as a '.strtolower((string) $other->method).' payment ('.$other->payment_number.' for '.$other->customer?->customer_number.'). If that was this M-Pesa money, it is recorded already; if it really is a different payment, tick the box below.',
+                    'confirm' => 'This is a different payment with the same reference'];
+            }
+            // An M-Pesa receipt waiting on the M-Pesa page for another customer: recording it here for this one
+            // put the money on the wrong account unseen.
+            if ($method === 'MPESA' && ($row = MpesaTransaction::query()->with('customer:id,customer_number')->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->whereIn('status', [MpesaTransaction::MATCHED])->whereNotNull('customer_id')->where('customer_id', '!=', $customerId)->first()) !== null) {
+                return ['label' => $key, 'same_customer' => false,
+                    'message' => 'M-Pesa '.$key.' is waiting on the M-Pesa page, matched to '.$row->customer?->customer_number.' (the account number the payer typed). If it really is this customer\'s, tick the box below.',
+                    'confirm' => 'This really is this customer\'s payment'];
+            }
+            // An M-Pesa receipt set aside on the M-Pesa page as not a customer payment: recorded only once confirmed.
+            if ($method === 'MPESA' && ($ignored = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$key])
+                ->where(fn ($q) => $q->where('status', MpesaTransaction::IGNORED)->orWhereNotNull('mpesa_reversed_at'))->orderByRaw('mpesa_reversed_at IS NULL')->orderByDesc('id')->first()) !== null) {
+                return $ignored->mpesa_reversed_at !== null
+                    ? ['label' => 'M-Pesa reversed '.$key, 'same_customer' => false, 'message' => 'M-Pesa reversed '.$key.': no money was received for it, so it cannot be recorded as a payment.', 'confirm' => null]
+                    : ['label' => 'M-Pesa '.$key, 'same_customer' => false, 'message' => 'M-Pesa '.$key.' was marked as not a customer payment ('.trim((string) $ignored->note).'). If it really is this customer\'s payment, tick the box below.',
+                        'confirm' => 'This really is this customer\'s payment'];
+            }
+
+            return null;
+        }
+        $first = $existing->first();
+
+        return [
+            'label' => $first->payment_number.' for '.$first->customer->customer_number.' on '.$first->paid_at->timezone(BusinessDate::timezone())->format('j M Y')
+                .($existing->count() > 1 ? ' and '.($existing->count() - 1).' more' : ''),
+            'same_customer' => $customerId !== null && $existing->contains('customer_id', $customerId),
+        ];
+    }
+
     /** The receipt's lock: taken before any customer lock, by every path that records or moves a payment. */
     public function lockReference(?string $reference): void
     {
