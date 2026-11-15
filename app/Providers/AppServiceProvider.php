@@ -2,9 +2,15 @@
 
 namespace App\Providers;
 
+use App\Events\BillIssued;
+use App\Events\PaymentRecorded;
 use App\Http\Middleware\EnsureUserCan;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Models\User;
+use App\Reactions\CancelStaleDisconnectionJobs;
+use App\Reactions\MoveReconnectionOn;
+use App\Reactions\TextNewBill;
+use App\Reactions\ThankForPayment;
 use App\Sms\AfricasTalkingGateway;
 use App\Sms\LogGateway;
 use App\Sms\SmsGateway;
@@ -77,6 +83,13 @@ class AppServiceProvider extends ServiceProvider
 
         // Last sign-in on the Staff page (password, two-factor and passkey sign-ins all fire Login). A
         // query update with an explicit offset: no activity-log entry, no session-timezone ambiguity.
+        // What follows a payment or a new bill, in this order, inside its transaction (App\Reactions; not
+        // app/Listeners, whose automatic discovery would not keep the order).
+        Event::listen(PaymentRecorded::class, CancelStaleDisconnectionJobs::class);
+        Event::listen(PaymentRecorded::class, MoveReconnectionOn::class);
+        Event::listen(PaymentRecorded::class, ThankForPayment::class);
+        Event::listen(BillIssued::class, TextNewBill::class);
+
         // /up fails when the database, the scheduler or the disk does (SystemHealth::diagnose).
         Event::listen(DiagnosingHealth::class, fn () => SystemHealth::diagnose());
 

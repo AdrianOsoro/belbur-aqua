@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Enums\AdjustmentType;
 use App\Enums\BillStatus;
-use App\Jobs\AdvanceReconnections;
+use App\Events\PaymentRecorded;
 use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
@@ -17,8 +17,6 @@ use App\Models\ReconnectionRequest;
 use App\Models\ServiceFee;
 use App\Models\User;
 use App\Mpesa\MpesaPayments;
-use App\Queries\CollectionsWorklist;
-use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
@@ -622,19 +620,11 @@ class PaymentService
                     }
                 }
                 $this->applyCustomerCredit($customer);
-                // Paid enough to stop being due: take them off the field list straight away.
-                app(CollectionsWorklist::class)->cancelStaleDisconnectionJobs($customer->id);
-                // A disconnected customer paying: move their reconnection on once this payment is committed.
-                if (config('billing.reconnection_automatic', false) && Connection::query()->where('customer_id', $customer->id)->where('status', 'DISCONNECTED')->exists()) {
-                    AdvanceReconnections::dispatch($customer->id)->afterCommit();
-                }
-                // Sent after commit, and never blocks the payment. (Not for a receipt re-dated out of a closed month: it is
-                // weeks old, and the text would thank them for a payment on a day they did not pay.)
-                // (Nor a move of one, which carries the note: the new owner was thanked for a payment that day.)
+                // What follows (field list, reconnection, receipt text): App\Reactions. No thank-you for a receipt
+                // re-dated out of a closed month: it is weeks old, and the text would thank them for a payment on a
+                // day they did not pay. (Nor a move of one, which carries the note.)
                 $redated = $redated || str_contains((string) $notes, 'was closed, so it is recorded today');
-                if (! $redated) {
-                    app(CustomerNotifications::class)->paymentReceived($payment);
-                }
+                event(new PaymentRecorded($payment, $customer, thankCustomer: ! $redated));
 
                 return $payment;
             });
