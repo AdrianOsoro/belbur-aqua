@@ -67,4 +67,8 @@ return [
         'kra_pin' => env('BILLING_KRA_PIN', ''),
         'slogan' => env('BILLING_SLOGAN', ''),
     ],
+
+    // Bills per printed part when printing a whole month (billing run → Print all bills): each part is its own
+    // document, so a phone or an old computer is never handed every bill at once.
+    'print_part' => (int) env('BILLING_PRINT_PART', 150),
 ];

@@ -15,7 +15,7 @@ Checked against the code on branch `launch-blockers` at `af50f17`. The findings 
 | 5 | Tariff row lock serialises billing | Fixed: shared lock. |
 | 6 | Refund/write-off checks before idempotency replay | Fixed. |
 | 7 | One payment triggers system-wide collections work | Fixed: `cancelStaleDisconnectionJobs` is scoped to the paying customer. |
-| 8 | Bulk estimates and month printing inside one request | **Fixed for estimates**: month-end estimating runs from the scheduler (`billing:month-end`) and the Estimate all button now queues a job, with the page showing the result when it finishes. **Open** for whole-month printing, still built inside the page request. |
+| 8 | Bulk estimates and month printing inside one request | **Fixed.** Estimates: month-end estimating runs from the scheduler (`billing:month-end`) and the Estimate all button now queues a job, with the page showing the result when it finishes. Whole-month printing is now in parts of 150 bills, each its own document with the others linked. |
 | 9 | Customer CSV export loads everything first | Fixed in `af50f17`: 500 rows at a time. |
 | 10 | SMS rules not rechecked at send | Fixed: `checkBeforeSend` runs in `SendSms`, and the daily limit and claim are serialised. |
 | 11 | After-commit dispatch is not durable | **Fixed for texts** in `af50f17` (`sms:recover` requeues stuck texts every 15 minutes) **and for interruption notices** (the same command requeues a notice whose job was lost). **Fixed for data-health scans and customer imports** too: the same command queues again one waiting with no job of its kind in the queue (both claim their work in one conditional update, so a copy never runs twice). **Open** for the restore notice (whether to text it is not stored). |

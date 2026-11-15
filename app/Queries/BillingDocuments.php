@@ -10,6 +10,7 @@ use App\Services\AccountService;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 
 /** Everything a printed bill, receipt or statement shows, read in one place. */
 final class BillingDocuments
@@ -60,20 +61,40 @@ final class BillingDocuments
         return ['bill' => $bill, 'paid' => $paid] + self::due($outstanding, $this->accounts->accountBalance($bill->connection->customer));
     }
 
+    /** Bills per printed part of a month (billing.print_part, 150). */
+    public static function printPart(): int
+    {
+        return max(1, (int) config('billing.print_part', 150));
+    }
+
+    /** How many bills a month (optionally one zone) has, for dividing its printing into parts. */
+    public function countForMonth(CarbonInterface $month, ?string $zone = null): int
+    {
+        return $this->monthQuery($month, $zone)->count();
+    }
+
+    /** @return Builder<Bill> */
+    private function monthQuery(CarbonInterface $month, ?string $zone): Builder
+    {
+        return Bill::query()
+            ->join('connections', 'connections.id', '=', 'bills.connection_id')
+            ->whereDate('bills.billing_period', $month->copy()->startOfMonth()->toDateString())
+            ->when($zone !== null, fn ($query) => $query->where('connections.zone', $zone));
+    }
+
     /**
      * Every bill of a month (optionally one zone), ready to print, ordered for delivery by zone then
      * connection. Payments and balances are read in batches, not per bill.
      *
      * @return array<int, array{bill: Bill, paid: string, outstanding: string, accountBalance: string}>
      */
-    public function billsForMonth(CarbonInterface $month, ?string $zone = null): array
+    public function billsForMonth(CarbonInterface $month, ?string $zone = null, ?int $part = null): array
     {
-        $bills = Bill::query()
-            ->join('connections', 'connections.id', '=', 'bills.connection_id')
-            ->whereDate('bills.billing_period', $month->copy()->startOfMonth()->toDateString())
-            ->when($zone !== null, fn ($query) => $query->where('connections.zone', $zone))
+        $bills = $this->monthQuery($month, $zone)
             ->leftJoin('zones', 'zones.name', '=', 'connections.zone')
-            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number')
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number')->orderBy('bills.id')
+            // One part of printPart() bills (review item 8): a whole month in one document grew without bound.
+            ->when($part !== null, fn ($query) => $query->offset(($part - 1) * self::printPart())->limit(self::printPart()))
             ->select('bills.*')
             ->with(['connection.customer', 'meterReading.meterInstallation.meter'])
             ->withSum('paymentAllocations', 'amount')
