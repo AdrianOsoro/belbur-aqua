@@ -402,6 +402,14 @@ In production, an administrator must add a second step to their sign-in before t
 
 Staff who forget their password use **Forgot password?** on the sign-in page; the reset link goes by email and works for 60 minutes. The app sends through **Amazon SES** (same AWS account as the server), using SES's SMTP interface, so no extra software is needed.
 
+**With the domain's DNS in Route 53, one command does steps 1 to 3** (from a computer with the AWS CLI signed in as an administrator, `aws configure`):
+
+```sh
+deploy/ses-setup.sh billing.example.co.ke --request-production
+```
+
+It creates the SES identity, adds the DKIM, MAIL FROM, SPF and DMARC records, waits for SES to verify the domain, creates an IAM user that may only send from it, and writes the `.env` lines (with the SMTP password) to `ses-smtp.env`, readable by you only and never committed. Copy them to the server's `.env`, run `php artisan config:cache`, delete the file, then do step 4. Run it again if verification is still pending: it picks up where it left off. By hand instead:
+
 1. **Verify the sending domain.** In the SES console (the region in `MAIL_HOST`: the server's own region if SES is offered there, otherwise a nearby one such as Ireland, `eu-west-1`), create an identity for your domain, for example `billing.example.co.ke`. Add the three DKIM CNAME records it shows to your DNS, plus SPF (`v=spf1 include:amazonses.com ~all`) and a DMARC record (`_dmarc` TXT `v=DMARC1; p=none; rua=mailto:<your address>`). Wait until SES says *Verified*.
 2. **Leave the sandbox.** A new SES account only sends to verified addresses. Request production access (*Account dashboard → Request production access*), describing it as "password reset emails for our staff, about 10 a month".
 3. **SMTP credentials.** *SMTP settings → Create SMTP credentials* gives a username and password; put them in `.env` as in section 4, with `MAIL_FROM_ADDRESS` on the verified domain. Then `php artisan config:cache`.
