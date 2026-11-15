@@ -53,8 +53,6 @@ new class extends Component
     public array $pendingConfirmation = [];
 
     /** m³ a month above which a meter's first bill is checked before saving (no usual use to compare with yet). */
-    private const FIRST_BILL_CEILING = 30;
-
     public function mount(): void
     {
         $this->billingPeriod = \App\Support\ReadingRound::openMonth()->toDateString();
@@ -244,37 +242,14 @@ new class extends Component
             return;
         }
 
-        // Far above this meter's usual use: most likely a misread or a typo (42.0 for 4.20 became a KES 8,705
-        // bill). It is saved only once someone has checked the dial and ticked the box.
-        // A meter with no bills yet has no usual use: compare with a ceiling per month instead (400 m³ typed on a
-        // new meter became a KES 90,200 bill with no question asked).
-        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
-            // (A usual use of 0, a vacant house, is no measure either: it got no question at all.)
-            && (float) (app(\App\Queries\MeterReadings::class)->typicalConsumption($installation) ?? 0) <= 0) {
-            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
-            $used = (float) $this->currentReading - (float) $previous;
-            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
-            $ceiling = self::FIRST_BILL_CEILING * $months;
-            if ($used > $ceiling) {
-                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ on this meter\'s first bill, more than '.$ceiling
-                    .' m³. Check the dial and the starting reading ('.\App\Support\Decimal::format($previous, 2).'). If the number is right, tick "I have checked the reading" and save again.');
-
-                return;
-            }
-        }
-        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse && is_numeric($this->currentReading)
-            && ($typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation)) !== null && (float) $typical > 0) {
-            // The reading before this month (an estimate for this month itself would be replaced, not added to).
-            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
-            $used = (float) $this->currentReading - (float) $previous;
-            // A reading after missed months covers all of them: compare with the usual use for that many months.
-            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, \Carbon\Carbon::parse($this->billingPeriod));
-            $usual = (float) $typical * $months;
-            if ($used >= 5 && $used > 3 * $usual) {
-                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³, more than three times the usual '.\App\Support\Decimal::format((string) round($usual, 2), 2)
-                    .' m³'.($months > 1 ? ' for '.$months.' months' : '').'. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+        // Far above this meter's usual use (or, on a new meter, above a ceiling per month): most likely a misread
+        // or a typo. Saved only once someone has checked the dial and ticked the box (ConsumptionCheck).
+        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse) {
+            $check = app(\App\Services\ConsumptionCheck::class);
+            $period = \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth();
+            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, $period);
+            if (($why = $check->tooHigh($installation, $this->currentReading, $check->previousReading($installation, $period), $months)) !== null) {
+                $this->addError('confirmHighUse', $why);
 
                 return;
             }

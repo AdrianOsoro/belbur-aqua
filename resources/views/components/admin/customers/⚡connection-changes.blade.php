@@ -89,15 +89,10 @@ new class extends Component
         // KES 180,000 with no question asked).
         if (in_array($this->action, ['close', 'owner'], true) && $connection !== null && ! $this->confirmHighUse && is_numeric($this->reading)
             && ($installation = $connection->meterInstallations()->whereNull('removed_at')->latest('installed_at')->first()) !== null) {
-            $last = $this->lastReading($installation);
-            $used = (float) $this->reading - (float) $last;
-            $typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation);
-            $months = max(1, app(\App\Services\BillingService::class)->monthsCovered($connection, Carbon::parse($this->date)->startOfMonth()));
-            // A meter with no history yet (fitted this month): the first-bill ceiling the reading form uses.
-            $limit = $typical !== null && (float) $typical > 0 ? 3 * (float) $typical * $months : 30.0 * $months;
-            if ($used >= 5 && $used > $limit) {
-                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ since the last reading ('.\App\Support\Decimal::format($last, 2)
-                    .'), more than '.($typical !== null && (float) $typical > 0 ? 'three times the usual '.\App\Support\Decimal::format((string) round((float) $typical * $months, 2), 2).' m³' : 'the '.\App\Support\Decimal::format((string) $limit, 0).' m³ expected of a new meter').'. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
+            $check = app(\App\Services\ConsumptionCheck::class);
+            $months = app(\App\Services\BillingService::class)->monthsCovered($connection, Carbon::parse($this->date)->startOfMonth());
+            if (($why = $check->tooHigh($installation, (string) $this->reading, $check->previousReading($installation), $months)) !== null) {
+                $this->addError('confirmHighUse', $why);
 
                 return;
             }
@@ -128,7 +123,7 @@ new class extends Component
 
     private function lastReading(\App\Models\MeterInstallation $installation): string
     {
-        return (string) ($installation->readings()->where('reading_purpose', 'BILLING')->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+        return app(\App\Services\ConsumptionCheck::class)->previousReading($installation);
     }
 
     public function with(CustomerDirectory $directory): array

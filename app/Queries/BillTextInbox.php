@@ -52,7 +52,8 @@ final class BillTextInbox
             ->whereColumn('pr.meter_installation_id', 'r.meter_installation_id')
             ->whereColumn('pb.billing_period', '<', 'b.billing_period')
             ->where('pr.is_estimated', false)
-            ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption');
+            // Per month, so a catch-up bill for two missed months is one month's use twice, not one big month.
+            ->orderByDesc('pb.billing_period')->limit(3)->selectRaw('pb.consumption / GREATEST(pb.months_covered, 1) AS consumption');
 
         $query = DB::table('sms_messages as m')
             // A held corrected-bill text (bill:12:corrected:5) is reviewed here too.
@@ -68,7 +69,8 @@ final class BillTextInbox
             ->select('m.id', 'm.body', 'm.phone', 'm.edited_at', 'm.error', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
                 'b.consumption', 'b.total_charges', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
                 'c.connection_number', 'c.zone', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
-            ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption)'), 'usual')
+            // The usual use for as many months as this bill covers: a catch-up bill was flagged as "unusually high".
+            ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption) * GREATEST(b.months_covered, 1)'), 'usual')
             ->selectRaw('(SELECT name FROM users WHERE users.id = r.recorded_by) AS read_by')
             ->selectRaw('('.self::NO_PHOTO_SQL.') AS no_photo')
             ->when($month !== '', fn (Builder $q) => $q->whereDate('b.billing_period', $month.'-01'))
@@ -147,7 +149,8 @@ final class BillTextInbox
             ->where('pr.meter_installation_id', $reading->meter_installation_id)
             ->where('pb.billing_period', '<', $bill->billing_period)
             ->where('pr.is_estimated', false)
-            ->orderByDesc('pb.billing_period')->limit(3)->select('pb.consumption'), 'avg_bills')->avg('consumption');
+            ->orderByDesc('pb.billing_period')->limit(3)->selectRaw('pb.consumption / GREATEST(pb.months_covered, 1) AS consumption'), 'avg_bills')->avg('consumption');
+        $usual = $usual === null ? null : (float) $usual * max(1, (int) $bill->months_covered);
 
         return $this->warning((object) [
             'consumption' => $bill->consumption, 'usual' => $usual, 'is_estimated' => $reading->is_estimated,

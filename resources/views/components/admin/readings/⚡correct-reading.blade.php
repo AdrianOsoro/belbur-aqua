@@ -130,15 +130,10 @@ new class extends Component
         $reading = \App\Models\MeterReading::query()->find($this->readingId);
         // The same check as the reading form: a corrected 5000 for 19.88 went through with one click.
         if ($reading !== null && $reading->reading_purpose === 'BILLING' && ! $this->confirmHighUse && ($installation = $reading->meterInstallation) !== null) {
-            $previous = (string) ($installation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $reading->billing_period->toDateString())
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
-            $used = (float) $this->correctedValue - (float) $previous;
-            $months = max(1, (int) (\App\Models\Bill::query()->where('meter_reading_id', $reading->id)->value('months_covered') ?? 1));
-            $typical = app(\App\Queries\MeterReadings::class)->typicalConsumption($installation);
-            $limit = $typical !== null && (float) $typical > 0 ? 3 * (float) $typical * $months : 30.0 * $months;
-            if ($used >= 5 && $used > $limit) {
-                $this->addError('confirmHighUse', 'That is '.\App\Support\Decimal::format((string) round($used, 2), 2).' m³ since the previous reading ('.\App\Support\Decimal::format($previous, 2)
-                    .'), more than '.\App\Support\Decimal::format((string) round($limit, 2), 2).' m³ expected. Check the dial. If the number is right, tick "I have checked the reading" and review again.');
+            $check = app(\App\Services\ConsumptionCheck::class);
+            $months = (int) (\App\Models\Bill::query()->where('meter_reading_id', $reading->id)->value('months_covered') ?? 1);
+            if (($why = $check->tooHigh($installation, (string) $this->correctedValue, $check->previousReading($installation, $reading->billing_period), $months, 'review again')) !== null) {
+                $this->addError('confirmHighUse', $why);
 
                 return;
             }
