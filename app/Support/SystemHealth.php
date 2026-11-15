@@ -81,6 +81,15 @@ final class SystemHealth
     }
 
     /**
+     * Whether emails really leave the server: not on a server still on the log mailer (production, where
+     * monitoring is expected), so "Forgot password?" says what to do instead of promising an email.
+     */
+    public static function emailWorks(): bool
+    {
+        return ! ((bool) config('monitoring.expected') && in_array(config('mail.default'), ['log', 'array'], true));
+    }
+
+    /**
      * What needs attention, by key, in plain words. Empty when all is well.
      *
      * @return array<string, string>
@@ -100,7 +109,7 @@ final class SystemHealth
             $problems['failed-jobs'] = $failed.' background '.Str::plural('task', $failed).' failed (texts, imports or billing work) and did not finish.';
         }
         // Staff reset forgotten passwords by email (Fortify): with the log mailer the link only lands in the log file.
-        if ((bool) config('monitoring.expected') && in_array(config('mail.default'), ['log', 'array'], true)) {
+        if (! self::emailWorks()) {
             $problems['mail'] = 'Emails are not being sent (MAIL_MAILER is '.config('mail.default').'), so "Forgot password" cannot work. Set up email: DEPLOYMENT.md, section 16.';
         }
         if ((bool) config('monitoring.expected')) {
