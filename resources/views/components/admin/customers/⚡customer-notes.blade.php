@@ -3,6 +3,7 @@
 use App\Models\CustomerNote;
 use App\Support\BusinessDate;
 use App\Support\Staff;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
@@ -41,6 +42,26 @@ new class extends Component
         $note = $this->note($noteId);
         $note->update(['pinned' => ! $note->pinned]);
         $this->dispatch('customer-notes-changed');
+    }
+
+    /** The note waiting for the delete confirmation. */
+    #[Locked]
+    public ?int $deletingNoteId = null;
+
+    public function askDelete(int $noteId): void
+    {
+        $this->note($noteId);
+        $this->deletingNoteId = $noteId;
+        Flux::modal('confirm-delete-note-'.$this->customerId)->show();
+    }
+
+    public function confirmDelete(): void
+    {
+        if ($this->deletingNoteId !== null) {
+            $this->delete($this->deletingNoteId);
+        }
+        $this->deletingNoteId = null;
+        Flux::modal('confirm-delete-note-'.$this->customerId)->close();
     }
 
     public function delete(int $noteId): void
@@ -89,8 +110,8 @@ new class extends Component
                 <div class="mt-2 flex items-center justify-between gap-2 text-xs text-zinc-500">
                     <span>@if ($note->pinned)<flux:icon name="bookmark" variant="micro" class="inline size-3.5 text-amber-600" /> @endif{{ $note->author?->name ?? 'Staff' }} · {{ $note->created_at->setTimezone($tz)->format('j M Y, H:i') }}</span>
                     <span class="flex gap-3">
-                        <button type="button" class="font-medium hover:text-zinc-900" wire:click="togglePin({{ $note->id }})">{{ $note->pinned ? 'Unpin' : 'Pin' }}</button>
-                        <button type="button" class="font-medium text-red-700 hover:text-red-900" wire:click="delete({{ $note->id }})" wire:confirm="Delete this note?">Delete</button>
+                        <button type="button" class="ba-tap font-medium hover:text-zinc-900" wire:click="togglePin({{ $note->id }})">{{ $note->pinned ? 'Unpin' : 'Pin' }}</button>
+                        <button type="button" class="ba-tap font-medium text-red-700 hover:text-red-900" wire:click="askDelete({{ $note->id }})">Delete</button>
                     </span>
                 </div>
             </li>
@@ -99,6 +120,14 @@ new class extends Component
         @endforelse
     </ul>
     @if ($total > $notes->count())
-        <button type="button" class="text-xs font-medium text-teal-700 hover:underline" wire:click="$set('showAll', true)">Show all {{ $total }} notes</button>
+        <button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" wire:click="$set('showAll', true)">Show all {{ $total }} notes</button>
     @endif
+
+    @php($deletingNote = $deletingNoteId ? $notes->firstWhere('id', $deletingNoteId) : null)
+    <x-ui.confirm :name="'confirm-delete-note-'.$customerId" title="Delete this note?" action="confirmDelete" confirmLabel="Delete note" danger>
+        @if ($deletingNote)
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ \Illuminate\Support\Str::limit($deletingNote->body, 300) }}</p>
+        @endif
+        <p>The note is removed for everyone and cannot be brought back.</p>
+    </x-ui.confirm>
 </section>

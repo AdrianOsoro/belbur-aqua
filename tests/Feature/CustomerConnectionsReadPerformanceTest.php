@@ -196,7 +196,7 @@ it('refreshes history and preserves the success message after replacement', func
         ->assertSet('selectedInstallationId', null)
         ->assertDontSeeLivewire('admin.customers.replace-meter')
         ->assertSee('Meter replaced successfully. Any unpaid bills remain on the customer’s account.')
-        ->assertSee('CONNECTION-NEW')->assertSee('RETIRED')->assertSee('Damaged')
+        ->assertSee('CONNECTION-NEW')->assertSee('Retired')->assertSee('Damaged')
         ->assertViewHas('customer', fn ($customer) => $customer->connections->first()->meterInstallations->count() === 2);
     $new = $this->customer->connections()->first()->meterInstallations()->whereNull('removed_at')->firstOrFail();
     $parent->call('selectReplacement', $new->id)->assertSee('Confirm replacement')->assertSet('successMessage', null);

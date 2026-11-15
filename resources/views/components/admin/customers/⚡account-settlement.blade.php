@@ -66,6 +66,8 @@ new class extends Component
 
             return;
         }
+        // Accept "1,500" or "KES 1,500.00" as typed; anything unreadable goes to the service unchanged and is refused there.
+        $this->amount = Decimal::fromMoneyInput($this->amount) ?? $this->amount;
         try {
             if ($this->mode === 'writeoff') {
                 $service->writeOff($customer, $this->amount, $this->reason, Auth::user(), $this->operationKey);
@@ -113,7 +115,7 @@ new class extends Component
                     <div class="font-medium text-zinc-900">{{ $settlementCustomer?->name }} · {{ $settlementCustomer?->customer_number }}</div>
                     <div class="text-zinc-600">Now: {{ $describe($openedBalance ?: '0') }} → after: {{ $describe($balanceAfter) }}</div>
                 </div>
-                <flux:input wire:model.live.debounce.300ms="amount" type="number" step="0.01" min="0" label="Amount (KES)" />
+                <flux:input wire:model.live.debounce.300ms="amount" inputmode="decimal" label="Amount (KES)" placeholder="e.g. 1,500" />
                 @if ($mode === 'refund')
                     <div class="grid gap-3 sm:grid-cols-2">
                         <flux:select wire:model="method" label="Paid by">

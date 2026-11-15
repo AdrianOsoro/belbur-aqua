@@ -423,9 +423,7 @@ new class extends Component
     @endif
 
     @if ($doneMessage && ! $showDetail)
-        <div role="status" class="flex items-start gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm font-medium text-green-900">
-            <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-5 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
-        </div>
+        <x-ui.notice>{{ $doneMessage }}</x-ui.notice>
     @endif
 
     <flux:input wire:model.live.debounce.300ms="search" label="Find any active connection" icon="magnifying-glass" placeholder="Customer name, customer number, phone, connection or zone" />
@@ -470,18 +468,19 @@ new class extends Component
                 @endif
             </div>
             <flux:error name="selected" />
-            <div class="overflow-x-auto rounded-lg border">
-                <table class="ba-table-stack min-w-full text-left text-sm">
-                    <thead class="bg-zinc-50"><tr><th class="p-2">Customer</th><th class="w-10 p-2"><span class="sr-only">Tick</span></th><th class="p-2">Overdue</th><th class="p-2">Since</th><th class="p-2">Warned</th><th class="p-2"><span class="sr-only">Actions</span></th></tr></thead>
+            <div class="ba-tablewrap rounded-lg border">
+                <table class="ba-table ba-table-stack">
+                    <caption class="sr-only">Customers due for disconnection</caption>
+                    <thead><tr><th scope="col">Customer</th><th scope="col" class="w-12"><span class="sr-only">Tick</span></th><th scope="col">Overdue</th><th scope="col">Since</th><th scope="col">Warned</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
                     <tbody>
                         @foreach ($due as $row)
-                            <tr class="border-t" wire:key="due-{{ $row->id }}">
-                                <td data-label="Customer" class="p-2"><a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
-                                <td data-label="Tick to disconnect" class="p-2">@if ($row->connection_id)<input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}">@endif</td>
-                                <td data-label="Overdue" class="p-2"><x-ui.money :amount="(string) $row->overdue" /></td>
-                                <td data-label="Since" class="p-2 whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
-                                <td data-label="Warned" class="p-2 whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
-                                <td class="ba-table-actions p-2 text-right whitespace-nowrap">@if ($row->connection_id)
+                            <tr wire:key="due-{{ $row->id }}">
+                                <td data-label="Customer"><a class="ba-tap font-semibold text-[color:var(--ba-ink)] underline hover:text-[color:var(--ba-accent)]" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
+                                <td data-label="Tick to disconnect">@if ($row->connection_id)<label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}"></label>@endif</td>
+                                <td data-label="Overdue"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                <td data-label="Since" class="whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
+                                <td data-label="Warned" class="whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
+                                <td class="ba-table-actions">@if ($row->connection_id)
                                     @if (in_array($row->connection_id, $ordered, true))
                                         <span class="mr-2 text-xs text-zinc-500">On field list</span>
                                     @else
@@ -502,7 +501,7 @@ new class extends Component
                 <ul class="mt-2 divide-y rounded-lg border">
                     @foreach ($protected as $row)
                         <li class="flex flex-wrap justify-between gap-2 px-3 py-2">
-                            <a class="underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }} · {{ $row->customer_number }}</a>
+                            <a class="ba-tap underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }} · {{ $row->customer_number }}</a>
                             <span class="text-zinc-600">
                                 @if ($row->plan_id) Payment plan, KES {{ \App\Support\Decimal::format((string) $row->plan_total) }} @endif
                                 @if ($row->hold_until) Paused until {{ \Carbon\CarbonImmutable::parse($row->hold_until)->format('j M Y') }}: {{ $row->hold_reason }} @endif
@@ -562,7 +561,7 @@ new class extends Component
                         </table>
                     </div>
                     @if (($unwarned = $bulkRows->whereNull('warned_at')->count()) > 0)
-                        <p role="alert" class="text-sm font-medium text-amber-800">{{ $unwarned }} of them {{ $unwarned === 1 ? 'has' : 'have' }} not been sent a disconnection warning yet.</p>
+                        <x-ui.notice variant="warning">{{ $unwarned }} of them {{ $unwarned === 1 ? 'has' : 'have' }} not been sent a disconnection warning yet.</x-ui.notice>
                     @endif
                 @endif
                 <div class="grid gap-3 sm:grid-cols-2">
@@ -587,9 +586,7 @@ new class extends Component
 
                 <div class="space-y-4">
             @if ($doneMessage)
-                <div role="status" class="flex items-start gap-2 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-sm font-medium text-green-900">
-                    <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-4 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
-                </div>
+                <x-ui.notice>{{ $doneMessage }}</x-ui.notice>
             @endif
                     @if ($queuePosition !== false)
                         {{-- Working through the list without going back to it. --}}
@@ -630,7 +627,7 @@ new class extends Component
 
 
                     <div
-                        class="mt-5 rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800"
+                        class="mt-5 rounded-lg bg-zinc-50 p-4"
                     >
                         <div
                             class="text-xs font-medium text-zinc-500"
@@ -702,11 +699,7 @@ new class extends Component
                         />
 
 
-                        <div
-                            class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
-                        >
-                            This marks the connection <strong>disconnected</strong> from the date above and keeps the event in its history permanently.
-                        </div>
+                        <x-ui.notice variant="warning">This marks the connection <strong>disconnected</strong> from the date above and keeps the event in its history permanently.</x-ui.notice>
 
 
                         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -726,18 +719,16 @@ new class extends Component
                         <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                             <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedConnection->customer->name }}</dd>
                             <dt class="text-zinc-500">Connection</dt><dd>{{ $selectedConnection->connection_number }}</dd>
-                            <dt class="text-zinc-500">Date</dt><dd>{{ $effectiveDate ? \Carbon\Carbon::parse($effectiveDate)->format('d M Y') : '—' }}</dd>
+                            <dt class="text-zinc-500">Date</dt><dd>{{ $effectiveDate ? \Carbon\Carbon::parse($effectiveDate)->format('j M Y') : '—' }}</dd>
                             <dt class="text-zinc-500">Reason</dt><dd>{{ $reason }}</dd>
                             <dt class="text-zinc-500">Balance</dt><dd><x-ui.money :amount="$selectedBalance" balance /></dd>
                         </dl>
                         @if ($selectedDue === null)
-                            <p role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 font-medium text-amber-900">
+                            <x-ui.notice variant="warning">
                                 Not due for disconnection: overdue water bills are under <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" />, less than {{ config('billing.collections.disconnect_after_days') }} days overdue, or covered by a payment plan or hold. Only continue for another reason, such as the customer asking.
-                            </p>
+                            </x-ui.notice>
                         @elseif ($selectedDue->warned_at === null)
-                            <p role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 font-medium text-amber-900">
-                                Not warned yet: no disconnection warning text has been sent for this debt.
-                            </p>
+                            <x-ui.notice variant="warning">Not warned yet: no disconnection warning text has been sent for this debt.</x-ui.notice>
                         @endif
                         <p>Service stops from this date and the event is kept permanently in the connection history.</p>
                     </x-ui.confirm>

@@ -274,9 +274,7 @@ new class extends Component
 
 
     @error('customer')
-        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
-            {{ $message }}
-        </div>
+        <x-ui.notice variant="error">{{ $message }}</x-ui.notice>
     @enderror
 
     @if (! $showForm)
@@ -326,7 +324,7 @@ new class extends Component
             </div>
 
 
-            <div class="space-y-3 rounded-lg border bg-zinc-50 p-4 text-sm dark:bg-zinc-900">
+            <div class="space-y-3 rounded-lg border bg-zinc-50 p-4 text-sm">
                 <flux:heading size="sm">Before you replace this meter</flux:heading>
                 <flux:text>
                     Bill the old meter’s final reading first. The customer can pay later—any unpaid amount stays on their account.
@@ -412,9 +410,7 @@ new class extends Component
 
 
             @error('replacement')
-                <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
-                    {{ $message }}
-                </div>
+                <x-ui.notice variant="error">{{ $message }}</x-ui.notice>
             @enderror
 
 

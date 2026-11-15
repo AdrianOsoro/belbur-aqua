@@ -67,7 +67,7 @@ it('logs and restores from the page and shows the outage on the dashboard and cu
     $this->get(route('admin.billing.accounts.show', $south))->assertOk()->assertSee('No water in South');
 
     $id = ServiceInterruption::query()->value('id');
-    Livewire::test('admin.service-management.interruptions')->call('startEnd', $id)->call('end')->assertHasNoErrors()->assertSee('No interruptions right now');
+    Livewire::test('admin.service-management.interruptions')->call('startEnd', $id)->call('reviewEnd')->assertDispatched('modal-show', name: 'confirm-restored')->call('end')->assertHasNoErrors()->assertSee('No interruptions right now');
     expect(ServiceInterruption::query()->first()->ended_at)->not->toBeNull();
 });
 

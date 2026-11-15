@@ -11,6 +11,7 @@ use Carbon\Carbon;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
 
@@ -130,6 +131,26 @@ new class extends Component
         $this->dispatch('account-adjustment-recorded');
     }
 
+    /** The hold waiting for the lift confirmation. */
+    #[Locked]
+    public ?int $liftingHoldId = null;
+
+    public function askReleaseHold(int $holdId): void
+    {
+        CollectionHold::query()->where('customer_id', $this->customerId)->findOrFail($holdId);
+        $this->liftingHoldId = $holdId;
+        Flux::modal('collections-lift-hold')->show();
+    }
+
+    public function confirmReleaseHold(CollectionAgreementService $service): void
+    {
+        if ($this->liftingHoldId !== null) {
+            $this->releaseHold($this->liftingHoldId, $service);
+        }
+        $this->liftingHoldId = null;
+        Flux::modal('collections-lift-hold')->close();
+    }
+
     public function releaseHold(int $holdId, CollectionAgreementService $service): void
     {
         $lifted = $service->releaseHold(CollectionHold::query()->where('customer_id', $this->customerId)->findOrFail($holdId), Auth::user());
@@ -197,22 +218,22 @@ new class extends Component
                         <span class="font-medium">Payment plan</span>
                         <span @class(['rounded px-2 py-0.5 text-xs font-medium', 'bg-green-50 text-green-800' => $progress['onTrack'], 'bg-amber-50 text-amber-800' => ! $progress['onTrack']])>{{ $progress['onTrack'] ? 'On track' : 'Behind' }}</span>
                     </div>
-                    <p class="text-zinc-600">KES {{ Decimal::format((string) $plan->total_amount) }} in {{ $plan->instalments->count() }} instalments, agreed {{ $plan->created_at->timezone(BusinessDate::timezone())->format('j M Y') }}. New bills are paid as usual on top.</p>
+                    <p class="text-zinc-600"><x-ui.money :amount="(string) $plan->total_amount" /> in {{ $plan->instalments->count() }} instalments, agreed {{ $plan->created_at->timezone(BusinessDate::timezone())->format('j M Y') }}. New bills are paid as usual on top.</p>
                     @php($pct = Decimal::compare($progress['required'], '0') > 0 ? min(100, (int) round(((float) $progress['paid'] / (float) $progress['required']) * 100)) : 0)
                     <div class="h-2 overflow-hidden rounded bg-zinc-100" role="progressbar" aria-valuenow="{{ $pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Plan paid"><div class="h-2 bg-teal-600" style="width: {{ $pct }}%"></div></div>
-                    <p class="text-xs text-zinc-500">Paid KES {{ Decimal::format($progress['paid']) }} of KES {{ Decimal::format($progress['required']) }} (plan plus new bills).
-                        @if ($progress['nextDue']) Next: KES {{ Decimal::format((string) $progress['nextDue']->amount) }} by {{ $progress['nextDue']->due_date->format('j M Y') }}. @endif
-                        @if (! $progress['onTrack']) <span class="text-amber-800">KES {{ Decimal::format($progress['shortfall']) }} behind; it breaks at the next daily review unless paid.</span> @endif
+                    <p class="text-xs text-zinc-500">Paid <x-ui.money :amount="$progress['paid']" /> of <x-ui.money :amount="$progress['required']" /> (plan plus new bills).
+                        @if ($progress['nextDue']) Next: <x-ui.money :amount="(string) $progress['nextDue']->amount" /> by {{ $progress['nextDue']->due_date->format('j M Y') }}. @endif
+                        @if (! $progress['onTrack']) <span class="text-amber-800"><x-ui.money :amount="$progress['shortfall']" /> behind; it breaks at the next daily review unless paid.</span> @endif
                     </p>
                     <details class="text-xs">
-                        <summary class="cursor-pointer text-teal-700">Instalments</summary>
+                        <summary class="ba-tap cursor-pointer text-teal-700">Instalments</summary>
                         <ul class="mt-1 space-y-0.5">
                             @foreach ($plan->instalments as $instalment)
-                                <li class="flex justify-between"><span>{{ $instalment->due_date->format('j M Y') }}</span><span class="tabular-nums">KES {{ Decimal::format((string) $instalment->amount) }}</span></li>
+                                <li class="flex justify-between"><span>{{ $instalment->due_date->format('j M Y') }}</span><x-ui.money :amount="(string) $instalment->amount" /></li>
                             @endforeach
                         </ul>
                     </details>
-                    <flux:modal.trigger name="collections-end-plan"><button type="button" class="text-xs text-red-700 hover:underline">End plan</button></flux:modal.trigger>
+                    <flux:modal.trigger name="collections-end-plan"><button type="button" class="ba-tap text-xs font-medium text-red-700 hover:underline">End plan</button></flux:modal.trigger>
                 </div>
             @elseif ($lastPlan && $lastPlan->status === 'BROKEN')
                 <p class="text-sm text-amber-800">The payment plan broke on {{ $lastPlan->ended_at->timezone(BusinessDate::timezone())->format('j M Y') }} ({{ $lastPlan->end_reason }}). Normal collections apply again.</p>
@@ -221,7 +242,7 @@ new class extends Component
             @if ($hold)
                 <div class="space-y-1 text-sm">
                     <p><span class="font-medium">On hold until {{ $hold->until->format('j M Y') }}</span>: {{ $hold->reason }}</p>
-                    <button type="button" class="text-xs text-teal-700 hover:underline" wire:click="releaseHold({{ $hold->id }})" wire:confirm="Lift the hold now? Collections resume: reminders, warnings and the field list apply to this customer again.">Lift hold now</button>
+                    <button type="button" class="ba-tap text-xs font-medium text-teal-700 hover:underline" wire:click="askReleaseHold({{ $hold->id }})">Lift hold now</button>
                 </div>
             @endif
         </section>
@@ -255,7 +276,7 @@ new class extends Component
             @if ($preview !== [] && ! $promise)
                 <div class="max-h-40 overflow-y-auto rounded-lg border text-sm">
                     @foreach ($preview as $row)
-                        <div class="flex justify-between border-b px-3 py-1 last:border-0"><span>{{ $row['due'] }}</span><span class="tabular-nums">KES {{ Decimal::format($row['amount']) }}</span></div>
+                        <div class="flex justify-between border-b px-3 py-1 last:border-0"><span>{{ $row['due'] }}</span><x-ui.money :amount="$row['amount']" /></div>
                     @endforeach
                 </div>
             @endif
@@ -281,6 +302,13 @@ new class extends Component
             </form>
         @endif
     </flux:modal>
+
+    <x-ui.confirm name="collections-lift-hold" title="Lift the hold now?" action="confirmReleaseHold" confirmLabel="Lift hold">
+        @if ($hold)
+            <p>On hold until {{ $hold->until->format('j M Y') }}: {{ $hold->reason }}</p>
+        @endif
+        <p>Collections resume: reminders, warnings and the field list apply to this customer again.</p>
+    </x-ui.confirm>
 
     <flux:modal name="collections-hold" class="w-full max-w-md">
         <form wire:submit="createHold" class="space-y-4">

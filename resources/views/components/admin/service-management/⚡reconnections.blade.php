@@ -340,9 +340,7 @@ new class extends Component
     @endif
 
     @if ($doneMessage && ! $showDetail)
-        <div role="status" class="flex items-start gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-sm font-medium text-green-900">
-            <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-5 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
-        </div>
+        <x-ui.notice>{{ $doneMessage }}</x-ui.notice>
     @endif
 
     <div class="flex flex-wrap items-end gap-3">
@@ -369,7 +367,7 @@ new class extends Component
                     <tr wire:key="reconnect-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-zinc-50">
                         <td data-label="Customer"><span class="font-semibold text-zinc-900">{{ $connection->customer->name }}</span><span class="block text-xs text-zinc-500">{{ $connection->customer->customer_number }}</span></td>
                         <td data-label="Connection">{{ $connection->connection_number }}@if ($connection->zone)<span class="block text-xs text-zinc-500">{{ $connection->zone }}</span>@endif</td>
-                        <td data-label="Off since" class="whitespace-nowrap">{{ $connection->latestDisconnection?->effective_date->format('d M Y') ?? '—' }}</td>
+                        <td data-label="Off since" class="whitespace-nowrap">{{ $connection->latestDisconnection?->effective_date->format('j M Y') ?? '—' }}</td>
                         <td data-label="Reason" class="text-zinc-600">{{ Str::limit((string) $connection->latestDisconnection?->reason, 40) ?: '—' }}</td>
                         <td data-label="Overdue water bills" class="whitespace-nowrap text-right">
                             @if (\App\Support\Decimal::compare((string) $connection->water_arrears, '0') > 0)
@@ -382,7 +380,7 @@ new class extends Component
                             @endif
                         </td>
                         <td data-label="Reconnection">
-                            @if ($connection->open_request)<x-ui.status-badge :status="$connection->open_request->status" />@else<span class="text-zinc-400">Not started</span>@endif
+                            @if ($connection->open_request)<x-ui.status-badge :status="$connection->open_request->status" />@else<span class="text-zinc-500">Not started</span>@endif
                         </td>
                         <td class="ba-table-actions text-right"><flux:button size="sm" wire:click.stop="selectConnection({{ $connection->id }})">Open</flux:button></td>
                     </tr>
@@ -394,11 +392,10 @@ new class extends Component
     </div>
 
     <flux:modal name="reconnection-detail" variant="flyout" class="w-full max-w-2xl" wire:model.self="showDetail" wire:close="clearSelection">
-        <section class="space-y-5" aria-live="polite">
+        {{-- Only the messages are announced (each notice is its own live region), not the whole panel. --}}
+        <section class="space-y-5">
             @if ($doneMessage)
-                <div role="status" class="flex items-start gap-2 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-sm font-medium text-green-900">
-                    <flux:icon name="check-circle" variant="mini" class="mt-0.5 size-4 shrink-0 text-green-600" /> <span>{{ $doneMessage }}</span>
-                </div>
+                <x-ui.notice>{{ $doneMessage }}</x-ui.notice>
             @endif
             @php($queuePosition = $selectedConnection ? $connections->search(fn ($c) => $c->id === $selectedConnection->id) : false)
             @if ($queuePosition !== false)
@@ -423,7 +420,7 @@ new class extends Component
 
                 <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
                     @if ($lastDisconnection)
-                        <dt class="text-zinc-500">Disconnected</dt><dd>{{ $lastDisconnection->effective_date->format('d M Y') }}</dd>
+                        <dt class="text-zinc-500">Disconnected</dt><dd>{{ $lastDisconnection->effective_date->format('j M Y') }}</dd>
                         <dt class="text-zinc-500">Reason</dt><dd>{{ $lastDisconnection->reason }}@if ($lastDisconnection->notes)<span class="block text-zinc-500">{{ $lastDisconnection->notes }}</span>@endif</dd>
                     @endif
                     <dt class="text-zinc-500">Overdue water bills</dt><dd><x-ui.money :amount="$waterArrears" /></dd>
@@ -444,7 +441,7 @@ new class extends Component
 
                 @if ($approval = $request?->latestApproval)
                     <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm">
-                        <div class="font-medium text-zinc-900">Approved by {{ $approval->approvedBy?->name ?? $approval->approved_by }} on {{ $approval->approved_at?->timezone(\App\Support\BusinessDate::timezone())->format('d M Y, H:i') }}</div>
+                        <div class="font-medium text-zinc-900">Approved by {{ $approval->approvedBy?->name ?? $approval->approved_by }} on {{ $approval->approved_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}</div>
                         <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
                             <dt class="text-zinc-500">Water bills owed then</dt><dd><x-ui.money :amount="$approval->water_arrears" /></dd>
                             <dt class="text-zinc-500">Fee outstanding then</dt><dd><x-ui.money :amount="$approval->fee_outstanding" /></dd>

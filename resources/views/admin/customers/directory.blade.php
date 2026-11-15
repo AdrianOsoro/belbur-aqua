@@ -67,7 +67,7 @@
                     No customers
                 @endif
                 @if ($flag !== '') · <span class="font-medium text-zinc-800">{{ $flagLabels[$flag] ?? '' }}</span>@endif
-                @if ($filtered) · <button type="button" class="font-medium text-teal-700 hover:underline" wire:click="clearFilters">Clear filters</button>@endif
+                @if ($filtered) · <button type="button" class="ba-tap font-medium text-teal-700 hover:underline" wire:click="clearFilters">Clear filters</button>@endif
             </span>
             <flux:button size="sm" variant="ghost" icon="arrow-down-tray" wire:click="export">Export CSV</flux:button>
         @endif
@@ -78,9 +78,11 @@
             <caption class="sr-only">Customers; open one to see everything about them</caption>
             <thead>
                 <tr>
-                    <th scope="col" class="w-10">
-                        <input type="checkbox" class="size-4 rounded border-zinc-300" aria-label="Select every customer on this page"
-                            @checked($allOnPage) @disabled($pageIds === []) wire:click="togglePage(@js($pageIds), {{ $allOnPage ? 'false' : 'true' }})">
+                    <th scope="col" class="w-12">
+                        <label class="-m-2 flex size-11 cursor-pointer items-center justify-center">
+                            <input type="checkbox" class="size-5 rounded border-zinc-300" aria-label="Select every customer on this page"
+                                @checked($allOnPage) @disabled($pageIds === []) wire:click="togglePage(@js($pageIds), {{ $allOnPage ? 'false' : 'true' }})">
+                        </label>
                     </th>
                     <th scope="col">Customer</th>
                     <th scope="col" class="hidden md:table-cell">Phone</th>
@@ -107,7 +109,10 @@
                     <tr wire:key="customer-row-{{ $customer->id }}" class="cursor-pointer hover:bg-zinc-50"
                         x-on:click="if (! $event.target.closest('a, button, input, label')) $el.querySelector('a[data-open]').click()">
                         <td>
-                            <input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $customer->id }}" aria-label="Select {{ $customer->name }}">
+                            {{-- A thumb-sized hit area: a near miss would otherwise open the customer. --}}
+                            <label class="-m-2 flex size-11 cursor-pointer items-center justify-center">
+                                <input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $customer->id }}" aria-label="Select {{ $customer->name }}">
+                            </label>
                         </td>
                         <td>
                             <div class="flex items-center gap-3">
