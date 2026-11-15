@@ -94,6 +94,13 @@ jobs:
       - name: Build frontend assets
         run: npm run build
 
+      - name: Check PHP dependencies for security advisories
+        run: composer audit --locked --no-interaction
+
+      # The release runs these on the server while the site is down; catch a broken route or view here first.
+      - name: Check production caches build
+        run: php artisan optimize && php artisan optimize:clear
+
       - name: Check PHP formatting
         run: vendor/bin/pint --test
 
@@ -116,7 +123,7 @@ jobs:
 
       - name: Upload browser failure artifacts
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-failure-artifacts
           path: |
