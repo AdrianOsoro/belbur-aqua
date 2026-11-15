@@ -91,7 +91,7 @@ final class TodayChecklist
         $failed = SmsMessage::query()->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->count();
         $add('sms-failed', $failed > 0, 'amber', 'chat-bubble-left-right', $failed.' '.($failed > 1 ? 'texts' : 'text').' did not reach the customer this week.', 'See which', route('admin.messages.index', ['status' => 'FAILED']),
             fn () => SmsMessage::query()->with('customer:id,name')->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->latest('updated_at')->limit(self::ROWS)->get()
-                ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim(str_replace('_', ' ', $m->kind).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
+                ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim((SmsMessage::KINDS[$m->kind] ?? str_replace('_', ' ', $m->kind)).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
 
         $unconfirmed = SmsMessage::query()->where(fn ($q) => $q->where('status', SmsMessage::UNCONFIRMED)
             ->orWhere(fn ($q) => $q->where('status', SmsMessage::SENDING)->where('updated_at', '<', now()->subMinutes(SmsMessage::STALE_SENDING_MINUTES))))

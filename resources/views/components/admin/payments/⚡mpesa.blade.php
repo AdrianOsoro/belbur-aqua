@@ -389,12 +389,13 @@ new #[Title('M-Pesa payments')] class extends Component
                 <flux:text>Payments marked <strong>Record</strong> are recorded for the customer shown, oldest charge first. Switch any the customer asked to go to a specific charge to <strong>Hold</strong>; they move to <em>Needs attention</em> to assign by hand.</flux:text>
                 <div class="overflow-x-auto rounded-lg border">
                     <table class="min-w-full text-left text-sm">
-                        <thead class="bg-zinc-50"><tr><th class="p-2"></th><th class="p-2">Receipt</th><th class="p-2">Paid</th><th class="p-2">Amount</th><th class="p-2">Account typed</th><th class="p-2">Customer</th><th class="p-2">Payer</th></tr></thead>
+                        <thead class="bg-zinc-50"><tr><th class="p-2">Record now</th><th class="p-2">Receipt</th><th class="p-2">Paid</th><th class="p-2">Amount</th><th class="p-2">Account typed</th><th class="p-2">Customer</th><th class="p-2">Payer</th></tr></thead>
                         <tbody>
                             @foreach ($matched as $row)
                                 <tr class="border-t" wire:key="matched-{{ $row->id }}">
                                     @php($held = in_array($row->id, array_map('intval', $hold), true))
-                                    <td class="p-2"><button type="button" wire:click="toggleHold({{ $row->id }})" aria-pressed="{{ $held ? 'false' : 'true' }}" @class(['rounded px-2 py-0.5 text-xs font-medium', 'bg-green-100 text-green-800' => ! $held, 'bg-amber-100 text-amber-800' => $held])>{{ $held ? 'Hold' : 'Record' }}</button></td>
+                                    {{-- A labelled tick box, not a pill: the pill showed the current state, so pressing "Record" put it on hold. --}}
+                                    <td class="p-2"><label class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap"><input type="checkbox" wire:click="toggleHold({{ $row->id }})" @checked(! $held) class="rounded border-zinc-300" /> {{ $held ? 'On hold' : 'Record' }}</label></td>
                                     <td class="p-2 tabular-nums">{{ $row->trans_id }}</td>
                                     <td class="p-2 whitespace-nowrap">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
                                     <td class="p-2 tabular-nums"><x-ui.money :amount="(string) $row->amount" /></td>
