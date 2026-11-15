@@ -565,10 +565,34 @@ final class Messenger
         return $released === 1;
     }
 
-    /** Why a waiting text should no longer be sent, or null. */
+    /**
+     * Why a waiting text should no longer be sent, or null: each rule in turn, the first that applies wins (the
+     * order matters). It was one 200-line method; some rules also rebuild the text with today's figures
+     * (freshBodies) once the earlier ones have passed.
+     */
     private function outOfDate(SmsMessage $message, string $from): ?string
     {
         $customer = $message->customer;
+        // A notice about an interruption still to come stays news until it is over (one paused overnight by the
+        // daily limit was dropped, and customers were not told about tomorrow's shutdown).
+        $interruption = $message->kind === 'interruption_notice' && preg_match('/\Ainterruption:(\d+):/', (string) $message->subject, $m) === 1
+            ? ServiceInterruption::query()->find((int) $m[1]) : null;
+
+        return $this->noLongerForThisCustomer($message, $customer, $from)
+            ?? ($message->kind === 'bill_issued' ? $this->billTextOutOfDate($message) : null)
+            ?? ($message->kind === 'payment_received' ? $this->receiptOutOfDate($message) : null)
+            ?? $this->kindSwitchedOff($message, $from)
+            ?? $this->interruptionOver($message, $interruption)
+            ?? $this->planTextOutOfDate($message, $customer, $from)
+            ?? $this->missedReadingOutOfDate($message)
+            ?? $this->tooOld($message, $from, $interruption)
+            ?? $this->editedBeforeAccountChanged($message, $from)
+            ?? $this->collectionsTextOutOfDate($message, $customer, $from);
+    }
+
+    /** The customer left, opted out, changed their mind, or left the announcement's audience. */
+    private function noLongerForThisCustomer(SmsMessage $message, ?Customer $customer, string $from): ?string
+    {
         if ($customer !== null && $customer->status !== 'ACTIVE' && $message->kind !== 'system_alert') {
             return 'Not sent: the customer is no longer active.';
         }
@@ -592,66 +616,83 @@ final class Messenger
             && ! Customer::query()->whereKey($customer->id)->whereIn('id', app(MessageAudience::class)->query($campaign->audience, $campaign->audience_options ?? []))->exists()) {
             return 'Not sent: the customer is no longer in this announcement\'s audience.';
         }
-        if ($message->kind === 'bill_issued') {
-            $bill = $this->billOf($message);
-            if ($bill === null) {
-                return 'Not sent: the bill no longer exists.';
-            }
-            // (A correction of an older bill still goes: it fixes figures the customer already has.)
-            if (! str_contains((string) $message->subject, ':corrected:')
-                && Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', BillStatus::Void->value)->exists()) {
-                return 'Not sent: out of date, a later bill has been issued.';
-            }
-            // A corrected-bill text has no due date in it and corrects a bill of any age.
-            $corrected = str_contains((string) $message->subject, ':corrected:');
-            // "Please pay by" a date already gone reads as a mistake; reminders cover a bill past its due date.
-            if (! $corrected && $bill->due_date->format('Y-m-d') < now()->timezone(BusinessDate::timezone())->format('Y-m-d')) {
-                return 'Not sent: out of date, the bill\'s due date ('.$bill->due_date->format('j M Y').') has passed.';
-            }
-            if (! $corrected && $bill->created_at !== null && $bill->created_at->lt(now()->subDays(self::BILL_TEXT_MAX_AGE_DAYS))) {
-                return 'Not sent: out of date, the bill was issued more than '.self::BILL_TEXT_MAX_AGE_DAYS.' days ago.';
-            }
-            // Went (or is going) out; before going live, logged counts the same way.
-            $reached = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED, ...(self::isLive() ? [] : [SmsMessage::LOGGED])];
-            $texts = SmsMessage::query()->where('kind', 'bill_issued')->whereKeyNot($message->id);
-            if ($corrected) {
-                // A correction of a bill text the customer never got (only logged before going live) makes no sense
-                // on its own: send the bill text itself instead (it shows the corrected figures).
-                if (self::isLive() && ! (clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', $reached)->exists()) {
-                    return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Messages, Try again, or "Send logged bill texts" on Bill texts): it shows the corrected figures.';
-                }
-                // Replaced by a later correction that already went out (a "Try again" on an old one sent a duplicate).
-                if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {
-                    return 'Not sent: a later correction of this bill was already sent.';
-                }
-                // An earlier correction tried again after this one was made went out with today's figures too.
-                if ($message->created_at !== null && (clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '!=', $message->id)->whereIn('status', $reached)
-                    ->whereNotNull('sent_at')->where('sent_at', '>=', $message->created_at)->exists()) {
-                    return 'Not sent: another correction of this bill already went out with these figures.';
-                }
-                // The bill text itself went out after this correction was made: it already shows the corrected figures.
-                if ($message->created_at !== null && (clone $texts)->where('subject', 'bill:'.$bill->id)->whereNotNull('sent_at')
-                    ->where('sent_at', '>=', $message->created_at)->exists()) {
-                    return 'Not sent: the bill text that went out already shows the corrected figures.';
-                }
-            } elseif ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
-                // Only one that really went out: a correction still waiting in the queue alongside this bill text made
-                // both skip each other, and the customer got nothing.
-                ->whereIn('status', array_values(array_diff($reached, [SmsMessage::QUEUED])))->exists()) {
-                return 'Not sent: a corrected text for this bill was already sent.';
-            }
+
+        return null;
+    }
+
+    /** A bill text, or a corrected-bill text, out of date or already covered by another. */
+    private function billTextOutOfDate(SmsMessage $message): ?string
+    {
+        $bill = $this->billOf($message);
+        if ($bill === null) {
+            return 'Not sent: the bill no longer exists.';
         }
-        if ($message->kind === 'payment_received') {
-            $payment = $this->paymentOf($message);
-            if ($payment === null || $payment->reversed_at !== null) {
-                return $payment?->transferred_to_payment_id !== null
-                    ? 'Not sent: the payment was moved to another account.'
-                    : 'Not sent: the payment was reversed.';
-            }
-            if ($payment->customer_id !== $message->customer_id) {
-                return 'Not sent: the payment is now on another account.';
-            }
+        // (A correction of an older bill still goes: it fixes figures the customer already has.)
+        if (! str_contains((string) $message->subject, ':corrected:')
+            && Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', BillStatus::Void->value)->exists()) {
+            return 'Not sent: out of date, a later bill has been issued.';
         }
+        // A corrected-bill text has no due date in it and corrects a bill of any age.
+        $corrected = str_contains((string) $message->subject, ':corrected:');
+        // "Please pay by" a date already gone reads as a mistake; reminders cover a bill past its due date.
+        if (! $corrected && $bill->due_date->format('Y-m-d') < now()->timezone(BusinessDate::timezone())->format('Y-m-d')) {
+            return 'Not sent: out of date, the bill\'s due date ('.$bill->due_date->format('j M Y').') has passed.';
+        }
+        if (! $corrected && $bill->created_at !== null && $bill->created_at->lt(now()->subDays(self::BILL_TEXT_MAX_AGE_DAYS))) {
+            return 'Not sent: out of date, the bill was issued more than '.self::BILL_TEXT_MAX_AGE_DAYS.' days ago.';
+        }
+        // Went (or is going) out; before going live, logged counts the same way.
+        $reached = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED, ...(self::isLive() ? [] : [SmsMessage::LOGGED])];
+        $texts = SmsMessage::query()->where('kind', 'bill_issued')->whereKeyNot($message->id);
+        if ($corrected) {
+            // A correction of a bill text the customer never got (only logged before going live) makes no sense
+            // on its own: send the bill text itself instead (it shows the corrected figures).
+            if (self::isLive() && ! (clone $texts)->where('subject', 'bill:'.$bill->id)->whereIn('status', $reached)->exists()) {
+                return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Messages, Try again, or "Send logged bill texts" on Bill texts): it shows the corrected figures.';
+            }
+            // Replaced by a later correction that already went out (a "Try again" on an old one sent a duplicate).
+            if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {
+                return 'Not sent: a later correction of this bill was already sent.';
+            }
+            // An earlier correction tried again after this one was made went out with today's figures too.
+            if ($message->created_at !== null && (clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '!=', $message->id)->whereIn('status', $reached)
+                ->whereNotNull('sent_at')->where('sent_at', '>=', $message->created_at)->exists()) {
+                return 'Not sent: another correction of this bill already went out with these figures.';
+            }
+            // The bill text itself went out after this correction was made: it already shows the corrected figures.
+            if ($message->created_at !== null && (clone $texts)->where('subject', 'bill:'.$bill->id)->whereNotNull('sent_at')
+                ->where('sent_at', '>=', $message->created_at)->exists()) {
+                return 'Not sent: the bill text that went out already shows the corrected figures.';
+            }
+        } elseif ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
+            // Only one that really went out: a correction still waiting in the queue alongside this bill text made
+            // both skip each other, and the customer got nothing.
+            ->whereIn('status', array_values(array_diff($reached, [SmsMessage::QUEUED])))->exists()) {
+            return 'Not sent: a corrected text for this bill was already sent.';
+        }
+
+        return null;
+    }
+
+    /** A receipt for a payment since reversed, moved, or now on another account. */
+    private function receiptOutOfDate(SmsMessage $message): ?string
+    {
+        $payment = $this->paymentOf($message);
+        if ($payment === null || $payment->reversed_at !== null) {
+            return $payment?->transferred_to_payment_id !== null
+                ? 'Not sent: the payment was moved to another account.'
+                : 'Not sent: the payment was reversed.';
+        }
+        if ($payment->customer_id !== $message->customer_id) {
+            return 'Not sent: the payment is now on another account.';
+        }
+
+        return null;
+    }
+
+    /** A kind of text switched off in Settings since it was written. */
+    private function kindSwitchedOff(SmsMessage $message, string $from): ?string
+    {
         // A bill text edited by hand keeps its amounts as they were then: one edited before a payment or an
         // adjustment is only sent when an administrator sends that text on its own (not by a pause or "send all").
         // A kind of text switched off in Settings since it was written is not sent from a pause or a retry.
@@ -659,14 +700,24 @@ final class Messenger
         if (! in_array($from, [SmsMessage::HELD, SmsMessage::QUEUED], true) && ! in_array($message->kind, ['manual', 'self_service', 'system_alert', 'announcement'], true) && config('sms.send.'.$message->kind, true) === false) {
             return 'Not sent: this kind of text was switched off in Settings.';
         }
-        // A notice about an interruption still to come stays news until it is over (one paused overnight by the
-        // daily limit was dropped, and customers were not told about tomorrow's shutdown).
-        $interruption = $message->kind === 'interruption_notice' && preg_match('/\Ainterruption:(\d+):/', (string) $message->subject, $m) === 1
-            ? ServiceInterruption::query()->find((int) $m[1]) : null;
+
+        return null;
+    }
+
+    /** An interruption notice once the interruption is over or long begun. */
+    private function interruptionOver(SmsMessage $message, ?ServiceInterruption $interruption): ?string
+    {
         // (Twelve hours from the later of its start and the text: one logged late, while the water is still off, goes.)
         if ($interruption !== null && ($interruption->ended_at !== null || ($interruption->starts_at->lt(now()->subHours(12)) && $message->created_at?->lt(now()->subHours(12))))) {
             return 'Not sent: the interruption is over, or began more than 12 hours ago.';
         }
+
+        return null;
+    }
+
+    /** A payment plan or instalment text once the plan or instalment no longer stands (rebuilt otherwise). */
+    private function planTextOutOfDate(SmsMessage $message, ?Customer $customer, string $from): ?string
+    {
         // A plan text only while the plan stands, and an instalment reminder only for the instalment still due
         // (one cancelled, or paid while the text waited, was still announced or asked for).
         if ($message->kind === 'arrangement_agreed' && preg_match('/\Aplan:(\d+)\z/', (string) $message->subject, $m) === 1
@@ -685,22 +736,50 @@ final class Messenger
                 $this->freshBodies[$message->id] = app(CustomerNotifications::class)->instalmentReminderBody($customer, $instalment);
             }
         }
+
+        return null;
+    }
+
+    /** A "could not read your meter" text after the meter was read. */
+    private function missedReadingOutOfDate(SmsMessage $message): ?string
+    {
         // A "could not read your meter" text after the meter was read and billed after all.
         if ($message->kind === 'missed_reading' && preg_match('/\Amissed:(\d+):(\d{4}-\d{2})/', (string) $message->subject, $m) === 1
             && MeterReading::query()->where('meter_installation_id', (int) $m[1])->where('reading_purpose', 'BILLING')->whereDate('billing_period', $m[2].'-01')->where('is_estimated', false)->exists()) {
             return 'Not sent: the meter was read after all.';
         }
+
+        return null;
+    }
+
+    /** A text that waited longer than it stays news. */
+    private function tooOld(SmsMessage $message, string $from, ?ServiceInterruption $interruption): ?string
+    {
         // A text that waited (paused, or failed and sent again) is only worth sending while it is still news.
         $maxAgeHours = ['self_service' => str_starts_with((string) $message->subject, 'opt:') ? null : 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
         if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
             return 'Not sent: out of date, it waited more than '.($maxAgeHours < 24 ? $maxAgeHours.' '.($maxAgeHours === 1 ? 'hour' : 'hours') : ($maxAgeHours / 24).' days').'.';
         }
+
+        return null;
+    }
+
+    /** An edited bill text whose account has changed since the edit. */
+    private function editedBeforeAccountChanged(SmsMessage $message, string $from): ?string
+    {
         // Checked when a waiting text is released (in bulk, or from a pause or failure); not again by the send job
         // a moment later, which no longer knows the text was sent on its own on purpose.
         if ($from !== SmsMessage::QUEUED && ($from !== SmsMessage::HELD || ! $this->oneByOne) && $message->kind === 'bill_issued' && $message->edited_at !== null && $message->customer_id !== null
             && BillTextInbox::accountChangedSince((int) $message->customer_id, $message->edited_at)) {
             return 'Not sent: the account changed after the wording was edited. Edit it again, or send that text on its own.';
         }
+
+        return null;
+    }
+
+    /** A receipt or collections text no longer true with today's figures (rebuilt with them otherwise). */
+    private function collectionsTextOutOfDate(SmsMessage $message, ?Customer $customer, string $from): ?string
+    {
         // A paused receipt or reminder is only worth sending soon after it was written.
         // (Not the age rule for a failed collections text sent again: the still-due checks below decide, and it is
         // rebuilt and re-dated. Refused as "out of date", it turned SKIPPED and the field countdown was lost.)
