@@ -595,7 +595,8 @@ new class extends Component
                 </flux:button>
             </div>
 
-            <div class="grid gap-4 md:grid-cols-2">
+            {{-- Two columns on a phone too: one column pushed the reading box below the fold at every meter. --}}
+            <div class="grid grid-cols-2 gap-x-4 gap-y-3">
 
                 <div>
                     <div class="text-sm text-zinc-500">
@@ -720,6 +721,7 @@ new class extends Component
         step="0.0001"
         min="0"
         label="Meter reading (m³)"
+        :description="$previousReading !== null ? 'Last billing reading: '.$previousReading : null"
         placeholder="Number shown on the meter"
     />
     </div>
