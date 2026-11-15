@@ -107,6 +107,10 @@ jobs:
       - name: Check production caches build
         run: php artisan optimize && php artisan optimize:clear
 
+      # The deploy and backup scripts run as root on the server; shellcheck is preinstalled on the runner.
+      - name: Check shell scripts
+        run: shellcheck deploy/*.sh deploy/backup/*.sh
+
       - name: Check PHP formatting
         run: vendor/bin/pint --test
 

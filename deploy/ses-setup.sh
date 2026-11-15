@@ -45,10 +45,10 @@ else
     echo "Already there."
 fi
 aws sesv2 put-email-identity-mail-from-attributes --email-identity "$DOMAIN" --mail-from-domain "$MAIL_FROM" --behavior-on-mx-failure USE_DEFAULT_VALUE >/dev/null
-TOKENS=$(aws sesv2 get-email-identity --email-identity "$DOMAIN" --query 'DkimAttributes.Tokens' --output text)
+read -ra TOKENS <<< "$(aws sesv2 get-email-identity --email-identity "$DOMAIN" --query 'DkimAttributes.Tokens' --output text)"
 
 say "DNS records in Route 53 (DKIM, MAIL FROM, SPF, DMARC)"
-changes=$(python3 - "$DOMAIN" "$MAIL_FROM" "$REGION" $TOKENS <<'PY'
+changes=$(python3 - "$DOMAIN" "$MAIL_FROM" "$REGION" "${TOKENS[@]}" <<'PY'
 import json, sys
 domain, mail_from, region, *tokens = sys.argv[1:]
 def rr(name, kind, value, ttl=1800):
@@ -64,7 +64,7 @@ print(json.dumps({"Comment": "Belbur Aqua: SES for password-reset emails", "Chan
 PY
 )
 aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch "$changes" >/dev/null
-echo "Added $(echo "$TOKENS" | wc -w | tr -d ' ') DKIM records, MX and SPF on $MAIL_FROM, DMARC on _dmarc.$DOMAIN."
+echo "Added ${#TOKENS[@]} DKIM records, MX and SPF on $MAIL_FROM, DMARC on _dmarc.$DOMAIN."
 
 say "Waiting for SES to verify the domain (up to 30 minutes)"
 for _ in $(seq 1 60); do
@@ -86,12 +86,14 @@ aws iam put-user-policy --user-name "$IAM_USER" --policy-name belbur-ses-send --
 if [ -f "$OUT" ]; then
     echo "$OUT already exists: keeping it (delete it and the user's old access key to make new credentials)."
 else
-    key=$(aws iam create-access-key --user-name "$IAM_USER" --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
+    read -r key_id secret_key <<< "$(aws iam create-access-key --user-name "$IAM_USER" --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)"
     umask 077
     # SES SMTP passwords are derived from the secret key (AWS: "Obtaining Amazon SES SMTP credentials").
-    python3 - "$REGION" "$DOMAIN" $key > "$OUT" <<'PY'
-import base64, hashlib, hmac, sys
-region, domain, key_id, secret = sys.argv[1:]
+    # The secret goes through the environment: a command-line argument is visible to every user in `ps`.
+    SES_SECRET_KEY="$secret_key" python3 - "$REGION" "$DOMAIN" "$key_id" > "$OUT" <<'PY'
+import base64, hashlib, hmac, os, sys
+region, domain, key_id = sys.argv[1:]
+secret = os.environ["SES_SECRET_KEY"]
 def sign(key, msg):
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
 signature = sign(("AWS4" + secret).encode("utf-8"), "11111111")

@@ -151,6 +151,7 @@ while read -r hash path; do
 done < <(shuf -n 20 "$work/files.sha256")
 
 trap - ERR
-detail="Restored $(basename "$key") (taken $taken): $(IFS=,; echo "${summary[*]}" | sed 's/,/, /g'). Newest payment: $latest_payment. Money adds up; $photos_checked newest meter photos found in the file backup; all $files_listed files in its manifest are in S3 and $files_hashed sampled files match their checksums."
+counts=$(IFS=,; echo "${summary[*]}")
+detail="Restored $(basename "$key") (taken $taken): ${counts//,/, }. Newest payment: $latest_payment. Money adds up; $photos_checked newest meter photos found in the file backup; all $files_listed files in its manifest are in S3 and $files_hashed sampled files match their checksums."
 echo "$(date -u +%FT%TZ) restore check OK: $detail"
 report OK "s3://$BACKUP_BUCKET/$key" "$detail"
