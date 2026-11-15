@@ -58,7 +58,7 @@ new class extends Component
         $this->dispatch('toast', message: $this->doneMessage, type: 'success');
     }
 
-    /** Ticked rows of the due list (connection ids), for bulk actions. */
+    /** @var array<int, int|string> ticked rows of the due list (connection ids), for bulk actions */
     public array $selected = [];
 
     public string $bulkDate = '';
@@ -70,12 +70,12 @@ new class extends Component
     /** @var array{done: list<string>, failed: list<string>}|null */
     public ?array $bulkResult = null;
 
-    /** @return list<int> the due list being worked through, in order */
     public function boot(): void
     {
         abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
     }
 
+    /** @return list<int> the due list being worked through, in order */
     private function queue(): array
     {
         return app(CollectionsWorklist::class)->queue($this->dueFilter === 'unsent');
@@ -241,7 +241,7 @@ new class extends Component
         return DB::transaction(function () use ($connectionId, &$created) {
             $connection = Connection::query()->with('customer')->find($connectionId);
             if ($connection === null || $connection->status !== 'ACTIVE') {
-                throw ValidationException::withMessages(['field' => ($connection?->connection_number ?? 'This connection').' is no longer connected: nothing to send.']);
+                throw ValidationException::withMessages(['field' => ($connection->connection_number ?? 'This connection').' is no longer connected: nothing to send.']);
             }
             \App\Models\Customer::query()->lockForUpdate()->findOrFail($connection->customer_id);
             if (! app(CollectionsWorklist::class)->isDue($connection->customer_id)) {
@@ -379,11 +379,12 @@ new class extends Component
         ], ['effectiveDate.before_or_equal' => 'The disconnection date cannot be in the future.']);
     }
 
+    /** @return array<string, mixed> */
     public function with(ConnectionSearch $search, AccountService $accounts, CollectionsWorklist $worklist): array
     {
         $connections = $search->find($this->search, status: 'ACTIVE', limit: 25, requireTerm: true);
         $balances = $accounts->accountBalances($connections->pluck('customer_id'));
-        $connections->each(fn ($connection) => $connection->account_balance = $balances->get($connection->customer_id));
+        $connections->each(fn ($connection) => $connection->setAttribute('account_balance', $balances->get($connection->customer_id)));
 
         $selectedConnection = $this->selectedConnectionId === null ? null : Connection::query()
             ->with(['customer', 'statusEvents' => fn ($query) => $query->orderByDesc('effective_date')->orderByDesc('id')])

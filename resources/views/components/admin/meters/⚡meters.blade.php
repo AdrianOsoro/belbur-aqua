@@ -88,6 +88,7 @@ new #[Title('Meters')] class extends Component
         }, type: $job->wasRecentlyCreated || ! $job->isOpen() ? 'success' : 'info');
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $current = DB::table('meter_installations as i')->whereNull('i.removed_at')

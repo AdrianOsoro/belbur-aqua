@@ -24,6 +24,7 @@ new class extends Component
 
     public int $dueDays = 15;
 
+    /** @var list<array{min_consumption: string, max_consumption: string, rate_per_m3: string}> */
     public array $brackets = [];
 
     public string $supersedeId = '';
@@ -106,10 +107,10 @@ new class extends Component
             return;
         }
 
-        unset($this->brackets[$index]);
+        $brackets = $this->brackets;
+        unset($brackets[$index]);
 
-        $this->brackets =
-            array_values($this->brackets);
+        $this->brackets = array_values($brackets);
     }
 
 
@@ -250,6 +251,7 @@ new class extends Component
     }
 
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $tariffs = TariffSchedule::query()

@@ -80,6 +80,7 @@ new class extends CustomerEditingComponent
         $this->customer = $customer->fresh();
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerSnapshot $snapshot, CustomerDirectory $directory): array
     {
         $this->customer->loadMissing(['connections' => fn ($query) => $query->orderBy('connection_number')]);

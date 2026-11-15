@@ -61,6 +61,7 @@ new class extends Component
         $this->dispatch('toast', type: 'success', message: $optOut ? 'No more announcements to this customer. Bills and receipts still go.' : 'Announcements will reach this customer again.');
     }
 
+    /** @return array<string, mixed> */
     public function with(AccountService $accounts): array
     {
         $customer = Customer::query()->findOrFail($this->customerId);

@@ -29,6 +29,7 @@ new #[Title('Security settings')] class extends Component {
     #[Locked]
     public bool $canManagePasskeys;
 
+    /** @var array<int, array{id: mixed, name: mixed, authenticator: mixed, created_at_diff: string, last_used_at_diff: string|null}> */
     #[Locked]
     public array $passkeys = [];
 

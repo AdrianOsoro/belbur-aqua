@@ -56,6 +56,7 @@ new #[Title('System health')] class extends Component
         $this->dispatch('toast', type: 'success', message: 'Removed. It will not run.');
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $tz = BusinessDate::timezone();
@@ -70,7 +71,7 @@ new #[Title('System health')] class extends Component
                 ->map(fn ($job) => (object) [
                     'uuid' => $job->uuid,
                     'name' => class_basename((string) (json_decode($job->payload, true)['displayName'] ?? 'Task')),
-                    'error' => Str::limit(strtok((string) $job->exception, "\n"), 300),
+                    'error' => Str::limit(Str::before((string) $job->exception, "\n"), 300),
                     'failed_at' => \Carbon\CarbonImmutable::parse($job->failed_at, 'UTC')->setTimezone($tz),
                 ]),
             'alertPhones' => \App\Sms\PhoneNumber::list((string) config('monitoring.alert_phones', '')),

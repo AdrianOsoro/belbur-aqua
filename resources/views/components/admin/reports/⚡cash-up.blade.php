@@ -94,16 +94,15 @@ new class extends Component
         $this->updatedJournalMonth();
         $month = Carbon::parse($this->journalMonth.'-01');
 
-        return response()->streamDownload(function () use ($cashUp, $month): void {
-            $out = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('accounts-'.$month->format('Y-m').'.csv', function ($out) use ($cashUp, $month): void {
             \App\Support\Csv::row($out, ['date', 'item', 'amount_kes'], ',', '"', '');
             foreach ($cashUp->monthJournal($month) as $row) {
                 \App\Support\Csv::row($out, [$row['date'], $row['kind'], $row['amount']], ',', '"', '');
             }
-            fclose($out);
-        }, 'accounts-'.$month->format('Y-m').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
+    /** @return array<string, mixed> */
     public function with(CashUp $cashUp): array
     {
         return ['data' => $cashUp->day(Carbon::parse($this->day)), 'isToday' => $this->day === BusinessDate::today()->toDateString()];

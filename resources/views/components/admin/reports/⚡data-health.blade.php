@@ -126,8 +126,7 @@ new class extends Component
             return null;
         }
 
-        return response()->streamDownload(function () use ($run, $check): void {
-            $output = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('data-health-'.$check->key().'-'.$run->finished_at?->format('Ymd-Hi').'.csv', function ($output) use ($run, $check): void {
             \App\Support\Csv::row($output, ['check', 'record', 'reference', 'customer', 'details', 'expected', 'actual', 'first_seen', 'marked_ok_reason'], ',', '"', '');
             DataHealthFinding::query()->from('data_health_findings as f')
                 ->leftJoin('data_health_acknowledgements as a', fn ($join) => $join->on('a.check_key', '=', 'f.check_key')->on('a.record_id', '=', 'f.record_id'))
@@ -136,10 +135,10 @@ new class extends Component
                 ->each(function ($row) use ($output, $check): void {
                     \App\Support\Csv::row($output, [$check->key(), $row->record_id, $row->reference, $row->customer_name, $row->details, $row->expected, $row->actual, $row->first_seen_at, $row->acknowledged_reason], ',', '"', '');
                 });
-            fclose($output);
-        }, 'data-health-'.$check->key().'-'.$run->finished_at?->format('Ymd-Hi').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
+    /** @return array<string, mixed> */
     public function with(DataHealthReport $report): array
     {
         $summary = $report->summary();
@@ -157,7 +156,11 @@ new class extends Component
         ];
     }
 
-    /** The chosen check, or the most pressing one when none is chosen. */
+    /**
+     * The chosen check, or the most pressing one when none is chosen.
+     *
+     * @param  array{checks: array<string, array{check: Check, count: int, open: int, acknowledged: int, new: int, error: string|null}>}|null  $summary
+     */
     private function selectedKey(DataHealthReport $report, ?array $summary = null): ?string
     {
         $checks = ($summary ?? $report->summary())['checks'];
@@ -165,7 +168,11 @@ new class extends Component
         return array_key_exists($this->check, $checks) ? $this->check : $this->mostPressing($checks);
     }
 
-    /** A failing integrity check first, then urgent issues, then any other open issue. */
+    /**
+     * A failing integrity check first, then urgent issues, then any other open issue.
+     *
+     * @param  array<string, array{check: Check, count: int, open: int, acknowledged: int, new: int, error: string|null}>  $checks
+     */
     private function mostPressing(array $checks): ?string
     {
         foreach ([[Check::INTEGRITY, null], [Check::ISSUE, Check::URGENT], [Check::ISSUE, null]] as [$audience, $severity]) {

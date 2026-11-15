@@ -17,6 +17,7 @@ new #[Title('Backups')] class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         return [

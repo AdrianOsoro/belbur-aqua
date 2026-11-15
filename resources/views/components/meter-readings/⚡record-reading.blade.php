@@ -22,7 +22,7 @@ new class extends Component
 {
     use WithFileUploads, WithPagination;
 
-    /** Optional photo of the meter dial, kept with the reading as evidence. */
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null optional photo of the meter dial, kept with the reading as evidence */
     public $photo = null;
 
     public string $search = '';
@@ -49,6 +49,7 @@ new class extends Component
     /** After saving a reading, open the next meter on the walk list. */
     public bool $nextAfterSave = true;
     public string $missedNotes = '';
+    /** @var array{form: list<mixed>, readingId: int, value: mixed, purpose: string, date: string}|array{} a same-day reading waiting to be confirmed */
     #[Locked]
     public array $pendingConfirmation = [];
 
@@ -110,7 +111,11 @@ new class extends Component
             app(BillingRun::class)->missingReadings(\App\Support\ReadingRound::openMonth(), 500, 'walkQueue')->items()));
     }
 
-    /** Open the next meter on the walk list after $connectionId (or the first). */
+    /**
+     * Open the next meter on the walk list after $connectionId (or the first).
+     *
+     * @param  list<int>  $walk
+     */
     private function openNextAfter(?int $connectionId, array $walk): bool
     {
         $index = $connectionId === null ? false : array_search($connectionId, $walk, true);
@@ -195,6 +200,7 @@ new class extends Component
         $this->resetValidation();
     }
 
+    /** @return list<mixed> what the reading form holds, to tell whether it changed since it was confirmed */
     private function readingForm(): array
     {
         return [$this->selectedConnectionId, $this->selectedInstallationId, $this->readingPurpose, $this->billingPeriod, $this->readingDate, $this->currentReading, $this->operationalContext, $this->notes];
@@ -269,7 +275,7 @@ new class extends Component
         }
 
         // Stored before saving so the reading row records it; removed again if the reading is refused.
-        $photoPath = $this->photo ? $this->photo->store(now()->format('Y/m'), 'reading-photos') : null;
+        $photoPath = $this->photo ? \App\Support\Photos::store($this->photo, now()->format('Y/m')) : null;
         try {
             $bill = $readingService->record(
                 $installation,
@@ -301,9 +307,7 @@ new class extends Component
             } else {
                 $this->successMessage = 'Monitoring reading saved. No bill was generated or changed.';
             }
-            if ($this->successMessage) {
-                $this->dispatch('toast', message: $this->successMessage, type: 'success');
-            }
+            $this->dispatch('toast', message: $this->successMessage, type: 'success');
             $this->billNumber = $bill?->bill_number;
             $this->dispatch('reading-saved', connection: $connection->id); // the kept draft is no longer needed
             $this->pendingConfirmation = [];
@@ -367,7 +371,7 @@ new class extends Component
             'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
         ], ['missedReason.required' => 'Choose why the meter could not be read.']);
         $installation = \App\Models\MeterInstallation::query()->whereKey($this->selectedInstallationId)->where('connection_id', $this->selectedConnectionId)->firstOrFail();
-        $photoPath = $this->photo ? $this->photo->store(now()->format('Y/m'), 'reading-photos') : null;
+        $photoPath = $this->photo ? \App\Support\Photos::store($this->photo, now()->format('Y/m')) : null;
         try {
             $service->report($installation, Carbon::parse($this->billingPeriod), $this->missedReason, Auth::user(), $this->missedNotes, $photoPath);
             $photoPath = null;
@@ -377,7 +381,7 @@ new class extends Component
                 Storage::disk('reading-photos')->delete($photoPath);
             }
         }
-        $done = 'Reported '.($installation->connection?->connection_number ?? 'the meter').' not read: '.\App\Models\MissedReading::label($this->missedReason).'.';
+        $done = 'Reported '.($installation->connection->connection_number ?? 'the meter').' not read: '.\App\Models\MissedReading::label($this->missedReason).'.';
         $this->dispatch('toast', message: $done, type: 'success');
         $this->reset('missedReason', 'missedNotes');
         // Back to the walk list for the next meter, saying what was done (a toast is easy to miss outdoors).
@@ -385,6 +389,7 @@ new class extends Component
         $this->listMessage = $done;
     }
 
+    /** @return array<string, mixed> */
     public function with(ConnectionSearch $search, MeterReadings $readings, BillingRun $billingRun): array
     {
         // Meter agents only see active service; administrators can also find non-active connections.
@@ -409,7 +414,7 @@ new class extends Component
         $thisMonth = $this->billingPeriod !== '' ? Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString() : null;
         $beforeThisMonth = $lastBilling === null || $thisMonth === null || $lastBilling->billing_period->toDateString() < $thisMonth
             ? $lastBilling?->reading_value
-            : $activeInstallation?->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $thisMonth)
+            : $activeInstallation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $thisMonth)
                 ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value');
 
         return [

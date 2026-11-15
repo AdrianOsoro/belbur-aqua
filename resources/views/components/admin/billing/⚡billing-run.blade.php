@@ -131,7 +131,11 @@ new class extends Component
         $this->dispatch('toast', type: 'success', message: $sent.' bill '.($sent === 1 ? 'text' : 'texts').' for '.$this->period()->format('F Y').' '.$outcome.$messenger->leftOutNote());
     }
 
-    /** Bill texts for this month still waiting for review. */
+    /**
+     * Bill texts for this month still waiting for review.
+     *
+     * @return \Illuminate\Database\Eloquent\Builder<\App\Models\SmsMessage>
+     */
     private function heldTexts(): \Illuminate\Database\Eloquent\Builder
     {
         return \App\Models\SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')
@@ -144,8 +148,7 @@ new class extends Component
         $period = $this->period();
         $zone = $this->zone !== '' ? $this->zone : null;
 
-        return response()->streamDownload(function () use ($documents, $period, $zone): void {
-            $out = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('bills-'.$period->format('Y-m').($zone !== null ? '-'.Str::slug($zone) : '').'.csv', function ($out) use ($documents, $period, $zone): void {
             \App\Support\Csv::row($out, ['bill_number', 'customer_number', 'customer', 'phone', 'connection', 'zone', 'month', 'previous_reading', 'current_reading', 'consumption_m3', 'estimated', 'total_charges', 'paid', 'outstanding', 'due_date', 'status', 'account_balance'], ',', '"', '');
             foreach ($documents->billsForMonth($period, $zone) as $doc) {
                 $bill = $doc['bill'];
@@ -156,8 +159,7 @@ new class extends Component
                     $bill->total_charges, $doc['paid'], $doc['outstanding'], $bill->due_date->toDateString(), $bill->status, $doc['accountBalance'],
                 ], ',', '"', '');
             }
-            fclose($out);
-        }, 'bills-'.$period->format('Y-m').($zone !== null ? '-'.Str::slug($zone) : '').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
     public function estimate(int $connectionId, EstimationService $estimates): void
@@ -206,7 +208,7 @@ new class extends Component
 
             return;
         }
-        $this->estimateResult = $state['result'];
+        $this->estimateResult = $state['result'] ?? ['estimated' => [], 'skipped' => []];
         $this->resetPage('missingPage');
         $done = count($this->estimateResult['estimated']);
         $this->dispatch('toast', type: 'warning', message: $done.' '.($done === 1 ? 'bill' : 'bills').' issued on ESTIMATED readings'
@@ -222,6 +224,7 @@ new class extends Component
         $this->dispatch('toast', message: $this->period()->format('F Y').' is open again.', type: 'warning');
     }
 
+    /** @return array<string, mixed> */
     public function with(BillingRun $run): array
     {
         $period = $this->period();

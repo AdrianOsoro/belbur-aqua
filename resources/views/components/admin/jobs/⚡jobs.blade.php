@@ -50,7 +50,7 @@ new #[Title('Jobs')] class extends Component
         $this->showDetail = false;
     }
 
-    /** New job form. */
+    /** @var array{type: string, priority: string, title: string, description: string, customer_id: int|null, connection_id: int|null, zone: string, assignee: string, due_on: string} new job form */
     public array $form = ['type' => '', 'priority' => 'NORMAL', 'title' => '', 'description' => '', 'customer_id' => null, 'connection_id' => null, 'zone' => '', 'assignee' => '', 'due_on' => ''];
 
     public string $customerSearch = '';
@@ -58,6 +58,7 @@ new #[Title('Jobs')] class extends Component
     /** Closing a job. */
     public string $outcome = '';
 
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
     public $photo = null;
 
     /** The day the water was turned on or off, for a reconnection or disconnection job. */
@@ -98,8 +99,8 @@ new #[Title('Jobs')] class extends Component
         $connection = $connectionId ? Connection::query()->find($connectionId) : null;
         $this->form = [
             'type' => array_key_exists($type, WorkOrder::TYPES) ? $type : '', 'priority' => 'NORMAL', 'title' => mb_substr($title, 0, 200), 'description' => '',
-            'customer_id' => $connection?->customer_id ?? $customerId, 'connection_id' => $connection?->id,
-            'zone' => (string) ($connection?->zone ?? ''), 'assignee' => '', 'due_on' => '',
+            'customer_id' => $connection->customer_id ?? $customerId, 'connection_id' => $connection?->id,
+            'zone' => (string) ($connection->zone ?? ''), 'assignee' => '', 'due_on' => '',
         ];
         $this->customerSearch = '';
         if ($connection === null && $customerId !== null) {
@@ -115,7 +116,7 @@ new #[Title('Jobs')] class extends Component
         $this->form['zone'] = (string) ($this->form['connection_id'] ? Connection::query()->whereKey($this->form['connection_id'])->value('zone') : '');
     }
 
-    /** Repeating maintenance (raised as jobs by itself on each due date). */
+    /** @var array{id: int|null, type: string, title: string, description: string, zone: string, assignee: string, every_days: int|string, next_due_on: string} repeating maintenance (raised as jobs by itself on each due date) */
     public array $repeat = ['id' => null, 'type' => 'MAINTENANCE', 'title' => '', 'description' => '', 'zone' => '', 'assignee' => '', 'every_days' => '30', 'next_due_on' => ''];
 
     public function openRepeating(): void
@@ -194,7 +195,7 @@ new #[Title('Jobs')] class extends Component
     {
         $queue = $this->queue();
         $this->validate(['photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192']]);
-        $path = $this->photo ? $this->photo->store('jobs/'.now()->format('Y/m'), 'reading-photos') : null;
+        $path = $this->photo ? \App\Support\Photos::store($this->photo, 'jobs/'.now()->format('Y/m')) : null;
         try {
             $this->sayIfClosedMeanwhile(fn () => $service->complete(WorkOrder::query()->findOrFail($this->openId), $this->outcome, Auth::user(), $path));
             $path = null;
@@ -235,7 +236,7 @@ new #[Title('Jobs')] class extends Component
             }
         });
         if ($this->photo) {
-            WorkOrder::query()->whereKey($job->id)->update(['photo_path' => $this->photo->store('jobs/'.now()->format('Y/m'), 'reading-photos')]);
+            WorkOrder::query()->whereKey($job->id)->update(['photo_path' => \App\Support\Photos::store($this->photo, 'jobs/'.now()->format('Y/m'))]);
         }
         $this->reset('outcome', 'photo');
         $this->advance($queue, ($job->type === 'RECONNECTION' ? 'Reconnected ' : 'Disconnected ').$connection->connection_number.': job done.');
@@ -323,7 +324,11 @@ new #[Title('Jobs')] class extends Component
 
     public ?string $doneMessage = null;
 
-    /** After closing a job: open the next one in the list, or close the window when there is none. */
+    /**
+     * After closing a job: open the next one in the list, or close the window when there is none.
+     *
+     * @param  list<int>  $queue
+     */
     private function advance(array $queue, string $done): void
     {
         $remaining = $this->queue();
@@ -345,6 +350,7 @@ new #[Title('Jobs')] class extends Component
         $this->dispatch('toast', message: $this->doneMessage, type: 'success');
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerDirectory $directory): array
     {
         $today = BusinessDate::today()->toDateString();

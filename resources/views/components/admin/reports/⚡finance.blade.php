@@ -37,28 +37,25 @@ new #[Title('Financial reports')] class extends Component
 
     public function exportAged(FinancialReports $reports): StreamedResponse
     {
-        return response()->streamDownload(function () use ($reports): void {
-            $out = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('aged-debt-'.BusinessDate::today()->toDateString().'.csv', function ($out) use ($reports): void {
             \App\Support\Csv::row($out, ['customer_number', 'customer', 'status', ...array_keys(FinancialReports::BANDS), 'total_owed', 'oldest_due', 'account_balance'], ',', '"', '');
             $reports->agedDebt($this->search, $this->sort)->lazy(500)->each(function ($row) use ($out): void {
                 \App\Support\Csv::row($out, [$row->customer_number, $row->name, $row->status, ...array_map(fn ($band) => \App\Support\Decimal::normalize((string) $row->{$band}), array_keys(FinancialReports::BANDS)), \App\Support\Decimal::normalize((string) $row->total), $row->oldest_due, \App\Support\Decimal::normalize((string) $row->balance)], ',', '"', '');
             });
-            fclose($out);
-        }, 'aged-debt-'.BusinessDate::today()->toDateString().'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
     public function exportCollections(FinancialReports $reports): StreamedResponse
     {
-        return response()->streamDownload(function () use ($reports): void {
-            $out = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('billing-and-collections-'.BusinessDate::today()->format('Y-m').'.csv', function ($out) use ($reports): void {
             \App\Support\Csv::row($out, ['month', 'water_bills_issued', 'fees', 'adjustments', 'total_billed', 'collected', 'collection_efficiency_percent', 'partial_month'], ',', '"', '');
             foreach ($reports->billingAndCollections($this->months) as $row) {
                 \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['efficiency'], $row['partial'] ? 'yes' : 'no'], ',', '"', '');
             }
-            fclose($out);
-        }, 'billing-and-collections-'.BusinessDate::today()->format('Y-m').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
+    /** @return array<string, mixed> */
     public function with(FinancialReports $reports): array
     {
         $aged = $this->tab === 'aged';

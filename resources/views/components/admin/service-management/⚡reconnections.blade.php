@@ -262,16 +262,16 @@ new class extends Component
             $connection->setAttribute('open_request', $requests->get($connection->id));
         });
         // Paid up and nothing started, for an open account (as on the dashboard): a closed account is not reconnected.
-        $ready = fn ($c) => $c->open_request === null && $c->customer?->status === 'ACTIVE'
+        $ready = fn ($c) => ! $requests->has($c->id) && $c->customer?->status === 'ACTIVE'
             && \App\Support\Decimal::compare((string) $c->water_arrears, '0') <= 0;
         $counts = [
             'all' => $connections->count(),
             'ready' => $connections->filter($ready)->count(),
-            'started' => $connections->filter(fn ($c) => $c->open_request !== null)->count(),
+            'started' => $connections->filter(fn ($c) => $requests->has($c->id))->count(),
         ];
         $filtered = match ($this->show) {
             'ready' => $connections->filter($ready)->values(),
-            'started' => $connections->filter(fn ($c) => $c->open_request !== null)->values(),
+            'started' => $connections->filter(fn ($c) => $requests->has($c->id))->values(),
             default => $connections,
         };
 
@@ -303,6 +303,7 @@ new class extends Component
         }
     }
 
+    /** @return array<string, mixed> */
     public function with(ConnectionSearch $search): array
     {
         [$connections, $counts] = $this->rows($search);

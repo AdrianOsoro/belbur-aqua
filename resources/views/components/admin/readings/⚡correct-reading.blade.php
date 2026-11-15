@@ -45,6 +45,7 @@ new class extends Component
         $this->resetPage();
     }
 
+    /** @return array<string, list<string>> */
     private function filterRules(): array
     {
         return [
@@ -183,10 +184,7 @@ new class extends Component
 
         $validated = $this->validateCorrection();
 
-        $reading = MeterReading::query()
-            ->findOrFail(
-                $validated['readingId']
-            );
+        $reading = MeterReading::query()->findOrFail((int) $validated['readingId']);
         if ($this->reviewedValue !== '' && \App\Support\Decimal::compare((string) $reading->reading_value, $this->reviewedValue, 4) !== 0) {
             Flux::modal('confirm-correction')->close();
             $this->errorMessage = 'Someone else corrected this reading to '.\App\Support\Decimal::format((string) $reading->reading_value, 4).' meanwhile. Nothing was changed: review it again.';
@@ -236,6 +234,7 @@ new class extends Component
     }
 
 
+    /** @return array<string, mixed> */
     public function with(MeterReadings $readings): array
     {
         $filters = $this->only(['search', 'readingDateFrom', 'readingDateTo', 'purposeFilter', 'perPage']);

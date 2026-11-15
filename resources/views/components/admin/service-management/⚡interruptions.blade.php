@@ -24,7 +24,7 @@ new #[Title('Interruptions')] class extends Component
 
     public string $cause = '';
 
-    /** @var list<string> */
+    /** @var array<int, string> zone names ticked (from the browser, so not necessarily a list) */
     public array $zones = [];
 
     public bool $wholeNetwork = false;
@@ -77,7 +77,7 @@ new #[Title('Interruptions')] class extends Component
     {
         $this->validateForm();
         $tz = BusinessDate::timezone();
-        $service->announce($this->kind, $this->cause, $this->wholeNetwork ? [] : $this->zones,
+        $service->announce($this->kind, $this->cause, $this->wholeNetwork ? [] : array_values($this->zones),
             CarbonImmutable::parse($this->startsAt, $tz), $this->expectedEnd !== '' ? CarbonImmutable::parse($this->expectedEnd, $tz) : null,
             $this->notify, Auth::user(), $this->wholeNetwork);
         Flux::modal('confirm-interruption')->close();
@@ -107,6 +107,7 @@ new #[Title('Interruptions')] class extends Component
         $this->dispatch('toast', message: 'Supply restored.', type: 'success');
     }
 
+    /** @return array<string, mixed> */
     public function with(InterruptionService $service): array
     {
         $since = now()->subMonths(12);

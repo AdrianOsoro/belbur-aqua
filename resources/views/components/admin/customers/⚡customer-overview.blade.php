@@ -33,6 +33,7 @@ new class extends Component
     #[On('customer-message-sent')]
     public function refresh(): void {}
 
+    /** @return array<string, mixed> */
     public function with(CustomerTimeline $timeline): array
     {
         $customer = Customer::query()->findOrFail($this->customerId);

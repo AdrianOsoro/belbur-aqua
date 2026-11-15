@@ -51,6 +51,7 @@ new class extends Component
     #[Locked]
     public ?string $runStatus = null;
 
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
     public $upload;
 
     #[Url(as: 'show')]
@@ -190,21 +191,17 @@ new class extends Component
     {
         $this->administrator();
 
-        return response()->streamDownload(static function (): void {
-            $output = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('customer-import-template.csv', static function ($output): void {
             \App\Support\Csv::row($output, [
                 'CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address',
                 'ConnectionDate', 'OpeningReading', 'OpeningArrears', 'Status',
                 'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate',
                 'DisconnectedBy', 'DisconnectedNote',
             ], ',', '"', '');
-            fclose($output);
-        }, 'customer-import-template.csv', [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Cache-Control' => 'no-store',
-        ]);
+        }, ['Cache-Control' => 'no-store']);
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerImporter $importer): array
     {
         $batch = $this->batchId !== null ? CustomerImportBatch::query()->find($this->batchId) : null;

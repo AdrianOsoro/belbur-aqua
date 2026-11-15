@@ -68,7 +68,9 @@
             "@test"
         ],
         "types:check": [
-            "phpstan analyse --memory-limit=512M"
+            "phpstan analyse --memory-limit=512M",
+            "@php tools/phpstan/compile-components.php",
+            "phpstan analyse -c phpstan-components.neon --memory-limit=512M"
         ],
         "test": [
             "@php vendor/bin/pint --test",

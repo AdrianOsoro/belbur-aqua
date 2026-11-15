@@ -122,6 +122,7 @@ new #[Title('New message')] class extends Component
             : 'Announcement queued but not going out yet: '.lcfirst(\Illuminate\Support\Str::after($hold, 'Held: ')).' Once that changes, use Send paused texts on Messages.');
     }
 
+    /** @return array<string, mixed> */
     public function with(MessageAudience $audiences): array
     {
         $count = null;

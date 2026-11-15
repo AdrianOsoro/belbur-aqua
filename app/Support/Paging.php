@@ -3,7 +3,7 @@
 namespace App\Support;
 
 use Closure;
-use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Livewire\Component;
 
 /**

@@ -20,6 +20,7 @@ new class extends Component
     #[On('account-adjustment-recorded')]
     public function refreshSummary(): void {}
 
+    /** @return array<string, mixed> */
     public function with(AccountService $accounts): array
     {
         $customer = Customer::findOrFail($this->customerId);

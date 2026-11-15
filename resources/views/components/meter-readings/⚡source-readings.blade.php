@@ -148,6 +148,7 @@ new class extends Component
         return CarbonImmutable::createFromFormat('!Y-m', $this->month)->startOfMonth();
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $period = preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $this->month) === 1 ? $this->period() : BusinessDate::today()->startOfMonth();
@@ -179,7 +180,7 @@ new class extends Component
 
             return [
                 'meter' => $meter,
-                'baseline' => $before?->reading_value ?? $meter->opening_reading,
+                'baseline' => $before->reading_value ?? $meter->opening_reading,
                 'baselineLabel' => $before ? $before->period->format('M Y').' reading' : 'Opening reading',
                 'existing' => $existing,
                 'history' => $history,

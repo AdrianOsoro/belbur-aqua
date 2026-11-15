@@ -122,6 +122,17 @@ new class extends Component
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.', 'balanceAsOf.before_or_equal' => 'The opening balance date cannot be in the future.']);
     }
 
+    /**
+     * Whether the customer's opening balance is confirmed now: asked again at each step, since another administrator
+     * may confirm it at any moment.
+     *
+     * @phpstan-impure
+     */
+    private function confirmedMeanwhile(int $customerId): bool
+    {
+        return CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists();
+    }
+
     public function confirmBalance(int $customerId, CutoverService $cutover): void
     {
         $this->resetValidation();
@@ -136,7 +147,7 @@ new class extends Component
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         // Confirmed by another administrator meanwhile: said first (with a different amount typed, the "say why" refusal
         // came first and had nowhere to show on the now-confirmed row, so the admin's amount was dropped in silence).
-        if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+        if ($this->confirmedMeanwhile($customerId)) {
             $this->askNotOpening = null;
             unset($this->batchFailures[$customerId]);
             $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
@@ -156,7 +167,7 @@ new class extends Component
         if ($differs && mb_strlen(trim((string) ($this->balanceReasons[$customerId] ?? ''))) < 5) {
             // (Checked again here: confirmed by the other admin a moment ago, the row is gone and this refusal had
             // nowhere to show.)
-            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+            if ($this->confirmedMeanwhile($customerId)) {
                 $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
 
                 return;
@@ -175,7 +186,7 @@ new class extends Component
         } catch (\Illuminate\Validation\ValidationException $exception) {
             // Confirmed by another administrator meanwhile: the row is gone, so its refusal ended up under the table
             // without the customer's name.
-            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+            if ($this->confirmedMeanwhile($customerId)) {
                 $this->askNotOpening = null;
                 unset($this->batchFailures[$customerId]);
                 $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
@@ -306,6 +317,7 @@ new class extends Component
         return str_starts_with((string) CutoverService::handRefusal(CutoverService::handAdjustments($customerId), $amount), CutoverService::HAND_QUESTION);
     }
 
+    /** @return array<string, mixed> */
     public function with(CutoverChecklist $checklist): array
     {
         // Review before prefilling: prefilled values equal the imported ones, so they never change it.
@@ -313,7 +325,7 @@ new class extends Component
         $show = in_array($this->show, CutoverChecklist::SHOW, true) ? $this->show : 'pending';
         $customers = $checklist->page($show, $this->search, attentionIds: array_keys($review['attention']));
         // Prefill each visible row once: the meter's current opening reading and the spreadsheet arrears.
-        foreach ($customers as $customer) {
+        foreach ($customers->items() as $customer) {
             $this->openingBalances[$customer->id] ??= (string) ($customer->source_arrears ?? '');
             foreach ($customer->connections as $connection) {
                 foreach ($connection->meterInstallations as $installation) {

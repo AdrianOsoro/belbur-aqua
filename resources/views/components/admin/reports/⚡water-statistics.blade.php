@@ -49,6 +49,7 @@ new class extends Component
         return preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) === 1 && $month <= BusinessDate::today()->format('Y-m');
     }
 
+    /** @return array<string, mixed> */
     public function with(WaterBalance $balance): array
     {
         $period = CarbonImmutable::createFromFormat('!Y-m', $this->month)->startOfMonth();

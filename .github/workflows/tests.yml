@@ -117,6 +117,10 @@ jobs:
       - name: Check PHP types
         run: vendor/bin/phpstan analyse --memory-limit=512M
 
+      # The PHP inside the single-file Livewire components, compiled to plain classes first.
+      - name: Check PHP types in Livewire components
+        run: php tools/phpstan/compile-components.php && vendor/bin/phpstan analyse -c phpstan-components.neon --memory-limit=512M
+
       - name: Verify test database identity and normal refresh
         run: >-
           vendor/bin/pest --configuration=phpunit.xml

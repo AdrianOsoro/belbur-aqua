@@ -36,7 +36,7 @@ new #[Title('Bill texts to approve')] class extends Component
     #[Url]
     public bool $flagged = false;
 
-    /** Ticked text ids. */
+    /** @var list<string> ticked text ids */
     public array $selected = [];
 
     public ?int $editingId = null;
@@ -77,6 +77,7 @@ new #[Title('Bill texts to approve')] class extends Component
         }
     }
 
+    /** @return \Illuminate\Database\Eloquent\Builder<SmsMessage> */
     private function held(): \Illuminate\Database\Eloquent\Builder
     {
         return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD);
@@ -164,6 +165,7 @@ new #[Title('Bill texts to approve')] class extends Component
         $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped). The list is up to date now.');
     }
 
+    /** @param  array<int, int|string>  $ids */
     public function selectPage(array $ids): void
     {
         $this->selected = array_values(array_unique(array_merge($this->selected, array_map('strval', $ids))));
@@ -221,12 +223,14 @@ new #[Title('Bill texts to approve')] class extends Component
             .$messenger->leftOutNote());
     }
 
+    /** @return \Illuminate\Database\Eloquent\Builder<SmsMessage> */
     private function logged(): \Illuminate\Database\Eloquent\Builder
     {
         return SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::LOGGED)
             ->where('subject_type', 'bill')->whereIn('subject_id', \Illuminate\Support\Facades\DB::table('bills')->where('due_date', '>=', \App\Support\BusinessDate::today()->toDateString())->select('id'));
     }
 
+    /** @return array<string, mixed> */
     public function with(BillTextInbox $inbox): array
     {
         // A month typed into the address (?month=2026-13, ?month=abc) used to reach the database and fail.

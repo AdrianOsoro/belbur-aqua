@@ -34,6 +34,7 @@ new #[Title('Activity log')] class extends Component
         $this->resetPage();
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $entries = Activity::query()->with('actor:id,name')->latest('id');

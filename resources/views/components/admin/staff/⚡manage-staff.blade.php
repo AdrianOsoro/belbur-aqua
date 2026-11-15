@@ -97,6 +97,7 @@ new #[Title('Staff')] class extends Component
         $this->dispatch('toast', type: 'success', message: $active ? $user->name.' can sign in again.' : $user->name.' is deactivated and was signed out.');
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         return [

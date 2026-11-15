@@ -20,6 +20,7 @@ new #[Title('M-Pesa payments')] class extends Component
 {
     use WithFileUploads, WithPagination;
 
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
     public $statement = null;
 
     #[Locked]
@@ -46,7 +47,7 @@ new #[Title('M-Pesa payments')] class extends Component
     #[Locked]
     public ?int $splittingId = null;
 
-    /** @var list<array{customer: string, amount: string}> customer or connection number and amount per part */
+    /** @var list<array{customer?: string, amount?: string}> customer or connection number and amount per part (as sent by the browser) */
     public array $parts = [];
 
     public function boot(): void
@@ -72,7 +73,7 @@ new #[Title('M-Pesa payments')] class extends Component
         Flux::modal('confirm-record-statement')->close();
         // Nothing of it left here: the same statement was opened again on another screen, which took its rows.
         if ($result['recorded'] + $result['already'] + $result['review'] === 0 && ($newer = MpesaImport::query()->where('id', '>', $import->id)->with('uploader:id,name')->latest('id')->first()) !== null) {
-            $this->dispatch('toast', type: 'warning', message: 'Nothing recorded: '.($newer->uploader?->name ?? 'another administrator').' opened a statement at '
+            $this->dispatch('toast', type: 'warning', message: 'Nothing recorded: '.($newer->uploader->name ?? 'another administrator').' opened a statement at '
                 .$newer->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('H:i').' that took these rows. Record them from there, or from Needs attention below.');
 
             return;
@@ -108,7 +109,11 @@ new #[Title('M-Pesa payments')] class extends Component
         $this->reset('customerSearch', 'target');
     }
 
-    /** Unmatched payments in list order, for working through them. @return list<int> */
+    /**
+     * Unmatched payments in list order, for working through them.
+     *
+     * @return list<int>
+     */
     private function reviewQueue(): array
     {
         return array_values(array_map('intval', MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)
@@ -173,7 +178,7 @@ new #[Title('M-Pesa payments')] class extends Component
         $transaction = MpesaTransaction::query()->findOrFail($transactionId);
         $this->cancel();
         $this->splittingId = $transaction->id;
-        $first = $transaction->customer?->customer_number ?? '';
+        $first = $transaction->customer->customer_number ?? '';
         $this->parts = [['customer' => $first, 'amount' => ''], ['customer' => '', 'amount' => '']];
     }
 
@@ -184,8 +189,9 @@ new #[Title('M-Pesa payments')] class extends Component
 
     public function removePart(int $index): void
     {
-        unset($this->parts[$index]);
-        $this->parts = array_values($this->parts);
+        $parts = $this->parts;
+        unset($parts[$index]);
+        $this->parts = array_values($parts);
     }
 
     public function split(MpesaPayments $mpesa, \App\Mpesa\AccountMatcher $matcher): void
@@ -233,7 +239,11 @@ new #[Title('M-Pesa payments')] class extends Component
     public function ignore(MpesaPayments $mpesa): void
     {
         $done = $this->ignoringId;
-        if ($this->unlessDealtWith($this->ignoringId, fn () => $mpesa->ignore(MpesaTransaction::query()->findOrFail($this->ignoringId), Auth::user(), $this->reason) ?? true) === null) {
+        if ($this->unlessDealtWith($this->ignoringId, function () use ($mpesa): bool {
+            $mpesa->ignore(MpesaTransaction::query()->findOrFail($this->ignoringId), Auth::user(), $this->reason);
+
+            return true;
+        }) === null) {
             return;
         }
         $this->reset('ignoringId', 'reason');
@@ -301,6 +311,7 @@ new #[Title('M-Pesa payments')] class extends Component
         $this->resetValidation();
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerDirectory $directory, PaymentService $payments, MpesaPayments $mpesa): array
     {
         $import = $this->importId !== null ? MpesaImport::query()->find($this->importId) : null;

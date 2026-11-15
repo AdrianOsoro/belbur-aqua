@@ -116,8 +116,7 @@ new class extends CustomerEditingComponent
         $filters = $this->filters();
         $only = $this->selected === [] ? null : array_map('intval', $this->selected);
 
-        return response()->streamDownload(function () use ($directory, $filters, $only): void {
-            $out = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('customers-'.BusinessDate::today()->toDateString().'.csv', function ($out) use ($directory, $filters, $only): void {
             \App\Support\Csv::row($out, ['customer_number', 'name', 'phone', 'status', 'zones', 'connections', 'active_connections', 'disconnected_connections', 'account_balance', 'last_payment_amount', 'last_payment_date'], ',', '"', '');
             foreach ($directory->export($filters, $only) as $row) {
                 \App\Support\Csv::row($out, [
@@ -126,8 +125,7 @@ new class extends CustomerEditingComponent
                     $row->last_payment?->amount, $row->last_payment ? \Carbon\CarbonImmutable::parse($row->last_payment->paid_at, 'UTC')->setTimezone(BusinessDate::timezone())->toDateString() : null,
                 ], ',', '"', '');
             }
-            fclose($out);
-        }, 'customers-'.BusinessDate::today()->toDateString().'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
     protected function customerSaved(Customer $customer, string $message): void
@@ -153,6 +151,8 @@ new class extends CustomerEditingComponent
     /**
      * Directory-wide figures. They need every customer's balance, so they are computed once per page
      * visit and kept until this page changes a customer or connection, not on every filter or keystroke.
+     *
+     * @return array{total: int, inactive: int, connected: int, disconnected: int, owing: int, credit: int, total_outstanding: string, total_credit: string}
      */
     #[Computed(persist: true, seconds: 300)]
     public function stats(): array
@@ -180,6 +180,7 @@ new class extends CustomerEditingComponent
         unset($this->stats, $this->attention, $this->zones);
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerDirectory $directory): array
     {
         $filters = $this->filters();

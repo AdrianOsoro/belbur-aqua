@@ -151,7 +151,7 @@ new class extends Component
             // Refused behind the confirm dialog (closed or charged by someone else meanwhile): say so in front of it.
             if (isset($e->errors()['connection'])) {
                 Flux::modal('confirm-service-fee')->close();
-                $this->dispatch('toast', message: (string) collect($e->errors()['connection'])->first(), type: 'error');
+                $this->dispatch('toast', message: (string) ($e->errors()['connection'][0] ?? ''), type: 'error');
             }
             throw $e;
         }
@@ -262,6 +262,7 @@ new class extends Component
     |--------------------------------------------------------------------------
     */
 
+    /** @return array<string, mixed> */
     public function with(ConnectionSearch $search, ServiceFeeWorkspace $workspace): array
     {
         $selected = $this->selectedConnectionId !== null

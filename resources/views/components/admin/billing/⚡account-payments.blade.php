@@ -69,6 +69,7 @@ new class extends Component
         $this->dispatch('account-adjustment-recorded');
     }
 
+    /** @return array<string, mixed> */
     public function with(AccountService $accountService, CustomerDirectory $directory): array
     {
         $customer = Customer::findOrFail($this->customerId);

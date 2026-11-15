@@ -16,7 +16,7 @@ new #[Title('Settings')] class extends Component
     #[Url]
     public string $tab = 'business';
 
-    /** Form values keyed by Settings::field($configKey). */
+    /** @var array<string, mixed> form values keyed by Settings::field($configKey) */
     public array $values = [];
 
     public string $zoneName = '';
@@ -50,7 +50,7 @@ new #[Title('Settings')] class extends Component
     private function loadValues(?string $group = null): void
     {
         foreach (Settings::DEFINITIONS as $key => $definition) {
-            if ($group !== null && ($definition['group'] ?? null) !== $group) {
+            if ($group !== null && $definition['group'] !== $group) {
                 continue;
             }
             $value = config($key);
@@ -172,16 +172,17 @@ new #[Title('Settings')] class extends Component
 
     public function move(int $id, int $direction, ZoneService $zones): void
     {
-        $ids = Zone::query()->orderBy('sort_order')->orderBy('name')->pluck('id')->all();
+        $ids = array_values(array_map('intval', Zone::query()->orderBy('sort_order')->orderBy('name')->pluck('id')->all()));
         $position = array_search($id, $ids, true);
         $swap = $position === false ? false : $position + $direction;
         if ($swap === false || ! isset($ids[$swap])) {
             return;
         }
         [$ids[$position], $ids[$swap]] = [$ids[$swap], $ids[$position]];
-        $zones->reorder($ids, Auth::user());
+        $zones->reorder(array_values($ids), Auth::user());
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $saved = Settings::saved();

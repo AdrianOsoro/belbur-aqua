@@ -55,7 +55,8 @@ new #[Title('Messages')] class extends Component
         }
         $queued = $messenger->retry($message);
         // Skipped as out of date on the way: say why, not just "cannot be sent".
-        $skipped = $message->fresh()?->status === SmsMessage::SKIPPED ? $message->fresh()?->error : null;
+        $fresh = $message->fresh();
+        $skipped = $fresh?->status === SmsMessage::SKIPPED ? $fresh->error : null;
         $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: match (true) {
             $queued => 'Message queued to send again.',
             $skipped !== null => (string) $skipped,
@@ -106,6 +107,7 @@ new #[Title('Messages')] class extends Component
         $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.'.$messenger->leftOutNote());
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $messages = SmsMessage::query()->with('customer:id,name,customer_number')->latest('id');

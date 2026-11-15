@@ -64,6 +64,7 @@ new class extends Component
         }
     }
 
+    /** @return array<string, mixed> */
     public function with(
         AccountService $accountService
     ): array {

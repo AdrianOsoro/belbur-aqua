@@ -141,6 +141,7 @@ new class extends Component
     #[On('account-adjustment-recorded')]
     public function refresh(): void {}
 
+    /** @return array<string, mixed> */
     public function with(CollectionAgreementService $service): array
     {
         $plan = PaymentArrangement::query()->with('instalments')->where('customer_id', $this->customerId)

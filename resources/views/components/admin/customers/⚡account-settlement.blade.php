@@ -81,7 +81,7 @@ new class extends Component
             $now = app(AccountService::class)->accountBalance($customer);
             if (isset($e->errors()['amount']) && $this->openedBalance !== '' && Decimal::compare($now, $this->openedBalance) !== 0) {
                 $this->dispatch('account-adjustment-recorded');
-                throw \Illuminate\Validation\ValidationException::withMessages(['amount' => collect($e->errors()['amount'])->first()
+                throw \Illuminate\Validation\ValidationException::withMessages(['amount' => ($e->errors()['amount'][0] ?? '')
                     .' The account changed since you opened this (perhaps another administrator recorded a refund, write-off or payment): check the figures again.']);
             }
             throw $e;

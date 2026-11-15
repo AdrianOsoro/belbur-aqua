@@ -209,6 +209,7 @@ new class extends Component
     }
 
 
+    /** @return array<string, mixed> */
     public function with(MeterReadings $readings): array
     {
         if (! $this->showForm) {
@@ -255,7 +256,7 @@ new class extends Component
                 'currentReading' => $this->oldMeterFinalReading,
             ]),
             'correctionUrl' => route('admin.readings.corrections', [
-                'search' => $existingBill ? '#'.$existingBill->meter_reading_id : ($installation?->meter?->meter_number ?? ''),
+                'search' => $existingBill ? '#'.$existingBill->meter_reading_id : ($installation->meter->meter_number ?? ''),
             ]),
             'accountUrl' => $installation?->connection ? route('admin.billing.accounts.show', $installation->connection->customer_id) : null,
         ];

@@ -213,6 +213,7 @@ new class extends Component
         $this->replacementToken = null;
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $customer = Customer::query()

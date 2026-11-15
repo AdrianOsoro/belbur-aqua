@@ -281,9 +281,9 @@ new class extends Component
 
             return false;
         }
-        if ($existing !== null && isset($existing['message']) && ($existing['confirm'] === null || ! $this->differentPayment)) {
+        if ($existing !== null && isset($existing['message']) && (($existing['confirm'] ?? null) === null || ! $this->differentPayment)) {
             // (The notice under the field already explains it.)
-            $this->addError('transactionReference', $existing['confirm'] === null ? 'This receipt cannot be recorded.' : 'Tick the box below to confirm, or change the reference.');
+            $this->addError('transactionReference', ($existing['confirm'] ?? null) === null ? 'This receipt cannot be recorded.' : 'Tick the box below to confirm, or change the reference.');
 
             return false;
         }
@@ -310,7 +310,7 @@ new class extends Component
     /**
      * The payment already carrying the typed reference, described for the warning; null when unused.
      *
-     * @return array{label: string, same_customer: bool}|null
+     * @return array{label: string, same_customer: bool, message?: string, confirm?: string|null}|null
      */
     private function paymentWithReference(): ?array
     {
@@ -352,6 +352,7 @@ new class extends Component
         ];
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerDirectory $directory, AccountService $accounts, PaymentService $payments): array
     {
 
@@ -367,7 +368,7 @@ new class extends Component
                 ->orderBy('billing_period')->orderBy('id')
                 ->paginate(20, pageName: 'billsPage')
                 ->through(function (Bill $bill) {
-                    $bill->outstanding_amount = $this->outstandingAmount($bill);
+                    $bill->setAttribute('outstanding_amount', $this->outstandingAmount($bill));
 
                     return $bill;
                 });
@@ -394,7 +395,7 @@ new class extends Component
             // Far more than is owed (and over KES 10,000): most likely a typo or the wrong customer. A warning, not a refusal.
             'muchMoreThanOwed' => $amountParsed !== null && Decimal::compare($amountParsed, '10000.00') > 0
                 && Decimal::compare($amountParsed, Decimal::multiply(Decimal::compare($balance, '0') > 0 ? $balance : '0.00', '3')) > 0,
-            'targetLabel' => $this->targetLabel($bills, $otherCharges),
+            'targetLabel' => $this->targetLabel($bills),
             'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
             'referenceInUse' => $this->paymentWithReference(),
             'allocationHistory' => $customer && $this->showAllocationHistory
@@ -412,12 +413,18 @@ new class extends Component
         ] + ($customer === null ? $this->today() : ['today' => collect(), 'todayTotals' => null, 'todayByMethod' => collect()]);
     }
 
-    private function targetLabel($bills, $otherCharges): string
+    /** @param  iterable<int, Bill>  $bills  the customer's unpaid bills on screen */
+    private function targetLabel(iterable $bills): string
     {
         if ($this->selectedBillId) {
-            $bill = collect($bills instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator ? $bills->items() : $bills)->firstWhere('id', $this->selectedBillId);
+            // A loop, not collect(): collecting a paginator gives its page array, not its bills.
+            foreach ($bills as $bill) {
+                if ($bill->id === $this->selectedBillId) {
+                    return 'Water bill '.$bill->bill_number.', then oldest charges';
+                }
+            }
 
-            return 'Water bill '.($bill?->bill_number ?? '#'.$this->selectedBillId).', then oldest charges';
+            return 'Water bill #'.$this->selectedBillId.', then oldest charges';
         }
         foreach (['reconnection_request_id' => [$this->selectedReconnectionRequestId, 'Reconnection fee'], 'service_fee_id' => [$this->selectedServiceFeeId, 'New service fee'], 'account_adjustment_id' => [$this->selectedAdjustmentId, 'Opening balance / debit']] as $type => [$id, $label]) {
             if ($id) {

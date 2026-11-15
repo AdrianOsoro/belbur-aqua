@@ -126,6 +126,7 @@ new class extends Component
         return app(\App\Services\ConsumptionCheck::class)->previousReading($installation);
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerDirectory $directory): array
     {
         $connection = $this->connectionId ? Connection::query()->with(['serviceFee', 'meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter')])->find($this->connectionId) : null;

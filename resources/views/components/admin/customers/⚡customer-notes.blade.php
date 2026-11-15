@@ -55,6 +55,7 @@ new class extends Component
         return CustomerNote::query()->where('customer_id', $this->customerId)->findOrFail($noteId);
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $notes = CustomerNote::query()->with('author:id,name')->where('customer_id', $this->customerId)

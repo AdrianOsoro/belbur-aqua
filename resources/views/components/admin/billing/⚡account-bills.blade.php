@@ -18,6 +18,7 @@ new class extends Component
 
     public int $customerId;
 
+    /** @return array<string, mixed> */
     public function with(
         AccountService $accountService
     ): array {

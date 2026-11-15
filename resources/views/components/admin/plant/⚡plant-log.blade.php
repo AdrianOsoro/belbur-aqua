@@ -48,6 +48,7 @@ new #[Title('Plant log')] class extends Component
         $this->dispatch('toast', message: $entry->outOfRange() ? 'Logged. The result is out of range, so an urgent job was raised.' : 'Logged.', type: $entry->outOfRange() ? 'error' : 'success');
     }
 
+    /** @return array<string, mixed> */
     public function with(PlantLogService $service): array
     {
         $groups = array_keys(array_filter(PlantLogEntry::MEASURES, fn ($m) => $this->group === '' || $m['group'] === $this->group));
