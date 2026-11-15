@@ -177,7 +177,7 @@ it('moves on to the next meter on the walk list after saving a reading', functio
         ->assertSee('Now showing the next meter on the list')
         // The figure just saved stays visible, so a typo can still be caught; the next form gets focus.
         ->assertSee('Saved 15 m³ (5.0 m³ used) for')
-        ->assertDispatched('reading-form-opened')
+        ->assertDispatched('reading-form-opened')->assertDispatched('reading-saved')
         // Agents are told what a missing photo costs: the bill text waits for the office.
         ->assertSee('Without a photo the text waits for the office');
 });

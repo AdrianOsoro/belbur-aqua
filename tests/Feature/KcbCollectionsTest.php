@@ -125,6 +125,10 @@ it('splits and assigns from suggestions on the M-Pesa page', function () {
         ->call('startSplit', $split->id)
         ->set('parts.0.customer', 'cus-0102')->set('parts.0.amount', '1,000')
         ->set('parts.1.customer', 'CON-CUS-0103')->set('parts.1.amount', '100')
+        // Who each number is, and what is left, before anything is recorded.
+        ->assertSee('→ '.Customer::query()->where('customer_number', 'CUS-0102')->value('name').' (CUS-0102)')
+        ->assertSee('KES 1,100.00 entered of KES 1,200.00: KES 100.00 left to place.')
+        ->set('parts.2.customer', 'CUS-9999')->assertSee('No customer has this number.')->set('parts.2.customer', '')
         ->call('split')->assertHasErrors('split')
         ->set('parts.1.amount', '200')->call('split')->assertHasNoErrors();
 

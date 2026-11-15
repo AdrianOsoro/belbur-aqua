@@ -305,6 +305,7 @@ new class extends Component
                 $this->dispatch('toast', message: $this->successMessage, type: 'success');
             }
             $this->billNumber = $bill?->bill_number;
+            $this->dispatch('reading-saved', connection: $connection->id); // the kept draft is no longer needed
             $this->pendingConfirmation = [];
             $savedValue = str_contains($this->currentReading, '.') ? rtrim(rtrim($this->currentReading, '0'), '.') : $this->currentReading;
             $savedUse = $bill !== null ? ' ('.\App\Support\Decimal::format((string) $bill->consumption, 1).' m³ used)' : '';
@@ -703,6 +704,13 @@ new class extends Component
     @endcannot
     @error('billingPeriod')<flux:text class="-mt-3 text-red-600">{{ $message }}</flux:text>@enderror
 
+    {{-- The typed reading is kept in this browser tab until it is saved: a session that expired over lunch made
+         Save reload the page, and the number typed at the meter was lost. Restored if this meter opens empty again. --}}
+    <div wire:key="reading-draft-{{ $selectedConnectionId }}"
+        x-data="{ key: 'belbur-reading-{{ $selectedConnectionId }}' }"
+        x-init="try { const kept = sessionStorage.getItem(key); if (kept && ! $wire.currentReading) { $wire.currentReading = kept } } catch (e) {}"
+        x-on:input="if ($event.target.closest('[data-reading-input]')) { try { sessionStorage.setItem(key, $event.target.value) } catch (e) {} }"
+        x-on:reading-saved.window="try { sessionStorage.removeItem('belbur-reading-' + $event.detail.connection) } catch (e) {}">
     <flux:input
         wire:model="currentReading"
         data-reading-input
@@ -714,6 +722,7 @@ new class extends Component
         label="Meter reading (m³)"
         placeholder="Number shown on the meter"
     />
+    </div>
 
     {{-- Live check while typing: water used since the last bill, and a warning for unlikely numbers.
          Advice only; the server still decides what can be saved. --}}
