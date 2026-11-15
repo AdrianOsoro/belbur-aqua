@@ -390,7 +390,7 @@ new #[Title('Bill texts to approve')] class extends Component
 
     <flux:modal name="confirm-send-bill-texts" class="w-full max-w-md">
         <div class="space-y-4">
-            <flux:heading size="lg">Send {{ number_format(count($sendIds)) }} bill {{ Str::plural('text', count($sendIds)) }}?</flux:heading>
+            <flux:heading level="2" size="lg">Send {{ number_format(count($sendIds)) }} bill {{ Str::plural('text', count($sendIds)) }}?</flux:heading>
             <flux:text>
                 @if ($sending === 'normal')
                     Only the texts whose reading looks normal. Those marked to check stay here.
@@ -410,7 +410,7 @@ new #[Title('Bill texts to approve')] class extends Component
 
     <flux:modal name="edit-bill-text" class="w-full max-w-lg">
         <form wire:submit="saveEdit" class="space-y-4">
-            <flux:heading size="lg">Edit bill text</flux:heading>
+            <flux:heading level="2" size="lg">Edit bill text</flux:heading>
             <flux:text>An edited text is sent exactly as written. To fix a wrong reading, correct the reading instead: the bill and an unedited text update themselves.</flux:text>
             <flux:textarea wire:model.live.debounce.300ms="editBody" rows="7" label="Text" />
             {{-- Counted as it will be sent (plain characters), so the cost shows before saving, not only on refusal. --}}

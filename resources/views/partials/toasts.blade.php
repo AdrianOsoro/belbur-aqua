@@ -27,6 +27,14 @@
         transition: opacity 0.2s ease, transform 0.2s ease;
     }
 
+    .ba-toast { display: flex; align-items: flex-start; gap: 12px; }
+    .ba-toast > span { flex: 1; }
+    .ba-toast-close {
+        background: none; border: 0; color: inherit; cursor: pointer; font-size: 18px; line-height: 1;
+        opacity: 0.8; padding: 0 2px; min-width: 24px; min-height: 24px;
+    }
+    .ba-toast-close:hover, .ba-toast-close:focus-visible { opacity: 1; }
+
     .ba-toast.is-visible {
         opacity: 1;
         transform: translateY(0);
@@ -46,17 +54,33 @@
 <script>
     (function () {
         const container = document.getElementById('ba-toast-container');
+        // An error stays until closed and is announced at once: one gone after 3 seconds (a refused save) was
+        // missed. Others stay long enough to read, longer for longer messages; every toast can be closed.
         window.baToast = function (message, type) {
             type = type || 'success';
             const toast = document.createElement('div');
             toast.className = 'ba-toast ba-toast--' + type;
-            toast.textContent = message;
+            if (type === 'error') {
+                toast.setAttribute('role', 'alert');
+            }
+            const text = document.createElement('span');
+            text.textContent = message;
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'ba-toast-close';
+            close.setAttribute('aria-label', 'Close message');
+            close.textContent = '×';
+            toast.append(text, close);
             container.appendChild(toast);
             requestAnimationFrame(() => toast.classList.add('is-visible'));
-            setTimeout(() => {
+            const dismiss = () => {
                 toast.classList.remove('is-visible');
                 setTimeout(() => toast.remove(), 250);
-            }, 3200);
+            };
+            close.addEventListener('click', dismiss);
+            if (type !== 'error') {
+                setTimeout(dismiss, Math.min(12000, Math.max(type === 'warning' ? 6000 : 3200, String(message).length * 60)));
+            }
         };
 
         document.addEventListener('livewire:init', () => {

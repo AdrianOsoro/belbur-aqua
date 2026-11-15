@@ -229,7 +229,7 @@ new class extends Component
     <flux:modal name="collections-plan" class="w-full max-w-lg">
         <form wire:submit="createPlan" class="space-y-4">
             @if ($promise)
-                <flux:heading size="lg">Promise to pay</flux:heading>
+                <flux:heading level="2" size="lg">Promise to pay</flux:heading>
                 <flux:text>Until the date (and {{ CollectionAgreementService::GRACE_DAYS }} grace days) they get no overdue reminders and are not listed for disconnection. When the money comes in the promise closes by itself; if it does not, it shows on the Today list for a call and collections resume.</flux:text>
                 {{-- Keyed apart from the plan's fields: unkeyed, the page reused the plan's Instalments box as "Pay by",
                      and the date showed empty. --}}
@@ -238,7 +238,7 @@ new class extends Component
                     <flux:input wire:model.live="planFirstDue" type="date" label="Pay by" />
                 </div>
             @else
-            <flux:heading size="lg">Agree a payment plan</flux:heading>
+            <flux:heading level="2" size="lg">Agree a payment plan</flux:heading>
             <flux:text>While the customer keeps to the plan they get no overdue reminders and are not listed for disconnection. New bills must still be paid on top. A missed instalment ends the plan.</flux:text>
             <div class="grid gap-3 sm:grid-cols-2" wire:key="plan-fields">
                 <flux:input wire:model.live.debounce.400ms="planTotal" type="number" step="0.01" label="Amount the plan clears (KES)" />
@@ -270,7 +270,7 @@ new class extends Component
     <flux:modal name="collections-end-plan" class="w-full max-w-md">
         @if ($plan)
             <form wire:submit="cancelPlan({{ $plan->id }})" class="space-y-4">
-                <flux:heading size="lg">End payment plan</flux:heading>
+                <flux:heading level="2" size="lg">End payment plan</flux:heading>
                 <flux:text>The customer returns to normal reminders and the disconnection rule.</flux:text>
                 <flux:input wire:model="endReason" label="Reason" />
                 <div class="flex justify-end gap-2">
@@ -283,7 +283,7 @@ new class extends Component
 
     <flux:modal name="collections-hold" class="w-full max-w-md">
         <form wire:submit="createHold" class="space-y-4">
-            <flux:heading size="lg">Pause collections</flux:heading>
+            <flux:heading level="2" size="lg">Pause collections</flux:heading>
             <flux:text>No overdue reminders or disconnection listing until the date you choose (at most 90 days). Use it for a disputed bill under investigation or a hardship you have agreed to wait for.</flux:text>
             <flux:input wire:model="holdUntil" type="date" label="Until" />
             <flux:input wire:model="holdReason" label="Reason" placeholder="e.g. Customer disputes October bill; meter being tested" />

@@ -97,7 +97,7 @@ new class extends Component
     <flux:modal name="account-settlement" class="w-full max-w-md">
         @if ($mode !== '')
             <form wire:submit="save" class="space-y-4">
-                <flux:heading size="lg">{{ $mode === 'writeoff' ? 'Write off debt' : 'Refund credit' }}</flux:heading>
+                <flux:heading level="2" size="lg">{{ $mode === 'writeoff' ? 'Write off debt' : 'Refund credit' }}</flux:heading>
                 @if ($mode === 'writeoff')
                     <flux:text>For debt you have decided not to collect: the customer has left, died, or cannot be traced. It reduces the balance and shows as a write-off on the statement and in the financial report. It cannot be undone except with a new debit adjustment.</flux:text>
                 @else

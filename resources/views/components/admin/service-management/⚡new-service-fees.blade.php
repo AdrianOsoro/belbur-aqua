@@ -386,7 +386,7 @@ new class extends Component
                 <div class="overflow-hidden rounded-xl border bg-white dark:bg-zinc-900">
 
                     <div class="border-b px-5 py-4">
-                        <flux:heading size="lg">
+                        <flux:heading level="2" size="lg">
                             Service fees requiring attention
                         </flux:heading>
 
@@ -498,7 +498,7 @@ new class extends Component
 
                             <div>
 
-                                <flux:heading size="lg">
+                                <flux:heading level="2" size="lg">
                                     {{ $selectedConnection->customer->name }}
                                 </flux:heading>
 
@@ -548,7 +548,7 @@ new class extends Component
 
                         <div class="rounded-xl border bg-white p-5 dark:bg-zinc-900">
 
-                            <flux:heading size="lg">
+                            <flux:heading level="2" size="lg">
                                 Create new service fee
                             </flux:heading>
 
@@ -633,7 +633,7 @@ new class extends Component
 
                             <div class="flex flex-wrap items-center justify-between gap-3">
 
-                                <flux:heading size="lg">
+                                <flux:heading level="2" size="lg">
                                     New service fee
                                 </flux:heading>
 
@@ -715,7 +715,7 @@ new class extends Component
                                  checks, confirmation step and receipt as every other payment. --}}
                             <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5">
                                 <div>
-                                    <flux:heading size="lg">Record a payment</flux:heading>
+                                    <flux:heading level="2" size="lg">Record a payment</flux:heading>
                                     <flux:text class="mt-1">Remaining balance: <x-ui.money :amount="(string) ($balance)" /></flux:text>
                                 </div>
                                 <flux:button variant="primary" icon="banknotes"
@@ -733,7 +733,7 @@ new class extends Component
 
                             <div class="border-b px-5 py-4">
 
-                                <flux:heading size="lg">
+                                <flux:heading level="2" size="lg">
                                     Payment history
                                 </flux:heading>
 

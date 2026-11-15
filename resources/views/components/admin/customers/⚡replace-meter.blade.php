@@ -304,7 +304,7 @@ new class extends Component
 
             <div>
 
-                <flux:heading size="lg">
+                <flux:heading level="2" size="lg">
                     Replace meter
                 </flux:heading>
 

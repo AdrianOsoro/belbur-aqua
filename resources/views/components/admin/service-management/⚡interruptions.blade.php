@@ -180,7 +180,7 @@ new #[Title('Interruptions')] class extends Component
     @endif
 
     <section class="space-y-3" aria-labelledby="current-heading">
-        <flux:heading id="current-heading" size="lg">Current and upcoming</flux:heading>
+        <flux:heading level="2" id="current-heading" size="lg">Current and upcoming</flux:heading>
         @forelse ($unresolved as $interruption)
             <div wire:key="int-{{ $interruption->id }}" @class(['rounded-xl border p-4', 'border-red-200 bg-red-50' => $interruption->hasStarted(), 'border-amber-200 bg-amber-50' => ! $interruption->hasStarted()])>
                 <div class="flex flex-wrap items-start justify-between gap-3">
@@ -207,7 +207,7 @@ new #[Title('Interruptions')] class extends Component
 
     @if ($hours !== [])
         <section class="space-y-2" aria-labelledby="hours-heading">
-            <flux:heading id="hours-heading" size="lg">Hours without water, last 12 months</flux:heading>
+            <flux:heading level="2" id="hours-heading" size="lg">Hours without water, last 12 months</flux:heading>
             <div class="max-w-md overflow-hidden rounded-xl border bg-white">
                 <table class="ba-table w-full text-sm">
                     <tbody>
@@ -221,7 +221,7 @@ new #[Title('Interruptions')] class extends Component
     @endif
 
     <section class="space-y-2" aria-labelledby="past-heading">
-        <flux:heading id="past-heading" size="lg">Past interruptions</flux:heading>
+        <flux:heading level="2" id="past-heading" size="lg">Past interruptions</flux:heading>
         <div class="overflow-x-auto rounded-xl border bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <thead><tr><th>When</th><th>Zones</th><th>Cause</th><th class="text-right">Hours</th></tr></thead>

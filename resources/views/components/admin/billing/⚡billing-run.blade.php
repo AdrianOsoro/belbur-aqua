@@ -329,7 +329,7 @@ new class extends Component
     @endif
 
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="missing-readings">
-        <flux:heading id="missing-readings" size="lg">Missing billing readings · {{ $periodLabel }}</flux:heading>
+        <flux:heading level="2" id="missing-readings" size="lg">Missing billing readings · {{ $periodLabel }}</flux:heading>
         @if ($missing->total() === 0)
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
         @else
@@ -387,7 +387,7 @@ new class extends Component
         <section class="space-y-3 rounded-xl border border-sky-300 p-5" aria-labelledby="bill-texts">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <flux:heading id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
+                    <flux:heading level="2" id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
                     <flux:text class="mt-1">Check the wording, edit or skip any, then send. Texts you have not edited are refreshed with each account's latest balance when sent.
                         <a class="font-medium text-teal-700 underline" href="{{ route('admin.messages.bills', ['month' => $month]) }}" wire:navigate>Open the approval inbox</a>, which shows each reading next to the meter's usual use and marks the ones to check.</flux:text>
                 </div>
@@ -435,7 +435,7 @@ new class extends Component
 
     @if ($estimatedBills->total() > 0)
         <section class="space-y-3 rounded-xl border border-amber-300 p-5" aria-labelledby="estimated-bills">
-            <flux:heading id="estimated-bills" size="lg">Bills on estimated readings · {{ $periodLabel }}</flux:heading>
+            <flux:heading level="2" id="estimated-bills" size="lg">Bills on estimated readings · {{ $periodLabel }}</flux:heading>
             <flux:text>These meters were not read; their bills use an estimate. Read them next month: the actual reading settles the difference, and an estimate that was too high is lowered automatically.</flux:text>
             <div class="overflow-x-auto rounded-lg border">
                 <table class="ba-table-stack min-w-full text-left text-sm">
@@ -459,7 +459,7 @@ new class extends Component
 
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="month-close">
         @if ($summary['status'] === 'CLOSED')
-            <flux:heading id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
+            <flux:heading level="2" id="month-close" size="lg">Reopen {{ $periodLabel }}</flux:heading>
             <flux:text>Closed {{ $summary['billing_period']?->closed_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} by {{ $summary['billing_period']?->closedBy?->name ?? '—' }}. Reopening allows new bills and corrections for this month again.</flux:text>
             <flux:textarea wire:model="reason" label="Reason for reopening" rows="2" />
             <flux:modal.trigger name="confirm-reopen-month">
@@ -470,7 +470,7 @@ new class extends Component
                 <p>The reopening and your reason are kept in the month's history.</p>
             </x-ui.confirm>
         @else
-            <flux:heading id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
+            <flux:heading level="2" id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
             <flux:text>After closing, no new bills can be issued for this month and readings that would change its bills cannot be corrected. Corrections then belong in an account adjustment in an open month.</flux:text>
             @if (! $roundDone)
                 <x-ui.notice variant="info">{{ $roundNotice['close'] }}</x-ui.notice>
@@ -499,7 +499,7 @@ new class extends Component
 
     @if ($events->isNotEmpty())
         <section class="space-y-2 rounded-xl border p-5" aria-labelledby="month-history">
-            <flux:heading id="month-history" size="lg">History</flux:heading>
+            <flux:heading level="2" id="month-history" size="lg">History</flux:heading>
             <ul class="divide-y text-sm">
                 @foreach ($events as $event)
                     <li class="py-2" wire:key="event-{{ $event->id }}">

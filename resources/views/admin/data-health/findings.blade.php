@@ -7,7 +7,7 @@
     <div class="space-y-3 border-b p-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
-                <flux:heading id="findings-heading" size="lg">{{ $check->label() }}</flux:heading>
+                <flux:heading level="2" id="findings-heading" size="lg">{{ $check->label() }}</flux:heading>
                 <flux:text class="mt-1">{{ $check->description() }}</flux:text>
             </div>
             @if ($c['count'] > 0)

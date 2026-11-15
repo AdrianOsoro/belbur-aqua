@@ -325,7 +325,7 @@ new class extends Component
         x-on:livewire-upload-error="uploading = false"
         x-on:livewire-upload-cancel="uploading = false"
         class="space-y-4 rounded-xl border p-5">
-        <flux:heading size="lg">1. Upload a file</flux:heading>
+        <flux:heading level="2" size="lg">1. Upload a file</flux:heading>
         <flux:text>An .xlsx workbook with a <strong>Customers</strong> sheet, or a .csv using the template columns. Headers on row 1 or 3. Maximum {{ $maxUploadMiB }} MiB.</flux:text>
         <flux:input type="file" wire:model="upload" accept=".xlsx,.csv" label="Customer workbook or CSV" />
         <div class="flex flex-wrap gap-3">
@@ -341,7 +341,7 @@ new class extends Component
         <section class="space-y-5 rounded-xl border p-5" aria-labelledby="import-review">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <flux:heading id="import-review" size="lg">2. Review and import</flux:heading>
+                    <flux:heading level="2" id="import-review" size="lg">2. Review and import</flux:heading>
                     <flux:text class="mt-1 break-all">{{ $batch->source_name }} · uploaded {{ $batch->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</flux:text>
                 </div>
                 <flux:button size="sm" variant="ghost" wire:click="clearBatch">Close</flux:button>
@@ -466,7 +466,7 @@ new class extends Component
         @if ($results->isNotEmpty())
             <section class="space-y-4 rounded-xl border p-5" aria-labelledby="import-results">
                 <div>
-                    <flux:heading id="import-results" size="lg">Last import of this file</flux:heading>
+                    <flux:heading level="2" id="import-results" size="lg">Last import of this file</flux:heading>
                     <flux:text class="mt-1">
                         {{ $results->first()->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} ·
                         {{ $resultCounts['CREATED'] ?? 0 }} created ·
@@ -505,7 +505,7 @@ new class extends Component
 
     {{-- Recent uploads --}}
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="recent-imports">
-        <flux:heading id="recent-imports" size="lg">Recent uploads</flux:heading>
+        <flux:heading level="2" id="recent-imports" size="lg">Recent uploads</flux:heading>
         <ul class="divide-y">
             @forelse ($recentBatches as $recent)
                 <li wire:key="recent-{{ $recent->id }}" class="flex flex-wrap items-center justify-between gap-3 py-3">

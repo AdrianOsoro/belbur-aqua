@@ -306,7 +306,7 @@ new class extends Component
                 class="flex items-start justify-between gap-4"
             >
                 <div>
-                    <flux:heading size="lg">
+                    <flux:heading level="2" size="lg">
                         Correct reading
                     </flux:heading>
 
@@ -787,7 +787,7 @@ new class extends Component
             class="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
         >
             <div class="border-b p-5 dark:border-zinc-700">
-                <flux:heading size="lg">
+                <flux:heading level="2" size="lg">
                     Meter readings
                 </flux:heading>
 

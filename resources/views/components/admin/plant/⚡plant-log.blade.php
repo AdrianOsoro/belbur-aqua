@@ -100,7 +100,7 @@ new #[Title('Plant log')] class extends Component
     </form>
 
     <section class="space-y-2" aria-labelledby="costs-heading">
-        <flux:heading id="costs-heading" size="lg">Running cost per cubic metre</flux:heading>
+        <flux:heading level="2" id="costs-heading" size="lg">Running cost per cubic metre</flux:heading>
         <flux:text>Electricity, fuel, chemicals and repairs logged each month, divided by the water pumped (source meters) and the water billed to customers.</flux:text>
         <div class="overflow-x-auto rounded-xl border bg-white">
             <table class="ba-table w-full text-sm">
@@ -124,7 +124,7 @@ new #[Title('Plant log')] class extends Component
 
     <section class="space-y-2" aria-labelledby="log-heading">
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <flux:heading id="log-heading" size="lg">Log</flux:heading>
+            <flux:heading level="2" id="log-heading" size="lg">Log</flux:heading>
             <flux:select wire:model.live="group" size="sm" class="w-48" aria-label="Show log entries for">
                 <flux:select.option value="">Everything</flux:select.option>
                 <flux:select.option value="running">Running</flux:select.option>

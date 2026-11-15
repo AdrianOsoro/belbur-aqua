@@ -186,7 +186,7 @@ new class extends Component
     {{-- Where the water went --}}
     <section class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="flow-heading">
         <div>
-            <flux:heading id="flow-heading" size="lg">Where the water went in {{ $period->format('F Y') }}</flux:heading>
+            <flux:heading level="2" id="flow-heading" size="lg">Where the water went in {{ $period->format('F Y') }}</flux:heading>
             <flux:text class="mt-1">From the borehole, through storage and the bulk supply meter, to customers' taps.</flux:text>
         </div>
         <x-chart.water-flow :balance="$s" :colors="$colors" />
@@ -204,7 +204,7 @@ new class extends Component
     <div class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
         <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="trend-heading">
             <div>
-                <flux:heading id="trend-heading" size="lg">Extracted and billed, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
+                <flux:heading level="2" id="trend-heading" size="lg">Extracted and billed, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
                 <flux:text class="mt-1">The gap between the lines is water that earned nothing.</flux:text>
             </div>
             <x-chart.line :labels="$monthLabels" unit="m3" caption="Water extracted and billed by month (m³)"
@@ -216,7 +216,7 @@ new class extends Component
 
         <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="nrw-heading">
             <div>
-                <flux:heading id="nrw-heading" size="lg">Non-revenue water, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
+                <flux:heading level="2" id="nrw-heading" size="lg">Non-revenue water, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
                 <flux:text class="mt-1">Share of extracted water that was never billed. Lower is better.</flux:text>
             </div>
             <x-chart.columns :labels="$monthLabels" unit="pct" caption="Non-revenue water by month (%)" :highlight="count($history) - 1"
@@ -227,7 +227,7 @@ new class extends Component
     <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="money-heading">
         <div class="flex flex-wrap items-start justify-between gap-4">
             <div>
-                <flux:heading id="money-heading" size="lg">Billed and paid, last {{ count($billing) }} {{ Str::plural('month', count($billing)) }}</flux:heading>
+                <flux:heading level="2" id="money-heading" size="lg">Billed and paid, last {{ count($billing) }} {{ Str::plural('month', count($billing)) }}</flux:heading>
                 <flux:text class="mt-1">Each month's water bills and how much of them has been paid so far.</flux:text>
             </div>
             <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
@@ -246,7 +246,7 @@ new class extends Component
     <div class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
         <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="zone-heading">
             <div>
-                <flux:heading id="zone-heading" size="lg">Water billed by zone, {{ $period->format('F Y') }}</flux:heading>
+                <flux:heading level="2" id="zone-heading" size="lg">Water billed by zone, {{ $period->format('F Y') }}</flux:heading>
                 <flux:text class="mt-1">Largest first.</flux:text>
             </div>
             <x-chart.bars :rows="collect($zones)->map(fn ($z) => ['label' => $z['zone'], 'value' => (float) $z['m3'], 'note' => $z['connections'].' '.Str::plural('connection', $z['connections'])])->all()"
@@ -255,7 +255,7 @@ new class extends Component
 
         <section class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="usage-heading">
             <div>
-                <flux:heading id="usage-heading" size="lg">How much households used, {{ $period->format('F Y') }}</flux:heading>
+                <flux:heading level="2" id="usage-heading" size="lg">How much households used, {{ $period->format('F Y') }}</flux:heading>
                 <flux:text class="mt-1">Number of bills by water used (m³).</flux:text>
             </div>
             <x-chart.columns :labels="collect($bands)->pluck('label')->all()" unit="count" label-heading="Water used (m³)" caption="Bills by water used in {{ $period->format('F Y') }}"

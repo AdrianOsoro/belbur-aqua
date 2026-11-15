@@ -127,7 +127,7 @@ new class extends Component
 
     <div class="grid gap-5 lg:grid-cols-2">
         <section class="space-y-2">
-            <flux:heading size="lg">By method</flux:heading>
+            <flux:heading level="2" size="lg">By method</flux:heading>
             <div class="overflow-hidden rounded-xl border bg-white">
                 <table class="ba-table w-full text-sm">
                     <tbody>
@@ -141,7 +141,7 @@ new class extends Component
             </div>
         </section>
         <section class="space-y-2">
-            <flux:heading size="lg">By who recorded it</flux:heading>
+            <flux:heading level="2" size="lg">By who recorded it</flux:heading>
             <div class="overflow-hidden rounded-xl border bg-white">
                 <table class="ba-table w-full text-sm">
                     <tbody>
@@ -158,7 +158,7 @@ new class extends Component
 
     @if ($data['reversals']->isNotEmpty())
         <section class="space-y-2">
-            <flux:heading size="lg">Reversed or moved</flux:heading>
+            <flux:heading level="2" size="lg">Reversed or moved</flux:heading>
             <ul class="divide-y rounded-xl border bg-white text-sm">
                 @foreach ($data['reversals'] as $row)
                     <li class="flex justify-between gap-2 px-3 py-2"><span>{{ $row->payment_number }} · {{ $row->customer_number }} · {{ $row->transferred_to_payment_id ? 'moved' : 'reversed' }}: {{ $row->reversal_reason }}</span><x-ui.money :amount="(string) $row->amount" /></li>
@@ -168,7 +168,7 @@ new class extends Component
     @endif
 
     <section class="space-y-3">
-        <flux:heading size="lg">Cash banked</flux:heading>
+        <flux:heading level="2" size="lg">Cash banked</flux:heading>
         @foreach ($data['deposits'] as $deposit)
             <div class="text-sm" wire:key="deposit-{{ $deposit->id }}">
                 <x-ui.money :amount="(string) $deposit->amount" /> · {{ $deposit->bank_reference }} · {{ $deposit->by }}@if ($deposit->notes) · {{ $deposit->notes }}@endif
@@ -195,7 +195,7 @@ new class extends Component
     </section>
 
     <section class="space-y-2 border-t pt-4">
-        <flux:heading size="lg">For the accountant</flux:heading>
+        <flux:heading level="2" size="lg">For the accountant</flux:heading>
         <flux:text>A month's charges and receipts by day, as a spreadsheet: water billed, fees, adjustments, write-offs, refunds, money received by method (net of reversals) and cash banked.</flux:text>
         <div class="flex items-end gap-2">
             <flux:input type="month" wire:model="journalMonth" label="Month" />

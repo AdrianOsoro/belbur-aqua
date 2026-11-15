@@ -271,7 +271,7 @@ new class extends Component
     {{-- Recent months --}}
     <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="source-history">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
-            <flux:heading id="source-history" size="lg">Recent months</flux:heading>
+            <flux:heading level="2" id="source-history" size="lg">Recent months</flux:heading>
             @if ($canManage)
                 <div class="flex flex-wrap gap-2">
                     @foreach ($rows as $row)
@@ -319,7 +319,7 @@ new class extends Component
     @if ($canManage)
         <flux:modal name="correct-source-reading" class="w-full max-w-md">
             <form wire:submit="saveCorrection" class="space-y-4">
-                <flux:heading size="lg">Correct {{ $correcting?->meter->name }} reading</flux:heading>
+                <flux:heading level="2" size="lg">Correct {{ $correcting?->meter->name }} reading</flux:heading>
                 @if ($correcting)
                     <flux:text>{{ $correcting->period->format('F Y') }} · currently {{ Decimal::quantity((string) $correcting->reading_value) }}@if ($correcting->original_value) · first recorded as {{ Decimal::quantity((string) $correcting->original_value) }}@endif</flux:text>
                 @endif
@@ -336,7 +336,7 @@ new class extends Component
 
         <flux:modal name="source-meter-opening" class="w-full max-w-md">
             <form wire:submit="saveOpening" class="space-y-4">
-                <flux:heading size="lg">{{ $openingMeter?->name }} opening reading</flux:heading>
+                <flux:heading level="2" size="lg">{{ $openingMeter?->name }} opening reading</flux:heading>
                 <flux:text>The number on the meter when it was first used. The first month's volume is measured from it.</flux:text>
                 <flux:input wire:model="openingReading" type="number" step="0.0001" min="0" label="Opening reading (m³)" />
                 <flux:input wire:model="installedOn" type="date" label="Date first used (optional)" :max="$maxDate" />

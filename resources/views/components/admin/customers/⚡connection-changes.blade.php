@@ -147,7 +147,7 @@ new class extends Component
     <flux:modal name="connection-change" class="w-full max-w-lg">
         @if ($action !== '')
             <form wire:submit="save" class="space-y-4">
-                <flux:heading size="lg">{{ $titles[$action] ?? '' }}@if ($connection) · {{ $connection->connection_number }}@endif</flux:heading>
+                <flux:heading level="2" size="lg">{{ $titles[$action] ?? '' }}@if ($connection) · {{ $connection->connection_number }}@endif</flux:heading>
 
                 @if ($action === 'apply')
                     <flux:text>Records the application before anything is installed. Assess the new-service fee on New connections, then install the meter from this card. An installation job is added to Jobs.</flux:text>

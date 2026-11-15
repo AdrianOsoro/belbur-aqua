@@ -251,7 +251,7 @@ new class extends Component
 
         {{-- Data issues --}}
         <section class="space-y-3" aria-labelledby="issues-heading">
-            <flux:heading id="issues-heading" size="lg">Data issues</flux:heading>
+            <flux:heading level="2" id="issues-heading" size="lg">Data issues</flux:heading>
             @if ($openIssueChecks)
                 <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                     @foreach ($openIssueChecks as $key => $c)
@@ -273,7 +273,7 @@ new class extends Component
 
         {{-- System integrity --}}
         <section class="space-y-3" aria-labelledby="integrity-heading">
-            <flux:heading id="integrity-heading" size="lg">System integrity</flux:heading>
+            <flux:heading level="2" id="integrity-heading" size="lg">System integrity</flux:heading>
             @if ($failingIntegrity)
                 <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                     @foreach ($failingIntegrity as $key => $c)

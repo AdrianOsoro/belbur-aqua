@@ -25,7 +25,7 @@
     {{-- Everything waiting on the administrator, most urgent first. --}}
     <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="today-heading">
         <div class="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
-            <flux:heading id="today-heading" size="lg">Today</flux:heading>
+            <flux:heading level="2" id="today-heading" size="lg">Today</flux:heading>
             <span class="text-sm text-zinc-500">{{ $checklist === [] ? 'Nothing waiting' : count($checklist).' to do' }}</span>
         </div>
         @if ($checklist === [])
@@ -123,7 +123,7 @@
     <div class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-3">
         <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="to-read-heading">
             <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <flux:heading id="to-read-heading" size="lg">Meters still to read</flux:heading>
+                <flux:heading level="2" id="to-read-heading" size="lg">Meters still to read</flux:heading>
                 <a href="{{ route('admin.billing.run') }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">See all</a>
             </div>
             <ul class="divide-y divide-zinc-100">
@@ -143,7 +143,7 @@
 
         <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="overdue-heading">
             <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <flux:heading id="overdue-heading" size="lg">Overdue accounts</flux:heading>
+                <flux:heading level="2" id="overdue-heading" size="lg">Overdue accounts</flux:heading>
                 <a href="{{ route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH']) }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">All who owe</a>
             </div>
             <ul class="divide-y divide-zinc-100">
@@ -166,7 +166,7 @@
 
         <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="reconnect-heading">
             <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <flux:heading id="reconnect-heading" size="lg">Reconnections</flux:heading>
+                <flux:heading level="2" id="reconnect-heading" size="lg">Reconnections</flux:heading>
                 <a href="{{ route('admin.reconnections.index') }}" wire:navigate class="ba-touch-link text-sm font-medium text-[var(--ba-accent)] hover:underline">Reconnections</a>
             </div>
             <ul class="divide-y divide-zinc-100">

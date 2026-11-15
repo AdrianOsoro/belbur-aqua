@@ -7,7 +7,7 @@
 
 <flux:modal :name="$name" class="w-full max-w-lg">
     <div class="space-y-5">
-        <flux:heading size="lg">{{ $title }}</flux:heading>
+        <flux:heading level="2" size="lg">{{ $title }}</flux:heading>
         <div class="space-y-3 text-sm text-zinc-700">{{ $slot }}</div>
         @if ($errors->any())
             {{-- A rule the service rejected at save time; without this it would sit hidden behind the dialog. --}}

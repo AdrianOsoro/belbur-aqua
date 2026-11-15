@@ -79,7 +79,7 @@ new class extends Component
 
 <div class="space-y-6">
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="send-heading">
-        <flux:heading id="send-heading" size="lg">Send a text message</flux:heading>
+        <flux:heading level="2" id="send-heading" size="lg">Send a text message</flux:heading>
         @if ($phone === null)
             <x-ui.notice variant="warning">This customer has no usable mobile number, so messages cannot reach them. Add one on the Customers page.</x-ui.notice>
         @else
@@ -106,7 +106,7 @@ new class extends Component
     </section>
 
     <section class="space-y-3" aria-labelledby="history-heading">
-        <flux:heading id="history-heading" size="lg">Messages to this customer</flux:heading>
+        <flux:heading level="2" id="history-heading" size="lg">Messages to this customer</flux:heading>
         <ul class="divide-y rounded-xl border">
             @forelse ($messages as $message)
                 <li wire:key="customer-sms-{{ $message->id }}" class="space-y-1 p-4 text-sm">

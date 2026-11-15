@@ -453,7 +453,7 @@ new class extends Component
     {{-- 1. Customer --}}
     @if (! $selectedCustomer)
         <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="payment-customer">
-            <flux:heading id="payment-customer" size="lg">Customer</flux:heading>
+            <flux:heading level="2" id="payment-customer" size="lg">Customer</flux:heading>
             <flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, customer number, phone or connection" icon="magnifying-glass" />
             <div wire:loading.flex wire:target="search" class="items-center gap-2 text-sm text-zinc-500"><flux:icon.loading class="size-4" /> Searching…</div>
             @if (mb_strlen(trim($search)) >= 2)
@@ -481,7 +481,7 @@ new class extends Component
         <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="payments-today">
             <div class="flex flex-wrap items-baseline justify-between gap-3 border-b border-zinc-100 px-5 py-4">
                 <div>
-                    <flux:heading id="payments-today" size="lg">Recorded today</flux:heading>
+                    <flux:heading level="2" id="payments-today" size="lg">Recorded today</flux:heading>
                     <flux:text class="mt-1">
                         {{ number_format((int) $todayTotals->receipts) }} {{ Str::plural('payment', (int) $todayTotals->receipts) }} · <x-ui.money :amount="(string) $todayTotals->total" class="font-semibold text-zinc-900" />
                         @foreach ($todayByMethod as $todayMethod => $todayAmount) · {{ \App\Models\Payment::methodLabel($todayMethod) }} <x-ui.money :amount="(string) $todayAmount" />@endforeach
@@ -512,7 +512,7 @@ new class extends Component
         <section class="rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="payment-customer">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <flux:heading id="payment-customer" size="lg">{{ $selectedCustomer->name }}</flux:heading>
+                    <flux:heading level="2" id="payment-customer" size="lg">{{ $selectedCustomer->name }}</flux:heading>
                     <flux:text>{{ $selectedCustomer->customer_number }}@if ($selectedCustomer->phone) · {{ $selectedCustomer->phone }}@endif</flux:text>
                 </div>
                 <div class="flex gap-2">
@@ -544,7 +544,7 @@ new class extends Component
             {{-- 2. What the payment settles --}}
             <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-3" aria-labelledby="payment-target">
                 <div>
-                    <flux:heading id="payment-target" size="lg">What this payment pays</flux:heading>
+                    <flux:heading level="2" id="payment-target" size="lg">What this payment pays</flux:heading>
                     <flux:text class="mt-1">By default it pays the oldest unpaid charges first. Anything left over is kept as credit and used on the next bill.</flux:text>
                 </div>
 
@@ -625,7 +625,7 @@ new class extends Component
 
             {{-- 3. Payment details --}}
             <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
-                <flux:heading id="payment-details" size="lg">Payment details</flux:heading>
+                <flux:heading level="2" id="payment-details" size="lg">Payment details</flux:heading>
                 <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
                 @error('confirmRepeat')<div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><flux:checkbox wire:model="confirmRepeat" label="This is another payment" /></div>@enderror
                 <flux:select wire:model="method" label="Method">

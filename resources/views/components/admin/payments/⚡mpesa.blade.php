@@ -349,7 +349,7 @@ new #[Title('M-Pesa payments')] class extends Component
     {{-- 1. Upload --}}
     @if (! $import)
         <form wire:submit="readStatement" class="space-y-3 rounded-xl border p-5">
-            <flux:heading size="lg">Upload a Paybill statement</flux:heading>
+            <flux:heading level="2" size="lg">Upload a Paybill statement</flux:heading>
             <flux:text>Download the statement of the collection account (KCB, or the M-Pesa portal) for the period and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Each payment is matched by the account reference the payer typed (e.g. 8104670#CUS-0042) or their phone number; the rest wait below with suggested customers. Payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
             <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />
             @error('statement')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
@@ -361,7 +361,7 @@ new #[Title('M-Pesa payments')] class extends Component
         <section class="space-y-4 rounded-xl border p-5" aria-labelledby="statement-heading">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <flux:heading id="statement-heading" size="lg">{{ $import->file_name }}</flux:heading>
+                    <flux:heading level="2" id="statement-heading" size="lg">{{ $import->file_name }}</flux:heading>
                     @php($s = $import->summary ?? [])
                     <flux:text class="mt-1">
                         {{ number_format($s['rows'] ?? 0) }} payments received ·
@@ -439,7 +439,7 @@ new #[Title('M-Pesa payments')] class extends Component
 
     {{-- 3. Needs attention --}}
     <section class="space-y-3" aria-labelledby="queue-heading">
-        <flux:heading id="queue-heading" size="lg">Needs attention · {{ number_format($queue->total()) }}</flux:heading>
+        <flux:heading level="2" id="queue-heading" size="lg">Needs attention · {{ number_format($queue->total()) }}</flux:heading>
         {{-- Refusals from the one-click actions (Assign to…, Keep as recorded) used to be drawn only inside an open form. --}}
         @if (! $assigningId && ! $ignoringId && ! $splittingId && ! $correctingId)
             @error('assign')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
@@ -588,7 +588,7 @@ new #[Title('M-Pesa payments')] class extends Component
     {{-- 4. Recently dealt with --}}
     @if ($recent->isNotEmpty())
         <section class="space-y-3" aria-labelledby="recent-heading">
-            <flux:heading id="recent-heading" size="lg">Recently dealt with</flux:heading>
+            <flux:heading level="2" id="recent-heading" size="lg">Recently dealt with</flux:heading>
             <ul class="divide-y rounded-xl border text-sm">
                 @foreach ($recent as $row)
                     <li class="p-3" wire:key="recent-{{ $row->id }}">

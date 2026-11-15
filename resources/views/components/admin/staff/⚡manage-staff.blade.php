@@ -123,10 +123,10 @@ new #[Title('Staff')] class extends Component
     @if ($editingId !== null || $resettingId !== null)
         <form wire:submit="{{ $resettingId !== null ? 'resetPassword' : 'save' }}" class="space-y-4 rounded-xl border p-5">
             @if ($resettingId !== null)
-                <flux:heading size="lg">Reset password for {{ $staff->firstWhere('id', $resettingId)?->name }}</flux:heading>
+                <flux:heading level="2" size="lg">Reset password for {{ $staff->firstWhere('id', $resettingId)?->name }}</flux:heading>
                 <flux:text>Give them this temporary password; they can change it under Settings → Security. They are signed out everywhere.</flux:text>
             @else
-                <flux:heading size="lg">{{ $editingId === 0 ? 'Add a staff member' : 'Edit '.$staff->firstWhere('id', $editingId)?->name }}</flux:heading>
+                <flux:heading level="2" size="lg">{{ $editingId === 0 ? 'Add a staff member' : 'Edit '.$staff->firstWhere('id', $editingId)?->name }}</flux:heading>
                 <div class="grid gap-4 md:grid-cols-3">
                     <flux:input wire:model="name" label="Full name" required />
                     <flux:input wire:model="email" type="email" label="Email (used to sign in)" required />

@@ -371,7 +371,7 @@ new class extends Component
     @endphp
     <section class="space-y-4 rounded-xl border p-5" aria-labelledby="bulk-heading">
         <div>
-            <flux:heading id="bulk-heading" size="lg">Confirm what matches the spreadsheet</flux:heading>
+            <flux:heading level="2" id="bulk-heading" size="lg">Confirm what matches the spreadsheet</flux:heading>
             <flux:text class="mt-1">Steps whose value is exactly what was imported can be confirmed together. Each is still recorded on its own, as if confirmed individually. Anything changed on this page, or missing from the spreadsheet, is left under <strong>Needs attention</strong>.</flux:text>
         </div>
 

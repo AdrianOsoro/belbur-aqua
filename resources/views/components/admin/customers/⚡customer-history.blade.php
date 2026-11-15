@@ -44,7 +44,7 @@ new class extends Component
 ?>
 
 <section class="space-y-3" aria-labelledby="customer-history-heading">
-    <flux:heading id="customer-history-heading" size="lg">Changes to this customer</flux:heading>
+    <flux:heading level="2" id="customer-history-heading" size="lg">Changes to this customer</flux:heading>
     <flux:text>Who changed the customer's details, connections, meters and new-service fees. Bills, payments and corrections have their own history on the other tabs.</flux:text>
     <ul class="divide-y rounded-xl border">
         @forelse ($entries as $entry)

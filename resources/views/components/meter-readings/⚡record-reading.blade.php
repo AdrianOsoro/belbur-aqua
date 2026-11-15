@@ -527,7 +527,7 @@ new class extends Component
 
             <section aria-labelledby="route-heading" class="space-y-3">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                    <flux:heading id="route-heading" size="lg">Still to read for {{ $routeMonth->format('F') }}</flux:heading>
+                    <flux:heading level="2" id="route-heading" size="lg">Still to read for {{ $routeMonth->format('F') }}</flux:heading>
                     <flux:text>{{ number_format($stillToRead->total()) }} {{ Str::plural('meter', $stillToRead->total()) }}, in walking order by zone</flux:text>
                 </div>
                 @if ($stillToRead->isEmpty())
@@ -568,7 +568,7 @@ new class extends Component
 
             <div class="flex items-start justify-between">
                 <div>
-                    <flux:heading size="lg">
+                    <flux:heading level="2" size="lg">
                         {{ $selectedConnection->customer->name }}
                     </flux:heading>
 
