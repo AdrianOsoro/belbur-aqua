@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\ConfirmGoLiveSteps;
 use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -15,6 +16,7 @@ use App\Services\AccountAdjustmentService;
 use App\Services\AccountService;
 use App\Services\CutoverService;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -213,4 +215,22 @@ it('refuses a bulk confirm dated over a year back on the date field, confirming 
         ->set('balanceAsOf', now()->subYears(10)->toDateString())
         ->call('confirmMatching', $fingerprint)->assertHasErrors('balanceAsOf');
     expect(CutoverEvent::count())->toBe(0);
+});
+
+it('confirms the matching steps in the background, and says so until it is done', function () {
+    Queue::fake();
+    $page = Livewire::test('admin.customers.cutover')->set('balanceSource', 'LIVE workbook, 31 Oct 2026')->set('expectedTotal', 'KES 1,340.25');
+    $fingerprint = app(CutoverChecklist::class)->review()['fingerprint'];
+
+    $page->call('confirmMatching', $fingerprint)->assertHasNoErrors()
+        ->assertSee('Confirming the matching go-live steps in the background')
+        ->call('confirmMatching', $fingerprint)->assertDispatched('toast', type: 'warning', message: 'Confirming is already running: this page shows the result when it finishes.');
+    Queue::assertPushed(ConfirmGoLiveSteps::class, 1);
+    expect(CutoverEvent::count())->toBe(0);
+
+    // The worker runs it; the page, polling, shows the result.
+    Queue::pushed(ConfirmGoLiveSteps::class)->first()->handle(app(CutoverService::class));
+    $page->call('showBulkResult')->assertDispatched('toast', type: 'success', message: 'Confirmed 6 go-live steps.')
+        ->assertDontSee('Confirming the matching go-live steps in the background');
+    expect(CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)->count())->toBe(3);
 });
