@@ -1,0 +1,149 @@
+<?php
+
+use App\Imports\Customers\CustomerImporter;
+use App\Imports\Customers\CustomerImportPreview;
+use App\Imports\Customers\GoLivePreparation;
+use App\Imports\Customers\Readers\CustomerSourceReader;
+use App\Models\Customer;
+use App\Models\MeterInstallation;
+use App\Models\User;
+use App\Queries\BillTextInbox;
+use App\Queries\CutoverChecklist;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Writer\XLSX\Writer;
+
+// A small copy of the live workbook's shape (synthetic people): headers on row 3 of Customers and Readings_Bills,
+// row 1 of Payments_Log, as in the real sheet.
+const GO_LIVE_A = 4210000000001;
+const GO_LIVE_B = 4210000000002;
+const GO_LIVE_C = 4210000000003;
+
+beforeEach(function () {
+    $this->travelTo('2026-11-16 10:00:00');
+    $this->sheets = [
+        'Customers' => [
+            ['CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address', 'ConnectionDate', 'OpeningReading', 'OpeningArrears', 'Status', 'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote', 'FormLabel (used by Form + script — do not edit)'],
+            [GO_LIVE_A, 'Synthetic Alpha', 'GL-M-1', 712345678, 'Belbur', '0', '2024-08-09', 10, 100, 'active', '', '', '', '', '', 'Synthetic Alpha - GL-M-1'],
+            [GO_LIVE_B, 'Synthetic Bravo', 'GL-M-2', '0722000002', 'Belbur', 'Plot 7', '2026-11-10', 3.5, 0, 'active', '', '', '', '', '', ''],
+            [GO_LIVE_C, 'Synthetic Charlie', 'GL-M-1', '0722000003', 'Belbu', '', '2025-01-01', 50, 200, 'active', '', '', '', '', '', ''],
+        ],
+        'Readings_Bills' => [
+            ['ReadingID', 'CustomerID', 'MonthKey', 'BillDate', 'PreviousReading', 'CurrentReading', 'Consumption', 'Bill', 'Arrears', 'TotalDue', 'PaidAmount', 'Stray helper', 7],
+            [1, GO_LIVE_A, '2026-09', '2026-10-01', 10, 18, 8, 1200.40, 100, 1300, 1300, 'x', 1],
+            [2, GO_LIVE_A, '2026-10', '2026-11-02', 18, 25.5, 7.5, 1000.30, 0, 1000, 0, 'x', 1],
+            [3, GO_LIVE_C, '2026-10', '2026-11-02', 50, 48, -2, 200, 200, 400, 0, '', ''],
+            [4, 999, '2026-10', '2026-11-02', 1, 2, 1, 300, 0, 300, 0, '', ''],
+        ],
+        'Payments_Log' => [
+            ['CustomerID', 'AmountPaid', 'MpesaRef', 'PaymentDate'],
+            [GO_LIVE_A, 1300, 'SYN0000001', '2026-10-10'],
+            [GO_LIVE_C, 100, 'SYN0000002', '2029-05-01'],
+            [999, 50, 'SYN0000003', '2026-10-10'],
+        ],
+    ];
+    // Rows keyed by header, as GoLivePreparation reads them.
+    $this->keyed = fn (): array => collect($this->sheets)->map(fn (array $rows) => collect(array_slice($rows, 1))
+        ->map(fn (array $row) => array_combine(array_map('strval', $rows[0]), $row))->all())->all();
+});
+
+it('takes the latest reading with its date, and the sheet balance when the two calculations agree', function () {
+    $result = app(GoLivePreparation::class)->prepare(($this->keyed)());
+    $import = collect($result['import'])->keyBy('CustomerID');
+
+    // Alpha: October's reading, dated its bill; the sheet's 1,000 (rounded) agrees with 100 + 2,200.70 − 1,300.
+    expect($import[(string) GO_LIVE_A])->toMatchArray([
+        'OpeningReading' => '25.5000', 'OpeningReadingDate' => '2026-11-02', 'OpeningArrears' => '1000.00',
+        'Phone' => '0712345678', 'Address' => '', 'ConnectionDate' => '2024-08-09',
+    ])
+        // Never billed: the Customers sheet's reading, dated the connection; nothing owed.
+        ->and($import[(string) GO_LIVE_B])->toMatchArray(['OpeningReading' => '3.5000', 'OpeningReadingDate' => '2026-11-10', 'OpeningArrears' => '0.00', 'Address' => 'Plot 7'])
+        // The sheet says 400, its bills and payments make 300: left for a decision.
+        ->and($import[(string) GO_LIVE_C]['OpeningArrears'])->toBe('')
+        ->and(array_keys($import[(string) GO_LIVE_A]))->toBe(GoLivePreparation::IMPORT_HEADERS);
+
+    $check = collect($result['report'])->keyBy('CustomerID')->map->Check;
+    expect($check[(string) GO_LIVE_C])
+        ->toContain('Balance: the sheet says KES 400.00, its bills and logged payments make KES 300.00')
+        ->toContain('dated 2029-05-01')
+        ->toContain('Reading lower than the month before in 2026-10')
+        ->toContain('Zone "Belbu" is on this customer only: a typo of "Belbur"?')
+        ->toContain('Meter GL-M-1 is also on another customer')
+        ->and($check[(string) GO_LIVE_B])->toContain('Never billed in the sheet');
+
+    expect($result['summary'])->toMatchArray([
+        'customers' => 3, 'readings_moved' => 2, 'never_billed' => 1, 'not_read_in_newest_month' => 0,
+        'balances_agreed' => 2, 'balances_to_decide' => 1, 'placeholder_addresses' => 1,
+        'rows_for_unknown_customers' => 2, 'newest_month' => '2026-10', 'arrears_total' => '1000.00',
+    ]);
+});
+
+it('writes only columns the importer accepts', function () {
+    expect(array_diff(GoLivePreparation::IMPORT_HEADERS, CustomerSourceReader::HEADERS))->toBe([]);
+});
+
+it('prepares a file the importer takes, whose readings the go-live checklist batches', function () {
+    $folder = sys_get_temp_dir().'/go-live-test-'.bin2hex(random_bytes(4));
+    $workbook = $folder.'.xlsx';
+    // (A meter on two rows is fitted to neither: the importer asks for it to be added by hand.)
+    $this->sheets['Customers'][3][2] = 'GL-M-3';
+    $writer = new Writer;
+    $writer->openToFile($workbook);
+    $first = true;
+    foreach ($this->sheets as $name => $rows) {
+        $sheet = $first ? $writer->getCurrentSheet() : $writer->addNewSheetAndMakeItCurrent();
+        $sheet->setName($name);
+        $first = false;
+        if ($name !== 'Payments_Log') {
+            $writer->addRow(Row::fromValues(['Belbur Aqua: '.$name]));
+            $writer->addRow(Row::fromValues(['']));
+        }
+        foreach ($rows as $row) {
+            $writer->addRow(Row::fromValues($row));
+        }
+    }
+    $writer->close();
+
+    try {
+        $this->artisan('go-live:prepare', ['workbook' => $workbook, '--out' => $folder])
+            ->expectsOutputToContain('Agreed opening balances total KES 1,000.00')
+            ->assertSuccessful();
+        expect(file_exists($folder.'/go-live-reconciliation.csv'))->toBeTrue()
+            ->and(substr(sprintf('%o', fileperms($folder.'/customers-for-import.csv')), -3))->toBe('600');
+
+        // (The importer keeps a private copy of each upload: on a fake disk, not the app's real storage.)
+        Storage::fake('customer-imports');
+        Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+        $this->actingAs($admin);
+        $upload = new UploadedFile($folder.'/customers-for-import.csv', 'customers-for-import.csv', 'text/csv', null, true);
+        $batch = app(CustomerImportPreview::class)->stage($upload, $admin);
+        expect(app(CustomerImporter::class)->import($batch, $admin)['created'])->toBe(3);
+    } finally {
+        @unlink($folder.'/customers-for-import.csv');
+        @unlink($folder.'/go-live-reconciliation.csv');
+        @rmdir($folder);
+        @unlink($workbook);
+    }
+
+    $alpha = MeterInstallation::whereHas('connection.customer', fn ($q) => $q->where('legacy_customer_id', (string) GO_LIVE_A))->sole();
+    $bravo = MeterInstallation::whereHas('connection.customer', fn ($q) => $q->where('legacy_customer_id', (string) GO_LIVE_B))->sole();
+    $charlie = Customer::where('legacy_customer_id', (string) GO_LIVE_C)->sole();
+    $review = app(CutoverChecklist::class)->review();
+
+    // The first bill is measured from October's reading, and both readings are recent enough to confirm together.
+    expect((string) $alpha->initial_reading)->toBe('25.5000')
+        ->and(array_keys($review['readings']))->toEqualCanonicalizing([$alpha->id, $bravo->id])
+        ->and($review['importedTotal'])->toBe('1000.00')
+        ->and($review['attention'][$charlie->id])->toContain('No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.');
+});
+
+it('says why a high first bill is worth checking', function () {
+    $row = fn (string $used) => (object) ['consumption' => $used, 'months_covered' => 1, 'previous_reading' => '12.5000', 'usual' => null,
+        'is_estimated' => false, 'no_photo' => false, 'edited_at' => null, 'customer_id' => null];
+
+    expect(app(BillTextInbox::class)->warning($row('42.0000')))
+        ->toBe('First bill on this meter, and high: 42.0 m³, more than the 30 m³ expected. Check the opening reading it was measured from (12.5).')
+        ->and(app(BillTextInbox::class)->warning($row('8.0000')))->toBe('First bill on this meter: no earlier use to compare with.');
+});

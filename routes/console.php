@@ -2,6 +2,7 @@
 
 use App\Health\Checks\Integrity\CreditNotApplied;
 use App\Health\DataHealthScanner;
+use App\Imports\Customers\GoLivePreparation;
 use App\Jobs\QueueHeartbeat;
 use App\Jobs\RunCustomerImport;
 use App\Jobs\RunDataHealthScan;
@@ -33,6 +34,7 @@ use App\Sms\SendingControls;
 use App\Support\ActivityLog;
 use App\Support\Automation;
 use App\Support\BusinessDate;
+use App\Support\Csv;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
 use App\Support\Staff;
@@ -45,6 +47,70 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Str;
+
+// Go-live: the live billing workbook in, the customer import file and a reconciliation report out (both in private
+// storage: they hold names and balances). The workbook itself is only read. See CUSTOMER-IMPORT.md.
+Artisan::command('go-live:prepare {workbook : The live billing workbook (.xlsx)} {--out= : Folder for the two files (default: storage/app/private/go-live/<time>)}', function (GoLivePreparation $preparation) {
+    $workbook = $this->argument('workbook');
+    if (! is_string($workbook) || ! is_file($workbook) || ! is_readable($workbook)) {
+        $this->error('No readable workbook at '.(is_string($workbook) ? $workbook : '(none)').'.');
+
+        return 1;
+    }
+    try {
+        $result = $preparation->fromWorkbook($workbook);
+    } catch (Throwable $e) {
+        $this->error('Could not read the workbook: '.$e->getMessage());
+
+        return 1;
+    }
+    $out = $this->option('out');
+    $folder = is_string($out) && $out !== '' ? $out : storage_path('app/private/go-live/'.BusinessDate::now()->format('Ymd-His'));
+    if (! is_dir($folder) && ! mkdir($folder, 0700, true)) {
+        $this->error('Could not create '.$folder.'.');
+
+        return 1;
+    }
+    $write = function (string $file, array $headers, array $rows, bool $forExcel): void {
+        $handle = fopen($file, 'wb');
+        if ($handle === false) {
+            throw new RuntimeException('Could not write '.$file.'.');
+        }
+        try {
+            fputcsv($handle, $headers, ',', '"', '');
+            // The report opens in Excel, so a cell starting "=" is written as text; the import file is read by the app.
+            foreach ($rows as $row) {
+                $forExcel ? Csv::row($handle, array_values($row)) : fputcsv($handle, array_values($row), ',', '"', '');
+            }
+        } finally {
+            fclose($handle);
+        }
+        chmod($file, 0600);
+    };
+    $write($folder.'/customers-for-import.csv', GoLivePreparation::IMPORT_HEADERS, $result['import'], false);
+    $write($folder.'/go-live-reconciliation.csv', GoLivePreparation::REPORT_HEADERS, $result['report'], true);
+
+    $s = $result['summary'];
+    $this->table(['', 'Customers'], [
+        ['In the workbook', $s['customers']],
+        ['Opening reading moved to the latest bill\'s reading', $s['readings_moved']],
+        ['  of which not read in '.$s['newest_month'], $s['not_read_in_newest_month']],
+        ['Never billed in the sheet (reading kept, check on the meter)', $s['never_billed']],
+        ['Opening balance agreed (sheet = bills − payments, within KES '.GoLivePreparation::BALANCE_TOLERANCE.')', $s['balances_agreed']],
+        ['Opening balance left blank to decide on the checklist', $s['balances_to_decide']],
+        ['With something to check (listed first in the report)', $s['to_check']],
+    ]);
+    $this->line('Agreed opening balances total KES '.Decimal::format((string) $s['arrears_total']).': type it as the control total on the go-live checklist.');
+    if ($s['placeholder_addresses'] > 0) {
+        $this->line($s['placeholder_addresses'].' addresses were "0" and are left blank.');
+    }
+    if ($s['rows_for_unknown_customers'] > 0) {
+        $this->warn($s['rows_for_unknown_customers'].' bill or payment rows name a CustomerID not on the Customers sheet; they are left out.');
+    }
+    $this->info('Written to '.$folder.': customers-for-import.csv (upload on Import customers) and go-live-reconciliation.csv.');
+
+    return 0;
+})->purpose('Prepare the go-live customer import from the live billing workbook: latest readings, reconciled balances');
 
 Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     $run = $scanner->request();
