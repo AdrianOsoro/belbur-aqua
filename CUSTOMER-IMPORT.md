@@ -52,7 +52,7 @@ After importing, **Customer Management → Go-live checklist** (`/admin/customer
 
 Both steps are recorded once each in `cutover_events` (enforced by unique indexes), and the page shows overall progress.
 
-**Confirming in bulk.** Steps whose value is exactly what was imported (an opening reading still at its imported value, a balance with spreadsheet arrears) can be confirmed together with **Confirm matching steps**. Each still goes through `CutoverService` and gets its own event, as if confirmed individually; about 6 seconds for 250 customers.
+**Confirming in bulk.** Steps whose value is exactly what was imported (an opening reading still at its imported value, a balance with spreadsheet arrears) can be confirmed together with **Confirm what matches the spreadsheet**. Each still goes through `CutoverService` and gets its own event, as if confirmed individually; about 6 seconds for 250 customers.
 
 - **Control total:** before balances can be confirmed in bulk, the administrator types the arrears total from the reconciled spreadsheet. It must equal the total of all imported `OpeningArrears` (blank amounts excluded), showing the import read every amount correctly.
 - **Needs attention:** a customer is kept out of the batch entirely and listed under *Needs attention* if they have any of these:
