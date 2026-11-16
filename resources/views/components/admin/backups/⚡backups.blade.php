@@ -17,6 +17,7 @@ new #[Title('Backups')] class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         return [
@@ -44,34 +45,27 @@ new #[Title('Backups')] class extends Component
     @endforeach
 
     <div class="grid gap-4 sm:grid-cols-2">
-        <div class="rounded-xl border p-4">
-            <div class="text-xs font-medium text-zinc-500">Last good backup</div>
-            <div class="mt-1 text-lg font-semibold">{{ $lastBackup?->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'None yet' }}</div>
-            @if ($lastBackup?->size_bytes)<div class="text-xs text-zinc-500">{{ Number::fileSize($lastBackup->size_bytes, precision: 1) }}</div>@endif
-        </div>
-        <div class="rounded-xl border p-4">
-            <div class="text-xs font-medium text-zinc-500">Last passed restore check</div>
-            <div class="mt-1 text-lg font-semibold">{{ $lastCheck?->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'None yet' }}</div>
-            @if ($lastCheck?->detail)<div class="text-xs text-zinc-500">{{ $lastCheck->detail }}</div>@endif
-        </div>
+        <x-ui.stat label="Last good backup" :hint="$lastBackup?->size_bytes ? Number::fileSize($lastBackup->size_bytes, precision: 1) : null" :tone="$lastBackup ? null : 'danger'">{{ $lastBackup?->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'None yet' }}</x-ui.stat>
+        <x-ui.stat label="Last passed restore check" :hint="$lastCheck?->detail" :tone="$lastCheck ? null : 'danger'">{{ $lastCheck?->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'None yet' }}</x-ui.stat>
     </div>
 
-    <div class="overflow-x-auto rounded-xl border">
-        <table class="min-w-full text-left text-sm">
-            <thead class="bg-zinc-50"><tr><th class="p-3">Finished</th><th class="p-3">What</th><th class="p-3">Result</th><th class="p-3">Details</th></tr></thead>
-            <tbody class="divide-y">
+    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Backups and restore checks, newest first</caption>
+            <thead><tr><th scope="col">Finished</th><th scope="col">What</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
+            <tbody>
                 @forelse ($reports as $report)
                     <tr wire:key="backup-{{ $report->id }}" class="align-top">
-                        <td class="p-3 whitespace-nowrap">{{ $report->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                        <td class="p-3">{{ $report->kind === 'BACKUP' ? 'Nightly backup' : 'Restore check' }}<div class="text-xs text-zinc-500">{{ $report->source }}</div></td>
-                        <td class="p-3"><flux:badge size="sm" :color="$report->status === 'OK' ? 'green' : 'red'">{{ $report->status === 'OK' ? 'OK' : 'Failed' }}</flux:badge></td>
-                        <td class="p-3 max-w-xl text-xs">
+                        <td data-label="Finished" class="whitespace-nowrap">{{ $report->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
+                        <td data-label="What">{{ $report->kind === 'BACKUP' ? 'Nightly backup' : 'Restore check' }}<div class="text-xs text-zinc-500">{{ $report->source }}</div></td>
+                        <td data-label="Result"><flux:badge size="sm" :color="$report->status === 'OK' ? 'green' : 'red'">{{ $report->status === 'OK' ? 'OK' : 'Failed' }}</flux:badge></td>
+                        <td data-label="Details" class="max-w-xl break-words text-xs !whitespace-normal">
                             @if ($report->size_bytes){{ Number::fileSize($report->size_bytes, precision: 1) }} · @endif{{ $report->location }}
                             @if ($report->detail)<div class="text-zinc-600">{{ $report->detail }}</div>@endif
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="4" class="p-0"><div class="ba-empty"><strong>No backup has reported yet.</strong><span>Each nightly backup and weekly restore check appears here.</span></div></td></tr>
+                    <tr><td colspan="4" class="p-0"><x-ui.empty title="No backup has reported yet.">Each nightly backup and weekly restore check appears here.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>

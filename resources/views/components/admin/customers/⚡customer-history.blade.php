@@ -21,6 +21,67 @@ new class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
+
+    private const MONEY = ['standard_fee', 'piping_fee'];
+
+    private const DATES = ['connected_at', 'installed_at', 'removed_at', 'assessed_at'];
+
+    private const READINGS = ['initial_reading', 'final_reading'];
+
+    /**
+     * An entry's changes as lines a person can read: the field's name, and the old and new values formatted for it.
+     * Money comes back raw (the view shows it with x-ui.money); everything else as display text.
+     *
+     * @return list<array{label: string, money: bool, before: ?string, after: ?string}>
+     */
+    public function changeLines(Activity $entry): array
+    {
+        $lines = [];
+        foreach ($entry->changes ?? [] as $field => [$before, $after]) {
+            // Fields without a label (ids, who recorded it) are not shown.
+            $label = \App\Support\ChangeLabels::for($field);
+            if ($label === null) {
+                continue;
+            }
+            $money = in_array($field, self::MONEY, true);
+            $lines[] = [
+                'label' => $label,
+                'money' => $money,
+                'before' => $money ? $this->raw($before) : $this->display($field, $before),
+                'after' => $money ? $this->raw($after) : $this->display($field, $after),
+            ];
+        }
+
+        return $lines;
+    }
+
+    private function raw(mixed $value): ?string
+    {
+        return $value === null || $value === '' || ! is_scalar($value) ? null : (string) $value;
+    }
+
+    private function display(string $field, mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return '—';
+        }
+        if (! is_scalar($value)) {
+            return '(changed)';
+        }
+        $text = (string) $value;
+
+        return match (true) {
+            in_array($field, self::DATES, true) => (string) rescue(fn () => \Carbon\CarbonImmutable::parse($text)->format('j M Y'), $text, false),
+            in_array($field, self::READINGS, true) => is_numeric($text) ? \App\Support\Decimal::quantity($text) : $text,
+            $field === 'sms_opt_out' => filter_var($value, FILTER_VALIDATE_BOOLEAN) ? 'Not sent' : 'Sent',
+            $field === 'tariff_category' => \App\Models\TariffSchedule::CATEGORIES[$text] ?? $text,
+            $field === 'kind' => ['PERSON' => 'A person', 'BUSINESS' => 'A business', 'INSTITUTION' => 'An institution'][$text] ?? $text,
+            $field === 'status' => ucfirst(strtolower(str_replace('_', ' ', $text))),
+            default => $text,
+        };
+    }
+
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $connections = Connection::query()->where('customer_id', $this->customerId)->pluck('id');
@@ -46,22 +107,34 @@ new class extends Component
 <section class="space-y-3" aria-labelledby="customer-history-heading">
     <flux:heading level="2" id="customer-history-heading" size="lg">Changes to this customer</flux:heading>
     <flux:text>Who changed the customer's details, connections, meters and new-service fees. Bills, payments and corrections have their own history on the other tabs.</flux:text>
-    <ul class="divide-y rounded-xl border">
-        @forelse ($entries as $entry)
+    @php($subjects = ['Customer' => 'Customer', 'Connection' => 'Connection', 'MeterInstallation' => 'Meter', 'ServiceFee' => 'New-service fee'])
+    @if ($entries->isEmpty())
+        <x-ui.empty title="No changes recorded yet">Edits to the customer's details, connections, meters and fees appear here.</x-ui.empty>
+    @else
+    <ul class="divide-y divide-line rounded-xl border border-line bg-white">
+        @foreach ($entries as $entry)
             <li class="space-y-1 p-4 text-sm" wire:key="history-{{ $entry->id }}">
                 <div class="text-xs text-zinc-500">{{ $entry->created_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ $entry->actor?->name ?? 'System' }}</div>
-                <div><span class="font-medium">{{ \Illuminate\Support\Str::headline($entry->subject_type) }}</span> {{ $entry->subject_label }} · {{ $entry->description ?? strtolower(\Illuminate\Support\Str::headline($entry->action)) }}</div>
-                @if ($entry->changes && $entry->action === 'updated')
-                    <ul class="text-xs text-zinc-600">
-                        @foreach ($entry->changes as $field => [$before, $after])
-                            <li>{{ \Illuminate\Support\Str::headline($field) }}: {{ is_scalar($before) ? $before : json_encode($before) }} → {{ is_scalar($after) ? $after : json_encode($after) }}</li>
+                <div><span class="font-medium">{{ $subjects[$entry->subject_type] ?? \Illuminate\Support\Str::headline($entry->subject_type) }}</span> {{ $entry->subject_label }} · {{ $entry->description ?? strtolower(\Illuminate\Support\Str::headline($entry->action)) }}</div>
+                @if ($entry->changes && $entry->action === 'updated' && ($lines = $this->changeLines($entry)) !== [])
+                    <ul class="space-y-0.5 text-xs text-zinc-600">
+                        @foreach ($lines as $line)
+                            <li>
+                                <span class="font-medium text-zinc-700">{{ $line['label'] }}:</span>
+                                @if ($line['money'])
+                                    @if ($line['before'] !== null)<x-ui.money :amount="$line['before']" />@else — @endif
+                                    →
+                                    @if ($line['after'] !== null)<x-ui.money :amount="$line['after']" />@else — @endif
+                                @else
+                                    {{ $line['before'] }} → {{ $line['after'] }}
+                                @endif
+                            </li>
                         @endforeach
                     </ul>
                 @endif
             </li>
-        @empty
-            <li class="p-4 text-sm text-zinc-500">No changes recorded yet.</li>
-        @endforelse
+        @endforeach
     </ul>
+    @endif
     {{ $entries->links() }}
 </section>

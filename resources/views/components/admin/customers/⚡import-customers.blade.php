@@ -51,6 +51,7 @@ new class extends Component
     #[Locked]
     public ?string $runStatus = null;
 
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
     public $upload;
 
     #[Url(as: 'show')]
@@ -190,21 +191,17 @@ new class extends Component
     {
         $this->administrator();
 
-        return response()->streamDownload(static function (): void {
-            $output = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('customer-import-template.csv', static function ($output): void {
             \App\Support\Csv::row($output, [
                 'CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address',
                 'ConnectionDate', 'OpeningReading', 'OpeningArrears', 'Status',
                 'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate',
                 'DisconnectedBy', 'DisconnectedNote',
             ], ',', '"', '');
-            fclose($output);
-        }, 'customer-import-template.csv', [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Cache-Control' => 'no-store',
-        ]);
+        }, ['Cache-Control' => 'no-store']);
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerImporter $importer): array
     {
         $batch = $this->batchId !== null ? CustomerImportBatch::query()->find($this->batchId) : null;
@@ -313,10 +310,11 @@ new class extends Component
 @endphp
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="Import customers" description="Upload the customer spreadsheet, check what will happen to each row, then import." />
-        <flux:button :href="route('admin.customers.index')" wire:navigate>Manage customers</flux:button>
-    </div>
+    <x-ui.page-header title="Import customers" description="Upload the customer spreadsheet, check what will happen to each row, then import.">
+        <x-slot:actions>
+            <flux:button :href="route('admin.customers.index')" wire:navigate>Manage customers</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     {{-- Step 1: upload --}}
     <form wire:submit="stage" x-data="{ uploading: false }"
@@ -348,23 +346,14 @@ new class extends Component
             </div>
 
             @if ($batch->status !== 'PREVIEWED')
-                <div role="alert" class="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:bg-red-950 dark:text-red-100">
+                <x-ui.notice variant="error">
                     This file could not be read{{ $batch->error_code ? ' ('.str_replace('_', ' ', strtolower($batch->error_code)).')' : '' }}. Check the sheet is named <strong>Customers</strong> and the headers match the template, then upload it again.
-                </div>
+                </x-ui.notice>
             @else
-                <div class="grid gap-3 sm:grid-cols-3">
-                    <button type="button" wire:click="$set('actionFilter', 'CREATE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'CREATE' ? 'ring-2 ring-green-500' : '' }}">
-                        <span class="block text-2xl font-semibold">{{ number_format($counts['CREATE']) }}</span>
-                        <span class="text-sm text-zinc-500">{{ $counts['CREATE'] === 1 ? 'new customer' : 'new customers' }} will be created</span>
-                    </button>
-                    <button type="button" wire:click="$set('actionFilter', 'ADD_SERVICE')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'ADD_SERVICE' ? 'ring-2 ring-teal-500' : '' }}">
-                        <span class="block text-2xl font-semibold">{{ number_format($counts['ADD_SERVICE']) }}</span>
-                        <span class="text-sm text-zinc-500">{{ $counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection' }}</span>
-                    </button>
-                    <button type="button" wire:click="$set('actionFilter', 'SKIP')" class="rounded-lg border p-4 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 {{ $actionFilter === 'SKIP' ? 'ring-2 ring-zinc-500' : '' }}">
-                        <span class="block text-2xl font-semibold">{{ number_format($counts['SKIP']) }}</span>
-                        <span class="text-sm text-zinc-500">{{ $counts['SKIP'] === 1 ? 'row' : 'rows' }} will be skipped (see notes)</span>
-                    </button>
+                <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <x-ui.stat label="New customers" :hint="($counts['CREATE'] === 1 ? 'new customer' : 'new customers').' will be created'" :pressed="$actionFilter === 'CREATE'" wire:click="$set('actionFilter', 'CREATE')">{{ number_format($counts['CREATE']) }}</x-ui.stat>
+                    <x-ui.stat label="Connections for existing customers" :hint="$counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection'" :pressed="$actionFilter === 'ADD_SERVICE'" wire:click="$set('actionFilter', 'ADD_SERVICE')">{{ number_format($counts['ADD_SERVICE']) }}</x-ui.stat>
+                    <x-ui.stat label="Skipped" :hint="($counts['SKIP'] === 1 ? 'row' : 'rows').' will be skipped (see notes)'" :pressed="$actionFilter === 'SKIP'" wire:click="$set('actionFilter', 'SKIP')">{{ number_format($counts['SKIP']) }}</x-ui.stat>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3">
@@ -382,7 +371,7 @@ new class extends Component
                         <p>Opening arrears are not imported. The import runs in the background; you can leave this page and come back.</p>
                     </x-ui.confirm>
                     @error('import')
-                        <flux:text class="text-red-600">{{ $message }}</flux:text>
+                        <x-ui.notice variant="error" class="w-full">{{ $message }}</x-ui.notice>
                     @enderror
                     @if ($running)
                         <flux:text>An import of this file is in progress.</flux:text>
@@ -394,7 +383,7 @@ new class extends Component
                 </div>
 
                 @if ($running)
-                    <div wire:poll.2s="checkImport" role="status" class="rounded-lg border border-sky-300 bg-sky-50 p-4 text-sm text-sky-900 dark:bg-sky-950 dark:text-sky-100">
+                    <x-ui.notice variant="info" wire:poll.2s="checkImport">
                         @if ($task->status === \App\Models\CustomerImportTask::QUEUED)
                             Import queued, waiting to start…
                             @if ($workerLate)
@@ -403,13 +392,13 @@ new class extends Component
                         @else
                             Importing… {{ number_format($processedRows) }} of {{ number_format($task->total_rows) }} rows done. You can leave this page; the import keeps going.
                         @endif
-                    </div>
+                    </x-ui.notice>
                 @elseif ($task?->status === \App\Models\CustomerImportTask::FAILED)
-                    <div role="alert" class="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:bg-red-950 dark:text-red-100">{{ $task->error }}</div>
+                    <x-ui.notice variant="error">{{ $task->error }}</x-ui.notice>
                 @endif
 
                 @if (session('import-finished'))
-                    <div role="status" class="rounded-lg border border-green-300 bg-green-50 p-4 text-sm text-green-900 dark:bg-green-950 dark:text-green-100">{{ session('import-finished') }}</div>
+                    <x-ui.notice>{{ session('import-finished') }}</x-ui.notice>
                 @endif
 
                 <div class="flex items-center justify-between gap-3">
@@ -421,39 +410,40 @@ new class extends Component
                     @endif
                 </div>
 
-                <div class="overflow-x-auto rounded-lg border">
-                    <table class="min-w-full text-left text-sm">
-                        <thead class="bg-zinc-50 dark:bg-zinc-800">
+                <div class="ba-tablewrap rounded-lg border">
+                    <table class="ba-table ba-table-stack">
+                        <caption class="sr-only">What will happen to each row of the file</caption>
+                        <thead>
                             <tr>
-                                <th class="p-2">Row</th>
-                                <th class="p-2">CustomerID</th>
-                                <th class="p-2">Name</th>
-                                <th class="p-2">Meter</th>
-                                <th class="p-2">Action</th>
-                                <th class="p-2">Notes</th>
+                                <th scope="col">Row</th>
+                                <th scope="col">CustomerID</th>
+                                <th scope="col">Name</th>
+                                <th scope="col">Meter</th>
+                                <th scope="col">Action</th>
+                                <th scope="col">Notes</th>
                             </tr>
                         </thead>
                         <tbody>
                             @forelse ($rows as $item)
-                                <tr class="border-t align-top" wire:key="plan-row-{{ $item['source_row'] }}">
-                                    <td class="p-2 tabular-nums">{{ $item['source_row'] }}</td>
-                                    <td class="p-2 tabular-nums">{{ $item['legacy_customer_id'] ?? '—' }}</td>
-                                    <td class="p-2">{{ $item['name'] ?? '—' }}</td>
-                                    <td class="p-2 tabular-nums">{{ $item['meter'] ?? '—' }}</td>
-                                    <td class="p-2"><flux:badge size="sm" :color="$actionLabels[$item['action']][1]">{{ $actionLabels[$item['action']][0] }}</flux:badge></td>
-                                    <td class="p-2">
+                                <tr class="align-top" wire:key="plan-row-{{ $item['source_row'] }}">
+                                    <td data-label="Row" class="tabular-nums">{{ $item['source_row'] }}</td>
+                                    <td data-label="CustomerID" class="tabular-nums">{{ $item['legacy_customer_id'] ?? '—' }}</td>
+                                    <td data-label="Name">{{ $item['name'] ?? '—' }}</td>
+                                    <td data-label="Meter" class="tabular-nums">{{ $item['meter'] ?? '—' }}</td>
+                                    <td data-label="Action"><flux:badge size="sm" :color="$actionLabels[$item['action']][1]">{{ $actionLabels[$item['action']][0] }}</flux:badge></td>
+                                    <td data-label="Notes">
                                         <ul class="space-y-1">
                                             @foreach ($item['errors'] as $error)
-                                                <li class="text-red-600">{{ $error }}</li>
+                                                <li class="text-red-700">{{ $error }}</li>
                                             @endforeach
                                             @foreach ($item['notes'] as $note)
-                                                <li class="text-zinc-600 dark:text-zinc-300">{{ $note }}</li>
+                                                <li class="text-zinc-600">{{ $note }}</li>
                                             @endforeach
                                         </ul>
                                     </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="6" class="p-4 text-zinc-500">No rows.</td></tr>
+                                <tr><td colspan="6"><x-ui.empty title="No rows in this list">Choose Show all to see every row of the file.</x-ui.empty></td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -475,25 +465,26 @@ new class extends Component
                         {{ $resultCounts['FAILED'] ?? 0 }} failed
                     </flux:text>
                 </div>
-                <div class="max-h-[32rem] overflow-auto rounded-lg border">
-                    <table class="min-w-full text-left text-sm">
-                        <thead class="sticky top-0 bg-zinc-50 dark:bg-zinc-800">
+                <div class="ba-tablewrap max-h-[32rem] overflow-y-auto rounded-lg border">
+                    <table class="ba-table ba-table-stack">
+                        <caption class="sr-only">Outcome of each row in the last import</caption>
+                        <thead class="sticky top-0">
                             <tr>
-                                <th class="p-2">Row</th>
-                                <th class="p-2">CustomerID</th>
-                                <th class="p-2">Customer</th>
-                                <th class="p-2">Outcome</th>
-                                <th class="p-2">Details</th>
+                                <th scope="col">Row</th>
+                                <th scope="col">CustomerID</th>
+                                <th scope="col">Customer</th>
+                                <th scope="col">Outcome</th>
+                                <th scope="col">Details</th>
                             </tr>
                         </thead>
                         <tbody>
                             @foreach ($results as $result)
-                                <tr class="border-t align-top" wire:key="result-{{ $result->id }}">
-                                    <td class="p-2 tabular-nums">{{ $result->source_row }}</td>
-                                    <td class="p-2 tabular-nums">{{ $result->legacy_customer_id ?? '—' }}</td>
-                                    <td class="p-2 tabular-nums">{{ $result->customer?->customer_number ?? '—' }}</td>
-                                    <td class="p-2"><flux:badge size="sm" :color="$outcomeLabels[$result->outcome][1] ?? 'zinc'">{{ $outcomeLabels[$result->outcome][0] ?? $result->outcome }}</flux:badge></td>
-                                    <td class="p-2">{{ implode(' ', $result->messages) }}</td>
+                                <tr class="align-top" wire:key="result-{{ $result->id }}">
+                                    <td data-label="Row" class="tabular-nums">{{ $result->source_row }}</td>
+                                    <td data-label="CustomerID" class="tabular-nums">{{ $result->legacy_customer_id ?? '—' }}</td>
+                                    <td data-label="Customer" class="tabular-nums">{{ $result->customer?->customer_number ?? '—' }}</td>
+                                    <td data-label="Outcome"><flux:badge size="sm" :color="$outcomeLabels[$result->outcome][1] ?? 'zinc'">{{ $outcomeLabels[$result->outcome][0] ?? $result->outcome }}</flux:badge></td>
+                                    <td data-label="Details">{{ implode(' ', $result->messages) }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -519,7 +510,7 @@ new class extends Component
                     <flux:button size="sm" wire:click="selectBatch('{{ $recent->id }}')" aria-pressed="{{ $batchId === (string) $recent->id ? 'true' : 'false' }}">Open</flux:button>
                 </li>
             @empty
-                <li class="py-3 text-sm text-zinc-500">No uploads yet.</li>
+                <li class="py-3"><x-ui.empty title="No uploads yet">Upload the customer workbook above to check it before importing.</x-ui.empty></li>
             @endforelse
         </ul>
     </section>

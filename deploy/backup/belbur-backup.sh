@@ -65,13 +65,42 @@ key="db/$(date -u +%Y/%m)/$name"
 aws s3 cp "$dump" "s3://$BACKUP_BUCKET/$key" --only-show-errors
 aws s3 cp "$dump.sha256" "s3://$BACKUP_BUCKET/$key.sha256" --only-show-errors
 
+step="listing meter photos and import files with their checksums"
+# The manifest says which files this backup should have, so the weekly restore check can prove they are all
+# in S3 and unchanged (review item 14). Made before the upload: a file it lists is uploaded below.
+manifest="$LOCAL_DIR/belbur-$stamp.files.sha256"
+# Hashing every photo on every run read the whole (only growing) archive, minutes per run, and a deploy with
+# migrations runs this inside maintenance mode. A file keeps its checksum while its size and modification time
+# are unchanged; only new or changed files are read. (Stored files have generated names: no tabs or newlines.)
+hash_cache="$LOCAL_DIR/files.hashcache"   # path<TAB>size<TAB>mtime<TAB>sha256, sorted by path
+listing="$manifest.listing"
+touch "$hash_cache"
+(cd "$FILES_DIR" && find . -type f ! -path './livewire-tmp/*' -printf '%P\t%s\t%T@\n') | LC_ALL=C sort > "$listing"
+awk -F'\t' -v new="$listing.new" -v reused="$listing.reused" '
+    FILENAME == ARGV[1] { cached[$1 FS $2 FS $3] = $4; next }   # (not NR == FNR: with an empty cache, on the
+                                                                 # first run, that is true for every listed file)
+    ($1 FS $2 FS $3) in cached { print $0 FS cached[$1 FS $2 FS $3] > reused; next }
+    { print > new }
+' "$hash_cache" "$listing"
+touch "$listing.new" "$listing.reused"
+while IFS=$'\t' read -r path size mtime; do
+    printf '%s\t%s\t%s\t%s\n' "$path" "$size" "$mtime" "$(sha256sum -- "$FILES_DIR/$path" | cut -c1-64)"
+done < "$listing.new" > "$listing.hashed"
+LC_ALL=C sort "$listing.reused" "$listing.hashed" > "$hash_cache.partial"
+mv "$hash_cache.partial" "$hash_cache"
+awk -F'\t' '{ print $4 "  " $1 }' "$hash_cache" > "$manifest.partial"
+mv "$manifest.partial" "$manifest"
+rm -f "$listing" "$listing.new" "$listing.reused" "$listing.hashed"
+files=$(wc -l < "$manifest" | tr -d ' ')
+
 step="uploading meter photos and import files to S3"
 # Never --delete: a file removed on the server stays in the backup.
 aws s3 sync "$FILES_DIR" "s3://$BACKUP_BUCKET/files/" --exclude "livewire-tmp/*" --only-show-errors
+aws s3 cp "$manifest" "s3://$BACKUP_BUCKET/${key%.dump}.files.sha256" --only-show-errors
 
 step="removing local copies older than $KEEP_LOCAL_DAYS days"
-find "$LOCAL_DIR" -maxdepth 1 -name 'belbur-*.dump*' -mtime +"$KEEP_LOCAL_DAYS" -delete
+find "$LOCAL_DIR" -maxdepth 1 -name 'belbur-*' -mtime +"$KEEP_LOCAL_DAYS" -delete
 
 trap - ERR
 echo "$(date -u +%FT%TZ) backup OK: s3://$BACKUP_BUCKET/$key ($size bytes, $tables tables)"
-report OK "$size" "s3://$BACKUP_BUCKET/$key" "$tables tables; meter photos and import files synced."
+report OK "$size" "s3://$BACKUP_BUCKET/$key" "$tables tables; $files meter photos and import files synced, with their checksums."

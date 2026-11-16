@@ -15,6 +15,7 @@ use Illuminate\Support\Carbon;
  * @property string $priority
  * @property Carbon|null $due_on
  * @property Carbon|null $completed_at
+ * @property-read Customer|null $customer field work such as a pipe repair has none
  */
 class WorkOrder extends Model
 {

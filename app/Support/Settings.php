@@ -25,7 +25,7 @@ final class Settings
     private const CACHE_KEY = 'app-settings';
 
     /** Placeholders every customer text can use, in addition to its own. */
-    public const COMMON_PLACEHOLDERS = ['{name}', '{customer_number}', '{balance}', '{pay}', '{phone}'];
+    public const COMMON_PLACEHOLDERS = ['{name}', '{customer_number}', '{balance}', '{balance_text}', '{pay}', '{phone}'];
 
     /**
      * Every setting: config key => how it is shown and checked.
@@ -128,6 +128,16 @@ final class Settings
             }
             config([$key => $value]);
         }
+    }
+
+    /**
+     * What a setting goes back to when its saved value is removed: the value config had before the saved one was
+     * applied. Not the config file run again: with cached config (php artisan optimize) .env is not loaded, so the
+     * file's env() calls return only their fallbacks, and the reset dialog promised a default that did not come back.
+     */
+    public static function default(string $key): mixed
+    {
+        return array_key_exists($key, self::$originals) ? self::$originals[$key] : config($key);
     }
 
     /** Forget what was overridden (a fresh application in tests). */

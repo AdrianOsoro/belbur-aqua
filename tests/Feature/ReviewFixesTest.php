@@ -126,6 +126,18 @@ it('applies a settings change to work done after it, and returns a reset setting
     expect(config('sms.templates.payment_received'))->toBe('Default wording');
 });
 
+it('promises the default the reset really restores, not the config file\'s fallback', function () {
+    // As from .env under cached config: the file's own fallback for test mode is Off.
+    config(['sms.test_mode' => true]);
+    Settings::save(['sms.test_mode' => false], $this->admin);
+    Settings::apply();
+
+    Livewire::actingAs($this->admin)->test('admin.settings.settings')
+        ->call('confirmReset', Settings::field('sms.test_mode'))->assertSet('resetting.default', 'On')
+        ->call('resetConfirmed');
+    expect(config('sms.test_mode'))->toBeTrue();
+});
+
 it('leaves a void bill void when the payment on it is reversed', function () {
     $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '3000', 'CASH', now(), $this->admin, 'R1');
     DB::table('bills')->where('id', $this->bill->id)->update(['status' => 'VOID']);

@@ -5,6 +5,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 new class extends Component {
+    /** @var list<string> */
     #[Locked]
     public array $recoveryCodes = [];
 
@@ -24,6 +25,8 @@ new class extends Component {
         $generateNewRecoveryCodes(auth()->user());
 
         $this->loadRecoveryCodes();
+        \Flux\Flux::modal('confirm-regenerate-recovery-codes')->close();
+        $this->dispatch('toast', message: __('New recovery codes made. Save them now: the old ones no longer work.'), type: 'success');
     }
 
     /**
@@ -46,17 +49,17 @@ new class extends Component {
 }; ?>
 
 <div
-    class="py-6 space-y-6 border shadow-sm rounded-xl border-zinc-200 dark:border-white/10"
+    class="py-6 space-y-6 border shadow-sm rounded-xl border-zinc-200"
     wire:cloak
     x-data="{ showRecoveryCodes: false }"
 >
     <div class="px-6 space-y-2">
         <div class="flex items-center gap-2">
             <flux:icon.lock-closed variant="outline" class="size-4"/>
-            <flux:heading size="lg" level="3">{{ __('2FA recovery codes') }}</flux:heading>
+            <flux:heading size="lg" level="3">{{ __('Recovery codes') }}</flux:heading>
         </div>
         <flux:text variant="subtle">
-            {{ __('Recovery codes let you regain access if you lose your 2FA device. Store them in a secure password manager.') }}
+            {{ __('If you lose your phone, sign in with one of these instead of the app code. Keep them somewhere safe, away from your phone.') }}
         </flux:text>
     </div>
 
@@ -87,14 +90,11 @@ new class extends Component {
             </flux:button>
 
             @if (filled($recoveryCodes))
-                <flux:button
-                    x-show="showRecoveryCodes"
-                    icon="arrow-path"
-                    variant="filled"
-                    wire:click="regenerateRecoveryCodes"
-                >
-                    {{ __('Regenerate codes') }}
-                </flux:button>
+                <flux:modal.trigger name="confirm-regenerate-recovery-codes">
+                    <flux:button x-show="showRecoveryCodes" icon="arrow-path" variant="filled">
+                        {{ __('Make new codes') }}
+                    </flux:button>
+                </flux:modal.trigger>
             @endif
         </div>
 
@@ -107,12 +107,12 @@ new class extends Component {
         >
             <div class="mt-3 space-y-3">
                 @error('recoveryCodes')
-                    <flux:callout variant="danger" icon="x-circle" heading="{{$message}}"/>
+                    <x-ui.notice variant="error">{{ $message }}</x-ui.notice>
                 @enderror
 
                 @if (filled($recoveryCodes))
                     <div
-                        class="grid gap-1 p-4 font-mono text-sm rounded-lg bg-zinc-100 dark:bg-white/5"
+                        class="grid gap-1 p-4 font-mono text-sm rounded-lg bg-zinc-100"
                         role="list"
                         aria-label="{{ __('Recovery codes') }}"
                     >
@@ -127,10 +127,14 @@ new class extends Component {
                         @endforeach
                     </div>
                     <flux:text variant="subtle" class="text-xs">
-                        {{ __('Each recovery code can be used once to access your account and will be removed after use. If you need more, click Regenerate codes above.') }}
+                        {{ __('Each code works once. If you run low, make new codes above.') }}
                     </flux:text>
                 @endif
             </div>
         </div>
     </div>
+
+    <x-ui.confirm name="confirm-regenerate-recovery-codes" title="Make new recovery codes?" action="regenerateRecoveryCodes" confirmLabel="Make new codes" danger>
+        <p>Your current recovery codes stop working at once, including any you have written down or printed. Save the new ones before leaving this page.</p>
+    </x-ui.confirm>
 </div>

@@ -33,6 +33,7 @@ new class extends Component
     #[On('customer-message-sent')]
     public function refresh(): void {}
 
+    /** @return array<string, mixed> */
     public function with(CustomerTimeline $timeline): array
     {
         $customer = Customer::query()->findOrFail($this->customerId);
@@ -60,7 +61,7 @@ new class extends Component
             <h3 id="use-heading" class="text-sm font-semibold text-zinc-900">Water use, last 12 months</h3>
             <p class="text-xs text-zinc-500">
                 @if ($average > 0)Average {{ number_format($average, 1) }} m³ a billed month @else No bills in this period @endif
-                <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm bg-teal-600"></span> Read</span>
+                <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm bg-accent"></span> Read</span>
                 <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm bg-amber-400"></span> Estimated</span>
             </p>
         </div>
@@ -68,14 +69,14 @@ new class extends Component
             @foreach ($use as $month)
                 @php $height = $month['consumption'] > 0 ? max(4, round($month['consumption'] / $peak * 100)) : 0; @endphp
                 <li class="flex h-full flex-col items-center justify-end gap-1" title="{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} m³{{ $month['estimated'] ? ' (estimated)' : '' }}">
-                    <span class="text-[10px] tabular-nums text-zinc-500">{{ $month['consumption'] > 0 ? rtrim(rtrim(number_format($month['consumption'], 1), '0'), '.') : '' }}</span>
-                    <span @class(['w-full rounded-t', 'bg-teal-600' => ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-zinc-100' => $height === 0])
+                    <span class="text-xs tabular-nums text-zinc-600">{{ $month['consumption'] > 0 ? rtrim(rtrim(number_format($month['consumption'], 1), '0'), '.') : '' }}</span>
+                    <span @class(['w-full rounded-t', 'bg-accent' => ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-zinc-100' => $height === 0])
                         style="height: {{ $height === 0 ? 2 : $height }}%"></span>
                     <span class="sr-only">{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} cubic metres{{ $month['estimated'] ? ', estimated' : '' }}</span>
                 </li>
             @endforeach
         </ol>
-        <div class="mt-1 grid grid-cols-12 gap-1.5 text-center text-[10px] text-zinc-500" aria-hidden="true">
+        <div class="mt-1 grid grid-cols-12 gap-1.5 text-center text-xs text-zinc-600" aria-hidden="true">
             @foreach ($use as $month)<span>{{ $month['month']->format('M') }}</span>@endforeach
         </div>
     </section>
@@ -103,7 +104,7 @@ new class extends Component
             @forelse ($events as $event)
                 @if ($lastDay !== $event['at']->format('Y-m-d'))
                     @php $lastDay = $event['at']->format('Y-m-d'); @endphp
-                    <li class="pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-zinc-400 first:pt-0">{{ $event['at']->isToday() ? 'Today' : ($event['at']->isYesterday() ? 'Yesterday' : $event['at']->format('j F Y')) }}</li>
+                    <li class="pb-1 pt-3 text-xs font-semibold text-zinc-500 first:pt-0">{{ $event['at']->isToday() ? 'Today' : ($event['at']->isYesterday() ? 'Yesterday' : $event['at']->format('j F Y')) }}</li>
                 @endif
                 <li wire:key="{{ $event['key'] }}" class="flex gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50">
                     <span class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full {{ $tones[$event['tone']] ?? $tones['zinc'] }}">
@@ -119,11 +120,11 @@ new class extends Component
                             @endif
                         </div>
                         @if ($event['detail'])<p class="mt-0.5 break-words text-sm text-zinc-600">{{ $event['detail'] }}</p>@endif
-                        <p class="mt-0.5 text-xs text-zinc-400">{{ $event['at']->format('H:i') }}@if ($event['by']) · {{ $event['by'] }}@endif</p>
+                        <p class="mt-0.5 text-xs text-zinc-500">{{ $event['at']->format('H:i') }}@if ($event['by']) · {{ $event['by'] }}@endif</p>
                     </div>
                 </li>
             @empty
-                <li class="py-6 text-center text-sm text-zinc-500">Nothing recorded yet.</li>
+                <li><x-ui.empty title="Nothing recorded yet">Bills, payments, readings and messages for this customer appear here.</x-ui.empty></li>
             @endforelse
         </ol>
         @if ($hasMore)

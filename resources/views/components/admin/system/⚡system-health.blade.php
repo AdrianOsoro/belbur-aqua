@@ -56,6 +56,7 @@ new #[Title('System health')] class extends Component
         $this->dispatch('toast', type: 'success', message: 'Removed. It will not run.');
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $tz = BusinessDate::timezone();
@@ -70,7 +71,7 @@ new #[Title('System health')] class extends Component
                 ->map(fn ($job) => (object) [
                     'uuid' => $job->uuid,
                     'name' => class_basename((string) (json_decode($job->payload, true)['displayName'] ?? 'Task')),
-                    'error' => Str::limit(strtok((string) $job->exception, "\n"), 300),
+                    'error' => Str::limit(Str::before((string) $job->exception, "\n"), 300),
                     'failed_at' => \Carbon\CarbonImmutable::parse($job->failed_at, 'UTC')->setTimezone($tz),
                 ]),
             'alertPhones' => \App\Sms\PhoneNumber::list((string) config('monitoring.alert_phones', '')),
@@ -95,11 +96,7 @@ new #[Title('System health')] class extends Component
 
     <div class="grid gap-4 sm:grid-cols-2">
         @foreach (['scheduler' => 'Scheduler (daily tasks)', 'queue' => 'Queue worker (texts, imports)'] as $what => $label)
-            <div class="rounded-xl border p-4">
-                <div class="text-xs font-medium text-zinc-500">{{ $label }}</div>
-                <div class="mt-1 text-lg font-semibold">{{ $beats[$what] ? 'Last ran '.$beats[$what]->timezone($tz)->format('j M H:i') : 'Not seen yet' }}</div>
-                @unless ($expected)<div class="text-xs text-zinc-500">Not checked on this computer (only on the server).</div>@endunless
-            </div>
+            <x-ui.stat :label="$label" :hint="$expected ? null : 'Not checked on this computer (only on the server).'">{{ $beats[$what] ? 'Last ran '.$beats[$what]->timezone($tz)->format('j M H:i') : 'Not seen yet' }}</x-ui.stat>
         @endforeach
     </div>
 
@@ -111,19 +108,21 @@ new #[Title('System health')] class extends Component
             @endif
         </div>
         <flux:text>Each kind of error is listed once, with how often it happened. Tell your system administrator about any you do not recognise; mark it as fixed once it is dealt with.</flux:text>
-        <div class="overflow-x-auto rounded-xl border">
-            <table class="ba-table-stack min-w-full text-left text-sm">
-                <thead class="bg-zinc-50"><tr><th class="p-3">Last seen</th><th class="p-3">What went wrong</th><th class="p-3">Times</th><th class="p-3"><span class="sr-only">Actions</span></th></tr></thead>
-                <tbody class="divide-y">
+        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <caption class="sr-only">Server errors, one row per kind</caption>
+                <thead><tr><th scope="col">Last seen</th><th scope="col">What went wrong</th><th scope="col" class="text-right">Times</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody>
                     @forelse ($errors as $error)
-                        <tr wire:key="error-{{ $error->id }}" @class(['align-top', 'text-zinc-400' => $error->resolved_at])>
-                            <td data-label="Last seen" class="p-3 whitespace-nowrap">{{ $error->last_seen_at->timezone($tz)->format('j M Y H:i') }}<div class="text-xs text-zinc-500">first {{ $error->first_seen_at->timezone($tz)->format('j M H:i') }}</div></td>
-                            <td data-label="What went wrong" class="p-3 max-w-xl">
+                        {{-- A fixed error keeps readable text; the "Fixed" badge says it is dealt with. --}}
+                        <tr wire:key="error-{{ $error->id }}" class="align-top">
+                            <td data-label="Last seen" class="whitespace-nowrap">{{ $error->last_seen_at->timezone($tz)->format('j M Y H:i') }}<div class="text-xs text-zinc-500">first {{ $error->first_seen_at->timezone($tz)->format('j M H:i') }}</div></td>
+                            <td data-label="What went wrong" class="max-w-xl !whitespace-normal">
                                 <div class="break-words">{{ Str::limit($error->message, 300) }}</div>
                                 <div class="text-xs text-zinc-500 break-all">{{ class_basename($error->exception) }} · {{ $error->location }}@if ($error->url) · {{ $error->url }}@endif</div>
                             </td>
-                            <td data-label="Times" class="p-3 tabular-nums">{{ number_format($error->occurrences) }}</td>
-                            <td class="ba-table-actions p-3 whitespace-nowrap">
+                            <td data-label="Times" class="text-right tabular-nums">{{ number_format($error->occurrences) }}</td>
+                            <td class="ba-table-actions">
                                 @if ($error->resolved_at)
                                     <flux:badge size="sm" color="zinc">Fixed {{ $error->resolved_at->timezone($tz)->format('j M') }}</flux:badge>
                                 @else
@@ -132,7 +131,7 @@ new #[Title('System health')] class extends Component
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="4" class="p-6 text-center text-zinc-500">No server errors recorded.</td></tr>
+                        <tr><td colspan="4" class="p-0"><x-ui.empty title="No server errors recorded.">Errors on the server appear here, once per kind.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -142,17 +141,18 @@ new #[Title('System health')] class extends Component
     <section class="space-y-3" aria-labelledby="failed-heading">
         <flux:heading level="2" id="failed-heading" size="lg">Failed background tasks</flux:heading>
         <flux:text>Work done in the background that stopped with an error. Run it again once the cause is fixed, or remove it if it should not run.</flux:text>
-        <div class="overflow-x-auto rounded-xl border">
-            <table class="ba-table-stack min-w-full text-left text-sm">
-                <thead class="bg-zinc-50"><tr><th class="p-3">Failed</th><th class="p-3">Task</th><th class="p-3">Error</th><th class="p-3"><span class="sr-only">Actions</span></th></tr></thead>
-                <tbody class="divide-y">
+        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <caption class="sr-only">Failed background tasks</caption>
+                <thead><tr><th scope="col">Failed</th><th scope="col">Task</th><th scope="col">Error</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody>
                     @forelse ($failed as $job)
                         <tr wire:key="failed-{{ $job->uuid }}" class="align-top">
-                            <td data-label="Failed" class="p-3 whitespace-nowrap">{{ $job->failed_at->format('j M Y H:i') }}</td>
-                            <td data-label="Task" class="p-3">{{ Str::headline($job->name) }}</td>
-                            <td data-label="Error" class="p-3 max-w-xl text-xs break-words">{{ $job->error }}</td>
-                            <td class="ba-table-actions p-3 whitespace-nowrap">
-                                <div class="flex gap-x-4">
+                            <td data-label="Failed" class="whitespace-nowrap">{{ $job->failed_at->format('j M Y H:i') }}</td>
+                            <td data-label="Task" class="!whitespace-normal">{{ Str::headline($job->name) }}</td>
+                            <td data-label="Error" class="max-w-xl break-words text-xs !whitespace-normal">{{ $job->error }}</td>
+                            <td class="ba-table-actions">
+                                <div class="flex justify-end gap-x-4">
                                     <button type="button" class="underline" wire:click="retry('{{ $job->uuid }}')">Run again</button>
                                     <flux:modal.trigger name="forget-{{ $job->uuid }}"><button type="button" class="text-red-700 underline">Remove</button></flux:modal.trigger>
                                 </div>
@@ -162,7 +162,7 @@ new #[Title('System health')] class extends Component
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="4" class="p-6 text-center text-zinc-500">No failed background tasks.</td></tr>
+                        <tr><td colspan="4" class="p-0"><x-ui.empty title="No failed background tasks.">Background work that stops with an error appears here.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>

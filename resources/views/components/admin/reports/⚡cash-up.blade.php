@@ -94,16 +94,15 @@ new class extends Component
         $this->updatedJournalMonth();
         $month = Carbon::parse($this->journalMonth.'-01');
 
-        return response()->streamDownload(function () use ($cashUp, $month): void {
-            $out = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('accounts-'.$month->format('Y-m').'.csv', function ($out) use ($cashUp, $month): void {
             \App\Support\Csv::row($out, ['date', 'item', 'amount_kes'], ',', '"', '');
             foreach ($cashUp->monthJournal($month) as $row) {
                 \App\Support\Csv::row($out, [$row['date'], $row['kind'], $row['amount']], ',', '"', '');
             }
-            fclose($out);
-        }, 'accounts-'.$month->format('Y-m').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
+    /** @return array<string, mixed> */
     public function with(CashUp $cashUp): array
     {
         return ['data' => $cashUp->day(Carbon::parse($this->day)), 'isToday' => $this->day === BusinessDate::today()->toDateString()];
@@ -118,23 +117,34 @@ new class extends Component
         @unless ($isToday)<flux:button icon="chevron-right" wire:click="shift(1)" aria-label="Next day" />@endunless
     </div>
 
+    @php($moved = $data['reversals']->whereNotNull('transferred_to_payment_id')->count())
+    @php($onHandSign = Decimal::compare($data['cashOnHand'], '0'))
     <div class="grid gap-3 sm:grid-cols-3">
-        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Received {{ $isToday ? 'today' : 'this day' }}</div><div class="mt-1 text-xl font-semibold"><x-ui.money :amount="$data['total']" /></div><div class="text-xs text-zinc-500">{{ number_format($data['count']) }} {{ Str::plural('payment', $data['count']) }} · <x-ui.money :amount="$data['received']" />@if (\App\Support\Decimal::compare($data['reversed'], '0') > 0) less <x-ui.money :amount="$data['reversed']" /> reversed {{ $isToday ? 'today' : 'this day' }} @endif</div></div>
-        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Cash not yet banked (end of day)</div><div @class(['mt-1 text-xl font-semibold', 'text-amber-700' => Decimal::compare($data['cashOnHand'], '0') > 0, 'text-red-700' => Decimal::compare($data['cashOnHand'], '0') < 0])><x-ui.money :amount="$data['cashOnHand']" /></div><div class="text-xs text-zinc-500">Cash received <x-ui.money :amount="$data['cashReceived']" /> less banked <x-ui.money :amount="$data['cashBanked']" /></div></div>
-        @php($moved = $data['reversals']->whereNotNull('transferred_to_payment_id')->count())
-        <div class="ba-card p-4"><div class="text-sm text-zinc-500">Reversed {{ $isToday ? 'today' : 'this day' }}</div><div class="mt-1 text-xl font-semibold">{{ $data['reversals']->count() - $moved }}</div><div class="text-xs text-zinc-500"><x-ui.money :amount="$data['reversed']" />@if ($moved > 0) · {{ $moved }} more moved to another account (not money out)@endif</div></div>
+        <x-ui.stat :label="'Received '.($isToday ? 'today' : 'this day')">
+            <x-ui.money :amount="$data['total']" />
+            <x-slot:hint>{{ number_format($data['count']) }} {{ Str::plural('payment', $data['count']) }} · <x-ui.money :amount="$data['received']" />@if (Decimal::compare($data['reversed'], '0') > 0) less <x-ui.money :amount="$data['reversed']" /> reversed {{ $isToday ? 'today' : 'this day' }}@endif</x-slot:hint>
+        </x-ui.stat>
+        <x-ui.stat label="Cash not yet banked (end of day)" :tone="$onHandSign > 0 ? 'warning' : ($onHandSign < 0 ? 'danger' : null)">
+            <x-ui.money :amount="$data['cashOnHand']" />
+            <x-slot:hint>Cash received <x-ui.money :amount="$data['cashReceived']" /> less banked <x-ui.money :amount="$data['cashBanked']" /></x-slot:hint>
+        </x-ui.stat>
+        <x-ui.stat :label="'Reversed '.($isToday ? 'today' : 'this day')">
+            {{ $data['reversals']->count() - $moved }}
+            <x-slot:hint><x-ui.money :amount="$data['reversed']" />@if ($moved > 0) · {{ $moved }} more moved to another account (not money out)@endif</x-slot:hint>
+        </x-ui.stat>
     </div>
 
     <div class="grid gap-5 lg:grid-cols-2">
         <section class="space-y-2">
             <flux:heading level="2" size="lg">By method</flux:heading>
-            <div class="overflow-hidden rounded-xl border bg-white">
+            <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
                 <table class="ba-table w-full text-sm">
+                    <thead><tr><th scope="col">Method</th><th scope="col" class="text-right">Payments</th><th scope="col" class="text-right">Amount</th></tr></thead>
                     <tbody>
                         @forelse ($data['byMethod'] as $row)
-                            <tr><td>{{ $row->label }}</td><td class="text-right">{{ $row->count }}</td><td class="text-right"><x-ui.money :amount="(string) $row->total" /></td></tr>
+                            <tr><td>{{ $row->label }}</td><td class="text-right tabular-nums">{{ number_format((int) $row->count) }}</td><td class="text-right"><x-ui.money :amount="(string) $row->total" /></td></tr>
                         @empty
-                            <tr><td class="p-4 text-center text-zinc-500">Nothing received.</td></tr>
+                            <tr><td colspan="3" class="whitespace-normal p-4"><x-ui.empty title="Nothing received" class="py-6" /></td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -142,13 +152,14 @@ new class extends Component
         </section>
         <section class="space-y-2">
             <flux:heading level="2" size="lg">By who recorded it</flux:heading>
-            <div class="overflow-hidden rounded-xl border bg-white">
+            <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
                 <table class="ba-table w-full text-sm">
+                    <thead><tr><th scope="col">Recorded by</th><th scope="col" class="text-right">Payments</th><th scope="col" class="text-right">Amount</th></tr></thead>
                     <tbody>
                         @forelse ($data['byRecorder'] as $row)
-                            <tr><td>{{ $row->recorder ?? '—' }}</td><td class="text-right">{{ $row->count }}</td><td class="text-right"><x-ui.money :amount="(string) $row->total" /></td></tr>
+                            <tr><td>{{ $row->recorder ?? '—' }}</td><td class="text-right tabular-nums">{{ number_format((int) $row->count) }}</td><td class="text-right"><x-ui.money :amount="(string) $row->total" /></td></tr>
                         @empty
-                            <tr><td class="p-4 text-center text-zinc-500">Nothing received.</td></tr>
+                            <tr><td colspan="3" class="whitespace-normal p-4"><x-ui.empty title="Nothing received" class="py-6" /></td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -159,7 +170,7 @@ new class extends Component
     @if ($data['reversals']->isNotEmpty())
         <section class="space-y-2">
             <flux:heading level="2" size="lg">Reversed or moved</flux:heading>
-            <ul class="divide-y rounded-xl border bg-white text-sm">
+            <ul class="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-sm">
                 @foreach ($data['reversals'] as $row)
                     <li class="flex justify-between gap-2 px-3 py-2"><span>{{ $row->payment_number }} · {{ $row->customer_number }} · {{ $row->transferred_to_payment_id ? 'moved' : 'reversed' }}: {{ $row->reversal_reason }}</span><x-ui.money :amount="(string) $row->amount" /></li>
                 @endforeach
@@ -169,6 +180,9 @@ new class extends Component
 
     <section class="space-y-3">
         <flux:heading level="2" size="lg">Cash banked</flux:heading>
+        @if ($data['deposits']->isEmpty())
+            <x-ui.empty :title="'No cash banked '.($isToday ? 'today' : 'this day').' yet'" class="py-6">Record each deposit slip below when the cash goes to the bank.</x-ui.empty>
+        @endif
         @foreach ($data['deposits'] as $deposit)
             <div class="text-sm" wire:key="deposit-{{ $deposit->id }}">
                 <x-ui.money :amount="(string) $deposit->amount" /> · {{ $deposit->bank_reference }} · {{ $deposit->by }}@if ($deposit->notes) · {{ $deposit->notes }}@endif
@@ -187,7 +201,10 @@ new class extends Component
             <flux:input wire:model="depositAmount" type="number" step="0.01" min="0" label="Amount banked (KES)" />
             <flux:input wire:model="depositReference" label="Deposit slip / reference" />
             <flux:input wire:model="depositNotes" label="Notes (optional)" />
-            <flux:checkbox wire:model="moreThanOnHand" label="More than the cash on hand is right" />
+            {{-- Asked only once the amount was refused as more than the cash on hand (or already ticked). --}}
+            @if ($moreThanOnHand || str_contains((string) $errors->first('depositAmount'), 'tick the box'))
+                <flux:checkbox wire:model="moreThanOnHand" label="More than the cash on hand is right" />
+            @endif
             <flux:button type="submit">Record deposit</flux:button>
         </form>
         {{-- The fields show their own errors; only the date (not a field here) needs one. --}}

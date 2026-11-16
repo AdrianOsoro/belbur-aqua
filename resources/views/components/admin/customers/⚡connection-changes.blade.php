@@ -126,6 +126,7 @@ new class extends Component
         return app(\App\Services\ConsumptionCheck::class)->previousReading($installation);
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerDirectory $directory): array
     {
         $connection = $this->connectionId ? Connection::query()->with(['serviceFee', 'meterInstallations' => fn ($q) => $q->whereNull('removed_at')->with('meter')])->find($this->connectionId) : null;
@@ -185,7 +186,7 @@ new class extends Component
                         {{-- An application never installed: no meter, no reading. --}}
                         <flux:text>For an application that will not go ahead. Its installation job is cancelled and the connection cannot be reopened. The customer's balance stays.</flux:text>
                         @if ($connection->serviceFee)
-                            <x-ui.notice variant="warning">A new-service fee of KES {{ \App\Support\Decimal::format(\App\Support\Decimal::add((string) $connection->serviceFee->standard_fee, (string) $connection->serviceFee->piping_fee)) }} was charged for this application and stays on the account. If it will not be used, waive it once the application is closed (Waive fee on the account statement); any part already paid then becomes credit that can be refunded.</x-ui.notice>
+                            <x-ui.notice variant="warning">A new-service fee of <x-ui.money :amount="\App\Support\Decimal::add((string) $connection->serviceFee->standard_fee, (string) $connection->serviceFee->piping_fee)" /> was charged for this application and stays on the account. If it will not be used, waive it once the application is closed (Waive fee on the account statement); any part already paid then becomes credit that can be refunded.</x-ui.notice>
                         @endif
                     @else
                     @php($faultOpen = $connection !== null && \App\Models\WorkOrder::query()->open()->where('type', 'METER_FAULT')->where('connection_id', $connection->id)->exists())
@@ -193,7 +194,7 @@ new class extends Component
                     @endif
                     <div class="grid gap-3 sm:grid-cols-2">
                         @if ($connection?->status !== 'PENDING')
-                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading{{ $connection?->status === 'ACTIVE' ? '' : ' (optional)' }}" :description="$lastReading !== null ? 'Last reading: '.\App\Support\Decimal::format($lastReading, 2) : null" />
+                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading{{ $connection?->status === 'ACTIVE' ? '' : ' (optional)' }}" :description="$lastReading !== null ? 'Last reading: '.\App\Support\Decimal::quantity((string) $lastReading) : null" />
                         @error('confirmHighUse')<div class="sm:col-span-2"><flux:checkbox wire:model="confirmHighUse" label="I have checked the reading" /></div>@enderror
                         @endif
                         <flux:input wire:model="date" type="date" label="Closing date" />
@@ -209,15 +210,18 @@ new class extends Component
                         </div>
                     @else
                         <flux:input wire:model.live.debounce.300ms="ownerSearch" label="New owner (add them as a customer first)" icon="magnifying-glass" />
+                        @if ($matches->isEmpty() && mb_strlen(trim($ownerSearch)) >= 2)
+                            <flux:text>No customer matches. Add the new owner on Customers first.</flux:text>
+                        @endif
                         @if ($matches->isNotEmpty())
                             <ul class="divide-y rounded-lg border">
-                                @foreach ($matches as $m)<li><button type="button" class="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" wire:click="$set('newOwnerId', {{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
+                                @foreach ($matches as $m)<li><button type="button" class="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" wire:click="$set('newOwnerId', {{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
                             </ul>
                         @endif
                     @endif
                     <flux:error name="newOwner" />
                     <div class="grid gap-3 sm:grid-cols-2">
-                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading" :description="$lastReading !== null ? 'Last reading: '.\App\Support\Decimal::format($lastReading, 2) : null" />
+                        <flux:input wire:model="reading" type="number" step="0.0001" min="0" label="Final reading" :description="$lastReading !== null ? 'Last reading: '.\App\Support\Decimal::quantity((string) $lastReading) : null" />
                         @error('confirmHighUse')<div class="sm:col-span-2"><flux:checkbox wire:model="confirmHighUse" label="I have checked the reading" /></div>@enderror
                         <flux:input wire:model="date" type="date" label="Handover date" />
                     </div>

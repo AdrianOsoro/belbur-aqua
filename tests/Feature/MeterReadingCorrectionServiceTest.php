@@ -267,8 +267,7 @@ it('safely renders legacy correction history without bill revisions', function (
         ->assertSet('readingId', $this->reading->id)
         ->assertSee('Affected bills')
         ->assertSee('Legacy correction predating bill revisions.')
-        ->assertSee('125.0000')
-        ->assertSee('120.0000')
+        ->assertSeeInOrder(['Correction history', '125', '120', 'Legacy correction predating bill revisions.'])
         ->assertSee('No bill revisions recorded');
 
     $history = $component->viewData('selectedReading')->corrections->sole();

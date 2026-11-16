@@ -74,6 +74,8 @@ new class extends Component
         $this->check = $health->get($key)->key();
         $this->reset('acknowledging', 'reason', 'showAcknowledged');
         $this->resetPage('findingsPage');
+        // The findings render below every card: bring them into view (on a phone they were a long scroll away).
+        $this->js("setTimeout(() => { const h = document.getElementById('findings-heading'); h?.scrollIntoView({ behavior: 'smooth', block: 'start' }); h?.focus({ preventScroll: true }); }, 50)");
     }
 
     public function updatedShowAcknowledged(): void
@@ -126,8 +128,7 @@ new class extends Component
             return null;
         }
 
-        return response()->streamDownload(function () use ($run, $check): void {
-            $output = fopen('php://output', 'wb');
+        return \App\Support\Csv::download('data-health-'.$check->key().'-'.$run->finished_at?->format('Ymd-Hi').'.csv', function ($output) use ($run, $check): void {
             \App\Support\Csv::row($output, ['check', 'record', 'reference', 'customer', 'details', 'expected', 'actual', 'first_seen', 'marked_ok_reason'], ',', '"', '');
             DataHealthFinding::query()->from('data_health_findings as f')
                 ->leftJoin('data_health_acknowledgements as a', fn ($join) => $join->on('a.check_key', '=', 'f.check_key')->on('a.record_id', '=', 'f.record_id'))
@@ -136,10 +137,10 @@ new class extends Component
                 ->each(function ($row) use ($output, $check): void {
                     \App\Support\Csv::row($output, [$check->key(), $row->record_id, $row->reference, $row->customer_name, $row->details, $row->expected, $row->actual, $row->first_seen_at, $row->acknowledged_reason], ',', '"', '');
                 });
-            fclose($output);
-        }, 'data-health-'.$check->key().'-'.$run->finished_at?->format('Ymd-Hi').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
+    /** @return array<string, mixed> */
     public function with(DataHealthReport $report): array
     {
         $summary = $report->summary();
@@ -157,7 +158,11 @@ new class extends Component
         ];
     }
 
-    /** The chosen check, or the most pressing one when none is chosen. */
+    /**
+     * The chosen check, or the most pressing one when none is chosen.
+     *
+     * @param  array{checks: array<string, array{check: Check, count: int, open: int, acknowledged: int, new: int, error: string|null}>}|null  $summary
+     */
     private function selectedKey(DataHealthReport $report, ?array $summary = null): ?string
     {
         $checks = ($summary ?? $report->summary())['checks'];
@@ -165,7 +170,11 @@ new class extends Component
         return array_key_exists($this->check, $checks) ? $this->check : $this->mostPressing($checks);
     }
 
-    /** A failing integrity check first, then urgent issues, then any other open issue. */
+    /**
+     * A failing integrity check first, then urgent issues, then any other open issue.
+     *
+     * @param  array<string, array{check: Check, count: int, open: int, acknowledged: int, new: int, error: string|null}>  $checks
+     */
     private function mostPressing(array $checks): ?string
     {
         foreach ([[Check::INTEGRITY, null], [Check::ISSUE, Check::URGENT], [Check::ISSUE, null]] as [$audience, $severity]) {
@@ -191,25 +200,23 @@ new class extends Component
 @endphp
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="Data health" description="Problems in the records that someone should fix or confirm, checked every night. This page never changes billing or payment records." />
-        <flux:button type="button" wire:click="rescan" icon="arrow-path" :disabled="$scan !== null">Re-run checks</flux:button>
-    </div>
+    <x-ui.page-header title="Data health" description="Problems in the records that someone should fix or confirm, checked every night. This page never changes billing or payment records.">
+        <x-slot:actions>
+            <flux:button type="button" wire:click="rescan" icon="arrow-path" :disabled="$scan !== null">Re-run checks</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     @if ($scan)
-        <div wire:poll.3s="checkScan" role="status" class="rounded-lg border border-sky-300 bg-sky-50 p-4 text-sm text-sky-900">
+        <x-ui.notice variant="info" wire:poll.3s="checkScan">
             {{ $scan->status === 'QUEUED' ? 'Checks queued, waiting to start…' : 'Running checks… this page updates when they finish.' }}
             @if ($scan->status === 'QUEUED' && $scan->created_at?->lt(now()->subMinutes(2)))
                 <strong>Not started after two minutes:</strong> the background queue worker may not be running.
             @endif
-        </div>
+        </x-ui.notice>
     @endif
 
     @if (! $run)
-        <div class="ba-empty rounded-xl border">
-            <strong>No checks have run yet.</strong>
-            <span>They run every night at 02:00. Run them now to see today's results.</span>
-        </div>
+        <x-ui.empty title="No checks have run yet.">They run every night at 02:00. Run them now to see today's results.</x-ui.empty>
     @else
         <flux:text>
             Last checked {{ $run->finished_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}
@@ -218,36 +225,18 @@ new class extends Component
         </flux:text>
 
         @if ($summary['integrityFailures'] > 0)
-            <div role="alert" class="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+            <x-ui.notice variant="error">
                 <strong>{{ number_format($summary['integrityFailures']) }} system integrity {{ Str::plural('problem', $summary['integrityFailures']) }} found.</strong>
                 The software broke one of its own rules. Do not edit these records by hand: export the findings under <em>System integrity</em> and send them to support.
-            </div>
+            </x-ui.notice>
         @endif
 
-        <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">Issues to look at</dt>
-                <dd class="mt-1 text-2xl font-semibold {{ $summary['openIssues'] > 0 ? 'text-amber-700' : '' }}">{{ number_format($summary['openIssues']) }}</dd>
-                @if ($summary['newIssues'] > 0)<dd class="text-xs text-zinc-500">{{ number_format($summary['newIssues']) }} new since the previous check</dd>@endif
-            </div>
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">Urgent</dt>
-                <dd class="mt-1 text-2xl font-semibold {{ $summary['urgentIssues'] > 0 ? 'text-red-700' : '' }}">{{ number_format($summary['urgentIssues']) }}</dd>
-                <dd class="text-xs text-zinc-500">Affect money or the next billing run</dd>
-            </div>
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">Marked as OK</dt>
-                <dd class="mt-1 text-2xl font-semibold">{{ number_format($summary['acknowledged']) }}</dd>
-                <dd class="text-xs text-zinc-500">Confirmed fine by an administrator</dd>
-            </div>
-            <div class="rounded-xl border p-4">
-                <dt class="text-sm text-zinc-500">System integrity</dt>
-                <dd class="mt-1 text-2xl font-semibold {{ $failingIntegrity ? 'text-red-700' : 'text-green-700' }}">
-                    {{ $failingIntegrity ? count($failingIntegrity).' failing' : 'All passed' }}
-                </dd>
-                <dd class="text-xs text-zinc-500">{{ $integrityCount }} automatic consistency checks</dd>
-            </div>
-        </dl>
+        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <x-ui.stat label="Issues to look at" :hint="$summary['newIssues'] > 0 ? number_format($summary['newIssues']).' new since the previous check' : null" :tone="$summary['openIssues'] > 0 ? 'warning' : null">{{ number_format($summary['openIssues']) }}</x-ui.stat>
+            <x-ui.stat label="Urgent" hint="Affect money or the next billing run" :tone="$summary['urgentIssues'] > 0 ? 'danger' : null">{{ number_format($summary['urgentIssues']) }}</x-ui.stat>
+            <x-ui.stat label="Marked as OK" hint="Confirmed fine by an administrator">{{ number_format($summary['acknowledged']) }}</x-ui.stat>
+            <x-ui.stat label="System integrity" :hint="$integrityCount.' automatic consistency checks'" :tone="$failingIntegrity ? 'danger' : 'success'" :highlight="(bool) $failingIntegrity">{{ $failingIntegrity ? count($failingIntegrity).' failing' : 'All passed' }}</x-ui.stat>
+        </div>
 
         {{-- Data issues --}}
         <section class="space-y-3" aria-labelledby="issues-heading">
@@ -259,7 +248,7 @@ new class extends Component
                     @endforeach
                 </div>
             @else
-                <flux:text>No data issues need attention.</flux:text>
+                <x-ui.empty title="No data issues need attention.">The checks run again tonight at 02:00.</x-ui.empty>
             @endif
             @if ($clearIssueChecks)
                 <flux:text class="text-xs">No problems found: {{ collect($clearIssueChecks)->map(fn ($c) => $c['check']->label())->join(', ', ' and ') }}.</flux:text>
@@ -281,7 +270,7 @@ new class extends Component
                     @endforeach
                 </div>
             @else
-                <details class="rounded-xl border p-4">
+                <details class="rounded-xl border border-line bg-white p-4">
                     <summary class="cursor-pointer text-sm"><span class="font-medium text-green-700">All {{ $integrityCount }} integrity checks passed.</span> These confirm the software keeps bills, payments and readings consistent.</summary>
                     <ul class="mt-3 list-disc space-y-1 pl-5 text-sm text-zinc-600">
                         @foreach ($integrity as $c)

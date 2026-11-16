@@ -1,0 +1,21 @@
+# PHPStan for the PHP inside the single-file Livewire components. They are not PHP files PHPStan can read, so
+# tools/phpstan/compile-components.php compiles them first:
+#
+#   php tools/phpstan/compile-components.php && vendor/bin/phpstan analyse -c phpstan-components.neon
+#
+# Errors name the compiled class; storage/framework/testing/phpstan-components/map.json gives its source file.
+includes:
+    - phpstan.neon
+
+parameters:
+    paths!:
+        - storage/framework/testing/phpstan-components/classes
+    tmpDir: storage/framework/testing/phpstan-components-cache
+    ignoreErrors:
+        # Livewire writes this method into every compiled class; it is not in the component's source.
+        -
+            message: '#::view\(\) has (no return type specified|parameter \$data with no type specified)\.#'
+        # #[Computed] properties, which Livewire provides at runtime. A @property-read docblock would have to sit
+        # between "new" and "class" to reach PHPStan, and Livewire then no longer finds the component.
+        -
+            message: '#^Access to an undefined property App\\Livewire\\CustomerEditingComponent@anonymous/[0-9a-f]+\.php:[0-9]+::\$(stats|attention|zones)\.$#'

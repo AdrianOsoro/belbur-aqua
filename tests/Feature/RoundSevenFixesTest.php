@@ -883,7 +883,7 @@ it('says so when a plan or hold was already ended by the other administrator', f
     $hold = $agreements->hold($customer, now()->addDays(10), 'Checking a cash claim', $this->admin);
     expect($agreements->releaseHold($hold, $this->admin))->toBeTrue()
         ->and($agreements->releaseHold($hold->fresh(), $this->admin))->toBeFalse();
-    $page->call('releaseHold', $hold->id)->assertDispatched('toast', type: 'error');
+    $page->call('askReleaseHold', $hold->id)->call('confirmReleaseHold')->assertDispatched('toast', type: 'error');
 });
 
 it('does not reopen the installation job of a connection already installed', function () {
@@ -926,7 +926,8 @@ it('undoes a hand debit from the account statement once', function () {
     $debit = app(AccountAdjustmentService::class)->record($customer, 'DEBIT_ADJUSTMENT', '500', now(), $this->admin, 'Typed on the wrong account');
     $page = Livewire::test('admin.billing.account-statement', ['customerId' => $customer->id])->assertSee('Undo');
 
-    $page->call('undo', $debit->id)->assertDispatched('toast', type: 'success');
+    $page->call('ask', 'undo', $debit->id)->assertDispatched('modal-show', name: 'confirm-settlement')
+        ->call('confirmSettlement')->assertDispatched('toast', type: 'success');
     $page->call('undo', $debit->id)->assertDispatched('toast', type: 'error');
     expect(app(AccountService::class)->accountBalance($customer))->toBe('0.00');
 });

@@ -66,7 +66,7 @@ it('rejects 125 final after 120 billed without changing meter or financial histo
     expect(fn () => ($this->replace)('125'))->toThrow(ValidationException::class, 'Bill this final reading first');
     expect(($this->snapshot)())->toBe($before);
     $component = ($this->ui)('125')->call('save')->assertHasErrors('oldMeterFinalReading')
-        ->assertSee('Bill this final reading first')->assertSee('Reading Corrections')->assertSet('showForm', true)
+        ->assertSee('Bill this final reading first')->assertSee('Reading corrections')->assertSet('showForm', true)
         ->assertSet('successMessage', null)->assertNotDispatched('meter-replaced');
     expect(substr_count($component->html(), 'Bill this final reading first'))->toBe(1);
     expect(($this->snapshot)())->toBe($before);
@@ -219,9 +219,9 @@ it('shows concise next steps and keeps unpaid bills on the customer account', fu
     $reading = ($this->reading)();
     $component = ($this->ui)()
         ->assertSee('Bill the old meter’s final reading first')
-        ->assertSee('Reading Corrections')
-        ->assertSee('View Customer Account')
-        ->assertSee('Record Final Reading')
+        ->assertSee('Reading corrections')
+        ->assertSee('customer’s account')
+        ->assertSee('Record the final reading')
         ->assertDontSee('Monitoring readings do not settle consumption');
 
     $component->assertSee(route('admin.readings.corrections', ['search' => $this->meter->meter_number]))
@@ -234,13 +234,13 @@ it('shows concise next steps and keeps unpaid bills on the customer account', fu
 
 it('links directly to the monthly correction when that month already has a bill', function () {
     $reading = ($this->reading)('120', 'BILLING', '2026-06-01', '2026-06-01');
-    $component = ($this->ui)('125')->assertDontSee('Record Final Reading')->assertSee('Reading Corrections');
+    $component = ($this->ui)('125')->assertDontSee('Record the final reading')->assertSee('Reading corrections');
     $component->assertSee(route('admin.readings.corrections', ['search' => '#'.$reading->id]));
 });
 
 it('links to a prefilled final reading when the replacement month has no bill', function () {
     $before = ($this->snapshot)();
-    $component = ($this->ui)('125')->assertSee('Record Final Reading')->assertSee('Reading Corrections');
+    $component = ($this->ui)('125')->assertSee('Record the final reading')->assertSee('Reading corrections');
     $expected = route('readings.record', [
         'connection' => $this->connection->id,
         'readingDate' => '2026-06-01',

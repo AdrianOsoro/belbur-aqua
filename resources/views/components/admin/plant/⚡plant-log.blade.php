@@ -48,6 +48,7 @@ new #[Title('Plant log')] class extends Component
         $this->dispatch('toast', message: $entry->outOfRange() ? 'Logged. The result is out of range, so an urgent job was raised.' : 'Logged.', type: $entry->outOfRange() ? 'error' : 'success');
     }
 
+    /** @return array<string, mixed> */
     public function with(PlantLogService $service): array
     {
         $groups = array_keys(array_filter(PlantLogEntry::MEASURES, fn ($m) => $this->group === '' || $m['group'] === $this->group));
@@ -69,15 +70,11 @@ new #[Title('Plant log')] class extends Component
     <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Latest water tests">
         @foreach ($latestQuality as $measure => $entry)
             @php($def = PlantLogEntry::MEASURES[$measure])
-            <div @class(['ba-card p-3', 'border-red-300 bg-red-50' => $entry?->outOfRange()])>
-                <div class="text-xs text-zinc-500">{{ $def['label'] }}</div>
-                @if ($entry)
-                    <div @class(['text-lg font-semibold', 'text-red-700' => $entry->outOfRange()])>{{ Decimal::format((string) $entry->value, 2) }} {{ $def['unit'] }}</div>
-                    <div class="text-xs text-zinc-500">{{ $entry->logged_on->format('j M') }} · {{ $entry->outOfRange() ? 'out of range' : 'OK' }}</div>
-                @else
-                    <div class="text-sm text-zinc-400">Not tested yet</div>
-                @endif
-            </div>
+            @if ($entry)
+                <x-ui.stat :label="$def['label']" :hint="$entry->logged_on->format('j M').' · '.($entry->outOfRange() ? 'out of range' : 'OK')" :tone="$entry->outOfRange() ? 'danger' : null" :highlight="$entry->outOfRange()">{{ Decimal::format((string) $entry->value, 2) }} {{ $def['unit'] }}</x-ui.stat>
+            @else
+                <x-ui.stat :label="$def['label']" hint="Not tested yet">—</x-ui.stat>
+            @endif
         @endforeach
     </section>
 
@@ -103,18 +100,19 @@ new #[Title('Plant log')] class extends Component
         <flux:heading level="2" id="costs-heading" size="lg">Running cost per cubic metre</flux:heading>
         <flux:text>Electricity, fuel, chemicals and repairs logged each month, divided by the water pumped (source meters) and the water billed to customers.</flux:text>
         <div class="overflow-x-auto rounded-xl border bg-white">
-            <table class="ba-table w-full text-sm">
-                <thead><tr><th>Month</th><th class="text-right">Running costs</th><th class="text-right">Pumped m³</th><th class="text-right">KES per m³ pumped</th><th class="text-right">Billed m³</th><th class="text-right">KES per m³ billed</th><th class="text-right">Pump hours</th></tr></thead>
+            <table class="ba-table ba-table-stack w-full text-sm">
+                <caption class="sr-only">Running cost per cubic metre, by month</caption>
+                <thead><tr><th scope="col">Month</th><th scope="col" class="text-right">Running costs</th><th scope="col" class="text-right">Pumped m³</th><th scope="col" class="text-right">KES per m³ pumped</th><th scope="col" class="text-right">Billed m³</th><th scope="col" class="text-right">KES per m³ billed</th><th scope="col" class="text-right">Pump hours</th></tr></thead>
                 <tbody>
                     @foreach (array_reverse($costs) as $row)
                         <tr>
-                            <td>{{ $row['period']->format('M Y') }}</td>
-                            <td class="text-right tabular-nums"><x-ui.money :amount="$row['cost']" /></td>
-                            <td class="text-right tabular-nums">{{ $row['extracted'] !== null ? number_format((float) $row['extracted']) : '—' }}</td>
-                            <td class="text-right tabular-nums">{{ $row['perExtracted'] ?? '—' }}</td>
-                            <td class="text-right tabular-nums">{{ number_format((float) $row['billed']) }}</td>
-                            <td class="text-right tabular-nums">{{ $row['perBilled'] ?? '—' }}</td>
-                            <td class="text-right tabular-nums">{{ $row['pumpHours'] }}</td>
+                            <td data-label="Month" class="font-medium">{{ $row['period']->format('M Y') }}</td>
+                            <td data-label="Running costs" class="text-right tabular-nums"><x-ui.money :amount="$row['cost']" /></td>
+                            <td data-label="Pumped m³" class="text-right tabular-nums">{{ $row['extracted'] !== null ? Decimal::format((string) $row['extracted'], 0) : '—' }}</td>
+                            <td data-label="KES per m³ pumped" class="text-right tabular-nums">@if ($row['perExtracted'] !== null)<x-ui.money :amount="$row['perExtracted']" />@else — @endif</td>
+                            <td data-label="Billed m³" class="text-right tabular-nums">{{ Decimal::format((string) $row['billed'], 0) }}</td>
+                            <td data-label="KES per m³ billed" class="text-right tabular-nums">@if ($row['perBilled'] !== null)<x-ui.money :amount="$row['perBilled']" />@else — @endif</td>
+                            <td data-label="Pump hours" class="text-right tabular-nums">{{ $row['pumpHours'] }}</td>
                         </tr>
                     @endforeach
                 </tbody>
@@ -138,16 +136,17 @@ new #[Title('Plant log')] class extends Component
                 <tbody>
                     @forelse ($entries as $entry)
                         @php($def = PlantLogEntry::MEASURES[$entry->measure] ?? ['label' => $entry->measure, 'unit' => ''])
-                        <tr @class(['bg-red-50' => $entry->outOfRange()])>
+                        <tr>
                             <td data-label="Date">{{ $entry->logged_on->format('j M Y') }}</td>
                             <td data-label="What">{{ $def['label'] }}</td>
-                            <td data-label="Value" class="text-right tabular-nums">{{ Decimal::format((string) $entry->value, $def['unit'] === 'KES' ? 2 : 2) }} {{ $def['unit'] }}</td>
+                            <td data-label="Value" class="text-right tabular-nums">@if ($def['unit'] === 'KES')<x-ui.money :amount="(string) $entry->value" />@else {{ Decimal::format((string) $entry->value, 2) }} {{ $def['unit'] }} @endif
+                                @if ($entry->outOfRange())<flux:badge size="sm" color="red" class="ml-1">Out of range</flux:badge>@endif</td>
                             <td data-label="Where">{{ $entry->sourceMeter?->name ?? '—' }}</td>
-                            <td data-label="Notes">{{ $entry->notes }}</td>
+                            <td data-label="Notes" class="!whitespace-normal">{{ $entry->notes }}</td>
                             <td data-label="By">{{ $entry->recorder?->name }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="6" class="p-6 text-center text-zinc-500">Nothing logged yet.</td></tr>
+                        <tr><td colspan="6" class="p-0"><x-ui.empty title="Nothing logged yet.">Use the form above to log pump hours, costs or a water test.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>

@@ -281,9 +281,9 @@ new class extends Component
 
             return false;
         }
-        if ($existing !== null && isset($existing['message']) && ($existing['confirm'] === null || ! $this->differentPayment)) {
+        if ($existing !== null && isset($existing['message']) && (($existing['confirm'] ?? null) === null || ! $this->differentPayment)) {
             // (The notice under the field already explains it.)
-            $this->addError('transactionReference', $existing['confirm'] === null ? 'This receipt cannot be recorded.' : 'Tick the box below to confirm, or change the reference.');
+            $this->addError('transactionReference', ($existing['confirm'] ?? null) === null ? 'This receipt cannot be recorded.' : 'Tick the box below to confirm, or change the reference.');
 
             return false;
         }
@@ -310,7 +310,7 @@ new class extends Component
     /**
      * The payment already carrying the typed reference, described for the warning; null when unused.
      *
-     * @return array{label: string, same_customer: bool}|null
+     * @return array{label: string, same_customer: bool, message?: string, confirm?: string|null}|null
      */
     private function paymentWithReference(): ?array
     {
@@ -352,6 +352,7 @@ new class extends Component
         ];
     }
 
+    /** @return array<string, mixed> */
     public function with(CustomerDirectory $directory, AccountService $accounts, PaymentService $payments): array
     {
 
@@ -367,7 +368,7 @@ new class extends Component
                 ->orderBy('billing_period')->orderBy('id')
                 ->paginate(20, pageName: 'billsPage')
                 ->through(function (Bill $bill) {
-                    $bill->outstanding_amount = $this->outstandingAmount($bill);
+                    $bill->setAttribute('outstanding_amount', $this->outstandingAmount($bill));
 
                     return $bill;
                 });
@@ -394,7 +395,7 @@ new class extends Component
             // Far more than is owed (and over KES 10,000): most likely a typo or the wrong customer. A warning, not a refusal.
             'muchMoreThanOwed' => $amountParsed !== null && Decimal::compare($amountParsed, '10000.00') > 0
                 && Decimal::compare($amountParsed, Decimal::multiply(Decimal::compare($balance, '0') > 0 ? $balance : '0.00', '3')) > 0,
-            'targetLabel' => $this->targetLabel($bills, $otherCharges),
+            'targetLabel' => $this->targetLabel($bills),
             'maxPaidAt' => BusinessDate::now()->format('Y-m-d\TH:i'),
             'referenceInUse' => $this->paymentWithReference(),
             'allocationHistory' => $customer && $this->showAllocationHistory
@@ -412,12 +413,18 @@ new class extends Component
         ] + ($customer === null ? $this->today() : ['today' => collect(), 'todayTotals' => null, 'todayByMethod' => collect()]);
     }
 
-    private function targetLabel($bills, $otherCharges): string
+    /** @param  iterable<int, Bill>  $bills  the customer's unpaid bills on screen */
+    private function targetLabel(iterable $bills): string
     {
         if ($this->selectedBillId) {
-            $bill = collect($bills instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator ? $bills->items() : $bills)->firstWhere('id', $this->selectedBillId);
+            // A loop, not collect(): collecting a paginator gives its page array, not its bills.
+            foreach ($bills as $bill) {
+                if ($bill->id === $this->selectedBillId) {
+                    return 'Water bill '.$bill->bill_number.', then oldest charges';
+                }
+            }
 
-            return 'Water bill '.($bill?->bill_number ?? '#'.$this->selectedBillId).', then oldest charges';
+            return 'Water bill #'.$this->selectedBillId.', then oldest charges';
         }
         foreach (['reconnection_request_id' => [$this->selectedReconnectionRequestId, 'Reconnection fee'], 'service_fee_id' => [$this->selectedServiceFeeId, 'New service fee'], 'account_adjustment_id' => [$this->selectedAdjustmentId, 'Opening balance / debit']] as $type => [$id, $label]) {
             if ($id) {
@@ -454,13 +461,13 @@ new class extends Component
     @if (! $selectedCustomer)
         <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="payment-customer">
             <flux:heading level="2" id="payment-customer" size="lg">Customer</flux:heading>
-            <flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, customer number, phone or connection" icon="magnifying-glass" />
+            <flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, number or phone" icon="magnifying-glass" />
             <div wire:loading.flex wire:target="search" class="items-center gap-2 text-sm text-zinc-500"><flux:icon.loading class="size-4" /> Searching…</div>
             @if (mb_strlen(trim($search)) >= 2)
                 <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200" wire:loading.class="opacity-60" wire:target="search">
                     @forelse ($customers as $result)
                         <li wire:key="customer-{{ $result->id }}">
-                            <button type="button" wire:click="selectCustomer({{ $result->id }})" class="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-teal-50 focus-visible:bg-teal-50">
+                            <button type="button" wire:click="selectCustomer({{ $result->id }})" class="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-accent-soft focus-visible:bg-accent-soft">
                                 <span class="min-w-0">
                                     <span class="block font-medium text-zinc-900">{{ $result->name }}</span>
                                     <span class="block text-sm text-zinc-500">{{ $result->customer_number }}@if ($result->phone) · {{ $result->phone }}@endif</span>
@@ -469,7 +476,7 @@ new class extends Component
                             </button>
                         </li>
                     @empty
-                        <li class="px-4 py-6 text-center text-sm text-zinc-500">No customer matches "{{ $search }}". Try a phone number or customer number.</li>
+                        <li><x-ui.empty :title="'No customer matches “'.$search.'”'" class="rounded-none border-0">Try a phone number or customer number.</x-ui.empty></li>
                     @endforelse
                 </ul>
             @else
@@ -489,18 +496,18 @@ new class extends Component
                 </div>
             </div>
             @if ($today->isEmpty())
-                <p class="px-5 py-6 text-center text-sm text-zinc-500">No payments recorded yet today.</p>
+                <x-ui.empty title="No payments recorded yet today" class="m-5">Payments you record here are listed with their receipts.</x-ui.empty>
             @else
                 <ul class="divide-y divide-zinc-100">
                     @foreach ($today as $todayPayment)
                         <li class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm" wire:key="today-{{ $todayPayment->id }}">
                             <span class="min-w-0">
-                                <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $todayPayment->customer_id) }}" wire:navigate>{{ $todayPayment->customer?->name }}</a>
+                                <a class="ba-touch-link font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $todayPayment->customer_id) }}" wire:navigate>{{ $todayPayment->customer?->name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $todayPayment->paid_at->setTimezone(\App\Support\BusinessDate::timezone())->format('H:i') }} · {{ \App\Models\Payment::methodLabel($todayPayment->method) }}@if ($todayPayment->transaction_reference) · {{ $todayPayment->transaction_reference }}@endif</span>
                             </span>
                             <span class="flex items-center gap-3">
                                 <x-ui.money :amount="(string) $todayPayment->amount" class="font-semibold" />
-                                <flux:button size="xs" variant="ghost" icon="printer" :href="route('admin.payments.receipt', $todayPayment)" target="_blank">Receipt</flux:button>
+                                <flux:button size="sm" variant="ghost" icon="printer" :href="route('admin.payments.receipt', $todayPayment)" target="_blank">Receipt</flux:button>
                             </span>
                         </li>
                     @endforeach
@@ -520,24 +527,12 @@ new class extends Component
                     <flux:button size="sm" wire:click="clearSelection">Change customer</flux:button>
                 </div>
             </div>
-            <dl class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Account balance</dt>
-                    <dd class="mt-1 text-lg"><x-ui.money :amount="$summary['account_balance']" balance /></dd>
-                </div>
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Water bills due</dt>
-                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$summary['total_outstanding']" /></dd>
-                </div>
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Fees and other charges due</dt>
-                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$otherChargesTotal" /></dd>
-                </div>
-                <div class="rounded-lg bg-zinc-50 p-3">
-                    <dt class="text-xs font-medium text-zinc-500">Credit available</dt>
-                    <dd class="mt-1 text-lg font-semibold text-zinc-900"><x-ui.money :amount="$summary['unallocated_credit']" /></dd>
-                </div>
-            </dl>
+            <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <x-ui.stat label="Account balance"><x-ui.money :amount="$summary['account_balance']" balance /></x-ui.stat>
+                <x-ui.stat label="Water bills due"><x-ui.money :amount="$summary['total_outstanding']" /></x-ui.stat>
+                <x-ui.stat label="Fees and other charges due"><x-ui.money :amount="$otherChargesTotal" /></x-ui.stat>
+                <x-ui.stat label="Credit available"><x-ui.money :amount="$summary['unallocated_credit']" /></x-ui.stat>
+            </div>
         </section>
 
         <div class="grid gap-6 lg:grid-cols-5">
@@ -549,21 +544,21 @@ new class extends Component
                 </div>
 
                 <button type="button" wire:click="automaticAllocation" aria-pressed="{{ $targeted ? 'false' : 'true' }}"
-                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
+                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
                     <span>
                         <span class="block font-medium text-zinc-900">Oldest charges first</span>
                         <span class="block text-sm text-zinc-500">Recommended for ordinary payments. A new-service fee is paid only when chosen below.</span>
                     </span>
-                    @unless ($targeted)<flux:icon.check-circle class="size-5 text-teal-600" />@endunless
+                    @unless ($targeted)<flux:icon.check-circle class="size-5 text-accent" />@endunless
                 </button>
 
                 @if (count($outstandingBills) || $otherCharges->isNotEmpty())
-                    <p class="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Or pay one charge first</p>
+                    <p class="pt-2 text-xs font-semibold text-zinc-500">Or pay one charge first</p>
                     <ul class="space-y-2">
                         @foreach ($outstandingBills as $bill)
                             <li wire:key="bill-{{ $bill->id }}">
                                 <button type="button" wire:click="selectBill({{ $bill->id }})" aria-pressed="{{ $selectedBillId === $bill->id ? 'true' : 'false' }}"
-                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => $selectedBillId === $bill->id, 'border-zinc-200 hover:bg-zinc-50' => $selectedBillId !== $bill->id])>
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $selectedBillId === $bill->id, 'border-zinc-200 hover:bg-zinc-50' => $selectedBillId !== $bill->id])>
                                     <span class="min-w-0">
                                         <span class="block font-medium text-zinc-900">Water bill · {{ $bill->billing_period->format('F Y') }}</span>
                                         <span class="block text-sm text-zinc-500">{{ $bill->bill_number }} · {{ $bill->connection->connection_number }}</span>
@@ -579,7 +574,7 @@ new class extends Component
                             @php($chargeSelected = ['reconnection_request_id' => $selectedReconnectionRequestId, 'service_fee_id' => $selectedServiceFeeId, 'account_adjustment_id' => $selectedAdjustmentId][$charge->target_type] === $charge->id)
                             <li wire:key="charge-{{ $charge->target_type }}-{{ $charge->id }}">
                                 <button type="button" wire:click="selectCharge('{{ $charge->target_type }}', {{ $charge->id }})" aria-pressed="{{ $chargeSelected ? 'true' : 'false' }}"
-                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' => $chargeSelected, 'border-zinc-200 hover:bg-zinc-50' => ! $chargeSelected])>
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $chargeSelected, 'border-zinc-200 hover:bg-zinc-50' => ! $chargeSelected])>
                                     <span>
                                         <span class="block font-medium text-zinc-900">{{ $chargeLabels[$charge->target_type] }}</span>
                                         <span class="block text-sm text-zinc-500">#{{ $charge->id }} · {{ \Illuminate\Support\Carbon::parse($charge->charge_date)->format('j M Y') }}</span>
@@ -593,14 +588,14 @@ new class extends Component
                         {{ $outstandingBills->links() }}
                     @endif
                 @else
-                    <flux:text>Nothing is owed right now. The payment will be kept as credit for the next bill.</flux:text>
+                    <x-ui.empty title="Nothing is owed right now">The payment will be kept as credit for the next bill.</x-ui.empty>
                 @endif
 
                 @if ($targeted)
                     <flux:textarea wire:model="allocationReason" label="Why pay this charge first?" rows="2" description="Saved with the payment so other staff can see why it was applied this way." />
                 @endif
-                @error('target')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
-                @error('selectedBillId')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+                <flux:error name="target" />
+                <flux:error name="selectedBillId" />
 
                 <div class="border-t border-zinc-100 pt-3">
                     <flux:button size="sm" variant="ghost" wire:click="viewAllocationHistory" icon="clock">{{ $showAllocationHistory ? 'Hide' : 'Show' }} how past payments were applied</flux:button>
@@ -610,13 +605,13 @@ new class extends Component
                                 <li class="flex flex-wrap justify-between gap-2 py-2">
                                     <span>
                                         <span class="font-medium">{{ $operation->bill_number ?? $operation->request_number ?? $operation->adjustment_reference ?? ($operation->service_fee_id ? 'New service fee SF-'.$operation->service_fee_id : 'Adjustment #'.$operation->account_adjustment_id) }}</span>
-                                        <span class="text-zinc-500">· {{ $operation->allocation_mode === 'ADMIN_TARGET' ? 'Chosen by '.($operation->actor ?? 'admin') : 'Automatic' }} · {{ \Illuminate\Support\Carbon::parse($operation->created_at)->format('j M Y') }}</span>
+                                        <span class="text-zinc-500">· {{ $operation->allocation_mode === 'ADMIN_TARGET' ? 'Chosen by '.($operation->actor ?? 'admin') : 'Automatic' }} · {{ \Illuminate\Support\Carbon::parse($operation->created_at, 'UTC')->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}</span>
                                         @if ($operation->reason)<span class="block text-zinc-500">{{ $operation->reason }}</span>@endif
                                     </span>
                                     <x-ui.money :amount="$operation->amount" />
                                 </li>
                             @empty
-                                <li class="py-2 text-zinc-500">No payments have been applied yet.</li>
+                                <li><x-ui.empty title="No payments have been applied yet" class="py-6" /></li>
                             @endforelse
                         </ul>
                     @endif
@@ -624,10 +619,11 @@ new class extends Component
             </section>
 
             {{-- 3. Payment details --}}
-            <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
+            {{-- First on a phone: the amount is the one step every payment needs; choosing a charge is optional. --}}
+            <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 max-lg:order-first lg:col-span-2" aria-labelledby="payment-details">
                 <flux:heading level="2" id="payment-details" size="lg">Payment details</flux:heading>
                 <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
-                @error('confirmRepeat')<div class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert"><flux:checkbox wire:model="confirmRepeat" label="This is another payment" /></div>@enderror
+                <x-admin.billing.repeat-check label="This is another payment" />
                 <flux:select wire:model="method" label="Method">
                     @foreach ($methodLabels as $value => $label)
                         <flux:select.option :value="$value">{{ $label }}</flux:select.option>
@@ -635,7 +631,7 @@ new class extends Component
                 </flux:select>
                 <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
                 @if ($referenceInUse)
-                    <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                    <x-ui.notice variant="warning">
                         @if (isset($referenceInUse['message']))
                             {{ $referenceInUse['message'] }}
                             @if ($referenceInUse['confirm'])<flux:checkbox wire:model="differentPayment" :label="$referenceInUse['confirm']" class="mt-2" />@endif
@@ -650,7 +646,7 @@ new class extends Component
                         @else
                             <flux:checkbox wire:model="differentPayment" label="This is a different payment with the same reference" class="mt-2" />
                         @endif
-                    </div>
+                    </x-ui.notice>
                 @endif
                 <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
 

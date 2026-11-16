@@ -292,7 +292,7 @@ it('shows an empty state and zero result count when filters match nothing', func
         ->set('search', 'no matching reading')
         ->assertViewHas('readings', fn ($readings) => $readings->count() === 0 && $readings->total() === 0)
         ->assertSeeText('No meter readings found.')
-        ->assertSee('Showing 0–0 of 0 readings');
+        ->assertDontSee('Showing 0'); // the empty state says it: no "0–0 of 0" count above it
 });
 
 it('can review a reading beyond the old fifty-row limit on page two', function () {

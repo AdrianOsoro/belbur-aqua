@@ -16,7 +16,7 @@
     <div class="relative flex h-7 w-full gap-[2px]" role="list" aria-label="{{ $caption }}">
         @foreach ($parts as $i => $part)
             @php $share = $total > 0 ? $part['value'] / $total * 100 : 0; @endphp
-            <div class="relative flex h-full min-w-[3px] items-center overflow-visible rounded-[4px] px-2 outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2"
+            <div class="relative flex h-full min-w-[3px] items-center overflow-visible rounded-[4px] px-2 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
                  style="flex: {{ max($share, 0.01) }} 1 0%; background: {{ $part['color'] }}"
                  role="listitem" tabindex="0" aria-label="{{ $part['label'] }}: {{ ChartScale::format($part['value'], $unit) }}, {{ number_format($share, 1) }}%"
                  x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" x-on:focus="tip = {{ $i }}" x-on:blur="tip = null">

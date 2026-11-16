@@ -83,7 +83,7 @@ it('mounts only the selected row and opens it on that click, including switching
     $component = ($this->parentUi)()->call('selectReplacement', $this->installation->id)
         ->assertSet('selectedInstallationId', $this->installation->id)
         ->assertSeeLivewire('admin.customers.replace-meter')->assertSee('Confirm replacement')
-        ->assertSee('Current meter:')->assertSee('Record Final Reading')->assertSee('View Customer Account');
+        ->assertSee('Current meter:')->assertSee('Record the final reading')->assertSee('customer’s account');
     expect(substr_count($component->html(), 'wire:submit="save"'))->toBe(1);
 
     $component->call('selectReplacement', $second->id)
@@ -196,7 +196,7 @@ it('refreshes history and preserves the success message after replacement', func
         ->assertSet('selectedInstallationId', null)
         ->assertDontSeeLivewire('admin.customers.replace-meter')
         ->assertSee('Meter replaced successfully. Any unpaid bills remain on the customer’s account.')
-        ->assertSee('CONNECTION-NEW')->assertSee('RETIRED')->assertSee('Damaged')
+        ->assertSee('CONNECTION-NEW')->assertSee('Retired')->assertSee('Damaged')
         ->assertViewHas('customer', fn ($customer) => $customer->connections->first()->meterInstallations->count() === 2);
     $new = $this->customer->connections()->first()->meterInstallations()->whereNull('removed_at')->firstOrFail();
     $parent->call('selectReplacement', $new->id)->assertSee('Confirm replacement')->assertSet('successMessage', null);

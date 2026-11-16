@@ -122,6 +122,17 @@ new class extends Component
         ], ['balanceSource.required' => 'Note where these balances were reconciled from before confirming.', 'balanceAsOf.before_or_equal' => 'The opening balance date cannot be in the future.']);
     }
 
+    /**
+     * Whether the customer's opening balance is confirmed now: asked again at each step, since another administrator
+     * may confirm it at any moment.
+     *
+     * @phpstan-impure
+     */
+    private function confirmedMeanwhile(int $customerId): bool
+    {
+        return CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists();
+    }
+
     public function confirmBalance(int $customerId, CutoverService $cutover): void
     {
         $this->resetValidation();
@@ -136,7 +147,7 @@ new class extends Component
         $customer = Customer::query()->whereNotNull('legacy_customer_id')->findOrFail($customerId);
         // Confirmed by another administrator meanwhile: said first (with a different amount typed, the "say why" refusal
         // came first and had nowhere to show on the now-confirmed row, so the admin's amount was dropped in silence).
-        if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+        if ($this->confirmedMeanwhile($customerId)) {
             $this->askNotOpening = null;
             unset($this->batchFailures[$customerId]);
             $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
@@ -156,7 +167,7 @@ new class extends Component
         if ($differs && mb_strlen(trim((string) ($this->balanceReasons[$customerId] ?? ''))) < 5) {
             // (Checked again here: confirmed by the other admin a moment ago, the row is gone and this refusal had
             // nowhere to show.)
-            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+            if ($this->confirmedMeanwhile($customerId)) {
                 $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
 
                 return;
@@ -175,7 +186,7 @@ new class extends Component
         } catch (\Illuminate\Validation\ValidationException $exception) {
             // Confirmed by another administrator meanwhile: the row is gone, so its refusal ended up under the table
             // without the customer's name.
-            if (CutoverEvent::query()->where('customer_id', $customerId)->where('type', CutoverEvent::OPENING_BALANCE)->exists()) {
+            if ($this->confirmedMeanwhile($customerId)) {
                 $this->askNotOpening = null;
                 unset($this->batchFailures[$customerId]);
                 $this->dispatch('toast', message: $customer->name.'\'s opening balance was confirmed by another administrator meanwhile: nothing more was posted.', type: 'error');
@@ -306,6 +317,7 @@ new class extends Component
         return str_starts_with((string) CutoverService::handRefusal(CutoverService::handAdjustments($customerId), $amount), CutoverService::HAND_QUESTION);
     }
 
+    /** @return array<string, mixed> */
     public function with(CutoverChecklist $checklist): array
     {
         // Review before prefilling: prefilled values equal the imported ones, so they never change it.
@@ -313,7 +325,7 @@ new class extends Component
         $show = in_array($this->show, CutoverChecklist::SHOW, true) ? $this->show : 'pending';
         $customers = $checklist->page($show, $this->search, attentionIds: array_keys($review['attention']));
         // Prefill each visible row once: the meter's current opening reading and the spreadsheet arrears.
-        foreach ($customers as $customer) {
+        foreach ($customers->items() as $customer) {
             $this->openingBalances[$customer->id] ??= (string) ($customer->source_arrears ?? '');
             foreach ($customer->connections as $connection) {
                 foreach ($connection->meterInstallations as $installation) {
@@ -335,19 +347,10 @@ new class extends Component
 <div class="space-y-6">
     <x-ui.page-header title="Go-live checklist" description="For each customer migrated from the spreadsheet, verify the meter's opening reading (the baseline for the first bill) and confirm the reconciled opening balance. Each is recorded once." />
 
-    <div class="grid gap-3 sm:grid-cols-3">
-        <div class="rounded-xl border p-4">
-            <div class="text-sm text-zinc-500">Imported customers</div>
-            <div class="mt-1 text-xl font-semibold">{{ number_format($progress['customers']) }}</div>
-        </div>
-        <div class="rounded-xl border p-4">
-            <div class="text-sm text-zinc-500">Opening readings verified</div>
-            <div class="mt-1 text-xl font-semibold">{{ number_format($progress['readings_verified']) }} / {{ number_format($progress['readings']) }}</div>
-        </div>
-        <div class="rounded-xl border p-4">
-            <div class="text-sm text-zinc-500">Opening balances confirmed</div>
-            <div class="mt-1 text-xl font-semibold">{{ number_format($progress['balances_confirmed']) }} / {{ number_format($progress['customers']) }}</div>
-        </div>
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <x-ui.stat label="Imported customers">{{ number_format($progress['customers']) }}</x-ui.stat>
+        <x-ui.stat label="Opening readings verified">{{ number_format($progress['readings_verified']) }} / {{ number_format($progress['readings']) }}</x-ui.stat>
+        <x-ui.stat label="Opening balances confirmed">{{ number_format($progress['balances_confirmed']) }} / {{ number_format($progress['customers']) }}</x-ui.stat>
     </div>
 
     <section class="grid gap-4 rounded-xl border p-5 md:grid-cols-[2fr_1fr]" aria-label="Balance reconciliation details">
@@ -368,26 +371,16 @@ new class extends Component
             <flux:text class="mt-1">Steps whose value is exactly what was imported can be confirmed together. Each is still recorded on its own, as if confirmed individually. Anything changed on this page, or missing from the spreadsheet, is left under <strong>Needs attention</strong>.</flux:text>
         </div>
 
-        <dl class="grid gap-3 sm:grid-cols-3">
-            <div class="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
-                <dt class="text-sm text-zinc-500">Opening readings to verify</dt>
-                <dd class="mt-1 text-lg font-semibold">{{ number_format($bulkReadings) }}</dd>
-            </div>
-            <div class="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
-                <dt class="text-sm text-zinc-500">Opening balances to confirm</dt>
-                <dd class="mt-1 text-lg font-semibold">{{ number_format($bulkBalances) }}</dd>
-                @if ($bulkBalances > 0)
-                    <dd class="text-xs text-zinc-500">Owed <x-ui.money :amount="$review['owed']" /> · credit <x-ui.money :amount="$review['credit']" /></dd>
-                @endif
-            </div>
-            <div class="rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800">
-                <dt class="text-sm text-zinc-500">Need attention</dt>
-                <dd class="mt-1 text-lg font-semibold {{ $attentionCount > 0 ? 'text-amber-700' : '' }}">{{ number_format($attentionCount) }} {{ Str::plural('customer', $attentionCount) }}</dd>
-                @if ($attentionCount > 0)
-                    <dd><button type="button" class="text-xs underline" wire:click="$set('show', 'attention')">Show them</button></dd>
-                @endif
-            </div>
-        </dl>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <x-ui.stat label="Opening readings to verify">{{ number_format($bulkReadings) }}</x-ui.stat>
+            <x-ui.stat label="Opening balances to confirm">{{ number_format($bulkBalances) }}</x-ui.stat>
+            {{-- A filter tile: shows the customers left out of the bulk confirm. --}}
+            <x-ui.stat label="Need attention" :hint="$attentionCount > 0 ? 'Select to show them below' : null" :tone="$attentionCount > 0 ? 'warning' : null"
+                :pressed="$show === 'attention'" wire:click="$set('show', 'attention')">{{ number_format($attentionCount) }} {{ Str::plural('customer', $attentionCount) }}</x-ui.stat>
+        </div>
+        @if ($bulkBalances > 0)
+            <flux:text>Balances to confirm: owed <x-ui.money :amount="$review['owed']" /> · credit <x-ui.money :amount="$review['credit']" /></flux:text>
+        @endif
 
         @if ($bulkBalances > 0)
             <div class="grid gap-3 md:grid-cols-[1fr_1fr] md:items-end">
@@ -403,9 +396,9 @@ new class extends Component
             </div>
             @if (trim($expectedTotal) !== '')
                 @if ($totalAgrees)
-                    <flux:text class="text-green-700">The totals agree.</flux:text>
+                    <x-ui.notice>The totals agree.</x-ui.notice>
                 @else
-                    <flux:text class="text-red-600">The totals do not agree. Check the spreadsheet total, or look for rows the import read differently, before confirming balances.</flux:text>
+                    <x-ui.notice variant="error">The totals do not agree. Check the spreadsheet total, or look for rows the import read differently, before confirming balances.</x-ui.notice>
                 @endif
             @endif
         @endif
@@ -420,12 +413,12 @@ new class extends Component
                 <flux:text>Enter a spreadsheet total that agrees to enable this.</flux:text>
             @endif
         </div>
-        @error('bulk')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
-        @error('expectedTotal')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+        @error('bulk')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+        {{-- (The expectedTotal error shows under its own field.) --}}
 
         @php($bulkRun = \App\Jobs\ConfirmGoLiveSteps::state())
         @if ($bulkRun !== null && $bulkRun['status'] === 'running')
-            <div wire:poll.3s="showBulkResult" role="status" class="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-700">
+            <div wire:poll.3s="showBulkResult" role="status" class="flex items-center gap-2 rounded-xl border border-line bg-surface-subtle p-4 text-sm text-zinc-700">
                 <flux:icon.loading class="size-4" /> Confirming the matching go-live steps in the background. This page shows the result when it is done.
             </div>
         @endif
@@ -446,7 +439,7 @@ new class extends Component
     </section>
 
     <div class="flex flex-wrap items-end gap-4">
-        <flux:input wire:model.live.debounce.300ms="search" label="Search" placeholder="Name, customer number or CustomerID" class="w-72" />
+        <flux:input wire:model.live.debounce.300ms="search" label="Search" placeholder="Name, number or CustomerID" class="w-72" />
         <flux:select wire:model.live="show" label="Show" class="w-64">
             <flux:select.option value="pending">Customers with steps left</flux:select.option>
             <flux:select.option value="attention">Needs attention ({{ number_format($attentionCount) }})</flux:select.option>
@@ -454,15 +447,16 @@ new class extends Component
         </flux:select>
     </div>
 
-    <div class="overflow-x-auto rounded-xl border">
-        <table class="min-w-full text-left text-sm">
-            <thead class="bg-zinc-50 dark:bg-zinc-800">
-                <tr><th class="p-3">Customer</th><th class="p-3">Opening reading</th><th class="p-3">Opening balance (KES)</th></tr>
+    <div class="ba-card ba-tablewrap">
+        <table class="ba-table ba-table-stack">
+            <caption class="sr-only">Imported customers and their go-live steps</caption>
+            <thead>
+                <tr><th scope="col">Customer</th><th scope="col">Opening reading</th><th scope="col">Opening balance (KES)</th></tr>
             </thead>
             <tbody>
                 @forelse ($customers as $customer)
-                    <tr class="border-t align-top" wire:key="cutover-{{ $customer->id }}">
-                        <td class="p-3">
+                    <tr class="align-top" wire:key="cutover-{{ $customer->id }}">
+                        <td data-label="Customer">
                             <div class="font-medium">{{ $customer->name }}</div>
                             <div class="text-zinc-500">{{ $customer->customer_number }} · ID {{ $customer->legacy_customer_id }}</div>
                             {{-- (Not the opening-balance note when the refusal is shown on this row already: it was said twice.) --}}
@@ -471,7 +465,7 @@ new class extends Component
                                 <div class="mt-1 text-xs text-amber-700">{{ $reason }}</div>
                             @endforeach
                         </td>
-                        <td class="p-3 space-y-2">
+                        <td data-label="Opening reading" class="space-y-2">
                             @php($installations = $customer->connections->flatMap->meterInstallations)
                             @forelse ($installations as $installation)
                                 <div wire:key="reading-{{ $installation->id }}" class="space-y-1">
@@ -480,12 +474,12 @@ new class extends Component
                                         {{-- Correctable until a reading depends on it (a typo confirmed in bulk). --}}
                                         <div x-data="{ correcting: false }" x-on:reading-saved.window="if ($event.detail.id === {{ $installation->id }}) correcting = false" class="space-y-1">
                                             <div class="flex items-center gap-2">
-                                                <flux:badge color="green" size="sm">Verified · {{ $installation->initial_reading }}</flux:badge>
+                                                <flux:badge color="green" size="sm">Verified · {{ \App\Support\Decimal::quantity((string) $installation->initial_reading) }}</flux:badge>
                                                 @if ($installation->readings_exists)
                                                     {{-- Readings depend on it now: the checklist would refuse; say where to go instead. --}}
-                                                    <a href="{{ route('admin.readings.corrections', ['search' => $installation->meter?->meter_number]) }}" class="ba-tap text-xs underline" wire:navigate>Reading Corrections</a>
+                                                    <a href="{{ route('admin.readings.corrections', ['search' => $installation->meter?->meter_number]) }}" class="ba-tap text-xs font-medium text-accent underline" wire:navigate>Reading Corrections</a>
                                                 @else
-                                                    <button type="button" class="ba-tap text-xs underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
+                                                    <button type="button" class="ba-tap text-xs font-medium text-accent underline" x-show="! correcting" x-on:click="correcting = true">Correct</button>
                                                 @endif
                                             </div>
                                             <div x-show="correcting" x-cloak class="flex flex-wrap items-start gap-2">
@@ -494,7 +488,7 @@ new class extends Component
                                                 <flux:button size="sm" wire:click="verifyReading({{ $installation->id }}, {{ \Illuminate\Support\Js::from((string) $installation->initial_reading) }})">Save correction</flux:button>
                                             </div>
                                             @if ($errorInstallationId === $installation->id)
-                                                @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                                <flux:error name="openingReading" />
                                             @endif
                                         </div>
                                     @else
@@ -507,7 +501,7 @@ new class extends Component
                                         @endif
                                         {{-- (On the row: it was printed only below the table, off-screen.) --}}
                                         @if ($errorInstallationId === $installation->id)
-                                            @error('openingReading')<flux:text class="text-xs text-red-700">{{ $message }}</flux:text>@enderror
+                                            <flux:error name="openingReading" />
                                         @endif
                                     @endif
                                 </div>
@@ -516,17 +510,17 @@ new class extends Component
                                 <flux:text>{{ $customer->has_replacement_meter ? 'Replacement meter: nothing to verify.' : 'No meter installed.' }}</flux:text>
                             @endforelse
                         </td>
-                        <td class="p-3 space-y-1">
+                        <td data-label="Opening balance" class="space-y-1">
                             @if ($customer->opening_balance_event)
-                                <flux:badge color="green" size="sm">Confirmed · {{ number_format((float) $customer->opening_balance_event->confirmed_value, 2) }}</flux:badge>
-                                @if ($customer->source_arrears !== null && (float) $customer->opening_balance_event->confirmed_value !== (float) $customer->source_arrears)
-                                    <div class="text-xs text-amber-700">Spreadsheet: {{ number_format((float) $customer->source_arrears, 2) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') ? \Illuminate\Support\Str::after(\Illuminate\Support\Str::after((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet ('), '): ') : '' }}</div>
+                                <flux:badge color="green" size="sm">Confirmed · {{ \App\Support\Decimal::format((string) $customer->opening_balance_event->confirmed_value) }}</flux:badge>
+                                @if ($customer->source_arrears !== null && \App\Support\Decimal::compare((string) $customer->opening_balance_event->confirmed_value, (string) $customer->source_arrears) !== 0)
+                                    <div class="text-xs text-amber-800">Spreadsheet: {{ \App\Support\Decimal::format((string) $customer->source_arrears) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') ? \Illuminate\Support\Str::after(\Illuminate\Support\Str::after((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet ('), '): ') : '' }}</div>
                                 @endif
                             @else
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
-                                    @if ($refusedRow === $customer->id)@error('openingBalance')<flux:text class="mt-1 max-w-[calc(100vw-4rem)] text-sm text-red-600 sm:max-w-sm">{{ $message }}</flux:text>@enderror @endif
+                                    @if ($refusedRow === $customer->id)<flux:error name="openingBalance" class="mt-1 max-w-[calc(100vw-4rem)] sm:max-w-sm" />@endif
                                     {{-- Which hand adjustment is the sheet's balance (linked), or none (the amount is posted). Also
                                          for a row a bulk confirm left here for that reason. --}}
                                     @if ($askNotOpening === $customer->id || str_contains(implode(' ', (array) ($review['attention'][$customer->id] ?? [])), \App\Services\CutoverService::HAND_QUESTION))
@@ -542,20 +536,20 @@ new class extends Component
                                 @if ($customer->source_arrears !== null && $this->differsFromSheet(\App\Support\Decimal::normalize((string) $customer->source_arrears, 2), str_replace(',', '', trim((string) ($openingBalances[$customer->id] ?? '')))))
                                     <flux:input wire:model="balanceReasons.{{ $customer->id }}" placeholder="Why it differs from the spreadsheet" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" />
                                 @endif
-                                <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? number_format((float) $customer->source_arrears, 2) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
+                                <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? \App\Support\Decimal::format((string) $customer->source_arrears) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
                             @endif
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="3" class="p-4 text-zinc-500">{{ trim($search) !== '' ? 'No customer matches “'.trim($search).'” here.' : match ($show) { 'pending' => 'Every imported customer is ready for go-live.', 'attention' => 'Nothing needs attention.', default => 'No imported customers.' } }}</td></tr>
+                    <tr><td colspan="3"><x-ui.empty :title="trim($search) !== '' ? 'No customer matches “'.trim($search).'” here' : match ($show) { 'pending' => 'Every imported customer is ready for go-live', 'attention' => 'Nothing needs attention', default => 'No imported customers' }">{{ trim($search) !== '' ? 'Try a name, customer number or CustomerID.' : '' }}</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
     {{ $customers->links() }}
 
-    @if ($errorInstallationId === null)@error('openingReading')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror @endif
+    @if ($errorInstallationId === null)@error('openingReading')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror @endif
     {{-- (Only when no row shows it: it was printed twice, the second time off-screen.) --}}
-    @if ($refusedRow === null)@error('openingBalance')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror @endif
-    @error('balanceSource')<flux:text class="text-red-600">{{ $message }}</flux:text>@enderror
+    @if ($refusedRow === null)@error('openingBalance')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror @endif
+    {{-- (The balanceSource error shows under its own field at the top of the page.) --}}
 </div>

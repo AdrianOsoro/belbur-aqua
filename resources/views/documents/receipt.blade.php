@@ -30,12 +30,12 @@
             <div>{{ $payment->paid_at->timezone(config('app.business_timezone'))->format('j M Y, H:i') }}</div>
             {{-- (A receipt recorded today out of a closed month: its real M-Pesa time is in the note, and belongs here.) --}}
             @if (preg_match('/M-Pesa time ([^:]+:\d{2}): .+ was closed/', (string) $payment->notes, $mpesaTime) === 1)
-                <div class="text-xs">M-Pesa time: {{ $mpesaTime[1] }}</div>
+                <div class="muted" style="font-size: 12px">M-Pesa time: {{ $mpesaTime[1] }}</div>
             @endif
         </div>
         <div>
             <div class="label">Method</div>
-            <div>{{ $payment->method === 'MPESA' ? 'M-Pesa' : ucfirst(strtolower($payment->method)) }}@if ($payment->transaction_reference) · {{ $payment->transaction_reference }}@endif</div>
+            <div>{{ \App\Models\Payment::methodLabel($payment->method) }}@if ($payment->transaction_reference) · {{ $payment->transaction_reference }}@endif</div>
         </div>
         <div>
             <div class="label">Received by</div>
@@ -59,7 +59,7 @@
     <div class="note">
         <strong>Account balance today:</strong>
         @if (\App\Support\Decimal::compare($accountBalance, '0') > 0) {{ $money($accountBalance) }} owed
-        @elseif (\App\Support\Decimal::compare($accountBalance, '0') < 0) {{ $money(ltrim($accountBalance, '-')) }} in credit
+        @elseif (\App\Support\Decimal::compare($accountBalance, '0') < 0) {{ $money(ltrim($accountBalance, '-')) }} credit
         @else settled
         @endif
     </div>

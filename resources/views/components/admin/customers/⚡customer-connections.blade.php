@@ -213,6 +213,7 @@ new class extends Component
         $this->replacementToken = null;
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $customer = Customer::query()
@@ -231,34 +232,19 @@ new class extends Component
     }
 };
 ?>
-
 <div class="space-y-5">
-
-    <div class="flex items-center justify-between">
-
-        <flux:heading size="sm">
-            Water connections
-        </flux:heading>
-
-        <div class="flex gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <flux:heading level="2" size="lg">Water connections</flux:heading>
+        <div class="flex flex-wrap gap-2">
             <flux:button size="sm" x-on:click="$dispatch('open-connection-change', { action: 'apply', connection: null })">New application</flux:button>
-            <flux:button
-                size="sm"
-                variant="primary"
-                wire:click="createConnection"
-            >
-                Add connection
-            </flux:button>
+            <flux:button size="sm" variant="primary" wire:click="createConnection">Add connection</flux:button>
         </div>
-
     </div>
 
     <livewire:admin.customers.connection-changes :customer-id="$customerId" :key="'connection-changes-'.$customerId" />
 
     @error('customer')
-        <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
-            {{ $message }}
-        </div>
+        <x-ui.notice variant="error">{{ $message }}</x-ui.notice>
     @enderror
 
     @if ($successMessage)
@@ -266,33 +252,14 @@ new class extends Component
     @endif
 
     @if ($showConnectionForm)
-
-        <form
-            wire:submit="saveConnection"
-            class="space-y-5 rounded-lg border p-5"
-        >
-
-            <flux:heading level="2" size="lg">
-                New water connection
-            </flux:heading>
-
-            <flux:text>
-                Create the customer's premises connection
-                and install its initial meter.
-            </flux:text>
-
-            <flux:text class="text-sm text-zinc-500">
-                Connection number will be generated automatically.
-            </flux:text>
+        <form wire:submit="saveConnection" class="space-y-5 rounded-lg border p-5">
+            <div>
+                <flux:heading level="3" size="base">New water connection</flux:heading>
+                <flux:text class="mt-1">Create the customer's premises connection and install its first meter. The connection number is given automatically.</flux:text>
+            </div>
 
             <div class="grid gap-4 md:grid-cols-2">
-
-                <flux:input
-                    wire:model="connectedAt"
-                    type="date"
-                    label="Connection date"
-                />
-
+                <flux:input wire:model="connectedAt" type="date" label="Connection date" />
                 @if ($zoneOptions !== [])
                     <flux:select wire:model="zone" label="Zone" placeholder="Choose a zone" description="Add zones on Settings → Zones.">
                         @foreach ($zoneOptions as $option)
@@ -302,325 +269,135 @@ new class extends Component
                 @else
                     <flux:input wire:model="zone" label="Zone" placeholder="e.g. Zone A" />
                 @endif
-
-                <flux:input
-                    wire:model="address"
-                    label="Premises / Address"
-                />
-
+                <flux:input wire:model="address" label="Premises / address" />
             </div>
 
             <div class="border-t pt-5">
-
-                <flux:heading size="sm">
-                    Meter installation
-                </flux:heading>
-
+                <flux:heading level="4" size="sm">Meter installation</flux:heading>
                 <div class="mt-4 grid gap-4 md:grid-cols-2">
-
-                    <flux:input
-                        wire:model="meterNumber"
-                        label="Meter number"
-                        placeholder="e.g. MTR-002"
-                    />
-
-                    <flux:input
-                        wire:model="initialReading"
-                        label="Initial meter reading"
-                        type="number"
-                        min="0"
-                        step="0.0001"
-                    />
-
+                    {{-- Each input shows its own error underneath. --}}
+                    <flux:input wire:model="meterNumber" label="Meter number" placeholder="e.g. MTR-002" />
+                    <flux:input wire:model="initialReading" label="Initial meter reading" type="number" min="0" step="0.0001" />
                 </div>
-
             </div>
 
-
-
-            @error('meterNumber')
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-            @enderror
-
-            @error('initialReading')
-                <div class="text-sm text-red-600">
-                    {{ $message }}
-                </div>
-            @enderror
-
-            <div class="flex gap-3">
-
-                <flux:button
-                    type="submit"
-                    variant="primary"
-                >
-                    Create Connection & Install Meter
-                </flux:button>
-
-                <flux:button
-                    type="button"
-                    variant="ghost"
-                    wire:click="cancelConnectionForm"
-                >
-                    Cancel
-                </flux:button>
-
+            <div class="flex flex-wrap gap-3">
+                <flux:button type="submit" variant="primary">Create connection and install meter</flux:button>
+                <flux:button type="button" variant="ghost" wire:click="cancelConnectionForm">Cancel</flux:button>
             </div>
-
         </form>
-
     @endif
 
     @forelse ($customer->connections as $connection)
+        @php
+            $activeInstallation = $connection->meterInstallations->firstWhere('removed_at', null);
+        @endphp
 
-@php
-    $activeInstallation = $connection
-        ->meterInstallations
-        ->firstWhere('removed_at', null);
-@endphp
+        <div class="rounded-lg border p-4" wire:key="connection-{{ $connection->id }}">
+            <flux:heading level="3" size="base">{{ $connection->connection_number }}</flux:heading>
 
-<div class="rounded-lg border p-4">
-
-    <div class="font-semibold">
-        {{ $connection->connection_number }}
-    </div>
-
-    @if ($editingDetailsId === $connection->id)
-        <form wire:submit="saveDetails" class="mt-3 grid gap-3 md:grid-cols-2">
-            <flux:select wire:model="editZone" label="Zone" placeholder="No zone">
-                <flux:select.option value="">No zone</flux:select.option>
-                @foreach ($zoneOptions as $option)
-                    <flux:select.option :value="$option">{{ $option }}</flux:select.option>
-                @endforeach
-            </flux:select>
-            <flux:input wire:model="editAddress" label="Premises / Address" />
-            <flux:select wire:model="editCategory" label="Tariff" description="Applies from the next bill.">
-                @foreach (\App\Models\TariffSchedule::CATEGORIES as $value => $label)
-                    <flux:select.option :value="$value">{{ $label }}</flux:select.option>
-                @endforeach
-            </flux:select>
-            <div class="flex gap-2 md:col-span-2">
-                <flux:button size="sm" type="submit" variant="primary">Save details</flux:button>
-                <flux:button size="sm" variant="ghost" wire:click="$set('editingDetailsId', null)">Cancel</flux:button>
-            </div>
-        </form>
-    @else
-        <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
-            {{ $connection->zone ?? 'No zone' }}
-            <x-ui.status-badge :status="$connection->status" />
-            @if (($connection->tariff_category ?? 'DOMESTIC') !== 'DOMESTIC')
-                <span class="rounded bg-violet-50 px-1.5 text-xs font-medium text-violet-800">{{ \App\Models\TariffSchedule::CATEGORIES[$connection->tariff_category] }}</span>
-            @endif
-            <button type="button" class="text-xs font-medium text-teal-700 hover:underline" wire:click="editDetails({{ $connection->id }})">Edit zone, address or tariff</button>
-        </div>
-
-        @if (\App\Models\Connection::usableAddress($connection->address))
-
-            <div class="mt-2 text-sm">
-                {{ $connection->address }}
-            </div>
-
-        @endif
-    @endif
-
-
-    @if ($activeInstallation)
-
-        <div class="mt-3 border-t pt-3">
-
-            <div class="text-sm text-zinc-500">
-                Active meter
-            </div>
-
-            <div class="font-medium">
-                {{ $activeInstallation
-                    ->meter
-                    ->meter_number }}
-            </div>
-
-            <div class="mt-1 text-sm text-zinc-500">
-                Initial reading:
-                {{ \App\Support\Decimal::format((string) $activeInstallation->initial_reading, 4) }}
-            </div>
-
-
-            <div class="mt-3">
-
-                @if ($selectedInstallationId === $activeInstallation->id)
-                    <livewire:admin.customers.replace-meter
-                        :customer-id="$customerId"
-                        :connection-id="$selectedConnectionId"
-                        :installation-id="$selectedInstallationId"
-                        :replacement-token="$replacementToken"
-                        :open-on-mount="true"
-                        :key="'replace-meter-'.$replacementToken"
-                    />
-                @else
-                    <flux:button
-                        size="sm"
-                        wire:click="selectReplacement({{ $activeInstallation->id }})"
-                    >
-                        Replace meter
-                    </flux:button>
-                @endif
-
-            </div>
-
-        </div>
-
-    @elseif ($connection->status === 'PENDING')
-
-        <div class="mt-3 border-t pt-3 text-sm text-amber-800">
-            Applied for; no meter yet.
-            <flux:button size="sm" class="ml-2" x-on:click="$dispatch('open-connection-change', { action: 'install', connection: {{ $connection->id }} })">Install meter</flux:button>
-        </div>
-
-    @elseif ($connection->status !== 'CLOSED')
-
-        <div class="mt-3 text-sm text-red-600">
-            No active meter installed.
-        </div>
-
-    @endif
-
-    @if (in_array($connection->status, ['ACTIVE', 'DISCONNECTED', 'PENDING'], true))
-        <div class="mt-3 flex flex-wrap gap-3 text-xs">
-            @if ($connection->status === 'ACTIVE' && $activeInstallation)
-                <button type="button" class="font-medium text-teal-700 hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'owner', connection: {{ $connection->id }} })">Change of owner</button>
-            @endif
-            <button type="button" class="font-medium text-red-700 hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'close', connection: {{ $connection->id }} })">Close connection</button>
-        </div>
-    @endif
-
-    {{-- Meter installation history --}}
-@if ($connection->meterInstallations->isNotEmpty())
-
-    <div class="mt-4 border-t pt-4">
-
-        <flux:heading size="sm">
-            Meter history
-        </flux:heading>
-
-        <div class="mt-3 space-y-3">
-
-            @foreach (
-                $connection->meterInstallations
-                    ->sortByDesc('installed_at')
-                as $installation
-            )
-
-                <div class="rounded-lg border p-3">
-
-                    <div
-                        class="flex items-start justify-between gap-4"
-                    >
-
-                        <div>
-
-                            <div class="font-medium">
-                                {{ $installation
-                                    ->meter
-                                    ->meter_number }}
-                            </div>
-
-                            <div
-                                class="mt-1 text-sm text-zinc-500"
-                            >
-                                Installed:
-                                {{ $installation
-                                    ->installed_at
-                                    ->format('d M Y') }}
-                            </div>
-
-                        </div>
-
-
-                        <div class="text-sm font-medium">
-
-                            @if ($installation->removed_at)
-
-                                RETIRED
-
-                            @else
-
-                                ACTIVE
-
-                            @endif
-
-                        </div>
-
+            @if ($editingDetailsId === $connection->id)
+                <form wire:submit="saveDetails" class="mt-3 grid gap-3 md:grid-cols-2">
+                    <flux:select wire:model="editZone" label="Zone" placeholder="No zone">
+                        <flux:select.option value="">No zone</flux:select.option>
+                        @foreach ($zoneOptions as $option)
+                            <flux:select.option :value="$option">{{ $option }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                    <flux:input wire:model="editAddress" label="Premises / address" />
+                    <flux:select wire:model="editCategory" label="Tariff" description="Applies from the next bill.">
+                        @foreach (\App\Models\TariffSchedule::CATEGORIES as $value => $label)
+                            <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                    <div class="flex gap-2 md:col-span-2">
+                        <flux:button size="sm" type="submit" variant="primary">Save details</flux:button>
+                        <flux:button size="sm" variant="ghost" wire:click="$set('editingDetailsId', null)">Cancel</flux:button>
                     </div>
-
-
-                    <div
-                        class="mt-2 text-sm text-zinc-500"
-                    >
-                        Initial reading:
-                        {{ \App\Support\Decimal::format((string) $installation->initial_reading, 4) }}
-                    </div>
-
-
-                    @if ($installation->removed_at)
-
-                        <div
-                            class="mt-1 text-sm text-zinc-500"
-                        >
-                            Removed:
-                            {{ $installation
-                                ->removed_at
-                                ->format('d M Y') }}
-                        </div>
-
-
-                        @if (
-                            $installation->final_reading
-                            !== null
-                        )
-
-                            <div
-                                class="mt-1 text-sm text-zinc-500"
-                            >
-                                Final reading:
-                                {{ \App\Support\Decimal::format((string) $installation->final_reading, 4) }}
-                            </div>
-
-                        @endif
-
-
-                        @if ($installation->removal_reason)
-
-                            <div
-                                class="mt-1 text-sm text-zinc-500"
-                            >
-                                Reason:
-                                {{ $installation
-                                    ->removal_reason }}
-                            </div>
-
-                        @endif
-
+                </form>
+            @else
+                <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-600">
+                    {{ $connection->zone ?? 'No zone' }}
+                    <x-ui.status-badge :status="$connection->status" />
+                    @if (($connection->tariff_category ?? 'DOMESTIC') !== 'DOMESTIC')
+                        <flux:badge size="sm" color="violet">{{ \App\Models\TariffSchedule::CATEGORIES[$connection->tariff_category] }}</flux:badge>
                     @endif
-
+                    <button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" wire:click="editDetails({{ $connection->id }})">Edit zone, address or tariff</button>
                 </div>
+                @if (\App\Models\Connection::usableAddress($connection->address))
+                    <div class="mt-2 text-sm">{{ $connection->address }}</div>
+                @endif
+            @endif
 
-            @endforeach
+            @if ($activeInstallation)
+                <div class="mt-3 border-t pt-3">
+                    <div class="text-sm text-zinc-500">Active meter</div>
+                    <div class="font-medium">{{ $activeInstallation->meter->meter_number }}</div>
+                    <div class="mt-1 text-sm text-zinc-600">Initial reading: {{ \App\Support\Decimal::quantity((string) $activeInstallation->initial_reading) }}</div>
+                    <div class="mt-3">
+                        @if ($selectedInstallationId === $activeInstallation->id)
+                            <livewire:admin.customers.replace-meter
+                                :customer-id="$customerId"
+                                :connection-id="$selectedConnectionId"
+                                :installation-id="$selectedInstallationId"
+                                :replacement-token="$replacementToken"
+                                :open-on-mount="true"
+                                :key="'replace-meter-'.$replacementToken"
+                            />
+                        @else
+                            <flux:button size="sm" wire:click="selectReplacement({{ $activeInstallation->id }})">Replace meter</flux:button>
+                        @endif
+                    </div>
+                </div>
+            @elseif ($connection->status === 'PENDING')
+                <div class="mt-3 flex flex-wrap items-center gap-2 border-t pt-3 text-sm text-amber-800">
+                    Applied for; no meter yet.
+                    <flux:button size="sm" x-on:click="$dispatch('open-connection-change', { action: 'install', connection: {{ $connection->id }} })">Install meter</flux:button>
+                </div>
+            @elseif ($connection->status !== 'CLOSED')
+                <div class="mt-3 text-sm font-medium text-amber-800">No active meter installed.</div>
+            @endif
 
+            @if (in_array($connection->status, ['ACTIVE', 'DISCONNECTED', 'PENDING'], true))
+                <div class="mt-3 flex flex-wrap gap-4 text-xs">
+                    @if ($connection->status === 'ACTIVE' && $activeInstallation)
+                        <button type="button" class="ba-tap font-medium text-accent hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'owner', connection: {{ $connection->id }} })">Change of owner</button>
+                    @endif
+                    <button type="button" class="ba-tap font-medium text-red-700 hover:underline" x-on:click="$dispatch('open-connection-change', { action: 'close', connection: {{ $connection->id }} })">Close connection</button>
+                </div>
+            @endif
+
+            {{-- Meter installation history --}}
+            @if ($connection->meterInstallations->isNotEmpty())
+                <div class="mt-4 border-t pt-4">
+                    <flux:heading level="4" size="sm">Meter history</flux:heading>
+                    <ul class="mt-3 space-y-3">
+                        @foreach ($connection->meterInstallations->sortByDesc('installed_at') as $installation)
+                            <li class="rounded-lg border p-3" wire:key="installation-{{ $installation->id }}">
+                                <div class="flex items-start justify-between gap-4">
+                                    <div>
+                                        <div class="font-medium">{{ $installation->meter->meter_number }}</div>
+                                        <div class="mt-1 text-sm text-zinc-600">Installed {{ $installation->installed_at->format('j M Y') }}</div>
+                                    </div>
+                                    <x-ui.status-badge :status="$installation->removed_at ? 'RETIRED' : 'ACTIVE'" />
+                                </div>
+                                <div class="mt-2 text-sm text-zinc-600">Initial reading: {{ \App\Support\Decimal::quantity((string) $installation->initial_reading) }}</div>
+                                @if ($installation->removed_at)
+                                    <div class="mt-1 text-sm text-zinc-600">Removed {{ $installation->removed_at->format('j M Y') }}</div>
+                                    @if ($installation->final_reading !== null)
+                                        <div class="mt-1 text-sm text-zinc-600">Final reading: {{ \App\Support\Decimal::quantity((string) $installation->final_reading) }}</div>
+                                    @endif
+                                    @if ($installation->removal_reason)
+                                        <div class="mt-1 text-sm text-zinc-600">Reason: {{ $installation->removal_reason }}</div>
+                                    @endif
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
         </div>
-
-    </div>
-
-@endif
-
-</div>
-
-@empty
-
-<div class="text-sm text-zinc-500">
-    This customer has no water connections yet.
-</div>
-
-@endforelse
-
+    @empty
+        <x-ui.empty title="No water connections yet">Use Add connection to connect and meter the premises, or New application if the meter is not fitted yet.</x-ui.empty>
+    @endforelse
 </div>

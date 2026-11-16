@@ -3,6 +3,8 @@
 use App\Models\Meter;
 use App\Services\MeterStockService;
 use App\Services\WorkOrderService;
+use Flux\Flux;
+use Livewire\Attributes\Locked;
 use App\Support\BusinessDate;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +70,26 @@ new #[Title('Meters')] class extends Component
         $this->editingId = null;
     }
 
+    /** The installation a fault is being reported for, while the confirmation is open. */
+    #[Locked]
+    public ?int $faultInstallationId = null;
+
+    /** Say which meter and customer before raising the replacement job. */
+    public function askReportFault(int $installationId): void
+    {
+        $this->faultInstallationId = $installationId;
+        Flux::modal('confirm-report-fault')->show();
+    }
+
+    public function confirmReportFault(WorkOrderService $jobs): void
+    {
+        if ($this->faultInstallationId !== null) {
+            $this->reportFault($this->faultInstallationId, $jobs);
+        }
+        $this->faultInstallationId = null;
+        Flux::modal('confirm-report-fault')->close();
+    }
+
     /** An installed meter that is not working: raise a job to replace it. */
     public function reportFault(int $installationId, WorkOrderService $jobs): void
     {
@@ -88,6 +110,7 @@ new #[Title('Meters')] class extends Component
         }, type: $job->wasRecentlyCreated || ! $job->isOpen() ? 'success' : 'info');
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $current = DB::table('meter_installations as i')->whereNull('i.removed_at')
@@ -131,10 +154,11 @@ new #[Title('Meters')] class extends Component
 <div class="space-y-6">
     <x-ui.page-header title="Meters" description="Every meter Belbur owns: where it is, when it went in, and its last reading. New meters go into stock here and are taken from stock when installed." />
 
-    <div class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        <button type="button" wire:click="$set('status', '')" @class(['ba-card p-3 text-left', 'ring-2 ring-teal-600' => $status === ''])><div class="text-xs text-zinc-500">All meters</div><div class="text-xl font-semibold">{{ number_format(array_sum($counts)) }}</div></button>
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <x-ui.stat label="All meters" :pressed="$status === ''" wire:click="$set('status', '')">{{ number_format(array_sum($counts)) }}</x-ui.stat>
         @foreach (Meter::STATUSES as $value => $label)
-            <button type="button" wire:click="$set('status', '{{ $value }}')" @class(['ba-card p-3 text-left', 'ring-2 ring-teal-600' => $status === $value])><div class="text-xs text-zinc-500">{{ $label }}</div><div @class(['text-xl font-semibold', 'text-red-700' => in_array($value, ['FAULTY', 'LOST'], true) && ($counts[$value] ?? 0) > 0])>{{ number_format($counts[$value] ?? 0) }}</div></button>
+            <x-ui.stat :label="$label" :pressed="$status === $value" wire:click="$set('status', '{{ $value }}')"
+                :tone="in_array($value, ['FAULTY', 'LOST'], true) && ($counts[$value] ?? 0) > 0 ? 'danger' : null">{{ number_format($counts[$value] ?? 0) }}</x-ui.stat>
         @endforeach
     </div>
     @if ($notRead > 0)
@@ -142,7 +166,7 @@ new #[Title('Meters')] class extends Component
     @endif
 
     <div class="flex flex-wrap items-end gap-3">
-        <div class="min-w-56 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Meter, customer, connection or zone" size="sm" /></div>
+        <div class="min-w-56 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Meter, customer or zone" size="sm" /></div>
         <flux:select wire:model.live="sort" label="Order" size="sm" class="w-44">
             <flux:select.option value="number">Meter number</flux:select.option>
             <flux:select.option value="zone">Zone</flux:select.option>
@@ -150,9 +174,10 @@ new #[Title('Meters')] class extends Component
         </flux:select>
     </div>
 
-    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
-        <table class="ba-table ba-table-stack w-full text-sm">
-            <thead><tr><th>Meter</th><th>Status</th><th>Where</th><th>In service since</th><th>Last reading</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <div class="ba-tablewrap rounded-xl border border-line bg-white">
+        <table class="ba-table ba-table-stack">
+            <caption class="sr-only">Meters</caption>
+            <thead><tr><th scope="col">Meter</th><th scope="col">Status</th><th scope="col">Where</th><th scope="col">In service since</th><th scope="col">Last reading</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
                 @forelse ($meters as $meter)
                     <tr wire:key="meter-{{ $meter->id }}">
@@ -165,18 +190,18 @@ new #[Title('Meters')] class extends Component
                                     </flux:select>
                                     <flux:input wire:model="statusNote" size="sm" placeholder="Note (optional)" />
                                     <flux:error name="status" />
-                                    <div class="flex gap-1"><flux:button size="xs" type="submit" variant="primary">Save</flux:button><flux:button size="xs" variant="ghost" wire:click="$set('editingId', null)">Cancel</flux:button></div>
+                                    <div class="flex gap-1"><flux:button size="sm" type="submit" variant="primary">Save</flux:button><flux:button size="sm" variant="ghost" wire:click="$set('editingId', null)">Cancel</flux:button></div>
                                 </form>
                             @else
-                                <span @class(['font-medium', 'text-green-700' => $meter->status === 'INSTALLED', 'text-teal-700' => $meter->status === 'AVAILABLE', 'text-red-700' => in_array($meter->status, ['FAULTY', 'LOST'], true), 'text-zinc-500' => $meter->status === 'RETIRED'])>{{ Meter::STATUSES[$meter->status] ?? $meter->status }}</span>
+                                <x-ui.status-badge :status="$meter->status" />
                             @endif
                         </td>
                         <td data-label="Where">
                             @if ($meter->customer_id)
-                                <a class="text-teal-700 hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $meter->customer_id, 'tab' => 'connections']) }}" wire:navigate>{{ $meter->customer_name }}</a>
+                                <a class="text-accent hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $meter->customer_id, 'tab' => 'connections']) }}" wire:navigate>{{ $meter->customer_name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $meter->connection_number }}@if ($meter->zone) · {{ $meter->zone }}@endif @if ($meter->connection_status !== 'ACTIVE') · {{ strtolower($meter->connection_status) }}@endif</span>
                             @else
-                                <span class="text-zinc-400">Not on a connection</span>
+                                <span class="text-zinc-500">Not on a connection</span>
                             @endif
                         </td>
                         <td data-label="In service since">
@@ -187,32 +212,42 @@ new #[Title('Meters')] class extends Component
                         </td>
                         <td data-label="Last reading">
                             @if ($meter->reading_date)
-                                {{ \App\Support\Decimal::format((string) $meter->reading_value, 2) }} m³
+                                {{ \App\Support\Decimal::quantity((string) $meter->reading_value) }} m³
                                 <span class="block text-xs text-zinc-500">{{ \Carbon\CarbonImmutable::parse($meter->reading_date)->format('j M Y') }}@if ($meter->is_estimated) · estimated @endif</span>
                             @else — @endif
                         </td>
                         <td class="ba-table-actions whitespace-nowrap text-right">
                             @if ($meter->installation_id)
-                                <flux:button size="xs" variant="ghost" wire:click="reportFault({{ $meter->installation_id }})">Report fault</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="askReportFault({{ $meter->installation_id }})">Report fault</flux:button>
                             @elseif ($editingId !== $meter->id)
-                                <flux:button size="xs" variant="ghost" wire:click="edit({{ $meter->id }})">Change status</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="edit({{ $meter->id }})">Change status</flux:button>
                             @endif
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="6" class="p-6 text-center text-zinc-500">No meters match.</td></tr>
+                    <tr><td colspan="6"><x-ui.empty title="No meters match">Try another search, or choose All meters.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>
         @if ($meters->hasPages())<div class="p-3">{{ $meters->links() }}</div>@endif
     </div>
 
+    @php($faultMeter = $faultInstallationId ? \App\Models\MeterInstallation::query()->with(['meter:id,meter_number', 'connection:id,connection_number,customer_id', 'connection.customer:id,name'])->find($faultInstallationId) : null)
+    <x-ui.confirm name="confirm-report-fault" title="Report this meter faulty?" action="confirmReportFault" confirmLabel="Raise replacement job">
+        @if ($faultMeter)
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                <dt class="text-zinc-500">Meter</dt><dd class="font-medium text-zinc-900">{{ $faultMeter->meter?->meter_number }}</dd>
+                <dt class="text-zinc-500">Customer</dt><dd>{{ $faultMeter->connection?->customer?->name }} · {{ $faultMeter->connection?->connection_number }}</dd>
+            </dl>
+        @endif
+        <p>A job to replace or repair the meter is added to Jobs. If one is already open for this meter, no second job is raised.</p>
+    </x-ui.confirm>
+
     <details class="ba-card p-4">
         <summary class="cursor-pointer font-medium">Add new meters to stock</summary>
         <form wire:submit="addStock" class="mt-3 max-w-xl space-y-3">
             <flux:textarea wire:model="newMeters" label="Meter numbers" rows="3" placeholder="One per line, or separated by commas" />
             <flux:input wire:model="newNotes" label="Notes (optional)" placeholder="e.g. Bought Nov 2026, batch of 20" />
-            <flux:error name="newMeters" />
             <flux:button type="submit">Add to stock</flux:button>
         </form>
     </details>

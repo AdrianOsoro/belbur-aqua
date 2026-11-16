@@ -57,11 +57,16 @@ class DemoServiceFeeSeeder extends Seeder
                     continue;
                 }
 
+                // Within the last year: ServiceFeeService refuses an older assessment date as a likely typo.
+                $assessedAt = now()->subMonths(rand(1, 11));
+                // Paid some days after the assessment and never in the future, so no fee is paid before it is charged.
+                $paidAt = $assessedAt->copy()->addDays(rand(1, max(1, (int) $assessedAt->diffInDays(now()))))->min(now());
+
                 $fee = $service->create(
                     connection: $connection,
                     standardFee: '5000.00',
                     pipingFee: '1000.00',
-                    assessedAt: now()->subMonths(rand(6, 36)),
+                    assessedAt: $assessedAt,
                     createdBy: $admin,
                     notes: 'Demo service fee'
                 );
@@ -73,13 +78,11 @@ class DemoServiceFeeSeeder extends Seeder
                     $service->recordPayment(
                         serviceFee: $fee,
                         amount: '6000.00',
-                        paymentDate: now()->subMonths(rand(1, 5)),
+                        paymentDate: $paidAt,
                         method: 'MPESA',
                         recordedBy: $admin,
-                        transactionReference: sprintf(
-                            'DEMO-SF-%04d',
-                            $index + 1
-                        ),
+                        // The real shape of an M-Pesa code (10 letters and digits), as PaymentService requires.
+                        transactionReference: sprintf('DMSF%06d', $index + 1),
                         notes: 'Demo fully paid service fee'
                     );
 
@@ -97,13 +100,11 @@ class DemoServiceFeeSeeder extends Seeder
                     $service->recordPayment(
                         serviceFee: $fee,
                         amount: '2500.00',
-                        paymentDate: now()->subMonths(rand(1, 5)),
+                        paymentDate: $paidAt,
                         method: 'MPESA',
                         recordedBy: $admin,
-                        transactionReference: sprintf(
-                            'DEMO-SF-%04d',
-                            $index + 1
-                        ),
+                        // The real shape of an M-Pesa code (10 letters and digits), as PaymentService requires.
+                        transactionReference: sprintf('DMSF%06d', $index + 1),
                         notes: 'Demo partial service fee payment'
                     );
                 }

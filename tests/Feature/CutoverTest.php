@@ -126,7 +126,7 @@ it('prefills spreadsheet arrears and completes both steps from the checklist pag
         ->assertHasNoErrors()
         ->call('verifyReading', $this->installation->id)
         ->assertHasNoErrors()
-        ->assertSee('Every imported customer is ready for go-live.');
+        ->assertSee('Every imported customer is ready for go-live');
 
     expect(app(AccountService::class)->accountBalance($this->customer))->toBe('2377.42');
 });

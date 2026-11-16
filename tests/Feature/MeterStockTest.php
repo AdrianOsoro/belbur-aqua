@@ -50,7 +50,8 @@ it('lists meters with counts and raises a job for a faulty installed meter', fun
     Livewire::test('admin.meters.meters')
         ->assertSee('S-1')->assertSee('Meter Stock')->assertSee('Hill')
         ->set('status', 'AVAILABLE')->assertSee('S-2')->assertDontSee('Meter Stock')
-        ->call('reportFault', $installationId)->assertDispatched('toast', type: 'success');
+        ->call('askReportFault', $installationId)->assertDispatched('modal-show', name: 'confirm-report-fault')
+        ->call('confirmReportFault')->assertDispatched('toast', type: 'success');
     expect(WorkOrder::query()->where('type', 'METER_FAULT')->count())->toBe(1);
     // Again: the open job is named, not "raised" a second time.
     Livewire::test('admin.meters.meters')->call('reportFault', $installationId)

@@ -4,10 +4,10 @@
     <head>
         @include('partials.head')
     </head>
-    <body class="min-h-screen bg-[#f5f7fb] text-[#13294b] antialiased">
+    <body class="min-h-screen bg-canvas text-ink antialiased">
         <div class="flex min-h-svh flex-col">
             {{-- A thin navy band ties the page to the app's navigation frame. --}}
-            <div class="h-1.5 bg-[#0b1a3a]" aria-hidden="true"></div>
+            <div class="h-1.5 bg-navy" aria-hidden="true"></div>
 
             <main class="flex flex-1 flex-col items-center justify-center gap-8 px-4 py-10 sm:px-6">
                 <a href="{{ route('home') }}" class="block" wire:navigate>

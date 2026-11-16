@@ -55,7 +55,8 @@ new #[Title('Messages')] class extends Component
         }
         $queued = $messenger->retry($message);
         // Skipped as out of date on the way: say why, not just "cannot be sent".
-        $skipped = $message->fresh()?->status === SmsMessage::SKIPPED ? $message->fresh()?->error : null;
+        $fresh = $message->fresh();
+        $skipped = $fresh?->status === SmsMessage::SKIPPED ? $fresh->error : null;
         $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: match (true) {
             $queued => 'Message queued to send again.',
             $skipped !== null => (string) $skipped,
@@ -82,6 +83,57 @@ new #[Title('Messages')] class extends Component
         $this->dispatch('toast', type: $queued ? 'success' : 'warning', message: $queued ? 'Message queued to send again.' : 'This message cannot be sent again from here.');
     }
 
+    /** @var array{id: int, name: string, phone: ?string, body: string}|array{} the text "send again anyway" is about */
+    #[\Livewire\Attributes\Locked]
+    public array $confirmingAnyway = [];
+
+    /** @var array{what: string, count: int, sample: string}|array{} the batch the open dialog is about: failed | paused */
+    #[\Livewire\Attributes\Locked]
+    public array $batch = [];
+
+    public function confirmSendAnyway(int $messageId): void
+    {
+        Staff::admin(Auth::user());
+        $message = SmsMessage::query()->with('customer:id,name')->findOrFail($messageId);
+        $this->confirmingAnyway = ['id' => $message->id, 'name' => (string) ($message->customer->name ?? 'Staff alert'), 'phone' => $message->phone, 'body' => (string) $message->body];
+        \Flux\Flux::modal('confirm-send-anyway')->show();
+    }
+
+    public function sendAnywayConfirmed(Messenger $messenger): void
+    {
+        $id = (int) ($this->confirmingAnyway['id'] ?? 0);
+        $this->confirmingAnyway = [];
+        \Flux\Flux::modal('confirm-send-anyway')->close();
+        $id > 0 && $this->sendAnyway($id, $messenger);
+    }
+
+    /** "failed" or "paused": counted and sampled now, so the dialog says how many customers get a text. */
+    public function confirmBatch(string $what): void
+    {
+        Staff::admin(Auth::user());
+        $query = $what === 'paused' ? SmsMessage::query()->where('status', SmsMessage::PAUSED) : Messenger::retryableFailed();
+        $count = (clone $query)->count();
+        if ($count === 0) {
+            $this->dispatch('toast', type: 'warning', message: 'Nothing to send: the list changed meanwhile.');
+
+            return;
+        }
+        $this->batch = ['what' => $what === 'paused' ? 'paused' : 'failed', 'count' => $count, 'sample' => (string) (clone $query)->orderBy('id')->value('body')];
+        \Flux\Flux::modal('confirm-send-batch')->show();
+    }
+
+    public function sendBatchConfirmed(Messenger $messenger): void
+    {
+        $what = $this->batch['what'] ?? '';
+        $this->batch = [];
+        \Flux\Flux::modal('confirm-send-batch')->close();
+        match ($what) {
+            'paused' => $this->resumePaused($messenger),
+            'failed' => $this->retryFailed($messenger),
+            default => null,
+        };
+    }
+
     public function retryFailed(Messenger $messenger): void
     {
         Staff::admin(Auth::user());
@@ -106,6 +158,7 @@ new #[Title('Messages')] class extends Component
         $this->dispatch('toast', type: 'success', message: $resumed.' paused '.Str::plural('text', $resumed).' queued to send.'.$messenger->leftOutNote());
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $messages = SmsMessage::query()->with('customer:id,name,customer_number')->latest('id');
@@ -135,10 +188,11 @@ new #[Title('Messages')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="Messages" description="Text messages to customers: bills, payment receipts, reminders, warnings and announcements." />
-        <flux:button variant="primary" icon="paper-airplane" :href="route('admin.messages.compose')" wire:navigate>New message</flux:button>
-    </div>
+    <x-ui.page-header title="Messages" description="Text messages to customers: bills, payment receipts, reminders, warnings and announcements.">
+        <x-slot:actions>
+            <flux:button variant="primary" icon="paper-airplane" :href="route('admin.messages.compose')" wire:navigate>New message</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     @if (! $sending)
         <x-ui.notice variant="warning">
@@ -162,7 +216,7 @@ new #[Title('Messages')] class extends Component
         {{-- A whole batch failed (wrong sender ID, key or credit at go-live): one click, not one per text. --}}
         <x-ui.notice variant="warning">
             {{ number_format($recentlyFailed) }} texts failed in the last 3 days and can be tried again. Once the cause is fixed (Africa's Talking credit, key or sender ID), send them again together; numbers the network refuses for good are left out.
-            <flux:button size="sm" class="ml-2" wire:click="retryFailed" wire:confirm="Try the failed texts of the last 3 days again?">Try failed texts again</flux:button>
+            <x-slot:actions><flux:button size="sm" wire:click="confirmBatch('failed')">Try failed texts again</flux:button></x-slot:actions>
         </x-ui.notice>
     @endif
 
@@ -174,17 +228,25 @@ new #[Title('Messages')] class extends Component
             @if ($paused > 0)
                 {{ number_format($paused) }} paused {{ Str::plural('text', $paused) }} waiting.
                 @if ($holdReason === null)
-                    <flux:button size="sm" class="ml-2" wire:click="resumePaused" wire:confirm="Send {{ $paused }} paused {{ Str::plural('text', $paused) }} now?">Send paused texts</flux:button>
+                    <flux:button size="sm" class="ml-2" wire:click="confirmBatch('paused')">Send paused texts</flux:button>
                 @endif
             @endif
         </x-ui.notice>
     @endif
 
-    <flux:text>Last 30 days:
-        @foreach (['HELD' => 'waiting for approval (Bill texts to approve)', 'SENT' => 'sent', 'DELIVERED' => 'delivered', 'UNCONFIRMED' => 'not confirmed', 'PAUSED' => 'paused', 'LOGGED' => 'logged (not sent)', 'QUEUED' => 'waiting', 'FAILED' => 'failed', 'SKIPPED' => 'skipped'] as $key => $label)
-            {{ number_format((int) ($counts[$key] ?? 0)) }} {{ $label }}@if (! $loop->last) · @endif
-        @endforeach
-    </flux:text>
+    <section aria-labelledby="sms-last-30" class="space-y-2">
+        <flux:heading level="2" size="sm" id="sms-last-30">Last 30 days</flux:heading>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            @foreach (['SENT' => 'Sent', 'DELIVERED' => 'Delivered', 'UNCONFIRMED' => 'Not confirmed', 'FAILED' => 'Failed', 'HELD' => 'Waiting for approval', 'QUEUED' => 'Waiting', 'PAUSED' => 'Paused', 'LOGGED' => 'Logged (not sent)', 'SKIPPED' => 'Skipped'] as $key => $label)
+                @php($n = (int) ($counts[$key] ?? 0))
+                @if ($key === 'HELD')
+                    <x-ui.stat :label="$label" hint="On Bill texts to approve" :href="route('admin.messages.bills')" wire:navigate>{{ number_format($n) }}</x-ui.stat>
+                @else
+                    <x-ui.stat :label="$label" :tone="$key === 'FAILED' && $n > 0 ? 'danger' : null" :pressed="$status === $key" wire:click="$set('status', '{{ $status === $key ? '' : $key }}')">{{ number_format($n) }}</x-ui.stat>
+                @endif
+            @endforeach
+        </div>
+    </section>
 
     <div class="flex flex-wrap items-end gap-4">
         <flux:input wire:model.live.debounce.300ms="search" label="Customer" placeholder="Name or number" class="w-56" />
@@ -198,28 +260,29 @@ new #[Title('Messages')] class extends Component
         </flux:select>
     </div>
 
-    <div class="overflow-x-auto rounded-xl border">
-        <table class="ba-table-stack min-w-full text-left text-sm">
-            <thead class="bg-zinc-50"><tr><th class="p-3">Customer</th><th class="p-3">When</th><th class="p-3">Message</th><th class="p-3">Status</th></tr></thead>
-            <tbody class="divide-y">
+    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Text messages, newest first</caption>
+            <thead><tr><th scope="col">Customer</th><th scope="col">When</th><th scope="col">Message</th><th scope="col">Status</th></tr></thead>
+            <tbody>
                 @forelse ($messages as $message)
                     <tr wire:key="sms-{{ $message->id }}" class="align-top">
-                        <td data-label="Customer" class="p-3">
+                        <td data-label="Customer" class="!whitespace-normal">
                             @if ($message->customer)
-                                <a class="underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
+                                <a class="ba-touch-link font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
                                 <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}</div>
                             @elseif ($message->kind === 'system_alert')
                                 Staff alert<div class="text-xs text-zinc-500">{{ $message->phone }}</div>
                             @endif
                         </td>
-                        <td data-label="When" class="p-3 whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                        <td class="p-3 max-w-xl max-sm:!block max-sm:!text-left">
+                        <td data-label="When" class="whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
+                        <td class="max-w-xl !whitespace-normal max-sm:!block max-sm:!text-left">
                             <div class="text-xs font-medium text-zinc-500">{{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}</div>
                             <div>{{ $message->body }}</div>
                         </td>
-                        <td data-label="Status" class="p-3 max-sm:!block max-sm:!text-left">
+                        <td data-label="Status" class="!whitespace-normal max-sm:!block max-sm:!text-left">
                             @php($maybeSent = $message->maybeSent())
-                            <flux:badge size="sm" :color="$maybeSent ? 'orange' : match ($message->status) { 'SENT' => 'green', 'DELIVERED' => 'green', 'FAILED' => 'red', 'SKIPPED' => 'zinc', 'HELD' => 'sky', default => 'amber' }">{{ $maybeSent ? 'Not confirmed' : (\App\Models\SmsMessage::STATUSES[$message->status] ?? $message->status) }}</flux:badge>
+                            <x-ui.status-badge :status="$maybeSent ? 'UNCONFIRMED' : $message->status" />
                             @if ($message->error)
                                 <div class="mt-1 text-xs text-zinc-600">{{ $message->error }}</div>
                             @elseif ($maybeSent)
@@ -227,18 +290,37 @@ new #[Title('Messages')] class extends Component
                             @endif
                             {{-- A bill text approved while texts were only logged can be sent once they are live. --}}
                             @if ($message->phone && ($message->status === 'FAILED' || ($message->status === 'LOGGED' && $message->kind === 'bill_issued' && \App\Sms\Messenger::isLive())))
-                                <button type="button" class="mt-1 block text-xs underline" wire:click="retry({{ $message->id }})">Try again</button>
+                                <button type="button" class="ba-tap mt-2 block text-sm font-medium text-accent underline" wire:click="retry({{ $message->id }})">Try again</button>
                             @elseif ($maybeSent && $message->phone)
-                                <button type="button" class="mt-1 block text-xs underline" wire:click="sendAnyway({{ $message->id }})"
-                                    wire:confirm="This text may already have reached the customer. Check the Africa's Talking dashboard first: sending again could text them twice. Send it again?">Send again anyway</button>
+                                <button type="button" class="ba-tap mt-2 block text-sm font-medium text-accent underline" wire:click="confirmSendAnyway({{ $message->id }})">Send again anyway</button>
                             @endif
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="4" class="p-0"><div class="ba-empty"><strong>No messages.</strong><span>Messages appear here as bills and payments are recorded.</span></div></td></tr>
+                    <tr><td colspan="4" class="p-0"><x-ui.empty title="No messages.">Messages appear here as bills and payments are recorded.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
     {{ $messages->links() }}
+
+    <x-ui.confirm name="confirm-send-anyway" title="Send this text again?" action="sendAnywayConfirmed" confirmLabel="Send again" danger>
+        @if ($confirmingAnyway !== [])
+            <p><strong>{{ $confirmingAnyway['name'] }}</strong>@if ($confirmingAnyway['phone']) ({{ $confirmingAnyway['phone'] }})@endif gets this text again. 1 customer.</p>
+            <p class="font-medium text-amber-800">It may already have reached them. Check the Africa's Talking dashboard first: sending again could text them twice.</p>
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $confirmingAnyway['body'] }}</p>
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-send-batch" :title="($batch['what'] ?? '') === 'paused' ? 'Send the paused texts?' : 'Try the failed texts again?'" action="sendBatchConfirmed" confirmLabel="Send {{ number_format($batch['count'] ?? 0) }} {{ Str::plural('text', $batch['count'] ?? 0) }}">
+        @if ($batch !== [])
+            <p>
+                About {{ number_format($batch['count']) }} {{ Str::plural('customer', $batch['count']) }} get a text now.
+                @if ($batch['what'] === 'failed') These failed in the last 3 days; numbers the network refuses for good are left out. @else These were held by the pause or the daily limit. @endif
+                Texts that are out of date by now are skipped, not sent.
+            </p>
+            <p class="text-xs font-medium text-zinc-500">The first one:</p>
+            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $batch['sample'] }}</p>
+        @endif
+    </x-ui.confirm>
 </div>

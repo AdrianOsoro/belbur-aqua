@@ -4,7 +4,7 @@
 @php use App\Support\ChartScale; @endphp
 
 <details class="group text-sm">
-    <summary class="ba-touch-link inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 [&::-webkit-details-marker]:hidden">
+    <summary class="ba-touch-link inline-flex min-h-11 cursor-pointer list-none items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 [&::-webkit-details-marker]:hidden">
         <flux:icon name="chevron-right" variant="micro" class="size-4 transition-transform group-open:rotate-90" />
         Show as a table
     </summary>

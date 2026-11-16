@@ -12,6 +12,15 @@ use Illuminate\Support\Carbon;
  */
 class ConnectionStatusEvent extends Model
 {
+    /** The reasons offered when recording a disconnection; the first is the default. */
+    public const DISCONNECTION_REASONS = [
+        'Non-payment of bills',
+        'Customer request',
+        'Illegal connection',
+        'Meter or service issue',
+        'Other',
+    ];
+
     protected $fillable = [
         'connection_id',
         'event_type',

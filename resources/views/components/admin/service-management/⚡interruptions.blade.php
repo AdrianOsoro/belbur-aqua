@@ -24,7 +24,7 @@ new #[Title('Interruptions')] class extends Component
 
     public string $cause = '';
 
-    /** @var list<string> */
+    /** @var array<int, string> zone names ticked (from the browser, so not necessarily a list) */
     public array $zones = [];
 
     public bool $wholeNetwork = false;
@@ -77,7 +77,7 @@ new #[Title('Interruptions')] class extends Component
     {
         $this->validateForm();
         $tz = BusinessDate::timezone();
-        $service->announce($this->kind, $this->cause, $this->wholeNetwork ? [] : $this->zones,
+        $service->announce($this->kind, $this->cause, $this->wholeNetwork ? [] : array_values($this->zones),
             CarbonImmutable::parse($this->startsAt, $tz), $this->expectedEnd !== '' ? CarbonImmutable::parse($this->expectedEnd, $tz) : null,
             $this->notify, Auth::user(), $this->wholeNetwork);
         Flux::modal('confirm-interruption')->close();
@@ -99,14 +99,28 @@ new #[Title('Interruptions')] class extends Component
         $this->endedAt = now(BusinessDate::timezone())->format('Y-m-d\TH:i');
     }
 
+    /** Customers the restored notice will text, counted when the restore is reviewed. */
+    public int $restoreRecipients = 0;
+
+    /** Check the time, then say who will be texted before supply is marked restored. */
+    public function reviewEnd(): void
+    {
+        $this->validate(['endedAt' => ['required', 'date']]);
+        $interruption = ServiceInterruption::query()->findOrFail($this->endingId);
+        $this->restoreRecipients = $interruption->notify ? SendInterruptionNotice::recipients($interruption->zones ?? [])->count() : 0;
+        Flux::modal('confirm-restored')->show();
+    }
+
     public function end(InterruptionService $service): void
     {
         $this->validate(['endedAt' => ['required', 'date']]);
         $service->end(ServiceInterruption::query()->findOrFail($this->endingId), CarbonImmutable::parse($this->endedAt, BusinessDate::timezone()), Auth::user());
+        Flux::modal('confirm-restored')->close();
         $this->endingId = null;
         $this->dispatch('toast', message: 'Supply restored.', type: 'success');
     }
 
+    /** @return array<string, mixed> */
     public function with(InterruptionService $service): array
     {
         $since = now()->subMonths(12);
@@ -144,8 +158,7 @@ new #[Title('Interruptions')] class extends Component
                 <flux:input wire:model="startsAt" type="datetime-local" label="Starts" />
                 <flux:input wire:model="expectedEnd" type="datetime-local" label="Expected back (optional)" />
             </div>
-            <flux:error name="cause" />
-            <flux:error name="expectedEnd" />
+            {{-- (Cause, start and expected end show their errors under their own fields.) --}}
             <fieldset class="space-y-2">
                 <legend class="text-sm font-medium">Zones affected</legend>
                 <flux:checkbox wire:model.live="wholeNetwork" label="The whole network" />
@@ -153,7 +166,7 @@ new #[Title('Interruptions')] class extends Component
                     <div class="grid gap-1 sm:grid-cols-3">
                         @foreach ($zoneOptions as $option)
                             {{-- Plain boxes: each Flux checkbox repeated the zones error under itself. --}}
-                            <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-4 rounded border-zinc-300 text-teal-700"> {{ $option }}</label>
+                            <label class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-1 text-sm hover:bg-zinc-50"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-5 rounded border-zinc-300 text-accent"> {{ $option }}</label>
                         @endforeach
                     </div>
                 @endunless
@@ -168,7 +181,7 @@ new #[Title('Interruptions')] class extends Component
         <x-ui.confirm name="confirm-interruption" title="Log this interruption?" action="announce" confirmLabel="{{ $notify ? 'Log and text '.number_format($recipients).' '.Str::plural('customer', $recipients) : 'Log interruption' }}">
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                 <dt class="text-zinc-500">Where</dt><dd>{{ $wholeNetwork ? 'The whole network' : implode(', ', $zones) }}</dd>
-                <dt class="text-zinc-500">From</dt><dd>{{ $startsAt !== '' ? \Carbon\CarbonImmutable::parse($startsAt)->format('j M Y, g:ia') : '' }}{{ $expectedEnd !== '' ? ' until about '.\Carbon\CarbonImmutable::parse($expectedEnd)->format('j M g:ia') : '' }}</dd>
+                <dt class="text-zinc-500">From</dt><dd>{{ $startsAt !== '' ? \Carbon\CarbonImmutable::parse($startsAt)->format('j M Y, H:i') : '' }}{{ $expectedEnd !== '' ? ' until about '.\Carbon\CarbonImmutable::parse($expectedEnd)->format('j M, H:i') : '' }}</dd>
                 <dt class="text-zinc-500">Cause</dt><dd>{{ $cause !== '' ? $cause : '—' }}</dd>
             </dl>
             @if ($notify)
@@ -182,26 +195,35 @@ new #[Title('Interruptions')] class extends Component
     <section class="space-y-3" aria-labelledby="current-heading">
         <flux:heading level="2" id="current-heading" size="lg">Current and upcoming</flux:heading>
         @forelse ($unresolved as $interruption)
-            <div wire:key="int-{{ $interruption->id }}" @class(['rounded-xl border p-4', 'border-red-200 bg-red-50' => $interruption->hasStarted(), 'border-amber-200 bg-amber-50' => ! $interruption->hasStarted()])>
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="text-sm">
+            {{-- Water off now is red (act now); a planned one not yet started is amber. --}}
+            <x-ui.notice :variant="$interruption->hasStarted() ? 'error' : 'warning'" wire:key="int-{{ $interruption->id }}">
                         <p class="font-semibold">{{ $interruption->hasStarted() ? 'No water' : 'Planned' }}: {{ $interruption->zonesLabel() }}</p>
-                        <p>{{ ucfirst($interruption->cause) }} · from {{ $interruption->starts_at->timezone($tz)->format('j M g:ia') }}@if ($interruption->expected_end_at), expected back {{ $interruption->expected_end_at->timezone($tz)->format('j M g:ia') }}@endif</p>
-                        <p class="text-xs text-zinc-600">{{ $interruption->notify ? ($interruption->notice_sent_at ? 'Customers texted '.$interruption->notice_sent_at->timezone($tz)->format('j M g:ia') : 'Texts being sent') : 'No texts' }}</p>
-                    </div>
+                        <p>{{ ucfirst($interruption->cause) }} · from {{ $interruption->starts_at->timezone($tz)->format('j M, H:i') }}@if ($interruption->expected_end_at), expected back {{ $interruption->expected_end_at->timezone($tz)->format('j M, H:i') }}@endif</p>
+                        <p class="text-xs">{{ $interruption->notify ? ($interruption->notice_sent_at ? 'Customers texted '.$interruption->notice_sent_at->timezone($tz)->format('j M, H:i') : 'Texts being sent') : 'No texts' }}</p>
+                <x-slot:actions>
                     @if ($endingId === $interruption->id)
-                        <form wire:submit="end" class="flex items-end gap-2">
+                        <form wire:submit="reviewEnd" class="flex flex-wrap items-end gap-2">
                             <flux:input wire:model="endedAt" type="datetime-local" label="Restored at" size="sm" />
-                            <flux:button size="sm" type="submit" variant="primary">Confirm</flux:button>
+                            <flux:button size="sm" type="submit" variant="primary">{{ $interruption->notify ? 'Confirm and text customers' : 'Confirm' }}</flux:button>
                         </form>
+                        <x-ui.confirm name="confirm-restored" title="Mark supply restored?" action="end" confirmLabel="{{ $interruption->notify ? 'Restore and text '.number_format($restoreRecipients).' '.Str::plural('customer', $restoreRecipients) : 'Mark restored' }}">
+                            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                                <dt class="text-zinc-500">Where</dt><dd>{{ $interruption->zonesLabel() }}</dd>
+                                <dt class="text-zinc-500">Restored at</dt><dd>{{ $endedAt !== '' ? \Carbon\CarbonImmutable::parse($endedAt)->format('j M Y, H:i') : '—' }}</dd>
+                            </dl>
+                            @if ($interruption->notify)
+                                <p class="font-medium text-amber-800">{{ number_format($restoreRecipients) }} {{ Str::plural('customer', $restoreRecipients) }} will be texted that supply is back.</p>
+                            @else
+                                <p>No texts will be sent.</p>
+                            @endif
+                        </x-ui.confirm>
                     @else
                         <flux:button size="sm" wire:click="startEnd({{ $interruption->id }})">Supply restored</flux:button>
                     @endif
-                </div>
-                <flux:error name="endedAt" />
-            </div>
+                </x-slot:actions>
+            </x-ui.notice>
         @empty
-            <flux:text>No interruptions right now.</flux:text>
+            <x-ui.empty title="No interruptions right now">Use Log interruption when a zone loses water or maintenance is planned.</x-ui.empty>
         @endforelse
     </section>
 
@@ -222,19 +244,20 @@ new #[Title('Interruptions')] class extends Component
 
     <section class="space-y-2" aria-labelledby="past-heading">
         <flux:heading level="2" id="past-heading" size="lg">Past interruptions</flux:heading>
-        <div class="overflow-x-auto rounded-xl border bg-white">
-            <table class="ba-table ba-table-stack w-full text-sm">
-                <thead><tr><th>When</th><th>Zones</th><th>Cause</th><th class="text-right">Hours</th></tr></thead>
+        <div class="ba-tablewrap rounded-xl border border-line bg-white">
+            <table class="ba-table ba-table-stack">
+                <caption class="sr-only">Past interruptions</caption>
+                <thead><tr><th scope="col">When</th><th scope="col">Zones</th><th scope="col">Cause</th><th scope="col" class="text-right">Hours</th></tr></thead>
                 <tbody>
                     @forelse ($past as $interruption)
                         <tr>
-                            <td data-label="When">{{ $interruption->starts_at->timezone($tz)->format('j M Y g:ia') }}</td>
+                            <td data-label="When">{{ $interruption->starts_at->timezone($tz)->format('j M Y, H:i') }}</td>
                             <td data-label="Zones">{{ $interruption->zonesLabel() }}</td>
                             <td data-label="Cause">{{ $interruption->kind === 'PLANNED' ? 'Planned: ' : '' }}{{ $interruption->cause }}</td>
                             <td data-label="Hours" class="text-right tabular-nums">{{ number_format($interruption->hours(), 1) }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="4" class="p-6 text-center text-zinc-500">None recorded yet.</td></tr>
+                        <tr><td colspan="4"><x-ui.empty title="No past interruptions">Interruptions appear here once supply is restored.</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>

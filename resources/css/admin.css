@@ -14,17 +14,21 @@
 .ba-admin {
     /* Brand: deep navy frame and text from the logo, one teal accent for actions,
        cool neutral surfaces. Teal sits between the logo's aqua blue and lime green. */
-    --ba-ink: #13294b;
-    --ba-muted: #5b6b7f;
-    --ba-accent: #0f766e;        /* 5.5:1 on white */
-    --ba-accent-hover: #115e59;
-    --ba-line: #e3e8ef;
-    --ba-bg: #f5f7fb;
-    --ba-card: #ffffff;
-    --ba-accent-soft: #e6f4f1;
-    --ba-danger: #b42318;
-    --ba-warning: #a15c07;
-    --ba-success: #15803d;
+    /* Aliases of the @theme tokens in app.css, which is the one place each value is defined. */
+    --ba-ink: var(--color-ink);
+    --ba-muted: var(--color-zinc-500);
+    --ba-accent: var(--color-accent);
+    --ba-accent-hover: var(--color-accent-strong);
+    --ba-line: var(--color-line);
+    --ba-line-strong: var(--color-line-strong);
+    --ba-bg: var(--color-canvas);
+    --ba-card: var(--color-white);
+    --ba-surface-subtle: var(--color-surface-subtle);
+    --ba-surface-muted: var(--color-surface-muted);
+    --ba-accent-soft: var(--color-accent-soft);
+    --ba-danger: var(--color-danger);
+    --ba-warning: var(--color-warning);
+    --ba-success: var(--color-success);
 
     min-height: 100vh;
 
@@ -74,7 +78,7 @@
     overflow-x: hidden;
     overflow-y: auto;
 
-    background: #ffffff;
+    background: var(--ba-card);
 
     border-right:
         1px solid
@@ -105,12 +109,9 @@
     white-space: nowrap;
 }
 
-
 .ba-brand:hover {
     color: var(--ba-ink);
 }
-
-
 
 /* ============================================================
    NAVIGATION
@@ -131,7 +132,7 @@
         12px
         14px;
 
-    color: #5b6b7f;
+    color: var(--ba-muted);
 
     border-radius: 8px;
 
@@ -148,7 +149,7 @@
     color:
         var(--ba-accent);
 
-    background: #f5f7f4;
+    background: var(--ba-accent-soft);
 }
 
 .ba-navitem.is-active {
@@ -229,7 +230,7 @@
     color:
         var(--ba-accent);
 
-    background: #e1e5eb;
+    background: var(--ba-line);
 
     border-radius: 50%;
 
@@ -309,7 +310,7 @@
         0
         40px;
 
-    background: #ffffff;
+    background: var(--ba-card);
 
     border-bottom:
         1px solid
@@ -344,7 +345,7 @@
         0
         8px;
 
-    color: #a7acb4;
+    color: var(--ba-line-strong);
 }
 
 .ba-header-right {
@@ -362,31 +363,6 @@
 .ba-header-right time {
     color:
         var(--ba-muted);
-
-    font-size: 12px;
-}
-
-.ba-pill {
-    display: inline-flex;
-
-    align-items: center;
-
-    gap: 7px;
-
-    padding:
-        7px
-        11px;
-
-    color:
-        var(--ba-muted);
-
-    background: #ffffff;
-
-    border:
-        1px solid
-        var(--ba-line);
-
-    border-radius: 30px;
 
     font-size: 12px;
 }
@@ -430,15 +406,6 @@
    PAGE TITLE
 ============================================================ */
 
-.ba-admin p.ba-subtitle {
-    margin: 0;
-
-    color:
-        var(--ba-muted);
-
-    font-size: 13px;
-}
-
 /* ============================================================
    BELBUR PRIMARY ACTION
 
@@ -453,13 +420,14 @@
 .ba-card {
     min-width: 0;
 
-    background: #ffffff;
+    background: var(--ba-card);
 
     border:
         1px solid
         var(--ba-line);
 
-    border-radius: 10px;
+    /* One radius for panels and cards, the same as Tailwind's rounded-xl; controls and notices use 8px. */
+    border-radius: 12px;
 }
 
 /* ============================================================
@@ -470,54 +438,9 @@
     overflow: hidden;
 }
 
-.ba-cardtop {
-    display: flex;
-
-    align-items: center;
-
-    justify-content:
-        space-between;
-
-    gap: 15px;
-
-    padding:
-        22px
-        24px;
-}
-
-.ba-cardtop h2 {
-    margin:
-        0
-        0
-        7px;
-
-    color:
-        var(--ba-ink);
-
-    font-size: 15px;
-
-    font-weight: 600;
-}
-
 /* ============================================================
    SERVICE MANAGEMENT HIGHLIGHT
 ============================================================ */
-
-.ba-link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--ba-accent);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    text-decoration: none;
-    cursor: pointer;
-}
-
-.ba-link:hover {
-    text-decoration: underline;
-}
 
 /* ============================================================
    TABLES
@@ -553,16 +476,11 @@
     color:
         var(--ba-muted);
 
-    background: #f8fafc;
+    background: var(--ba-surface-subtle);
 
     font-size: 12px;
 
     font-weight: 600;
-
-    letter-spacing: 0.5px;
-
-    text-transform:
-        uppercase;
 
     border-bottom:
         1px solid
@@ -577,13 +495,13 @@
 
     border-bottom:
         1px solid
-        #eef2f7;
+        var(--ba-surface-muted);
 
     white-space: nowrap;
 }
 
 .ba-table tbody tr:hover td {
-    background: #f7faf9;
+    background: var(--ba-surface-subtle);
 }
 
 .ba-table tbody tr:last-child td {
@@ -637,7 +555,7 @@
 
 .ba-main :is(div, section, form).rounded-lg.border,
 .ba-main :is(div, section, form).rounded-xl.border {
-    background: #ffffff;
+    background: var(--ba-card);
     border-color: var(--ba-line);
     border-radius: 10px;
 }
@@ -675,7 +593,7 @@
 
 .ba-admin input::placeholder,
 .ba-admin textarea::placeholder {
-    color: #6b7280;
+    color: var(--ba-muted);
 
     opacity: 1;
 }
@@ -768,7 +686,6 @@
             18px;
     }
 
-    .ba-header-right .ba-pill,
     .ba-header-right time {
         display: none;
     }
@@ -880,13 +797,6 @@
 /* Dashboard statistic icons */
 
 /* Dashboard card header icons */
-.ba-cardtop > svg {
-    width: 20px;
-    height: 20px;
-    min-width: 20px;
-    min-height: 20px;
-    flex: 0 0 20px;
-}
 
 /* Dashboard quick-action icons */
 /* ============================================================
@@ -899,11 +809,11 @@
     top: 14px;
     left: 14px;
     z-index: 30;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     border-radius: 8px;
     background: var(--ba-ink);
-    color: #ffffff;
+    color: var(--color-white);
     border: none;
     font-size: 18px;
     cursor: pointer;
@@ -913,6 +823,22 @@
 
 .ba-sidebar-overlay {
     display: none;
+}
+
+/* A menu icon while closed, a cross while open. */
+.ba-sidebar-button .ba-menu-close,
+#ba-sidebar-toggle:checked + .ba-sidebar-button .ba-menu-open {
+    display: none;
+}
+
+#ba-sidebar-toggle:checked + .ba-sidebar-button .ba-menu-close {
+    display: block;
+}
+
+/* The checkbox is visually hidden, so its keyboard focus shows on the button drawn for it. */
+#ba-sidebar-toggle:focus-visible + .ba-sidebar-button {
+    outline: 2px solid var(--ba-accent);
+    outline-offset: 2px;
 }
 
 @media (max-width: 768px) {
@@ -961,7 +887,7 @@
     color: var(--ba-muted);
     border: 1px dashed var(--ba-line);
     border-radius: 10px;
-    background: #f8fafc;
+    background: var(--ba-surface-subtle);
 }
 
 .ba-empty strong {
@@ -972,15 +898,6 @@
 .ba-empty span {
     font-size: 12px;
     max-width: 360px;
-}
-
-.ba-skeleton {
-    display: block;
-    height: 12px;
-    border-radius: 6px;
-    background: linear-gradient(90deg, #eef2f7 25%, #f8fafc 50%, #eef2f7 75%);
-    background-size: 200% 100%;
-    animation: ba-shimmer 1.4s infinite;
 }
 
 @keyframes ba-shimmer {
@@ -1012,8 +929,9 @@
     transition: box-shadow 0.18s ease, transform 0.18s ease;
 }
 
-.ba-card:hover,
-.ba-stat:hover {
+/* Only a card that does something lifts on hover: a lifting static card looked clickable. */
+:is(a, button, [wire\:click]).ba-card:hover,
+:is(a, button, [wire\:click]).ba-stat:hover {
     box-shadow: 0 2px 4px rgba(15, 23, 42, 0.06), 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 
@@ -1033,7 +951,7 @@
     .ba-table td:last-child {
         position: sticky;
         right: 0;
-        background: #ffffff;
+        background: var(--ba-card);
         box-shadow: -4px 0 6px -4px rgba(15, 23, 42, 0.08);
     }
 }
@@ -1042,21 +960,15 @@
    BUTTON REACTIVITY
 ============================================================ */
 
-.ba-admin button,
-.ba-admin .ba-primary,
-.ba-admin .ba-quick-action,
-.ba-admin .ba-link {
+.ba-admin button {
     transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
 
-.ba-admin button:active,
-.ba-admin .ba-primary:active,
-.ba-admin .ba-quick-action:active {
+.ba-admin button:active {
     transform: scale(0.98);
 }
 
-.ba-admin button:disabled,
-.ba-admin .ba-primary:disabled {
+.ba-admin button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
     transform: none;
@@ -1082,9 +994,7 @@
     .ba-header,
     .ba-sidebar-button,
     .ba-sidebar-overlay,
-    button,
-    .ba-primary,
-    .ba-quick-action {
+    button {
         display: none !important;
     }
 
@@ -1138,7 +1048,7 @@
 .ba-command-palette__panel {
     position: relative;
     width: min(560px, 92vw);
-    background: #ffffff;
+    background: var(--ba-card);
     border: 1px solid var(--ba-line);
     border-radius: 12px;
     box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
@@ -1182,12 +1092,12 @@
 }
 
 .ba-command-palette__panel kbd {
-    font-size: 11px;
+    font-size: 12px;
     padding: 2px 6px;
     border: 1px solid var(--ba-line);
     border-radius: 4px;
     color: var(--ba-muted);
-    background: #f8faf7;
+    background: var(--ba-surface-subtle);
 }
 
 /* ============================================================
@@ -1199,29 +1109,18 @@
     position: sticky;
     left: 0;
     z-index: 3;
-    background: #ffffff;
+    background: var(--ba-card);
     box-shadow: 4px 0 6px -4px rgba(15, 23, 42, 0.08);
 }
 
 .ba-table thead th:first-child {
     z-index: 6;
-    background: #f8fafc;
+    background: var(--ba-surface-subtle);
 }
 
 /* ============================================================
    TOASTS
 ============================================================ */
-
-.ba-skeleton-row {
-    display: none;
-    gap: 8px;
-    padding: 12px 24px;
-}
-
-.ba-skeleton-row .ba-skeleton {
-    flex: 1;
-    height: 14px;
-}
 
 /* ============================================================
    SHORTCUTS LEGEND
@@ -1230,21 +1129,18 @@
 .ba-shortcuts { position: fixed; inset: 0; z-index: 65; display: flex; align-items: center; justify-content: center; }
 .ba-shortcuts[hidden] { display: none; }
 .ba-shortcuts__backdrop { position: absolute; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(2px); }
-.ba-shortcuts__panel { position: relative; background: #fff; border: 1px solid var(--ba-line); border-radius: 12px; padding: 24px; width: min(360px, 92vw); box-shadow: 0 20px 40px rgba(15,23,42,0.25); }
+.ba-shortcuts__panel { position: relative; background: var(--ba-card); border: 1px solid var(--ba-line); border-radius: 12px; padding: 24px; width: min(360px, 92vw); box-shadow: 0 20px 40px rgba(15,23,42,0.25); }
 .ba-shortcuts__panel h3 { margin: 0 0 12px; font-size: 16px; color: var(--ba-ink); }
 .ba-shortcuts__panel ul { list-style: none; margin: 0; padding: 0; }
 .ba-shortcuts__panel li { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; color: var(--ba-ink); border-bottom: 1px solid var(--ba-line); }
 .ba-shortcuts__panel li:last-child { border-bottom: none; }
-.ba-shortcuts__panel kbd { font-size: 11px; padding: 2px 8px; border: 1px solid var(--ba-line); border-radius: 4px; background: #f8faf7; color: var(--ba-muted); }
+.ba-shortcuts__panel kbd { font-size: 12px; padding: 2px 8px; border: 1px solid var(--ba-line); border-radius: 4px; background: var(--ba-surface-subtle); color: var(--ba-muted); }
 
 /* ============================================================
    MICRO-ANIMATIONS
 ============================================================ */
 
-.ba-table tbody tr { animation: ba-fade-in 0.25s ease; }
-@keyframes ba-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-.ba-card, .ba-stat { animation: ba-fade-in 0.3s ease; }
 
 /* ============================================================
    REDUCED MOTION
@@ -1275,7 +1171,7 @@
     top: -40px;
     left: 0;
     background: var(--ba-accent);
-    color: #ffffff;
+    color: var(--color-white);
     padding: 8px 12px;
     z-index: 100;
     border-radius: 0 0 8px 0;
@@ -1307,16 +1203,14 @@
     margin: 0 0 4px;
     padding: 0 12px;
     color: var(--ba-muted);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
 }
 
 .ba-admin .ba-navitem {
     margin: 1px 0;
     padding: 9px 12px;
-    color: #4b5869;
+    color: var(--ba-muted);
 }
 
 .ba-admin .ba-navitem:hover {
@@ -1388,10 +1282,6 @@
 .ba-table-actions {
     white-space: nowrap;
     text-align: right;
-}
-
-.ba-table-actions .ba-link + .ba-link {
-    margin-left: 14px;
 }
 
 @media (max-width: 640px) {
@@ -1466,7 +1356,6 @@
     }
 }
 
-
 /* ============================================================
    NAVY SIDEBAR
    A dark frame for navigation so it reads apart from the work area,
@@ -1474,7 +1363,7 @@
 ============================================================ */
 
 .ba-admin {
-    --ba-side-bg: #0b1a3a;
+    --ba-side-bg: var(--color-navy);
     --ba-side-line: #1a2b52;
     --ba-side-text: #cbd5e1;      /* 11.9:1 on the navy */
     --ba-side-muted: #8ea0bb;     /* 6.8:1 on the navy */
@@ -1490,7 +1379,7 @@
 
 .ba-admin .ba-brand,
 .ba-admin .ba-brand:hover {
-    color: #ffffff;
+    color: var(--color-white);
 }
 
 .ba-admin .ba-navgroup-label {
@@ -1502,12 +1391,12 @@
 }
 
 .ba-admin .ba-navitem:hover {
-    color: #ffffff;
+    color: var(--color-white);
     background: var(--ba-side-hover);
 }
 
 .ba-admin .ba-navitem.is-active {
-    color: #ffffff;
+    color: var(--color-white);
     background: var(--ba-side-active);
     box-shadow: inset 3px 0 0 var(--ba-side-mark);
 }
@@ -1519,11 +1408,11 @@
 
 .ba-admin .ba-sidebottom a,
 .ba-admin .ba-sidebottom a:hover {
-    color: #ffffff;
+    color: var(--color-white);
 }
 
 .ba-admin .ba-avatar {
-    color: #ffffff;
+    color: var(--color-white);
     background: var(--ba-side-active);
 }
 
@@ -1532,7 +1421,7 @@
 }
 
 .ba-admin .ba-logout:hover {
-    color: #ffffff;
+    color: var(--color-white);
 }
 
 .ba-admin .ba-navitem:focus-visible,
@@ -1570,7 +1459,6 @@
 
 @media (pointer: coarse), (max-width: 768px) {
     .ba-touch-link,
-    .ba-admin .ba-link,
     .ba-admin .ba-logout {
         display: inline-flex;
         align-items: center;
@@ -1617,7 +1505,6 @@
     line-height: 1.35;
 }
 
-
 /* ============================================================
    NAVIGATION: folding groups, waiting-work counts, short screens
 ============================================================ */
@@ -1653,9 +1540,9 @@
     min-width: 20px;
     padding: 1px 6px;
     border-radius: 999px;
-    background: #f59e0b;
-    color: #1f2937;
-    font-size: 11px;
+    background: var(--color-amber-400);
+    color: var(--color-zinc-900);
+    font-size: 12px;
     font-style: normal;
     font-weight: 700;
     line-height: 16px;
@@ -1703,15 +1590,12 @@
     }
 }
 
-
 /* Command palette: section headings and two-line customer results. */
 .ba-command-palette__heading {
     padding: 10px 14px 4px;
     color: var(--ba-muted);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
 }
 
 .ba-command-palette__panel li button {
@@ -1729,7 +1613,6 @@
     outline: 2px solid var(--ba-accent);
     outline-offset: -2px;
 }
-
 
 /* ============================================================
    SECTION TABS (pages grouped under one menu item)
@@ -1788,8 +1671,8 @@
     margin-left: 6px;
     padding: 0 6px;
     border-radius: 999px;
-    background: #fde68a;
-    color: #78350f;
+    background: var(--color-amber-200);
+    color: var(--color-amber-900);
     font-size: 12px;
     font-style: normal;
     font-weight: 600;
@@ -1822,5 +1705,27 @@
     .ba-section-tabs {
         flex-wrap: wrap;
         overflow: visible;
+    }
+
+    /* The tabs get a full-width row of their own under the menu button and avatar: squeezed between the two
+       they stacked one per line ("All messages / Bill texts to approve / New message" took three rows). */
+    .ba-header:has(.ba-section-tabs) {
+        flex-wrap: wrap;
+        row-gap: 10px;
+    }
+
+    .ba-header:has(.ba-section-tabs) .ba-header-right {
+        min-height: 44px;
+        margin-left: auto;
+    }
+
+    .ba-breadcrumb:has(.ba-section-tabs) {
+        order: 3;
+        flex-basis: calc(100% + 50px);
+        margin-left: -50px;
+    }
+
+    .ba-section-tab {
+        padding: 5px 9px;
     }
 }

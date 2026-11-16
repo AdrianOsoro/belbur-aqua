@@ -16,7 +16,7 @@ new #[Title('Settings')] class extends Component
     #[Url]
     public string $tab = 'business';
 
-    /** Form values keyed by Settings::field($configKey). */
+    /** @var array<string, mixed> form values keyed by Settings::field($configKey) */
     public array $values = [];
 
     public string $zoneName = '';
@@ -50,7 +50,7 @@ new #[Title('Settings')] class extends Component
     private function loadValues(?string $group = null): void
     {
         foreach (Settings::DEFINITIONS as $key => $definition) {
-            if ($group !== null && ($definition['group'] ?? null) !== $group) {
+            if ($group !== null && $definition['group'] !== $group) {
                 continue;
             }
             $value = config($key);
@@ -91,11 +91,57 @@ new #[Title('Settings')] class extends Component
         $this->dispatch('toast', message: $changed === [] ? 'Nothing changed.' : 'Saved '.count($changed).' '.Str::plural('setting', count($changed)).'.', type: 'success');
     }
 
+    /** @var array{field: string, label: string, default: string}|array{} the setting the reset dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $resetting = [];
+
+    /** @var array{id: int, name: string}|array{} the zone the delete dialog is about */
+    #[\Livewire\Attributes\Locked]
+    public array $deleting = [];
+
+    public function confirmReset(string $field): void
+    {
+        $key = Settings::key($field);
+        abort_unless(isset(Settings::DEFINITIONS[$key]), 404);
+        $default = Settings::default($key);
+        $this->resetting = ['field' => $field, 'label' => (string) Settings::DEFINITIONS[$key]['label'],
+            'default' => is_bool($default) ? ($default ? 'On' : 'Off') : (is_array($default) ? implode(', ', $default) : (string) $default)];
+        \Flux\Flux::modal('confirm-reset-setting')->show();
+    }
+
+    public function resetConfirmed(): void
+    {
+        $field = (string) ($this->resetting['field'] ?? '');
+        $this->resetting = [];
+        \Flux\Flux::modal('confirm-reset-setting')->close();
+        $field !== '' && $this->resetSetting($field);
+    }
+
+    public function confirmDeleteZone(int $id): void
+    {
+        $zone = $this->zoneOrGone($id);
+        if ($zone === null) {
+            return;
+        }
+        $this->deleting = ['id' => $zone->id, 'name' => $zone->name];
+        \Flux\Flux::modal('confirm-delete-zone')->show();
+    }
+
+    public function deleteConfirmed(ZoneService $zones): void
+    {
+        $id = (int) ($this->deleting['id'] ?? 0);
+        $this->deleting = [];
+        \Flux\Flux::modal('confirm-delete-zone')->close();
+        $id > 0 && $this->deleteZone($id, $zones);
+    }
+
     public function resetSetting(string $field): void
     {
-        Settings::reset(Settings::key($field), Auth::user());
-        // The default comes back from config on the next request; reload it now from the config files.
-        config([Settings::key($field) => data_get(require config_path(Str::before(Settings::key($field), '.').'.php'), Str::after(Settings::key($field), '.'))]);
+        $key = Settings::key($field);
+        $default = Settings::default($key);
+        Settings::reset($key, Auth::user());
+        // The value config had before the saved one (cached .env included), so this page shows it at once.
+        config([$key => $default]);
         $this->loadValues(Settings::DEFINITIONS[Settings::key($field)]['group'] ?? null);
         $this->dispatch('toast', message: 'Returned to the default.', type: 'success');
     }
@@ -172,16 +218,17 @@ new #[Title('Settings')] class extends Component
 
     public function move(int $id, int $direction, ZoneService $zones): void
     {
-        $ids = Zone::query()->orderBy('sort_order')->orderBy('name')->pluck('id')->all();
+        $ids = array_values(array_map('intval', Zone::query()->orderBy('sort_order')->orderBy('name')->pluck('id')->all()));
         $position = array_search($id, $ids, true);
         $swap = $position === false ? false : $position + $direction;
         if ($swap === false || ! isset($ids[$swap])) {
             return;
         }
         [$ids[$position], $ids[$swap]] = [$ids[$swap], $ids[$position]];
-        $zones->reorder($ids, Auth::user());
+        $zones->reorder(array_values($ids), Auth::user());
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $saved = Settings::saved();
@@ -204,13 +251,16 @@ new #[Title('Settings')] class extends Component
 <div class="space-y-6">
     <x-ui.page-header title="Settings" description="Business details, collection rules, text messages and zones. Changes apply straight away and are kept in the activity log." />
 
-    <div role="tablist" class="flex flex-wrap gap-1 border-b border-zinc-200">
+    <div role="tablist" aria-label="Settings sections" x-data class="flex flex-wrap gap-1 border-b border-zinc-200">
         @foreach ($groups as $key => $label)
-            <button type="button" role="tab" wire:click="$set('tab', '{{ $key }}')" aria-selected="{{ $tab === $key ? 'true' : 'false' }}"
-                @class(['-mb-px border-b-2 px-3 py-2 text-sm font-medium', 'border-teal-700 text-teal-700' => $tab === $key, 'border-transparent text-zinc-600 hover:text-zinc-900' => $tab !== $key])>{{ $label }}</button>
+            <button type="button" role="tab" id="settings-tab-{{ $key }}" aria-controls="settings-panel" wire:click="$set('tab', '{{ $key }}')" aria-selected="{{ $tab === $key ? 'true' : 'false' }}" tabindex="{{ $tab === $key ? '0' : '-1' }}"
+                x-on:keydown.arrow-right.prevent="let t = $el.nextElementSibling ?? $el.parentElement.firstElementChild; t.focus(); t.click()"
+                x-on:keydown.arrow-left.prevent="let t = $el.previousElementSibling ?? $el.parentElement.lastElementChild; t.focus(); t.click()"
+                @class(['-mb-px border-b-2 px-3 py-2 text-sm font-medium', 'border-accent text-accent' => $tab === $key, 'border-transparent text-zinc-600 hover:text-zinc-900' => $tab !== $key])>{{ $label }}</button>
         @endforeach
     </div>
 
+    <div id="settings-panel" role="tabpanel" aria-labelledby="settings-tab-{{ $tab }}">
     @if ($tab !== 'zones')
         <form wire:submit="save('{{ $tab }}')" class="max-w-3xl space-y-5">
             @if ($tab === 'collections')
@@ -225,9 +275,7 @@ new #[Title('Settings')] class extends Component
                         <div class="space-y-1 px-3 py-2" wire:key="automation-{{ $name }}">
                             <div class="flex items-center justify-between gap-2">
                                 <span class="font-medium">{{ $auto['label'] }}</span>
-                                <span @class(['rounded px-2 py-0.5 text-xs font-medium', 'bg-green-100 text-green-800' => $on && ! $last?->failed, 'bg-red-100 text-red-800' => $on && $last?->failed, 'bg-zinc-100 text-zinc-600' => ! $on])>
-                                    {{ ! $on ? 'Off' : ($last?->failed ? 'Failed' : 'On') }}
-                                </span>
+                                <flux:badge size="sm" :color="! $on ? 'zinc' : ($last?->failed ? 'red' : 'green')">{{ ! $on ? 'Off' : ($last?->failed ? 'Failed' : 'On') }}</flux:badge>
                             </div>
                             <p class="text-xs text-zinc-600">{{ $auto['does'] }}</p>
                             <p class="text-xs text-zinc-500">{{ $auto['runs'] }}.
@@ -261,11 +309,11 @@ new #[Title('Settings')] class extends Component
                     {{-- (Labelled inputs show their own error; only checkboxes need one here.) --}}
                     @if ($definition['type'] === 'boolean')<flux:error name="values.{{ $field }}" />@endif
                     @if (array_key_exists($key, $saved))
-                        <button type="button" class="text-xs text-zinc-500 underline" wire:click="resetSetting('{{ $field }}')" wire:confirm="Return this setting to its default?">Use default</button>
+                        <button type="button" class="ba-tap text-xs text-zinc-600 underline" wire:click="confirmReset('{{ $field }}')">Use default</button>
                     @endif
                 </div>
             @endforeach
-            @if ($errors->any())<p class="text-sm text-red-600" role="alert">Not saved: check the messages above.</p>@endif
+            @if ($errors->any())<x-ui.notice variant="error">Not saved: check the messages above.</x-ui.notice>@endif
             <flux:button type="submit" variant="primary">Save {{ strtolower($groups[$tab]) }}</flux:button>
         </form>
     @else
@@ -308,27 +356,40 @@ new #[Title('Settings')] class extends Component
                                     @endif
                                 </td>
                                 <td class="text-right tabular-nums">{{ number_format($zone->connection_count) }}</td>
-                                <td class="text-right whitespace-nowrap">
-                                    <flux:button size="xs" variant="ghost" icon="chevron-up" wire:click="move({{ $zone->id }}, -1)" aria-label="Move {{ $zone->name }} up" />
-                                    <flux:button size="xs" variant="ghost" icon="chevron-down" wire:click="move({{ $zone->id }}, 1)" aria-label="Move {{ $zone->name }} down" />
+                                <td class="ba-table-actions">
+                                    <flux:button size="sm" variant="ghost" icon="chevron-up" wire:click="move({{ $zone->id }}, -1)" aria-label="Move {{ $zone->name }} up" />
+                                    <flux:button size="sm" variant="ghost" icon="chevron-down" wire:click="move({{ $zone->id }}, 1)" aria-label="Move {{ $zone->name }} down" />
                                     <flux:dropdown align="end">
-                                        <flux:button size="xs" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $zone->name }}" />
+                                        <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $zone->name }}" />
                                         <flux:menu>
                                             <flux:menu.item icon="pencil" wire:click="startRename({{ $zone->id }})">Rename</flux:menu.item>
                                             <flux:menu.item icon="arrows-pointing-in" wire:click="startMerge({{ $zone->id }})">Merge into another zone</flux:menu.item>
                                             @if ($zone->connection_count === 0 && ! $zone->has_jobs)
-                                                <flux:menu.item icon="trash" variant="danger" wire:click="deleteZone({{ $zone->id }})">Delete</flux:menu.item>
+                                                <flux:menu.item icon="trash" variant="danger" wire:click="confirmDeleteZone({{ $zone->id }})">Delete</flux:menu.item>
                                             @endif
                                         </flux:menu>
                                     </flux:dropdown>
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="3" class="p-6 text-center text-zinc-500">No zones yet.</td></tr>
+                            <tr><td colspan="3" class="p-0"><x-ui.empty title="No zones yet.">Add the first zone above.</x-ui.empty></td></tr>
                         @endforelse
                     </tbody>
                 </table>
             </div>
         </div>
     @endif
+    </div>
+
+    <x-ui.confirm name="confirm-reset-setting" title="Return this setting to its default?" action="resetConfirmed" confirmLabel="Use default">
+        @if ($resetting !== [])
+            <p><strong>{{ $resetting['label'] }}</strong> goes back to <strong>{{ $resetting['default'] === '' ? 'empty' : $resetting['default'] }}</strong>. It applies straight away and is kept in the activity log.</p>
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-delete-zone" title="Delete this zone?" action="deleteConfirmed" confirmLabel="Delete zone" danger>
+        @if ($deleting !== [])
+            <p>The zone <strong>{{ $deleting['name'] }}</strong> is removed. It has no connections or jobs, so nothing else changes.</p>
+        @endif
+    </x-ui.confirm>
 </div>

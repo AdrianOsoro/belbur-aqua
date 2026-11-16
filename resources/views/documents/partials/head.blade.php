@@ -25,6 +25,14 @@
         .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .total td { font-weight: 700; font-size: 16px; border-bottom: 2px solid var(--ink); }
         .note { border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin-top: 8px; }
+        /* The meter register: the same rules as in resources/css/app.css (documents do not load it). */
+        .meter-register { display: inline-flex; gap: 2px; padding: 3px; border-radius: 6px; background: #c3cad5; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1; vertical-align: middle; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+        .meter-register__cell { display: inline-flex; align-items: center; justify-content: center; width: 1.3em; height: 1.65em; border-radius: 3px; background: #0b1a3a; color: #fff; }
+        .meter-register__cell--fraction { background: #a3201c; }
+        .meter-register__cell--pad { color: rgb(255 255 255 / 0.4); }
+        .meter-register__point { display: inline-flex; align-items: flex-end; padding-bottom: 0.15em; color: var(--ink); }
+        .meter-register--sm { font-size: 13px; }
+        .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         footer { margin-top: 32px; font-size: 12px; color: var(--muted); text-align: center; }
         @media (max-width: 600px) { .page { padding: 20px; margin: 0; border-radius: 0; } .grid { grid-template-columns: 1fr; } header { flex-direction: column; } h2 { text-align: left; } table { display: block; overflow-x: auto; } th, td { font-size: 12px; padding-left: 4px; padding-right: 4px; } }
         @media print {

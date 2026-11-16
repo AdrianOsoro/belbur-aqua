@@ -35,7 +35,7 @@ it('says "credit" in a receipt instead of a negative balance, and names a cash p
     app(PaymentService::class)->recordAndAllocate($this->customer, null, '600.00', 'CASH', now(), $this->admin);
 
     $body = SmsMessage::query()->where('kind', 'payment_received')->value('body');
-    expect($body)->toContain('Your balance is now KES 0.00 (credit KES 600.00)')->toContain('(ref Cash,')->not->toContain('PAY-');
+    expect($body)->toContain('You have KES 600.00 credit')->not->toContain('KES 0.00')->toContain('(ref Cash,')->not->toContain('PAY-');
 });
 
 it('keeps texts in the cheap SMS alphabet and counts the two-place characters', function () {
@@ -98,7 +98,17 @@ it('warns about a disconnection debt once, not again on the 1st of the next mont
     $notifications->disconnectionWarning($this->customer, '1500.00', '16 Oct 2026');
 
     expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(1)
-        ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->value('body'))->toContain('KES 1,500.00 on your Belbur Aqua water account is overdue since 16 Oct 2026');
+        ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->value('body'))->toContain('KES 1,500.00 on your water account has been overdue since 16 Oct 2026');
+});
+
+it('drops the pay sentence cleanly when no Paybill is set, keeping the disconnection date', function () {
+    config(['billing.business.mpesa_paybill' => '']);
+    app(CustomerNotifications::class)->disconnectionWarning($this->customer, '1500.00', '16 Oct 2026');
+
+    $body = (string) SmsMessage::query()->where('kind', 'disconnection_warning')->value('body');
+    // It ran "…since 16 Oct 2026.After that we disconnect": no date, and two sentences joined.
+    expect($body)->toContain('overdue since 16 Oct 2026. If it is still unpaid on ')
+        ->not->toContain('M-Pesa')->not->toMatch('/\.[A-Z]/');
 });
 
 it('keeps a long description from failing the action that logs it', function () {

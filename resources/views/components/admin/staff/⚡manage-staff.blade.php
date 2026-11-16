@@ -97,6 +97,7 @@ new #[Title('Staff')] class extends Component
         $this->dispatch('toast', type: 'success', message: $active ? $user->name.' can sign in again.' : $user->name.' is deactivated and was signed out.');
     }
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         return [
@@ -115,10 +116,11 @@ new #[Title('Staff')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <x-ui.page-header title="Staff" description="Who can sign in. Administrators can do everything; meter agents can only record meter readings." />
-        <flux:button variant="primary" icon="plus" wire:click="add">Add staff member</flux:button>
-    </div>
+    <x-ui.page-header title="Staff" description="Who can sign in. Administrators can do everything; meter agents can only record meter readings.">
+        <x-slot:actions>
+            <flux:button variant="primary" icon="plus" wire:click="add">Add staff member</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     @if ($editingId !== null || $resettingId !== null)
         <form wire:submit="{{ $resettingId !== null ? 'resetPassword' : 'save' }}" class="space-y-4 rounded-xl border p-5">
@@ -153,24 +155,25 @@ new #[Title('Staff')] class extends Component
     @error('role')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
     @error('active')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
 
-    <div class="overflow-x-auto rounded-xl border">
-        <table class="ba-table-stack min-w-full text-left text-sm">
-            <thead class="bg-zinc-50"><tr><th class="p-3">Name</th><th class="p-3">Role</th><th class="p-3">Status</th><th class="p-3">Last sign-in</th><th class="p-3">Actions</th></tr></thead>
-            <tbody class="divide-y">
+    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+        <table class="ba-table ba-table-stack w-full text-sm">
+            <caption class="sr-only">Staff accounts</caption>
+            <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
                 @foreach ($staff as $user)
                     <tr wire:key="staff-{{ $user->id }}" @class(['align-top', 'text-zinc-500' => ! $user->active])>
-                        <td class="ba-stack-title p-3">
-                            <div class="font-medium">{{ $user->name }} @if ($user->id === $me)<span class="text-xs text-zinc-500">(you)</span>@endif</div>
+                        <td class="ba-stack-title">
+                            <div class="font-medium">{{ $user->name }} @if ($user->id === $me)<span class="text-xs font-normal text-zinc-500">(you)</span>@endif</div>
                             <div class="text-xs text-zinc-500">{{ $user->email }}</div>
                         </td>
-                        <td data-label="Role" class="p-3">{{ $roles[$user->role] ?? $user->role }}</td>
-                        <td data-label="Status" class="p-3">
+                        <td data-label="Role">{{ $roles[$user->role] ?? $user->role }}</td>
+                        <td data-label="Status">
                             <flux:badge size="sm" :color="$user->active ? 'green' : 'zinc'">{{ $user->active ? 'Active' : 'Deactivated' }}</flux:badge>
                             @if ($user->two_factor_confirmed_at)<flux:badge size="sm" color="sky">2FA</flux:badge>@endif
                         </td>
-                        <td data-label="Last sign-in" class="p-3 whitespace-nowrap">{{ $user->last_login_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'Never' }}</td>
-                        <td class="ba-table-actions p-3">
-                            <div class="flex flex-wrap gap-x-4 gap-y-2">
+                        <td data-label="Last sign-in" class="whitespace-nowrap">{{ $user->last_login_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'Never' }}</td>
+                        <td class="ba-table-actions">
+                            <div class="flex flex-wrap justify-end gap-x-4 gap-y-2">
                                 <button type="button" class="underline" wire:click="edit({{ $user->id }})">Edit</button>
                                 <button type="button" class="underline" wire:click="startReset({{ $user->id }})">Reset password</button>
                                 @if ($user->id !== $me)

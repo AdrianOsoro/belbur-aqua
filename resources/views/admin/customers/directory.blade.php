@@ -11,10 +11,10 @@
 <section class="ba-card" aria-labelledby="customer-list-heading">
     <h2 id="customer-list-heading" class="sr-only">Customer list</h2>
 
-    <div class="flex flex-col gap-3 border-b border-zinc-100 p-4 lg:flex-row lg:items-end">
+    <div class="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-end">
         <div class="min-w-0 flex-1">
             <flux:input wire:model.live.debounce.300ms="search" label="Search customers" icon="magnifying-glass"
-                placeholder="Name, number, phone, meter, connection or zone" clearable />
+                placeholder="Name, number, phone or zone" clearable />
         </div>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:flex lg:flex-none">
             <flux:select wire:model.live="customerStatusFilter" label="Customers" size="sm">
@@ -51,7 +51,7 @@
     </div>
 
     {{-- What is showing, or what to do with the ticked customers --}}
-    <div class="flex min-h-12 flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-4 py-2 text-sm">
+    <div class="flex min-h-12 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-2 text-sm">
         @if ($selectedIds !== [])
             <span class="font-medium text-zinc-900">{{ number_format(count($selectedIds)) }} selected</span>
             <div class="flex flex-wrap gap-2">
@@ -67,7 +67,7 @@
                     No customers
                 @endif
                 @if ($flag !== '') · <span class="font-medium text-zinc-800">{{ $flagLabels[$flag] ?? '' }}</span>@endif
-                @if ($filtered) · <button type="button" class="font-medium text-teal-700 hover:underline" wire:click="clearFilters">Clear filters</button>@endif
+                @if ($filtered) · <button type="button" class="ba-tap font-medium text-accent hover:underline" wire:click="clearFilters">Clear filters</button>@endif
             </span>
             <flux:button size="sm" variant="ghost" icon="arrow-down-tray" wire:click="export">Export CSV</flux:button>
         @endif
@@ -78,9 +78,11 @@
             <caption class="sr-only">Customers; open one to see everything about them</caption>
             <thead>
                 <tr>
-                    <th scope="col" class="w-10">
-                        <input type="checkbox" class="size-4 rounded border-zinc-300" aria-label="Select every customer on this page"
-                            @checked($allOnPage) @disabled($pageIds === []) wire:click="togglePage(@js($pageIds), {{ $allOnPage ? 'false' : 'true' }})">
+                    <th scope="col" class="w-12">
+                        <label class="-m-2 flex size-11 cursor-pointer items-center justify-center">
+                            <input type="checkbox" class="size-5 rounded border-zinc-300" aria-label="Select every customer on this page"
+                                @checked($allOnPage) @disabled($pageIds === []) wire:click="togglePage(@js($pageIds), {{ $allOnPage ? 'false' : 'true' }})">
+                        </label>
                     </th>
                     <th scope="col">Customer</th>
                     <th scope="col" class="hidden md:table-cell">Phone</th>
@@ -107,13 +109,16 @@
                     <tr wire:key="customer-row-{{ $customer->id }}" class="cursor-pointer hover:bg-zinc-50"
                         x-on:click="if (! $event.target.closest('a, button, input, label')) $el.querySelector('a[data-open]').click()">
                         <td>
-                            <input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $customer->id }}" aria-label="Select {{ $customer->name }}">
+                            {{-- A thumb-sized hit area: a near miss would otherwise open the customer. --}}
+                            <label class="-m-2 flex size-11 cursor-pointer items-center justify-center">
+                                <input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $customer->id }}" aria-label="Select {{ $customer->name }}">
+                            </label>
                         </td>
                         <td>
                             <div class="flex items-center gap-3">
-                                <span class="hidden size-9 shrink-0 items-center justify-center rounded-full bg-teal-50 text-xs font-semibold text-teal-800 sm:flex" aria-hidden="true">{{ $initials }}</span>
+                                <span class="hidden size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-strong sm:flex" aria-hidden="true">{{ $initials }}</span>
                                 <div class="min-w-0">
-                                    <a href="{{ $url }}" wire:navigate data-open class="font-semibold text-[color:var(--ba-ink)] hover:text-[color:var(--ba-accent)] hover:underline">{{ $customer->name }}</a>
+                                    <a href="{{ $url }}" wire:navigate data-open class="font-semibold text-ink hover:text-accent hover:underline">{{ $customer->name }}</a>
                                     <small class="block text-zinc-500">{{ $customer->customer_number }}</small>
                                     @if ($customer->phone)<small class="block text-zinc-500 md:hidden">{{ $customer->phone }}</small>@endif
                                     {{-- The Water column is hidden on phones: show anything other than connected here. --}}
@@ -142,11 +147,13 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="7" class="p-0">
-                            <div class="ba-empty">
-                                <strong>No customers match</strong>
-                                <span>Try a different search, or <button type="button" class="font-medium text-teal-700 underline" wire:click="clearFilters">clear the filters</button>.</span>
-                            </div>
+                        <td colspan="7">
+                            <x-ui.empty title="No customers match">
+                                Try a different search, or clear the filters.
+                                <x-slot:actions>
+                                    <flux:button size="sm" wire:click="clearFilters">Clear filters</flux:button>
+                                </x-slot:actions>
+                            </x-ui.empty>
                         </td>
                     </tr>
                 @endforelse

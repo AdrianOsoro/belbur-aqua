@@ -47,7 +47,7 @@ test('a guest is redirected away from the protected customer workspace', async (
         const page = await context.newPage();
         await page.goto(`${baseURL}/admin/customers`);
         await expect(page).toHaveURL(/\/login$/);
-        await expect(page.getByRole('button', { name: 'Log in', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     } finally {
         try {
             await rememberSessionCookies(context);

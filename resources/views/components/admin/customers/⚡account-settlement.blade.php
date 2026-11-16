@@ -66,6 +66,8 @@ new class extends Component
 
             return;
         }
+        // Accept "1,500" or "KES 1,500.00" as typed; anything unreadable goes to the service unchanged and is refused there.
+        $this->amount = Decimal::fromMoneyInput($this->amount) ?? $this->amount;
         try {
             if ($this->mode === 'writeoff') {
                 $service->writeOff($customer, $this->amount, $this->reason, Auth::user(), $this->operationKey);
@@ -81,7 +83,7 @@ new class extends Component
             $now = app(AccountService::class)->accountBalance($customer);
             if (isset($e->errors()['amount']) && $this->openedBalance !== '' && Decimal::compare($now, $this->openedBalance) !== 0) {
                 $this->dispatch('account-adjustment-recorded');
-                throw \Illuminate\Validation\ValidationException::withMessages(['amount' => collect($e->errors()['amount'])->first()
+                throw \Illuminate\Validation\ValidationException::withMessages(['amount' => ($e->errors()['amount'][0] ?? '')
                     .' The account changed since you opened this (perhaps another administrator recorded a refund, write-off or payment): check the figures again.']);
             }
             throw $e;
@@ -109,11 +111,11 @@ new class extends Component
                 @php($typedAmount = \App\Support\Decimal::fromMoneyInput($amount) ?? '0.00')
                 @php($balanceAfter = $mode === 'writeoff' ? \App\Support\Decimal::subtract($openedBalance ?: '0', $typedAmount) : \App\Support\Decimal::add($openedBalance ?: '0', $typedAmount))
                 @php($describe = fn (string $b) => \App\Support\Decimal::compare($b, '0') < 0 ? 'KES '.\App\Support\Decimal::format(ltrim($b, '-')).' credit' : 'KES '.\App\Support\Decimal::format($b).' owed')
-                <div class="rounded-lg bg-zinc-50 px-3 py-2 text-sm" aria-live="polite">
+                <div class="rounded-lg bg-surface-subtle px-3 py-2 text-sm" aria-live="polite">
                     <div class="font-medium text-zinc-900">{{ $settlementCustomer?->name }} · {{ $settlementCustomer?->customer_number }}</div>
                     <div class="text-zinc-600">Now: {{ $describe($openedBalance ?: '0') }} → after: {{ $describe($balanceAfter) }}</div>
                 </div>
-                <flux:input wire:model.live.debounce.300ms="amount" type="number" step="0.01" min="0" label="Amount (KES)" />
+                <flux:input wire:model.live.debounce.300ms="amount" inputmode="decimal" label="Amount (KES)" placeholder="e.g. 1,500" />
                 @if ($mode === 'refund')
                     <div class="grid gap-3 sm:grid-cols-2">
                         <flux:select wire:model="method" label="Paid by">

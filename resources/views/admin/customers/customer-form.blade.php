@@ -12,13 +12,13 @@
         <flux:input wire:model="phone" label="Phone" placeholder="e.g. 0720 550 358" inputmode="tel"
             description="Bills, receipts and reminders are texted to this number." />
         @error('confirmDuplicate')
-            <div class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+            <x-ui.notice variant="warning">
                 <p>{{ $message }}</p>
-                <flux:checkbox wire:model="confirmDuplicate" label="Add a new customer anyway" />
-            </div>
+                <flux:checkbox class="mt-2" wire:model="confirmDuplicate" label="Add a new customer anyway" />
+            </x-ui.notice>
         @enderror
 
-        <details class="rounded-lg border border-zinc-200 p-3" @if ($details['id_number'] || $details['alt_phone'] || $details['email'] || $details['landlord_name']) open @endif>
+        <details class="rounded-lg border border-line p-3" @if ($details['id_number'] || $details['alt_phone'] || $details['email'] || $details['landlord_name']) open @endif>
             <summary class="cursor-pointer text-sm font-medium">More details (optional)</summary>
             <div class="mt-3 space-y-3">
                 <flux:radio.group wire:model="details.kind" label="This customer is" variant="segmented">

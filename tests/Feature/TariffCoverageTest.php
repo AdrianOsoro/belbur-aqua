@@ -49,3 +49,13 @@ it('says nothing when every category in use has a tariff', function () {
 
     Livewire::test('admin.billing.tariffs')->assertDontSeeText('No tariff for');
 });
+
+it('removes the chosen bracket from a new tariff and keeps the rest in order', function () {
+    $component = Livewire::test('admin.billing.tariffs');
+    $before = $component->get('brackets');
+    expect(count($before))->toBeGreaterThan(1);
+
+    $component->call('removeBracket', 0);
+
+    expect($component->get('brackets'))->toBe(array_slice($before, 1));
+});

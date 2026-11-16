@@ -34,7 +34,7 @@ it('prints a bill with readings, charges, amount due, account balance and paymen
     $this->actingAs($this->admin)->get(route('admin.billing.bills.print', $this->bill))
         ->assertOk()
         ->assertSeeInOrder(['Water bill', $this->bill->bill_number, 'Amina Wanjiku', 'M-DOCS'])
-        ->assertSeeInOrder(['Previous reading', '100.0000', 'Current reading', '110.0000', 'Water used', '10.0000'])
+        ->assertSeeInOrder(['Previous reading', '100', 'Current reading', '110', 'Water used', '10'])
         ->assertSeeInOrder(['Bill total', 'KES 600.00', 'Paid towards this bill', 'KES 200.00', 'Amount due on this bill', 'KES 400.00'])
         ->assertSee('KES 400.00 owed')
         // Without a shared collection account, the customer number is the account.
@@ -48,7 +48,7 @@ it('prints a receipt showing what the payment settled and any credit left', func
         ->assertOk()
         ->assertSeeInOrder(['Payment receipt', $payment->payment_number, 'Amina Wanjiku', 'M-Pesa', 'QX2', 'Cashier One'])
         ->assertSeeInOrder(['Water bill '.$this->bill->bill_number, 'KES 600.00', 'Held as account credit', 'KES 100.00', 'Amount received', 'KES 700.00'])
-        ->assertSee('KES 100.00 in credit');
+        ->assertSee('KES 100.00 credit');
 });
 
 it('keeps printed documents for administrators only', function () {

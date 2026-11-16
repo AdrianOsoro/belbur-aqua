@@ -107,11 +107,19 @@ jobs:
       - name: Check production caches build
         run: php artisan optimize && php artisan optimize:clear
 
+      # The deploy and backup scripts run as root on the server; shellcheck is preinstalled on the runner.
+      - name: Check shell scripts
+        run: shellcheck deploy/*.sh deploy/backup/*.sh
+
       - name: Check PHP formatting
         run: vendor/bin/pint --test
 
       - name: Check PHP types
         run: vendor/bin/phpstan analyse --memory-limit=512M
+
+      # The PHP inside the single-file Livewire components, compiled to plain classes first.
+      - name: Check PHP types in Livewire components
+        run: php tools/phpstan/compile-components.php && vendor/bin/phpstan analyse -c phpstan-components.neon --memory-limit=512M
 
       - name: Verify test database identity and normal refresh
         run: >-

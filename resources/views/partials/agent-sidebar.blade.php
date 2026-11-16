@@ -9,7 +9,7 @@
         @include('partials.head')
     </head>
 
-    <body class="min-h-screen bg-[#f5f7fb] text-[#13294b]">
+    <body class="min-h-screen bg-canvas text-ink">
         <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:shadow">
             Skip to content
         </a>
@@ -63,7 +63,7 @@
                     <form method="POST" action="{{ route('logout') }}" class="w-full">
                         @csrf
                         <flux:menu.item as="button" type="submit" icon="arrow-right-start-on-rectangle" class="w-full">
-                            {{ __('Log Out') }}
+                            {{ __('Sign out') }}
                         </flux:menu.item>
                     </form>
                 </flux:menu>

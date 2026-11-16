@@ -360,9 +360,12 @@ it('keeps the adjustment UI key after failure and rotates it after success', fun
     $ui = Livewire\Livewire::test('admin.billing.record-account-adjustment', ['customerId' => $this->customer->id]);
     $key = $ui->get('operationKey');
     expect(Str::isUuid($key))->toBeTrue();
-    $ui->set('amount', '0')->set('reason', 'Reason')->call('save')
-        ->assertHasErrors('amount')->assertSet('operationKey', $key);
-    $ui->set('amount', '0.30')->call('save')->assertHasNoErrors();
+    // A refused amount never opens the confirmation; a valid one does, and nothing is written until save().
+    $ui->set('amount', '0')->set('reason', 'Reason')->call('review')
+        ->assertHasErrors('amount')->assertNotDispatched('modal-show')->assertSet('operationKey', $key);
+    $ui->set('amount', '0.30')->call('review')->assertHasNoErrors()->assertDispatched('modal-show', name: 'confirm-adjustment')
+        ->assertSet('operationKey', $key);
+    $ui->call('save')->assertHasNoErrors();
     expect($ui->get('operationKey'))->not->toBe($key);
     expect(AccountAdjustment::where('operation_key', $key)->count())->toBe(1);
 });

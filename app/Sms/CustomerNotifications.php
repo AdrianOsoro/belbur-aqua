@@ -275,10 +275,6 @@ final class CustomerNotifications
     {
         $this->safely('missed_reading', function () use ($customer, $missed) {
             $body = $this->render('missed_reading', $customer, ['{reason}' => strtolower(MissedReading::label($missed->reason))]);
-            // With no business phone set, "text a clear photo of the meter to ," made no sense: drop that part.
-            if (blank(config('billing.business.phone'))) {
-                $body = (string) preg_replace('/,? ?or text a clear photo of the meter to\s*,?/i', '', $body);
-            }
             $this->messenger->queue($customer, 'missed_reading', $body, 'missed:'.$missed->meter_installation_id.':'.$missed->billing_period->format('Y-m'));
         });
     }
@@ -320,7 +316,7 @@ final class CustomerNotifications
 
     /**
      * A message from its template in config/sms.php → templates. Every template can use {name},
-     * {customer_number}, {balance}, {pay} and {phone} (the business contact number).
+     * {customer_number}, {balance}, {balance_text}, {pay} and {phone} (the business contact number).
      *
      * @param  array<string, string>  $values
      */
@@ -331,13 +327,21 @@ final class CustomerNotifications
         $template = (string) config('sms.templates.'.$kind, '');
         if ($pay === '') {
             // No Paybill set: the sentence saying how to pay goes, not just the placeholder.
-            $template = (string) preg_replace('/[^.]*\{pay\}[^.]*\.\s*/', '', $template);
+            // The sentence goes from just after the previous full stop, so the space before the next one stays
+            // ("…still unpaid.Unpaid bills…" ran two sentences together).
+            $template = (string) preg_replace('/\s*[^.]*\{pay\}[^.]*\./', '', $template);
         }
         $text = strtr($template, $values + [
             '{name}' => $name ?? self::firstName($customer),
             '{customer_number}' => (string) $customer->customer_number,
             // A customer in credit read "New balance: KES -6,084.31": say it in words.
             '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
+            // The balance as a sentence: "KES 0.00 (credit KES 600.00)" gave a customer in credit two amounts.
+            '{balance_text}' => match (Decimal::compare($balance, '0')) {
+                1 => 'You now owe KES '.Decimal::format($balance),
+                -1 => 'You have KES '.Decimal::format(ltrim($balance, '-')).' credit',
+                default => 'Your account is fully paid',
+            },
             '{pay}' => $pay,
             '{phone}' => (string) config('billing.business.phone', ''),
         ]);

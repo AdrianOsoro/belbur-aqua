@@ -24,6 +24,7 @@ new class extends Component
 
     public int $dueDays = 15;
 
+    /** @var list<array{min_consumption: string, max_consumption: string, rate_per_m3: string}> */
     public array $brackets = [];
 
     public string $supersedeId = '';
@@ -106,10 +107,10 @@ new class extends Component
             return;
         }
 
-        unset($this->brackets[$index]);
+        $brackets = $this->brackets;
+        unset($brackets[$index]);
 
-        $this->brackets =
-            array_values($this->brackets);
+        $this->brackets = array_values($brackets);
     }
 
 
@@ -250,6 +251,7 @@ new class extends Component
     }
 
 
+    /** @return array<string, mixed> */
     public function with(): array
     {
         $tariffs = TariffSchedule::query()
@@ -315,7 +317,7 @@ new class extends Component
             @forelse ($tariffs as $tariff)
 
                 <div
-                    class="overflow-hidden rounded-xl border bg-white dark:bg-zinc-900"
+                    class="overflow-hidden rounded-xl border border-zinc-200 bg-white"
                 >
 
                     <div
@@ -323,19 +325,19 @@ new class extends Component
                     >
 
                         <div>
-                            <flux:heading level="2" size="lg">
+                            <flux:heading level="3" size="lg">
                                 {{ $tariff->name }}
                                 <span class="ml-1 rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-700">{{ \App\Models\TariffSchedule::CATEGORIES[$tariff->category] ?? $tariff->category }}</span>
                             </flux:heading>
 
                             <flux:text class="mt-1">
 
-                                {{ $tariff->effective_from->format('d M Y') }}
+                                {{ $tariff->effective_from->format('j M Y') }}
 
                                 →
 
                                 {{ $tariff->effective_to
-                                    ? $tariff->effective_to->format('d M Y')
+                                    ? $tariff->effective_to->format('j M Y')
                                     : 'Ongoing' }}
 
                             </flux:text>
@@ -345,7 +347,7 @@ new class extends Component
                         <div class="text-right">
 
                             <div
-                                class="text-xs uppercase tracking-wide text-zinc-500"
+                                class="text-xs text-zinc-500"
                             >
                                 Standing fee
                             </div>
@@ -368,75 +370,32 @@ new class extends Component
 
 
                     <div class="overflow-x-auto">
-
-                        <table class="w-full text-sm">
-
-                            <thead
-                                class="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:bg-zinc-800"
-                            >
+                        <table class="ba-table ba-table-stack w-full text-sm">
+                            <caption class="sr-only">Water rates for {{ $tariff->name }}</caption>
+                            <thead>
                                 <tr>
-                                    <th class="px-5 py-3">
-                                        From
-                                    </th>
-
-                                    <th class="px-5 py-3">
-                                        To
-                                    </th>
-
-                                    <th class="px-5 py-3 text-right">
-                                        Rate / m³
-                                    </th>
+                                    <th scope="col">From</th>
+                                    <th scope="col">To</th>
+                                    <th scope="col" class="text-right">Rate / m³</th>
                                 </tr>
                             </thead>
-
-
-                            <tbody class="divide-y">
-
+                            <tbody>
                                 @foreach ($tariff->brackets as $bracket)
-
                                     <tr>
-                                        <td class="px-5 py-3">
-                                            {{ \App\Support\Decimal::quantity((string) $bracket->min_consumption) }}
-                                            m³
-                                        </td>
-
-                                        <td class="px-5 py-3">
-
-                                            @if ($bracket->max_consumption !== null)
-
-                                                {{ ucfirst(\App\Models\TariffSchedule::bandLimit((string) $bracket->max_consumption)) }}
-
-                                            @else
-
-                                                No limit
-
-                                            @endif
-
-                                        </td>
-
-                                        <td
-                                            class="px-5 py-3 text-right font-medium"
-                                        >
-                                            <x-ui.money :amount="(string) $bracket->rate_per_m3" />
-                                        </td>
+                                        <td data-label="From">{{ \App\Support\Decimal::quantity((string) $bracket->min_consumption) }} m³</td>
+                                        <td data-label="To">{{ $bracket->max_consumption !== null ? ucfirst(\App\Models\TariffSchedule::bandLimit((string) $bracket->max_consumption)) : 'No limit' }}</td>
+                                        <td data-label="Rate / m³" class="text-right font-medium"><x-ui.money :amount="(string) $bracket->rate_per_m3" /></td>
                                     </tr>
-
                                 @endforeach
-
                             </tbody>
-
                         </table>
-
                     </div>
 
                 </div>
 
             @empty
 
-                <div class="ba-empty">
-                    <strong>No tariffs yet</strong>
-                    <span>Create the first Belbur water tariff using the form.</span>
-                </div>
+                <x-ui.empty title="No tariffs yet">Use New tariff to create the first water tariff.</x-ui.empty>
 
             @endforelse
 
@@ -536,7 +495,7 @@ new class extends Component
                                 </div>
 
                                 <div
-                                    class="text-xs text-zinc-500"
+                                    class="text-sm text-zinc-500"
                                 >
                                     The customer's full consumption uses the matching bracket rate.
                                 </div>
@@ -614,22 +573,23 @@ new class extends Component
                         <flux:button
                             type="button"
                             variant="ghost"
+                            icon="plus"
                             class="mt-3"
                             wire:click="addBracket"
                         >
-                            + Add Bracket
+                            Add bracket
                         </flux:button>
 
                     </div>
 
 
-                    <div
-                        class="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800"
-                    >
-                        Superseding closes the old schedule on the day before the successor starts.
-                        Old rates, issued bills and original-tariff corrections are preserved.
-                        The successor cannot start in or before any already issued old-tariff billing month.
-                    </div>
+                    @if ($supersedeId !== '')
+                        <x-ui.notice variant="info">
+                            Superseding closes the old schedule on the day before the successor starts.
+                            Old rates, issued bills and original-tariff corrections are preserved.
+                            The successor cannot start in or before any already issued old-tariff billing month.
+                        </x-ui.notice>
+                    @endif
 
 
                     <div class="flex justify-end">
@@ -639,7 +599,7 @@ new class extends Component
                             variant="primary"
                             wire:loading.attr="disabled"
                         >
-                            {{ $supersedeId === '' ? 'Create Tariff' : 'Supersede Tariff' }}
+                            {{ $supersedeId === '' ? 'Review tariff' : 'Review replacement' }}
                         </flux:button>
 
                     </div>
@@ -662,18 +622,16 @@ new class extends Component
                 <dt class="text-zinc-500">Standing fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standingFee) ? (string) $standingFee : '0')" /> a month</dd>
                 <dt class="text-zinc-500">Payment due</dt><dd>{{ $dueDays }} days after the bill</dd>
             </dl>
-            <table class="w-full text-left">
-                <thead class="text-zinc-500"><tr><th class="py-1 font-normal">Water used</th><th class="py-1 text-right font-normal">Rate</th></tr></thead>
-                <tbody>
-                    @php($m3 = fn ($value) => str_contains((string) $value, '.') ? rtrim(rtrim((string) $value, '0'), '.') : (string) $value)
+            {{-- The rates as a short list of band and price, like the summary above (not a data table). --}}
+            <div>
+                <p class="font-medium text-ink">Rates</p>
+                <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                     @foreach ($brackets as $bracket)
-                        <tr>
-                            <td class="py-1">{{ $m3($bracket['min_consumption']) }}{{ ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null ? ' m³ and above' : ' to '.(is_numeric($bracket['max_consumption']) ? \App\Models\TariffSchedule::bandLimit((string) $bracket['max_consumption']) : $bracket['max_consumption']) }}</td>
-                            <td class="py-1 text-right">KES {{ \App\Support\Decimal::format(\App\Support\Decimal::normalize(is_numeric($bracket['rate_per_m3']) ? (string) $bracket['rate_per_m3'] : '0')) }} per m³</td>
-                        </tr>
+                        <dt class="text-zinc-500">{{ is_numeric($bracket['min_consumption']) ? \App\Support\Decimal::quantity((string) $bracket['min_consumption']) : $bracket['min_consumption'] }}{{ ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null ? ' m³ and above' : ' to '.(is_numeric($bracket['max_consumption']) ? \App\Models\TariffSchedule::bandLimit((string) $bracket['max_consumption']) : $bracket['max_consumption']) }}</dt>
+                        <dd class="text-right"><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($bracket['rate_per_m3']) ? (string) $bracket['rate_per_m3'] : '0')" /> per m³</dd>
                     @endforeach
-                </tbody>
-            </table>
+                </dl>
+            </div>
             <p>Bills already issued do not change.</p>
         </x-ui.confirm>
 
