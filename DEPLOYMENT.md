@@ -417,3 +417,42 @@ It creates the SES identity, adds the DKIM, MAIL FROM, SPF and DMARC records, wa
 
 Until email works, *Administration → System health* and the Today list say so, and an administrator can still set a temporary password under *Administration → Staff → Reset password*. The automatic account can never be reset.
 
+
+## 17. Go-live day
+
+The other sections say how to do each step; this is the order, and what to do if something goes wrong. Keep the Google Sheet unchanged from step 3 onward: it is the reference to compare against, not a second place to record things.
+
+**The week before**
+
+- [ ] Server built (§1–7). `/up` answers 200 once the cron line (§7) has run for a few minutes; until then it is 500, by design.
+- [ ] Backups tested by hand (§8, step 5): both runs show on *Administration → Backups*. EBS snapshots on.
+- [ ] Outside uptime monitor on `/up` (§14). Staff alert phones set.
+- [ ] Each administrator has two-factor sign-in on and recovery codes saved (§15). Email works (§16, `mail:test`).
+- [ ] KCB has confirmed the till and the `#CUS…` reference, and a small test payment with it went through (§12).
+- [ ] Africa's Talking: a registered sender ID for transactional messages, delivery and inbound callbacks set (§13).
+- [ ] Texts in **test mode** with the staff phones, and *Most texts to send in one day* set a little above the number of customers. (`SMS_DAILY_LIMIT=0` in `.env.example` means no limit.)
+
+**The day**
+
+1. **Read every meter** and add that month to the workbook. The checklist only confirms an opening reading in bulk if it is at most 35 days old.
+2. **On your own computer** (a copy of this repository; the workbook never goes to the server), run `php artisan go-live:prepare "<workbook>.xlsx"` (CUSTOMER-IMPORT.md). Fix in the sheet what `go-live-reconciliation.csv` lists first and run it again, until only the balances you mean to decide on the checklist are left.
+3. **Back up the empty database** on the server: `sudo -u belbur /opt/belbur-backup/belbur-backup.sh`. It is the clean state to return to if the import goes wrong.
+4. **Import** `customers-for-import.csv` on *Customer import*. The review should show one *New customer* per row, and a note for each meter shared by two customers. Those customers are created without a meter: add the right one on their page.
+5. **Go-live checklist.** Type the control total the command printed, then *Confirm what matches the spreadsheet*. Settle *Needs attention* one by one: the balances left blank, and any old or undated reading.
+6. **Texts.** Still in test mode, send yourself a bill text, a receipt and `BAL`. Then turn test mode off.
+7. **Delete the prepared files** from your computer (`storage/app/private/go-live/`), or keep the reconciliation report somewhere private as the record of the opening balances. Both hold names and balances.
+
+**The first billing round**
+
+- Every first bill's text waits on *Messages → Bill texts to approve* ("First bill on this meter"). Check a handful against the meter before sending, and every one marked "and high".
+- Send with *Send … that look right* only once the first bills have been checked; *Send all …* includes the flagged ones.
+
+**If something goes wrong**
+
+| What you see | What to do |
+| --- | --- |
+| The import created the wrong customers, before any reading or payment is recorded | Restore the backup from step 3 (§8, *Restoring for real*), fix the file, import again. |
+| One customer's opening reading or balance is wrong | *Correct* on the checklist while no reading depends on it; afterwards *Reading Corrections*, or an account adjustment for the balance. |
+| Many first bills are far too high | *Pause all texts* (Settings → Text messages) before anything is sent. Find the cause (usually opening readings), correct the readings: each bill and its waiting text are updated. Then send. |
+| A text went out with wrong figures | Correct the bill: the customer is texted the corrected figures once. |
+| The site or the queue stops | §14: System health says which; `sudo supervisorctl status belbur-queue`, `php artisan schedule:list`. |

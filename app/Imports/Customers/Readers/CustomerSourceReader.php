@@ -10,7 +10,7 @@ final class CustomerSourceReader
 {
     public const HEADERS = [
         'CustomerID', 'Name', 'Phone', 'MeterNo', 'Zone', 'Address',
-        'ConnectionDate', 'OpeningReading', 'OpeningArrears', 'Status',
+        'ConnectionDate', 'OpeningReading', 'OpeningReadingDate', 'OpeningArrears', 'Status',
         'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate',
         'DisconnectedBy', 'DisconnectedNote',
     ];

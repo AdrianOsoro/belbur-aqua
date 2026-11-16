@@ -194,7 +194,7 @@ new class extends Component
         return \App\Support\Csv::download('customer-import-template.csv', static function ($output): void {
             \App\Support\Csv::row($output, [
                 'CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address',
-                'ConnectionDate', 'OpeningReading', 'OpeningArrears', 'Status',
+                'ConnectionDate', 'OpeningReading', 'OpeningReadingDate', 'OpeningArrears', 'Status',
                 'DisconnectedDate', 'DisconnectedReason', 'ReconnectedDate',
                 'DisconnectedBy', 'DisconnectedNote',
             ], ',', '"', '');

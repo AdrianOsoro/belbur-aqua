@@ -2,6 +2,26 @@
 
 **Customer Management → Import customers** (`/admin/customers/import`, route `admin.customers.import`). Only active `ADMIN` users can use it; authorization is re-checked on every action.
 
+## Preparing the file from the live billing workbook
+
+Do not upload the live billing workbook as it is. Its `Customers` sheet holds each meter's reading and arrears from when billing began in the sheet (June 2026), not today's. Imported like that, every first bill charges all the water used since June at one month's band: the November 2026 rehearsal overbilled 113 of 114 first bills by about KES 765,000 in total. Run instead:
+
+```bash
+php artisan go-live:prepare "path/to/Belbur Aqua Billing System - LIVE.xlsx"
+```
+
+It only reads the workbook, and writes two files to `storage/app/private/go-live/<time>/` (owner-only; they hold names and balances):
+
+- **`customers-for-import.csv`**, the file to upload:
+  - **`OpeningReading`** is the customer's latest `CurrentReading` on `Readings_Bills`. **`OpeningReadingDate`** is that bill's `BillDate`. A customer never billed in the sheet keeps the Customers sheet's reading, dated their `ConnectionDate`.
+  - **`OpeningArrears`** is the sheet's running balance: the latest bill's `TotalDue` less its `PaidAmount`, which is the figure the customer was texted. It is only filled in when it agrees within KES 5 with June's arrears plus every `Bill` less every logged payment. (The sheet rounds `TotalDue` to whole shillings each month.) Otherwise it is left blank, so the checklist asks you for it.
+  - **Phone and address:** a phone Excel stored as a number gets its leading 0 back, and an address of `0` is left blank.
+- **`go-live-reconciliation.csv`**: both balances side by side for every customer, with what to check listed first. That covers a balance to decide, a meter not read in the newest month, a reading lower than the month before, a meter on two customers, a payment dated outside 2024 to today, and a zone that looks like a typo.
+
+The command prints the agreed opening balances total. That is the control total the go-live checklist asks for.
+
+Read the meters again just before go-live and add that month to the workbook first. The checklist only confirms an opening reading in bulk if it is at most 35 days old.
+
 ## Flow: Upload → Review → Import
 
 1. **Upload** an `.xlsx` workbook (sheet named `Customers`) or a UTF-8 `.csv`, with headers on row 1 or 3. `CustomerImportPreview::stage()` stores a private copy, parses it with the bounded readers, validates each row with `CustomerImportNormalizer`, and saves the raw and normalized rows (encrypted) to `customer_import_batches` / `customer_import_rows`; a row's stored `category` is only `READY` or `CONFLICT` (file-level validation). Nothing operational is written.
@@ -26,14 +46,22 @@
 After importing, **Customer Management → Go-live checklist** (`/admin/customers/cutover`) walks through every imported customer (those with a `CustomerID`):
 
 - **Opening reading:** confirm each active meter's opening reading, the baseline for its first bill. It can be corrected, with a reason, only while no reading has been recorded against that meter.
+  - **Reading date:** each reading shows the date the import file gave it (`OpeningReadingDate`).
+  - **Old readings:** a reading more than 35 days old (`CutoverChecklist::READING_MAX_AGE_DAYS`) is confirmed as it stands only with a reason, such as "meter checked 14 Nov: unchanged". Otherwise, enter the meter's latest reading.
 - **Opening balance:** confirm the reconciled balance once, prefilled from the spreadsheet's `OpeningArrears`. Positive posts an `OPENING_BALANCE`, negative a `CREDIT_ADJUSTMENT`, zero just records the confirmation; each carries the page's "reconciled from" note and date. Later changes are ordinary account adjustments.
 
 Both steps are recorded once each in `cutover_events` (enforced by unique indexes), and the page shows overall progress.
 
-**Confirming in bulk.** Steps whose value is exactly what was imported (an opening reading still at its imported value, a balance with spreadsheet arrears) can be confirmed together with **Confirm matching steps**. Each still goes through `CutoverService` and gets its own event, as if confirmed individually; about 6 seconds for 250 customers.
+**Confirming in bulk.** Steps whose value is exactly what was imported (an opening reading still at its imported value, a balance with spreadsheet arrears) can be confirmed together with **Confirm what matches the spreadsheet**. Each still goes through `CutoverService` and gets its own event, as if confirmed individually; about 6 seconds for 250 customers.
 
 - **Control total:** before balances can be confirmed in bulk, the administrator types the arrears total from the reconciled spreadsheet. It must equal the total of all imported `OpeningArrears` (blank amounts excluded), showing the import read every amount correctly.
-- **Needs attention:** a customer with no spreadsheet arrears, with a value changed on the page, or with a step that failed in a bulk run is kept out of the batch entirely and listed under *Needs attention*. Missing amounts come first, then the largest balances. These are confirmed one by one, as before.
+- **Needs attention:** a customer is kept out of the batch entirely and listed under *Needs attention* if they have any of these:
+  - no spreadsheet arrears;
+  - an opening reading that is undated (an older import file) or more than 35 days old;
+  - a value changed on the page;
+  - a step that failed in a bulk run.
+
+  Missing amounts come first, then the largest balances. These are confirmed one by one, as before.
 - The confirmation carries a fingerprint of the batch the administrator reviewed; if the checklist changed in the meantime (for example, another administrator confirmed a customer), nothing is confirmed and the page asks for a fresh review.
 
 ## Accepted sources and limits
@@ -42,10 +70,11 @@ Both steps are recorded once each in `cutover_events` (enforced by unique indexe
 - Canonical columns (also the downloadable CSV template):
 
 ```text
-CustomerID,Name,MeterNo,Phone,Zone,Address,ConnectionDate,OpeningReading,OpeningArrears,Status,DisconnectedDate,DisconnectedReason,ReconnectedDate,DisconnectedBy,DisconnectedNote
+CustomerID,Name,MeterNo,Phone,Zone,Address,ConnectionDate,OpeningReading,OpeningReadingDate,OpeningArrears,Status,DisconnectedDate,DisconnectedReason,ReconnectedDate,DisconnectedBy,DisconnectedNote
 ```
 
 - Identifiers (`CustomerID`, `MeterNo`, `Phone`) are kept as exact text; leading zeros are preserved, and numeric XLSX identifiers are converted losslessly (no float round trip). Numeric phone cells are rejected because their leading zero is lost.
+- `OpeningReadingDate` (optional) is the date `OpeningReading` was read. An unreadable date is left out with a note; the customer is still imported, and their reading then counts as undated.
 - Dates must resolve to ISO `YYYY-MM-DD` and cannot be in the future. `OpeningReading` must be nonnegative with at most 4 decimals.
 - Formulas and cell errors are not trusted.
 

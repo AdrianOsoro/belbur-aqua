@@ -3,7 +3,7 @@ import { expect, expectContentHeading, livewireUpdate, test, wireNavigate } from
 
 const templateHeaders = [
     'CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address', 'ConnectionDate',
-    'OpeningReading', 'OpeningArrears', 'Status', 'DisconnectedDate',
+    'OpeningReading', 'OpeningReadingDate', 'OpeningArrears', 'Status', 'DisconnectedDate',
     'DisconnectedReason', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote',
 ];
 

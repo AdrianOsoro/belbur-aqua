@@ -27,7 +27,7 @@ final class GoLiveIncomplete extends Check
 
     public function guidance(): string
     {
-        return 'Finish them on the Go-live checklist; most can be confirmed together with Confirm matching steps.';
+        return 'Finish them on the Go-live checklist; most can be confirmed together with "Confirm what matches the spreadsheet".';
     }
 
     public function query(): Builder

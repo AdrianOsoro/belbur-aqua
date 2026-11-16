@@ -15,11 +15,11 @@ final class CustomerImportNormalizer
 {
     private const HEADERS = [
         'CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address', 'ConnectionDate',
-        'OpeningReading', 'OpeningArrears', 'Status', 'DisconnectedDate',
+        'OpeningReading', 'OpeningReadingDate', 'OpeningArrears', 'Status', 'DisconnectedDate',
         'DisconnectedReason', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote',
     ];
 
-    private const DATE_FIELDS = ['ConnectionDate', 'DisconnectedDate', 'ReconnectedDate'];
+    private const DATE_FIELDS = ['ConnectionDate', 'OpeningReadingDate', 'DisconnectedDate', 'ReconnectedDate'];
 
     private const TYPES = ['text', 'number', 'date', 'formula', 'error'];
 
