@@ -439,7 +439,7 @@ new class extends Component
     </section>
 
     <div class="flex flex-wrap items-end gap-4">
-        <flux:input wire:model.live.debounce.300ms="search" label="Search" placeholder="Name, customer number or CustomerID" class="w-72" />
+        <flux:input wire:model.live.debounce.300ms="search" label="Search" placeholder="Name, number or CustomerID" class="w-72" />
         <flux:select wire:model.live="show" label="Show" class="w-64">
             <flux:select.option value="pending">Customers with steps left</flux:select.option>
             <flux:select.option value="attention">Needs attention ({{ number_format($attentionCount) }})</flux:select.option>

@@ -345,7 +345,7 @@ new class extends Component
 
     <div class="flex flex-wrap items-end gap-3">
         <div class="min-w-64 flex-1">
-            <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, customer number, phone, connection or zone" />
+            <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, number, phone or zone" />
         </div>
         <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Show">
             @foreach (['all' => 'All disconnected', 'ready' => 'Paid up, ready', 'started' => 'Reconnection started'] as $value => $label)

@@ -166,7 +166,7 @@ new #[Title('Meters')] class extends Component
     @endif
 
     <div class="flex flex-wrap items-end gap-3">
-        <div class="min-w-56 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Meter, customer, connection or zone" size="sm" /></div>
+        <div class="min-w-56 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Meter, customer or zone" size="sm" /></div>
         <flux:select wire:model.live="sort" label="Order" size="sm" class="w-44">
             <flux:select.option value="number">Meter number</flux:select.option>
             <flux:select.option value="zone">Zone</flux:select.option>

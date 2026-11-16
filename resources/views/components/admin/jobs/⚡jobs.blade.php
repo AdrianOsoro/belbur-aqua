@@ -452,7 +452,7 @@ new #[Title('Jobs')] class extends Component
                 @foreach ($zones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
             </flux:select>
         @endif
-        <div class="min-w-48 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" size="sm" icon="magnifying-glass" placeholder="Job number, customer, title or who" /></div>
+        <div class="min-w-48 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" size="sm" icon="magnifying-glass" placeholder="Job, customer or who" /></div>
     </div>
 
     <div>

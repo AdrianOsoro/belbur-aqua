@@ -307,7 +307,7 @@ new class extends Component
                 wire:model.live.debounce.300ms="search"
                 label="Search connections"
                 icon="magnifying-glass"
-                placeholder="Customer name, customer number, phone, connection number or zone"
+                placeholder="Name, number, phone or zone"
             />
         </div>
     </div>

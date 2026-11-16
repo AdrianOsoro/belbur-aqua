@@ -475,7 +475,7 @@ new class extends Component
                 </flux:text>
 
                 <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    <flux:input wire:model.live.debounce.300ms="search" label="Search readings" placeholder="Customer, connection, meter or #reading ID" type="search" />
+                    <flux:input wire:model.live.debounce.300ms="search" label="Search readings" placeholder="Customer, meter or #reading" type="search" />
                     <flux:select wire:model.live="purposeFilter" label="Reading purpose">
                         <flux:select.option value="">All purposes</flux:select.option>
                         <flux:select.option value="BILLING">Monthly bill</flux:select.option>

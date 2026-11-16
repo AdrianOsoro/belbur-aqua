@@ -426,7 +426,7 @@ new class extends Component
         <x-ui.notice>{{ $doneMessage }}</x-ui.notice>
     @endif
 
-    <flux:input wire:model.live.debounce.300ms="search" label="Find any active connection" icon="magnifying-glass" placeholder="Customer name, customer number, phone, connection or zone" />
+    <flux:input wire:model.live.debounce.300ms="search" label="Find any active connection" icon="magnifying-glass" placeholder="Name, number, phone or zone" />
 
     <section class="space-y-3 rounded-xl border border-amber-200 bg-white p-5" aria-labelledby="due-heading">
         <div>

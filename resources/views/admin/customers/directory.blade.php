@@ -14,7 +14,7 @@
     <div class="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-end">
         <div class="min-w-0 flex-1">
             <flux:input wire:model.live.debounce.300ms="search" label="Search customers" icon="magnifying-glass"
-                placeholder="Name, number, phone, meter, connection or zone" clearable />
+                placeholder="Name, number, phone or zone" clearable />
         </div>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:flex lg:flex-none">
             <flux:select wire:model.live="customerStatusFilter" label="Customers" size="sm">

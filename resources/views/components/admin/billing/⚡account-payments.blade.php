@@ -203,7 +203,7 @@ new class extends Component
                             <flux:button size="sm" variant="ghost" wire:click="$set('transferToId', null)">Change</flux:button>
                         </div>
                     @else
-                        <flux:input wire:model.live.debounce.300ms="customerSearch" label="Customer the payment belongs to" icon="magnifying-glass" placeholder="Name, customer number, phone or meter" />
+                        <flux:input wire:model.live.debounce.300ms="customerSearch" label="Customer the payment belongs to" icon="magnifying-glass" placeholder="Name, number, phone or meter" />
                         @if ($matches->isNotEmpty())
                             <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
                                 @foreach ($matches as $match)

@@ -487,8 +487,8 @@ new class extends Component
                         class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50"
                     >
                         <span class="min-w-0">
-                            <span class="block truncate font-medium text-zinc-900">{{ $connection->customer->name }}</span>
-                            @if ($address = \App\Models\Connection::usableAddress($connection->address))<span class="block truncate text-sm text-zinc-700">{{ $address }}</span>@endif
+                            <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $connection->customer->name }}</span>
+                            @if ($address = \App\Models\Connection::usableAddress($connection->address))<span class="block text-sm text-zinc-700 wrap-anywhere">{{ $address }}</span>@endif
                             <span class="block text-sm text-zinc-600">{{ $connection->customer->customer_number }} · {{ $installation ? 'Meter '.$installation->meter->meter_number : $connection->connection_number }}</span>
                         </span>
                         <flux:icon name="chevron-right" class="size-5 shrink-0 text-zinc-400" />
@@ -534,8 +534,8 @@ new class extends Component
                             <li>
                                 <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
                                     <span class="min-w-0">
-                                        <span class="block truncate font-medium text-zinc-900">{{ $stop->customer_name }}</span>
-                                        @if ($address = \App\Models\Connection::usableAddress($stop->address))<span class="block truncate text-sm text-zinc-700">{{ $address }}</span>@endif
+                                        <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $stop->customer_name }}</span>
+                                        @if ($address = \App\Models\Connection::usableAddress($stop->address))<span class="block text-sm text-zinc-700 wrap-anywhere">{{ $address }}</span>@endif
                                         <span class="block text-sm text-zinc-500">{{ $stop->meter_number ? 'Meter '.$stop->meter_number : $stop->connection_number }}</span>
                                         @if ($stop->missed_reason)<span class="mt-0.5 inline-block rounded bg-amber-50 px-1.5 text-xs font-medium text-amber-800">Not read: {{ \App\Models\MissedReading::label($stop->missed_reason) }}</span>@endif
                                     </span>

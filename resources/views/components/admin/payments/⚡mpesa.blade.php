@@ -574,7 +574,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                             @endif
                                         </div>
                                     @else
-                                        <flux:input wire:model.live.debounce.300ms="customerSearch" label="Find the customer" placeholder="Name, customer number, phone or connection" />
+                                        <flux:input wire:model.live.debounce.300ms="customerSearch" label="Find the customer" placeholder="Name, number or phone" />
                                         @if ($found->isNotEmpty())
                                             <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200 bg-white">
                                                 @foreach ($found as $customer)

@@ -461,7 +461,7 @@ new class extends Component
     @if (! $selectedCustomer)
         <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="payment-customer">
             <flux:heading level="2" id="payment-customer" size="lg">Customer</flux:heading>
-            <flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, customer number, phone or connection" icon="magnifying-glass" />
+            <flux:input wire:model.live.debounce.300ms="search" label="Search customers" placeholder="Name, number or phone" icon="magnifying-glass" />
             <div wire:loading.flex wire:target="search" class="items-center gap-2 text-sm text-zinc-500"><flux:icon.loading class="size-4" /> Searching…</div>
             @if (mb_strlen(trim($search)) >= 2)
                 <ul class="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200" wire:loading.class="opacity-60" wire:target="search">
