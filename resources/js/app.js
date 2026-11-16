@@ -167,3 +167,12 @@ window.addEventListener('resize', belburScheduleScrollRegions);
 document.addEventListener('livewire:init', () => {
     window.Livewire.hook('morphed', belburScheduleScrollRegions);
 });
+
+// The phone menu (a checkbox in the admin shell) closes with Escape, and focus goes back to its button.
+document.addEventListener('keydown', (event) => {
+    const toggle = document.getElementById('ba-sidebar-toggle');
+    if (event.key === 'Escape' && toggle?.checked) {
+        toggle.checked = false;
+        toggle.focus();
+    }
+});

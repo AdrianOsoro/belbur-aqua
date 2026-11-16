@@ -31,15 +31,19 @@
         type="checkbox"
         id="ba-sidebar-toggle"
         class="ba-sidebar-toggle sr-only"
-        aria-label="Show navigation"
+        aria-label="Navigation menu"
+        aria-controls="ba-sidebar"
     >
 
+    {{-- The checkbox says "checked" while the menu is open; the button shows a cross then, so it reads as a close
+         control too (it kept the ☰ and there was no visible way to close the menu). Escape also closes it (app.js). --}}
     <label
         for="ba-sidebar-toggle"
         class="ba-sidebar-button"
         aria-hidden="true"
     >
-        ☰
+        <flux:icon.bars-3 class="ba-menu-open size-5" />
+        <flux:icon.x-mark class="ba-menu-close size-5" />
     </label>
 
     <label
@@ -51,7 +55,7 @@
     {{-- =========================================================
         FIXED ADMIN SIDEBAR
     ========================================================== --}}
-    <aside class="ba-sidebar">
+    <aside class="ba-sidebar" id="ba-sidebar">
 
         {{-- BRAND --}}
         <a class="ba-brand" href="{{ route('dashboard') }}" wire:navigate>
@@ -118,7 +122,7 @@
                     class="ba-logout"
                     type="submit"
                 >
-                    Log out
+                    Sign out
                 </button>
             </form>
 

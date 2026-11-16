@@ -825,6 +825,16 @@
     display: none;
 }
 
+/* A menu icon while closed, a cross while open. */
+.ba-sidebar-button .ba-menu-close,
+#ba-sidebar-toggle:checked + .ba-sidebar-button .ba-menu-open {
+    display: none;
+}
+
+#ba-sidebar-toggle:checked + .ba-sidebar-button .ba-menu-close {
+    display: block;
+}
+
 /* The checkbox is visually hidden, so its keyboard focus shows on the button drawn for it. */
 #ba-sidebar-toggle:focus-visible + .ba-sidebar-button {
     outline: 2px solid var(--ba-accent);
@@ -1695,5 +1705,27 @@
     .ba-section-tabs {
         flex-wrap: wrap;
         overflow: visible;
+    }
+
+    /* The tabs get a full-width row of their own under the menu button and avatar: squeezed between the two
+       they stacked one per line ("All messages / Bill texts to approve / New message" took three rows). */
+    .ba-header:has(.ba-section-tabs) {
+        flex-wrap: wrap;
+        row-gap: 10px;
+    }
+
+    .ba-header:has(.ba-section-tabs) .ba-header-right {
+        min-height: 44px;
+        margin-left: auto;
+    }
+
+    .ba-breadcrumb:has(.ba-section-tabs) {
+        order: 3;
+        flex-basis: calc(100% + 50px);
+        margin-left: -50px;
+    }
+
+    .ba-section-tab {
+        padding: 5px 9px;
     }
 }
