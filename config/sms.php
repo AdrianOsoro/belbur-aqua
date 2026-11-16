@@ -49,11 +49,12 @@ return [
         'instalment_reminder' => 'Belbur Aqua: {name}, your payment plan instalment of KES {amount} is due on {due}. Pay to M-Pesa {pay} to keep your plan. Queries: {phone}',
         // (A photo cannot be sent by SMS on ordinary plans: asking for one by text could not be done.)
         'missed_reading' => 'Belbur Aqua: {name}, we could not read your water meter ({reason}). Please let us in on our next visit, so your bill is not estimated. Queries: {phone}',
-        'interruption_notice' => 'Belbur Aqua: {name}, water to {zones} will be off from {start}{until} for {cause}. We will text you when it is back on. Queries: {phone}',
+        'interruption_notice' => 'Belbur Aqua: {name}, water to {zones} will be off from {start}{until} for {cause}. Queries: {phone}',
         // Air in the pipes can keep taps dry for a while after a repair: say what to do then.
         'supply_restored' => 'Belbur Aqua: {name}, water to {zones} is back on. If your tap is still dry after 2 hours, tell us. Queries: {phone}',
         // {by}: when the customer goes on the disconnection list; {fee}: the reconnection fee.
-        'disconnection_warning' => 'Belbur Aqua: {name}, KES {arrears} on your water account has been overdue since {since}. Pay by {by} to M-Pesa {pay} to keep your water on. After that we disconnect, and reconnecting costs KES {fee}. Queries: {phone}',
+        // The date is in the sentence that stays when no Paybill is set (the {pay} sentence is then removed).
+        'disconnection_warning' => 'Belbur Aqua: {name}, KES {arrears} on your water account has been overdue since {since}. Pay to M-Pesa {pay} to keep your water on. If it is still unpaid on {by}, we disconnect, and reconnecting costs KES {fee}. Queries: {phone}',
     ],
 
     // Customers texting in (Africa's Talking incoming-message callback): BAL replies with the balance.

@@ -172,11 +172,7 @@ final class CustomerTimeline
             return (string) $entry->description;
         }
         // Words a person uses, not column names: it read "Created: zone, status, customer id, connected at".
-        $subject = match ($entry->subject_type) {
-            'Customer' => 'Customer',
-            'Connection' => 'Connection',
-            default => ucfirst(strtolower(Str::headline($entry->subject_type))),
-        };
+        $subject = ucfirst(strtolower(Str::headline($entry->subject_type)));
         $fields = array_values(array_filter(array_map(fn (string $field) => ChangeLabels::for($field), array_keys($entry->changes ?? []))));
         $list = $fields !== [] ? ': '.implode(', ', $fields) : '';
 

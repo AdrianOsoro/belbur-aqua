@@ -21,8 +21,6 @@ new class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
-    /** What each logged field is called on screen; fields without a label (ids, who recorded it) are not shown. */
-    private const LABELS = \App\Support\ChangeLabels::LABELS;
 
     private const MONEY = ['standard_fee', 'piping_fee'];
 
@@ -40,12 +38,14 @@ new class extends Component
     {
         $lines = [];
         foreach ($entry->changes ?? [] as $field => [$before, $after]) {
-            if (! isset(self::LABELS[$field])) {
+            // Fields without a label (ids, who recorded it) are not shown.
+            $label = \App\Support\ChangeLabels::for($field);
+            if ($label === null) {
                 continue;
             }
             $money = in_array($field, self::MONEY, true);
             $lines[] = [
-                'label' => self::LABELS[$field],
+                'label' => $label,
                 'money' => $money,
                 'before' => $money ? $this->raw($before) : $this->display($field, $before),
                 'after' => $money ? $this->raw($after) : $this->display($field, $after),

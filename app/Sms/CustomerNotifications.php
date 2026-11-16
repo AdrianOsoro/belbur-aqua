@@ -275,10 +275,6 @@ final class CustomerNotifications
     {
         $this->safely('missed_reading', function () use ($customer, $missed) {
             $body = $this->render('missed_reading', $customer, ['{reason}' => strtolower(MissedReading::label($missed->reason))]);
-            // With no business phone set, "text a clear photo of the meter to ," made no sense: drop that part.
-            if (blank(config('billing.business.phone'))) {
-                $body = (string) preg_replace('/,? ?or text a clear photo of the meter to\s*,?/i', '', $body);
-            }
             $this->messenger->queue($customer, 'missed_reading', $body, 'missed:'.$missed->meter_installation_id.':'.$missed->billing_period->format('Y-m'));
         });
     }
@@ -331,7 +327,9 @@ final class CustomerNotifications
         $template = (string) config('sms.templates.'.$kind, '');
         if ($pay === '') {
             // No Paybill set: the sentence saying how to pay goes, not just the placeholder.
-            $template = (string) preg_replace('/[^.]*\{pay\}[^.]*\.\s*/', '', $template);
+            // The sentence goes from just after the previous full stop, so the space before the next one stays
+            // ("…still unpaid.Unpaid bills…" ran two sentences together).
+            $template = (string) preg_replace('/\s*[^.]*\{pay\}[^.]*\./', '', $template);
         }
         $text = strtr($template, $values + [
             '{name}' => $name ?? self::firstName($customer),

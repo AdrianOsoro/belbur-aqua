@@ -130,7 +130,7 @@ it('reminds once about recently overdue bills and warns customers due for discon
     // but together they are over 30 days overdue and above KES 1,000: one warning this month.
     expect(SmsMessage::query()->where('kind', 'overdue_reminder')->pluck('subject')->all())->toBe(['bill:'.$october->id])
         ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)
-        ->toBe('Belbur Aqua: Texted, KES 4,300.00 on your water account has been overdue since 5 Sep 2026. Pay by 21 Nov 2026 to M-Pesa Paybill 522533, Account 8104670#SMS8 to keep your water on. After that we disconnect, and reconnecting costs KES 1,000.00. Queries: 0720000000');
+        ->toBe('Belbur Aqua: Texted, KES 4,300.00 on your water account has been overdue since 5 Sep 2026. Pay to M-Pesa Paybill 522533, Account 8104670#SMS8 to keep your water on. If it is still unpaid on 21 Nov 2026, we disconnect, and reconnecting costs KES 1,000.00. Queries: 0720000000');
 });
 
 it('lists customers due for disconnection and every message for administrators', function () {

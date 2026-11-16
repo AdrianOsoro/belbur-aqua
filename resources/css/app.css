@@ -177,6 +177,6 @@ select[data-flux-control]:not(:focus),
 /* Flux's amber and orange badges put 700 text on a 25% tint: 4.37:1, under the 4.5:1 that 12px text needs
    (axe, 16 Nov 2026). One step darker passes; the other badge colours already do. */
 [data-flux-badge].text-amber-700,
-[data-flux-badge].text-amber-700 button { color: var(--color-amber-800); }
+[data-flux-badge].text-amber-700 button { color: var(--color-amber-800) !important; }
 [data-flux-badge].text-orange-700,
-[data-flux-badge].text-orange-700 button { color: var(--color-orange-800); }
+[data-flux-badge].text-orange-700 button { color: var(--color-orange-800) !important; }

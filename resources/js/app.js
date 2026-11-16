@@ -134,14 +134,18 @@ window.belburRegister = function (value, alignWith = null) {
  * overflow become a tab stop, named after the table's caption, so narrow tables add no extra stops.
  */
 function belburScrollRegions() {
-    document.querySelectorAll('.overflow-x-auto, .ba-tablewrap').forEach((wrapper) => {
+    const wrappers = document.querySelectorAll('.overflow-x-auto, .ba-tablewrap');
+    if (wrappers.length === 0) return;
+    wrappers.forEach((wrapper) => {
         const ours = wrapper.dataset.scrollRegion === '1';
-        // A tab strip or anything with its own role, or with buttons and links inside, is already reachable.
-        if (!ours && (wrapper.hasAttribute('role') || wrapper.querySelector('a[href], button, input, select, textarea, [tabindex]'))) {
+        // A tab strip or anything with its own role, or with buttons and links inside, is already reachable;
+        // a wrapper inside one that is already a region would be a second stop for the same table.
+        if (!ours && (wrapper.hasAttribute('role') || wrapper.parentElement?.closest('[data-scroll-region="1"]')
+            || wrapper.querySelector('a[href], button, input, select, textarea, [tabindex]'))) {
             return;
         }
         const overflows = wrapper.scrollWidth > wrapper.clientWidth + 1;
-        if (overflows && !wrapper.hasAttribute('tabindex')) {
+        if (overflows && !ours) {
             const caption = wrapper.querySelector('caption')?.textContent?.trim();
             wrapper.setAttribute('tabindex', '0');
             wrapper.setAttribute('role', 'region');
@@ -158,4 +162,8 @@ const belburScheduleScrollRegions = () => { clearTimeout(belburScrollTimer); bel
 document.addEventListener('DOMContentLoaded', belburScrollRegions);
 document.addEventListener('livewire:navigated', belburScheduleScrollRegions);
 window.addEventListener('resize', belburScheduleScrollRegions);
-new MutationObserver(belburScheduleScrollRegions).observe(document.documentElement, { childList: true, subtree: true });
+// After each Livewire update: its morph puts the server's attributes back, which drops the tabindex added here
+// even when no child changes (a MutationObserver on child nodes alone missed that), so check again.
+document.addEventListener('livewire:init', () => {
+    window.Livewire.hook('morphed', belburScheduleScrollRegions);
+});
