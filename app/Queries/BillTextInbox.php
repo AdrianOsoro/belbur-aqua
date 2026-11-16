@@ -172,12 +172,13 @@ final class BillTextInbox
             $changedSinceEdit => 'Edited before the account changed (a payment, a charge or a correction): the amounts in it may be out of date. Edit it again, or check before sending.',
             (bool) $row->is_estimated => 'Estimated: the meter was not read.',
             $usual !== null && $usual > 0 && $used >= $usual * self::SPIKE_FACTOR && $used - $usual >= self::SPIKE_MIN => 'Unusually high: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
+            // A high first bill, before "no photo": the meter agent sends none, and it hid this warning on every
+            // first bill at go-live. (Measured from an out-of-date opening reading, it charges every m³ since.)
+            $usual === null && $used > ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1)) => 'First bill on this meter, and high: '.Decimal::format((string) $used, 1).' m³, more than the '
+                .(ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1))).' m³ expected. Check the opening reading it was measured from'.(isset($row->previous_reading) ? ' ('.Decimal::quantity((string) $row->previous_reading).')' : '').'.',
             $used == 0.0 && $usual !== null && $usual > 0 => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.',
             $usual !== null && $usual > 0 && $used < $usual * self::DROP_FACTOR && $usual - $used >= self::SPIKE_MIN => 'Unusually low: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
             (bool) ($row->no_photo ?? false) => 'No photo of the meter: check the reading looks right before sending.',
-            // (A first bill measured from an out-of-date opening reading charges every m³ since: the most likely cause.)
-            $usual === null && $used > ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1)) => 'First bill on this meter, and high: '.Decimal::format((string) $used, 1).' m³, more than the '
-                .(ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1))).' m³ expected. Check the opening reading it was measured from'.(isset($row->previous_reading) ? ' ('.Decimal::quantity((string) $row->previous_reading).')' : '').'.',
             $usual === null => 'First bill on this meter: no earlier use to compare with.',
             default => null,
         };

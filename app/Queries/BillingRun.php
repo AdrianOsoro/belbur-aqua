@@ -123,8 +123,12 @@ final class BillingRun
                 ->orWhereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_readings as fr')
                     ->join('meter_installations as fmi', 'fmi.id', '=', 'fr.meter_installation_id')
                     ->whereColumn('fmi.connection_id', 'connections.id')->where('fr.reading_purpose', 'BILLING'))
-                ->orWhereRaw('(SELECT MIN(smi.created_at) FROM meter_installations smi WHERE smi.connection_id = connections.id) < ?',
-                    [BusinessDate::instant(CarbonImmutable::parse($start, BusinessDate::timezone())->addMonth()->addDays(ReadingRound::cutoffDay() - 1))]))
+                // Dated in the import file: due from the round after that reading's (read before this month's
+                // reading day: 2 November's reading is October's, so October is not due again). Undated: from the
+                // round it was imported in.
+                ->orWhereRaw('COALESCE((SELECT smi.initial_reading_on < ? FROM meter_installations smi WHERE smi.connection_id = connections.id ORDER BY smi.created_at, smi.id LIMIT 1),'
+                    .' (SELECT MIN(smi.created_at) FROM meter_installations smi WHERE smi.connection_id = connections.id) < ?)',
+                    [ReadingRound::startsOn($period)->toDateString(), BusinessDate::instant(CarbonImmutable::parse($start, BusinessDate::timezone())->addMonth()->addDays(ReadingRound::cutoffDay() - 1))]))
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_installations')
                 ->whereColumn('meter_installations.connection_id', 'connections.id')
                 ->whereDate('meter_installations.installed_at', '<=', $end)

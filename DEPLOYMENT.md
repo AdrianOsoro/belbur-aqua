@@ -434,7 +434,7 @@ The other sections say how to do each step; this is the order, and what to do if
 
 **The day**
 
-1. **Read every meter** and add that month to the workbook. The checklist only confirms an opening reading in bulk if it is at most 35 days old.
+1. **Read and bill the latest month in the workbook.** The checklist only confirms an opening reading in bulk if it is at most 35 days old. The app's first bills are for the round after that reading's: with October read on 2 November, the reader has nothing to read until November's round opens on the 25th.
 2. **On your own computer** (a copy of this repository; the workbook never goes to the server), run `php artisan go-live:prepare "<workbook>.xlsx"` (CUSTOMER-IMPORT.md). Fix in the sheet what `go-live-reconciliation.csv` lists first and run it again, until only the balances you mean to decide on the checklist are left.
 3. **Back up the empty database** on the server: `sudo -u belbur /opt/belbur-backup/belbur-backup.sh`. It is the clean state to return to if the import goes wrong.
 4. **Import** `customers-for-import.csv` on *Customer import*. The review should show one *New customer* per row, and a note for each meter shared by two customers. Those customers are created without a meter: add the right one on their page.

@@ -190,8 +190,9 @@ class CustomerConnectionLifecycleService
 
     /**
      * $historical: a connection recorded from before go-live (the import), dated in months that may be closed.
+     * initialReadingOn: the date an imported opening reading was read (the import file's OpeningReadingDate).
      *
-     * @param  array{connectedAt: string, zone: string|null, address: string|null, meterNumber: string, initialReading: string|int|float}  $attributes
+     * @param  array{connectedAt: string, zone: string|null, address: string|null, meterNumber: string, initialReading: string|int|float, initialReadingOn?: string|null}  $attributes
      */
     public function createConnectionWithMeter(int $customerId, array $attributes, User $actor, bool $historical = false): Connection
     {
@@ -222,6 +223,7 @@ class CustomerConnectionLifecycleService
                 'meter_id' => $meter->id,
                 'installed_at' => $attributes['connectedAt'],
                 'initial_reading' => $attributes['initialReading'],
+                'initial_reading_on' => $attributes['initialReadingOn'] ?? null,
                 'created_by' => $actor->id,
             ]);
 

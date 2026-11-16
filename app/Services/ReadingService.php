@@ -129,10 +129,21 @@ class ReadingService
                 // (From the connection's first meter, as the missing list counts it: a replacement's own date said November
                 // for a connection imported in October's round. And by the reading day only, not whether a month was
                 // closed since, which changed the answer and put this refusal in place of the closed-month one.)
-                $imported = CarbonImmutable::parse((string) MeterInstallation::query()->where('connection_id', $connection->id)->min('created_at'))->timezone(BusinessDate::timezone());
-                $firstRound = $imported->day < ReadingRound::cutoffDay() ? $imported->startOfMonth()->subMonth() : $imported->startOfMonth();
-                if ($billingPeriod->format('Y-m') < $firstRound->format('Y-m')) {
-                    throw ValidationException::withMessages(['billingPeriod' => 'This meter\'s starting reading was entered for '.$firstRound->format('F Y').': its first bill is for that month or later, not '.$billingPeriod->format('F Y').'.']);
+                $first = MeterInstallation::query()->where('connection_id', $connection->id)->orderBy('created_at')->orderBy('id')->first(['created_at', 'initial_reading_on']);
+                // Dated in the import file: that reading is its round's (2 November's is October's, billed in the
+                // sheet), so the first bill is for the round after. Undated: the round it was imported in, at the earliest.
+                if ($first?->initial_reading_on !== null) {
+                    $readOn = $first->initial_reading_on;
+                    $firstRound = ReadingRound::roundOf($readOn)->addMonth();
+                    if ($billingPeriod->format('Y-m') < $firstRound->format('Y-m')) {
+                        throw ValidationException::withMessages(['billingPeriod' => 'This meter\'s opening reading, read '.$readOn->format('j M Y').', is '.ReadingRound::roundOf($readOn)->format('F Y').'\'s (billed before go-live): its first bill is for '.$firstRound->format('F Y').' or later, not '.$billingPeriod->format('F Y').'.']);
+                    }
+                } else {
+                    $imported = CarbonImmutable::parse((string) $first?->created_at)->timezone(BusinessDate::timezone());
+                    $firstRound = ReadingRound::roundOf($imported);
+                    if ($billingPeriod->format('Y-m') < $firstRound->format('Y-m')) {
+                        throw ValidationException::withMessages(['billingPeriod' => 'This meter\'s starting reading was entered for '.$firstRound->format('F Y').': its first bill is for that month or later, not '.$billingPeriod->format('F Y').'.']);
+                    }
                 }
             }
             // A month's reading is taken in that month or later (a late reading), never before it starts.

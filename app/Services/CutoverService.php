@@ -76,7 +76,7 @@ class CutoverService
                     throw ValidationException::withMessages(['openingReading' => 'Give a reason for correcting the verified opening reading.']);
                 }
                 $previous = (string) $installation->initial_reading;
-                $installation->update(['initial_reading' => $reading]);
+                $installation->update(['initial_reading' => $reading] + self::readToday($installation->initial_reading_on?->toDateString()));
                 $verified->update(['previous_value' => $previous, 'confirmed_value' => $reading, 'reason' => trim((string) $reason), 'recorded_by' => $actor->id]);
                 ActivityLog::record('corrected', $installation, ['initial_reading' => [$previous, $reading]], 'Verified opening reading corrected: '.trim((string) $reason));
 
@@ -87,7 +87,7 @@ class CutoverService
             $changed = Decimal::compare($previous, $reading, 4) !== 0;
             // An old opening reading kept as it is: its first bill charges all the water used since, so it takes a
             // reason ("meter checked 14 Nov: unchanged"). A corrected one already needs a reason.
-            $date = app(CutoverChecklist::class)->readingDate($customer);
+            $date = $installation->initial_reading_on?->toDateString();
             if (! $changed && blank($reason) && CutoverChecklist::readingTooOld($date)) {
                 throw ValidationException::withMessages(['openingReading' => (string) CutoverChecklist::readingDateProblem($date)]);
             }
@@ -98,7 +98,7 @@ class CutoverService
                 if (blank($reason)) {
                     throw ValidationException::withMessages(['openingReading' => 'Give a reason for changing the opening reading.']);
                 }
-                $installation->update(['initial_reading' => $reading]);
+                $installation->update(['initial_reading' => $reading] + self::readToday($date));
             }
 
             return CutoverEvent::query()->create([
@@ -107,6 +107,18 @@ class CutoverService
                 'confirmed_value' => $reading, 'reason' => filled($reason) ? trim($reason) : null, 'recorded_by' => $actor->id,
             ]);
         });
+    }
+
+    /**
+     * An old or undated opening reading replaced on the checklist was read for go-live (the latest billed one, or
+     * the meter now): dated today, so its first bill starts after today's round. A typo fixed in a recent reading
+     * keeps the file's date.
+     *
+     * @return array{initial_reading_on?: string}
+     */
+    private static function readToday(?string $date): array
+    {
+        return $date === null || CutoverChecklist::readingTooOld($date) ? ['initial_reading_on' => BusinessDate::today()->toDateString()] : [];
     }
 
     /**

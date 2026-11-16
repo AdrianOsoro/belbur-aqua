@@ -140,6 +140,14 @@ new class extends Component
         return $value;
     }
 
+    /** The months a bill for the open round would cover for the chosen meter (more than one after missed months). */
+    public function monthsThisBillCovers(): int
+    {
+        $connection = $this->selectedConnectionId !== null ? Connection::query()->find($this->selectedConnectionId) : null;
+
+        return $connection !== null ? app(\App\Services\BillingService::class)->monthsCovered($connection, \App\Support\ReadingRound::openMonth()) : 1;
+    }
+
     public function selectConnection(int $connectionId): void
     {
         $this->cancelConfirmation();
@@ -661,7 +669,8 @@ new class extends Component
 
     @cannot('manage')
         {{-- Agents always record this month's billing reading, read today (enforced on save). --}}
-        <flux:text>Monthly bill for <strong>{{ \App\Support\ReadingRound::openMonth()->format('F Y') }}</strong> · read today, {{ \App\Support\BusinessDate::today()->format('j M') }}</flux:text>
+        {{-- (And how many months it covers: a meter not read since August got a two-month bill under "Monthly bill for October".) --}}
+        <flux:text>Monthly bill for <strong>{{ \App\Support\ReadingRound::openMonth()->format('F Y') }}</strong>{{ ($covers = $this->monthsThisBillCovers()) > 1 ? ' · covers '.$covers.' months, since it was last billed' : '' }} · read today, {{ \App\Support\BusinessDate::today()->format('j M') }}</flux:text>
     @else
     <flux:radio.group wire:model.live="readingPurpose" label="What is this reading for?" variant="segmented">
         <flux:radio value="BILLING" label="Monthly bill" />

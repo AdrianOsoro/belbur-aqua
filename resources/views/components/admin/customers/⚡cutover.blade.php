@@ -59,6 +59,10 @@ new class extends Component
     public function mount(): void
     {
         $this->balanceAsOf = BusinessDate::today()->toDateString();
+        // The note the last balance was confirmed with: after a reload, confirming one more customer asked for it
+        // again, and the refusal showed at the top of the page while the administrator looked at the row.
+        $last = (string) CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)->latest('id')->value('reason');
+        $this->balanceSource = trim(\Illuminate\Support\Str::before($last, ' — differs from the spreadsheet'));
     }
 
     public function updatedSearch(): void
@@ -494,9 +498,10 @@ new class extends Component
                                         </div>
                                     @else
                                         {{-- When it was read: an old opening reading bills every m³ since on the first bill. --}}
-                                        @php($readingTooOld = \App\Queries\CutoverChecklist::readingTooOld($customer->opening_reading_date))
-                                        <div @class(['max-w-xs whitespace-normal text-xs', 'text-zinc-500' => ! $readingTooOld && $customer->opening_reading_date !== null, 'font-medium text-amber-800' => $readingTooOld || $customer->opening_reading_date === null])>
-                                            {{ $customer->opening_reading_date !== null ? 'Read '.\Carbon\CarbonImmutable::parse($customer->opening_reading_date)->format('j M Y').($readingTooOld ? ': over '.\App\Queries\CutoverChecklist::READING_MAX_AGE_DAYS.' days ago. Enter the latest reading, or give a reason to keep it.' : '') : 'No reading date in the import file: check it is the latest reading.' }}
+                                        @php($readOn = $installation->initial_reading_on?->toDateString())
+                                        @php($readingTooOld = \App\Queries\CutoverChecklist::readingTooOld($readOn))
+                                        <div @class(['max-w-xs whitespace-normal text-xs', 'text-zinc-500' => ! $readingTooOld && $readOn !== null, 'font-medium text-amber-800' => $readingTooOld || $readOn === null])>
+                                            {{ $readOn !== null ? 'Read '.$installation->initial_reading_on->format('j M Y').($readingTooOld ? ': over '.\App\Queries\CutoverChecklist::READING_MAX_AGE_DAYS.' days ago. Keep it with a reason if not read since, or enter the latest billed reading.' : '') : 'No reading date in the import file: check it is the latest billed reading.' }}
                                         </div>
                                         <div class="flex flex-wrap items-start gap-2">
                                             <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-44 min-w-44" aria-label="Opening reading" />

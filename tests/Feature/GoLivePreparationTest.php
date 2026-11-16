@@ -4,13 +4,25 @@ use App\Imports\Customers\CustomerImporter;
 use App\Imports\Customers\CustomerImportPreview;
 use App\Imports\Customers\GoLivePreparation;
 use App\Imports\Customers\Readers\CustomerSourceReader;
+use App\Models\Bill;
+use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\CustomerImportBatch;
+use App\Models\CustomerImportResult;
+use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\User;
+use App\Queries\BillingRun;
 use App\Queries\BillTextInbox;
 use App\Queries\CutoverChecklist;
+use App\Services\ReadingService;
+use Carbon\Carbon;
+use Database\Seeders\TariffSeeder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 
@@ -136,14 +148,59 @@ it('prepares a file the importer takes, whose readings the go-live checklist bat
     expect((string) $alpha->initial_reading)->toBe('25.5000')
         ->and(array_keys($review['readings']))->toEqualCanonicalizing([$alpha->id, $bravo->id])
         ->and($review['importedTotal'])->toBe('1000.00')
-        ->and($review['attention'][$charlie->id])->toContain('No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.');
+        ->and($review['attention'][$charlie->id])->toContain('No opening arrears in the import file: enter the balance (go-live:prepare leaves it blank when the sheet and its payments disagree; the reconciliation report has both), or 0 if nothing is owed.');
 });
 
 it('says why a high first bill is worth checking', function () {
+    // (Without a photo, as the meter agent reads: "No photo" hid this warning on every first bill in the dress rehearsal.)
     $row = fn (string $used) => (object) ['consumption' => $used, 'months_covered' => 1, 'previous_reading' => '12.5000', 'usual' => null,
-        'is_estimated' => false, 'no_photo' => false, 'edited_at' => null, 'customer_id' => null];
+        'is_estimated' => false, 'no_photo' => true, 'edited_at' => null, 'customer_id' => null];
 
     expect(app(BillTextInbox::class)->warning($row('42.0000')))
         ->toBe('First bill on this meter, and high: 42.0 m³, more than the 30 m³ expected. Check the opening reading it was measured from (12.5).')
-        ->and(app(BillTextInbox::class)->warning($row('8.0000')))->toBe('First bill on this meter: no earlier use to compare with.');
+        ->and(app(BillTextInbox::class)->warning($row('8.0000')))->toBe('No photo of the meter: check the reading looks right before sending.');
+});
+
+it('bills an imported meter from the round after its dated opening reading', function () {
+    $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->seed(TariffSeeder::class);
+    $batch = CustomerImportBatch::query()->create([
+        'id' => (string) Str::uuid(), 'created_by' => $admin->id, 'source_name' => 'live.csv', 'source_type' => 'csv',
+        'storage_path' => 'go-live/test.csv', 'source_checksum' => str_repeat('a', 64), 'policy_version' => 'customer-preview-v1',
+        'status' => 'PREVIEWED', 'manifest_hash' => str_repeat('b', 64), 'summary' => ['total' => 2],
+    ]);
+    // Imported today (16 Nov, inside October's round): one read on 2 November (October's reading, billed in the
+    // sheet), one last read on 1 September (August's: September and October were never billed).
+    $imported = function (string $n, string $readOn) use ($admin, $batch): MeterInstallation {
+        $customer = Customer::create(['customer_number' => "GL-{$n}", 'name' => "Go-live {$n}", 'status' => 'ACTIVE', 'legacy_customer_id' => "42000000000{$n}"]);
+        $connection = Connection::create(['connection_number' => "CON-GL-{$n}", 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2024-08-09']);
+        $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => "M-GL-{$n}", 'status' => 'INSTALLED'])->id,
+            'installed_at' => '2024-08-09', 'initial_reading' => '20.0000', 'initial_reading_on' => $readOn, 'created_by' => $admin->id]);
+        CustomerImportResult::query()->create(['run_id' => (string) Str::uuid(), 'batch_id' => $batch->id, 'source_row' => (int) $n,
+            'legacy_customer_id' => $customer->legacy_customer_id, 'outcome' => CustomerImportResult::CREATED, 'customer_id' => $customer->id,
+            'connection_id' => $connection->id, 'messages' => [], 'imported_by' => $admin->id]);
+
+        return $installation;
+    };
+    $october = $imported('01', '2026-11-02');
+    $august = $imported('02', '2026-09-01');
+    $run = app(BillingRun::class);
+    $readings = app(ReadingService::class);
+
+    // October is not due again for the meter read on 2 November (the agent's list said "Still to read for October").
+    expect($run->missingConnectionIds(Carbon::parse('2026-10-01')))->toBe([$august->connection_id])
+        ->and($run->missingConnectionIds(Carbon::parse('2026-11-01')))->toContain($october->connection_id)
+        ->and(fn () => $readings->record($october, Carbon::parse('2026-10-01'), Carbon::parse('2026-11-16'), '28.0000', $admin))
+        ->toThrow(ValidationException::class, 'This meter\'s opening reading, read 2 Nov 2026, is October 2026\'s (billed before go-live): its first bill is for November 2026 or later, not October 2026.');
+
+    // The meter last read in August: the reader is told the bill covers two months...
+    $this->actingAs(User::factory()->create(['role' => 'METER_AGENT', 'active' => true]));
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $august->connection_id)
+        ->assertSeeText('Monthly bill for October 2026 · covers 2 months, since it was last billed');
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $october->connection_id)
+        ->assertDontSee('covers');
+    // ...and its first bill covers September and October, a standing fee for each.
+    $bill = $readings->record($august, Carbon::parse('2026-10-01'), Carbon::parse('2026-11-16'), '36.0000', $admin); // (record() returns the bill)
+    expect($bill->months_covered)->toBe(2)
+        ->and((string) $bill->standing_fee)->toBe('400.00');
 });
