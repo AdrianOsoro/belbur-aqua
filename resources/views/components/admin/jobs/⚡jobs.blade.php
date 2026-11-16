@@ -253,19 +253,28 @@ new #[Title('Jobs')] class extends Component
         $connection = $job->connection ?? throw ValidationException::withMessages(['outcome' => 'This job has no connection.']);
         $date = \Carbon\CarbonImmutable::parse($this->doneOn);
         $note = trim($this->outcome) ?: null;
-        $this->sayIfClosedMeanwhile(function () use ($job, $connection, $date, $note, $reconnections, $statuses) {
-            if ($job->type === 'RECONNECTION' && $connection->status === 'DISCONNECTED') {
-                $request = ReconnectionRequest::query()->where('connection_id', $connection->id)->where('status', 'APPROVED')->latest('id')->first()
-                    ?? throw ValidationException::withMessages(['outcome' => 'This reconnection is not approved (the customer may still owe, or the approval was withdrawn). Check the account before turning the water on.']);
-                $reconnections->confirm($request, $date, Auth::user(), $note);
-            } elseif ($job->type === 'DISCONNECTION' && $connection->status === 'ACTIVE') {
-                $statuses->disconnect($connection, $date, 'Non-payment of bills', Auth::user(), $note, (string) Str::uuid(), $connection->statusEvents()->orderByDesc('id')->value('id'));
-            } else {
-                throw ValidationException::withMessages(['outcome' => 'The connection is already '.strtolower($connection->status).': complete the job instead.']);
-            }
-        });
-        if ($this->photo) {
-            WorkOrder::query()->whereKey($job->id)->update(['photo_path' => \App\Support\Photos::store($this->photo, 'jobs/'.now()->format('Y/m'))]);
+        // The photo is stored before the water is recorded on or off (as complete() and record-reading do): stored
+        // after, a failed write said "Try again" about a change already made, and staff redid it in the field.
+        $photoPath = $this->photo ? \App\Support\Photos::store($this->photo, 'jobs/'.now()->format('Y/m')) : null;
+        try {
+            $this->sayIfClosedMeanwhile(function () use ($job, $connection, $date, $note, $reconnections, $statuses) {
+                if ($job->type === 'RECONNECTION' && $connection->status === 'DISCONNECTED') {
+                    $request = ReconnectionRequest::query()->where('connection_id', $connection->id)->where('status', 'APPROVED')->latest('id')->first()
+                        ?? throw ValidationException::withMessages(['outcome' => 'This reconnection is not approved (the customer may still owe, or the approval was withdrawn). Check the account before turning the water on.']);
+                    $reconnections->confirm($request, $date, Auth::user(), $note);
+                } elseif ($job->type === 'DISCONNECTION' && $connection->status === 'ACTIVE') {
+                    $statuses->disconnect($connection, $date, 'Non-payment of bills', Auth::user(), $note, (string) Str::uuid(), $connection->statusEvents()->orderByDesc('id')->value('id'));
+                } else {
+                    throw ValidationException::withMessages(['outcome' => 'The connection is already '.strtolower($connection->status).': complete the job instead.']);
+                }
+            });
+        } catch (\Throwable $e) {
+            // Nothing was recorded: the stored photo would be left with no job pointing at it.
+            $photoPath !== null && \Illuminate\Support\Facades\Storage::disk('reading-photos')->delete($photoPath);
+            throw $e;
+        }
+        if ($photoPath !== null) {
+            WorkOrder::query()->whereKey($job->id)->update(['photo_path' => $photoPath]);
         }
         $this->reset('outcome', 'photo');
         $this->advance($queue, ($job->type === 'RECONNECTION' ? 'Reconnected ' : 'Disconnected ').$connection->connection_number.': job done.');

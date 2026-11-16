@@ -103,7 +103,7 @@ new #[Title('Settings')] class extends Component
     {
         $key = Settings::key($field);
         abort_unless(isset(Settings::DEFINITIONS[$key]), 404);
-        $default = data_get(require config_path(Str::before($key, '.').'.php'), Str::after($key, '.'));
+        $default = Settings::default($key);
         $this->resetting = ['field' => $field, 'label' => (string) Settings::DEFINITIONS[$key]['label'],
             'default' => is_bool($default) ? ($default ? 'On' : 'Off') : (is_array($default) ? implode(', ', $default) : (string) $default)];
         \Flux\Flux::modal('confirm-reset-setting')->show();
@@ -137,9 +137,11 @@ new #[Title('Settings')] class extends Component
 
     public function resetSetting(string $field): void
     {
-        Settings::reset(Settings::key($field), Auth::user());
-        // The default comes back from config on the next request; reload it now from the config files.
-        config([Settings::key($field) => data_get(require config_path(Str::before(Settings::key($field), '.').'.php'), Str::after(Settings::key($field), '.'))]);
+        $key = Settings::key($field);
+        $default = Settings::default($key);
+        Settings::reset($key, Auth::user());
+        // The value config had before the saved one (cached .env included), so this page shows it at once.
+        config([$key => $default]);
         $this->loadValues(Settings::DEFINITIONS[Settings::key($field)]['group'] ?? null);
         $this->dispatch('toast', message: 'Returned to the default.', type: 'success');
     }

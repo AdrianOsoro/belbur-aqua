@@ -431,16 +431,49 @@ class AccountService
 
     /**
      * Every ledger entry with its running balance, oldest first: the printed statement, which must never stop at
-     * a page break. One page sized to the whole ledger, so the running balance is the same SQL as on screen
-     * (with room for entries added between the count and the read).
+     * a page break. The same running-balance SQL as the screen, read once without LIMIT (it was a count, then one
+     * page sized to that count plus 100, which scanned the ledger three times and could still stop short).
      *
      * @return Collection<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}>
      */
     public function fullLedger(Customer $customer): Collection
     {
-        $entries = DB::query()->fromSub($this->ledgerQuery($customer), 'ledger_count')->count();
+        return $this->runningLedger($this->ledgerQuery($customer))->get()
+            ->map(fn ($entry) => $this->ledgerRow($entry, false))->values();
+    }
 
-        return collect($this->paginatedLedger($customer, $entries + 100, 'fullLedgerPage')->items())->values();
+    /** The ledger entries with their running balance, oldest first; the window runs over the whole ledger. */
+    private function runningLedger(Builder $query): Builder
+    {
+        return DB::query()
+            ->fromSub($query, 'ledger_entries')
+            ->select('*')
+            ->selectRaw(
+                'SUM(debit - credit) OVER (ORDER BY entry_date, sort_time, entry_order, entry_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS balance'
+            )
+            ->orderBy('entry_date')
+            ->orderBy('sort_time')
+            ->orderBy('entry_order')
+            ->orderBy('entry_id');
+    }
+
+    /**
+     * One ledger row as the statement shows it (a database row: stdClass, or the shape the paged read declares).
+     *
+     * @param  \stdClass|object{entry_id: int, entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}  $entry
+     * @return array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}
+     */
+    private function ledgerRow(object $entry, bool $withIds): array
+    {
+        return ($withIds ? ['id' => (int) $entry->entry_id] : []) + [
+            'date' => $entry->entry_date,
+            'type' => $entry->type,
+            'reference' => $entry->reference,
+            'connection' => $entry->connection,
+            'debit' => Decimal::normalize((string) $entry->debit),
+            'credit' => Decimal::normalize((string) $entry->credit),
+            'balance' => Decimal::normalize((string) $entry->balance),
+        ];
     }
 
     /** @return LengthAwarePaginator<int, array{date: string, type: string, reference: string, connection: string|null, debit: string, credit: string, balance: string, id?: int}> */
@@ -457,17 +490,7 @@ class AccountService
 
         // Keep the lifetime window before LIMIT/OFFSET: moving pagination inside
         // this window would reset later pages to zero without an opening balance.
-        $ledgerPage = DB::query()
-            ->fromSub($query, 'ledger_entries')
-            ->select('*')
-            ->selectRaw(
-                'SUM(debit - credit) OVER (ORDER BY entry_date, sort_time, entry_order, entry_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS balance'
-            )
-            ->orderBy('entry_date')
-            ->orderBy('sort_time')
-            ->orderBy('entry_order')
-            ->orderBy('entry_id')
-            ->forPage($page, $perPage);
+        $ledgerPage = $this->runningLedger($query)->forPage($page, $perPage);
 
         // The left join retains the total even for an empty/out-of-range page.
         // Count and running balances must be read by the same SQL statement.
@@ -483,15 +506,7 @@ class AccountService
 
         /** @var Collection<int, object{entry_id: int, entry_date: string, type: string, reference: string, connection: string|null, debit: numeric-string, credit: numeric-string, balance: numeric-string}> $ledgerRows */
         $ledgerRows = $snapshot->whereNotNull('entry_id')->values();
-        $rows = $ledgerRows->map(fn ($entry) => ($withIds ? ['id' => (int) $entry->entry_id] : []) + [
-            'date' => $entry->entry_date,
-            'type' => $entry->type,
-            'reference' => $entry->reference,
-            'connection' => $entry->connection,
-            'debit' => Decimal::normalize((string) $entry->debit),
-            'credit' => Decimal::normalize((string) $entry->credit),
-            'balance' => Decimal::normalize((string) $entry->balance),
-        ]);
+        $rows = $ledgerRows->map(fn ($entry) => $this->ledgerRow($entry, $withIds));
 
         return new Paginator(
             $rows,
