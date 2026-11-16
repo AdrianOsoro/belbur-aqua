@@ -37,9 +37,9 @@ class DemoPaymentSeeder extends Seeder
                 ->orderBy('customer_number')
                 ->get();
 
-            if ($customers->count() !== 400) {
+            if ($customers->isEmpty()) {
                 throw new RuntimeException(
-                    'Expected exactly 400 billed DEMO customers.'
+                    'No billed DEMO customers: run DemoBillingSeeder first.'
                 );
             }
 
@@ -71,11 +71,10 @@ class DemoPaymentSeeder extends Seeder
                     ->orderBy('billing_period')
                     ->get();
 
-                if ($bills->count() !== 4) {
-                    throw new RuntimeException(
-                        "Expected 4 bills for {$customer->customer_number}; ".
-                        "found {$bills->count()}."
-                    );
+                // A connection is billed from its own first month (DemoBillingSeeder), so some demo
+                // customers have fewer than the four demo months; "all but the last" still holds.
+                if ($bills->isEmpty()) {
+                    continue;
                 }
 
                 /*
@@ -83,7 +82,7 @@ class DemoPaymentSeeder extends Seeder
                  * DEMO-0001 -> DEMO-0250
                  *
                  * 250 customers:
-                 * ALL FOUR BILLS FULLY PAID.
+                 * EVERY BILL FULLY PAID.
                  * -------------------------------------------------
                  */
                 if ($number <= 250) {
@@ -105,13 +104,13 @@ class DemoPaymentSeeder extends Seeder
                  * DEMO-0251 -> DEMO-0320
                  *
                  * 70 customers:
-                 * JUL/AUG/SEP paid.
-                 * OCT remains completely unpaid.
+                 * Every bill but the last paid.
+                 * The last remains completely unpaid.
                  * -------------------------------------------------
                  */
                 if ($number <= 320) {
 
-                    foreach ($bills->take(3) as $bill) {
+                    foreach ($bills->slice(0, -1) as $bill) {
                         $this->payBillFully(
                             $paymentService,
                             $customer,
@@ -128,13 +127,13 @@ class DemoPaymentSeeder extends Seeder
                  * DEMO-0321 -> DEMO-0360
                  *
                  * 40 customers:
-                 * JUL/AUG/SEP paid.
+                 * Every bill but the last paid.
                  * OCT receives only 50%.
                  * -------------------------------------------------
                  */
                 if ($number <= 360) {
 
-                    foreach ($bills->take(3) as $bill) {
+                    foreach ($bills->slice(0, -1) as $bill) {
                         $this->payBillFully(
                             $paymentService,
                             $customer,
@@ -159,7 +158,7 @@ class DemoPaymentSeeder extends Seeder
                             12
                         ),
                         recordedBy: $admin,
-                        transactionReference: 'DEMO-PARTIAL-'.$customer->customer_number,
+                        transactionReference: self::mpesaCode('partial-'.$customer->customer_number),
                         notes: 'DEMO: partial bill payment'
                     );
 
@@ -172,7 +171,7 @@ class DemoPaymentSeeder extends Seeder
                  *
                  * 8 customers:
                  *
-                 * JUL/AUG/SEP fully paid.
+                 * Every bill but the last fully paid.
                  * OCT payment exceeds OCT bill by KSh 1,000.
                  *
                  * The bill becomes PAID and KSh 1,000 remains
@@ -181,7 +180,7 @@ class DemoPaymentSeeder extends Seeder
                  */
                 if ($number <= 368) {
 
-                    foreach ($bills->take(3) as $bill) {
+                    foreach ($bills->slice(0, -1) as $bill) {
                         $this->payBillFully(
                             $paymentService,
                             $customer,
@@ -206,7 +205,7 @@ class DemoPaymentSeeder extends Seeder
                             12
                         ),
                         recordedBy: $admin,
-                        transactionReference: 'DEMO-CREDIT-'.$customer->customer_number,
+                        transactionReference: self::mpesaCode('credit-'.$customer->customer_number),
                         notes: 'DEMO: payment with unallocated credit'
                     );
 
@@ -218,7 +217,7 @@ class DemoPaymentSeeder extends Seeder
                  * DEMO-0369 -> DEMO-0393
                  *
                  * 25 customers:
-                 * ALL FOUR BILLS COMPLETELY UNPAID.
+                 * EVERY BILL COMPLETELY UNPAID.
                  * -------------------------------------------------
                  */
                 if ($number <= 393) {
@@ -265,8 +264,17 @@ class DemoPaymentSeeder extends Seeder
             method: 'MPESA',
             paidAt: $paidAt,
             recordedBy: $admin,
-            transactionReference: 'DEMO-'.$bill->bill_number,
+            transactionReference: self::mpesaCode('bill-'.$bill->bill_number),
             notes: 'DEMO: full bill payment'
         );
+    }
+
+    /**
+     * A demo M-Pesa code in the real shape (10 letters and digits, as PaymentService requires), stable for the
+     * same seed so a re-run reuses it. "DM" marks it as demo data.
+     */
+    private static function mpesaCode(string $seed): string
+    {
+        return 'DM'.strtoupper(substr(hash('sha256', $seed), 0, 8));
     }
 }

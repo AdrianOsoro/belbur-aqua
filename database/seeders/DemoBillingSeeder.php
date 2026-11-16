@@ -19,7 +19,8 @@ class DemoBillingSeeder extends Seeder
             throw new RuntimeException('DemoBillingSeeder cannot run in production.');
         }
 
-        DB::transaction(function () {
+        $created = 0;
+        DB::transaction(function () use (&$created) {
 
             $admin = User::query()->firstOrFail();
             $readingService = app(ReadingService::class);
@@ -80,7 +81,19 @@ class DemoBillingSeeder extends Seeder
                 $currentReading =
                     (float) $installation->initial_reading;
 
+                // Billing starts with the connection's own first month and the meter's installation month
+                // (ReadingService refuses earlier months), so a demo connection that began in, say,
+                // August is billed from August only. Without this the seeder stopped on its first such row.
+                $startsFrom = max(
+                    $installation->connection->connected_at !== null
+                        ? Carbon::parse((string) $installation->connection->connected_at)->format('Y-m') : '0000-00',
+                    $installation->installed_at->format('Y-m'),
+                );
+
                 foreach ($periods as $period) {
+                    if ($period->format('Y-m') < $startsFrom) {
+                        continue;
+                    }
 
                     /*
                      * Generate realistic variation.
@@ -108,6 +121,7 @@ class DemoBillingSeeder extends Seeder
                         ->copy()
                         ->endOfMonth();
 
+                    $created++;
                     $readingService->record(
                         installation: $installation,
                         billingPeriod: $period,
@@ -126,7 +140,7 @@ class DemoBillingSeeder extends Seeder
         });
 
         $this->command->info(
-            'Created 1,600 DEMO readings and bills.'
+            'Created '.number_format($created).' DEMO readings and bills.'
         );
     }
 }
