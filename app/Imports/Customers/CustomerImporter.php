@@ -47,10 +47,10 @@ final class CustomerImporter
 
     /**
      * Columns whose bad value is left out (with a note) rather than skipping the customer: ones the import does
-     * not act on, and the phone (a number Excel stored as a number lost its leading zero; the customer is
+     * not act on (an opening reading's date only decides whether the go-live checklist may confirm it in bulk), and the phone (a number Excel stored as a number lost its leading zero; the customer is
      * imported without a phone, to be added on their page).
      */
-    private const OPTIONAL_FIELDS = ['OpeningArrears', 'Phone', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote'];
+    private const OPTIONAL_FIELDS = ['OpeningArrears', 'OpeningReadingDate', 'Phone', 'ReconnectedDate', 'DisconnectedBy', 'DisconnectedNote'];
 
     public const CREATE = 'CREATE';
 

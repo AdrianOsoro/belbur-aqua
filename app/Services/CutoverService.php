@@ -85,6 +85,12 @@ class CutoverService
 
             $previous = (string) $installation->initial_reading;
             $changed = Decimal::compare($previous, $reading, 4) !== 0;
+            // An old opening reading kept as it is: its first bill charges all the water used since, so it takes a
+            // reason ("meter checked 14 Nov: unchanged"). A corrected one already needs a reason.
+            $date = app(CutoverChecklist::class)->readingDate($customer);
+            if (! $changed && blank($reason) && CutoverChecklist::readingTooOld($date)) {
+                throw ValidationException::withMessages(['openingReading' => (string) CutoverChecklist::readingDateProblem($date)]);
+            }
             if ($changed) {
                 if ($installation->readings()->exists()) {
                     throw ValidationException::withMessages(['openingReading' => 'Readings are already recorded against this meter, so its opening reading can no longer change. Use Reading Corrections instead.']);

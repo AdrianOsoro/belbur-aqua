@@ -4,6 +4,7 @@ namespace App\Queries;
 
 use App\Models\Bill;
 use App\Models\SmsMessage;
+use App\Services\ConsumptionCheck;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
@@ -66,7 +67,7 @@ final class BillTextInbox
             ->leftJoin('zones as z', 'z.name', '=', 'c.zone')
             ->where('m.kind', 'bill_issued')->where('m.status', SmsMessage::HELD)
             ->select('m.id', 'm.body', 'm.phone', 'm.edited_at', 'm.error', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
-                'b.consumption', 'b.total_charges', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
+                'b.consumption', 'b.months_covered', 'b.total_charges', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
                 'c.connection_number', 'c.zone', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
             // The usual use for as many months as this bill covers: a catch-up bill was flagged as "unusually high".
             ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption) * GREATEST(b.months_covered, 1)'), 'usual')
@@ -152,7 +153,8 @@ final class BillTextInbox
         $usual = $usual === null ? null : (float) $usual * max(1, (int) $bill->months_covered);
 
         return $this->warning((object) [
-            'consumption' => $bill->consumption, 'usual' => $usual, 'is_estimated' => $reading->is_estimated,
+            'consumption' => $bill->consumption, 'months_covered' => $bill->months_covered, 'previous_reading' => $bill->previous_reading,
+            'usual' => $usual, 'is_estimated' => $reading->is_estimated,
             'no_photo' => $reading->no_photo, 'edited_at' => null, 'customer_id' => null,
         ]) !== null;
     }
@@ -173,6 +175,9 @@ final class BillTextInbox
             $used == 0.0 && $usual !== null && $usual > 0 => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.',
             $usual !== null && $usual > 0 && $used < $usual * self::DROP_FACTOR && $usual - $used >= self::SPIKE_MIN => 'Unusually low: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
             (bool) ($row->no_photo ?? false) => 'No photo of the meter: check the reading looks right before sending.',
+            // (A first bill measured from an out-of-date opening reading charges every m³ since: the most likely cause.)
+            $usual === null && $used > ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1)) => 'First bill on this meter, and high: '.Decimal::format((string) $used, 1).' m³, more than the '
+                .(ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1))).' m³ expected. Check the opening reading it was measured from'.(isset($row->previous_reading) ? ' ('.Decimal::quantity((string) $row->previous_reading).')' : '').'.',
             $usual === null => 'First bill on this meter: no earlier use to compare with.',
             default => null,
         };

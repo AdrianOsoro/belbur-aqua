@@ -462,7 +462,8 @@ new class extends Component
                             {{-- (Not the opening-balance note when the refusal is shown on this row already: it was said twice.) --}}
                             @foreach ($review['attention'][$customer->id] ?? [] as $reason)
                                 @continue($refusedRow === $customer->id && $errors->has('openingBalance') && str_starts_with($reason, 'Opening balance:'))
-                                <div class="mt-1 text-xs text-amber-700">{{ $reason }}</div>
+                                {{-- (Wrapped: table cells do not, and one long note pushed the reading and balance off screen.) --}}
+                                <div class="mt-1 max-w-xs whitespace-normal text-xs text-amber-700">{{ $reason }}</div>
                             @endforeach
                         </td>
                         <td data-label="Opening reading" class="space-y-2">
@@ -492,12 +493,17 @@ new class extends Component
                                             @endif
                                         </div>
                                     @else
+                                        {{-- When it was read: an old opening reading bills every m³ since on the first bill. --}}
+                                        @php($readingTooOld = \App\Queries\CutoverChecklist::readingTooOld($customer->opening_reading_date))
+                                        <div @class(['max-w-xs whitespace-normal text-xs', 'text-zinc-500' => ! $readingTooOld && $customer->opening_reading_date !== null, 'font-medium text-amber-800' => $readingTooOld || $customer->opening_reading_date === null])>
+                                            {{ $customer->opening_reading_date !== null ? 'Read '.\Carbon\CarbonImmutable::parse($customer->opening_reading_date)->format('j M Y').($readingTooOld ? ': over '.\App\Queries\CutoverChecklist::READING_MAX_AGE_DAYS.' days ago. Enter the latest reading, or give a reason to keep it.' : '') : 'No reading date in the import file: check it is the latest reading.' }}
+                                        </div>
                                         <div class="flex flex-wrap items-start gap-2">
                                             <flux:input wire:model="openingReadings.{{ $installation->id }}" class="w-44 min-w-44" aria-label="Opening reading" />
                                             <flux:button size="sm" wire:click="verifyReading({{ $installation->id }}, null, true)">Verify</flux:button>
                                         </div>
-                                        @if (($openingReadings[$installation->id] ?? (string) $installation->initial_reading) !== (string) $installation->initial_reading)
-                                            <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="Reason for the change" class="w-72" />
+                                        @if ($readingTooOld || ($openingReadings[$installation->id] ?? (string) $installation->initial_reading) !== (string) $installation->initial_reading)
+                                            <flux:input wire:model="readingReasons.{{ $installation->id }}" placeholder="{{ $readingTooOld ? 'Reason' : 'Reason for the change' }}" class="w-72" aria-label="Reason" />
                                         @endif
                                         {{-- (On the row: it was printed only below the table, off-screen.) --}}
                                         @if ($errorInstallationId === $installation->id)
