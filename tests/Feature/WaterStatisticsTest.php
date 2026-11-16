@@ -17,6 +17,7 @@ use App\Services\SourceReadingService;
 use App\Support\ChartScale;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -38,6 +39,36 @@ beforeEach(function () {
         ]);
         app(ReadingService::class)->record($installation, Carbon::parse($period), Carbon::parse($period)->endOfMonth(), $m3, $this->admin);
     };
+});
+
+it('bins usage by the live tariff bands, prices the lost water, and judges collections on a month that is due', function () {
+    // The live workbook's tariff (Tariff sheet): the band's rate applies to the whole month's use.
+    $tariff = TariffSchedule::sole();
+    $tariff->brackets()->delete();
+    foreach ([[0, 3.9999, 95], [4, 6.9999, 125], [7, 10.9999, 155], [11, 15.9999, 175], [16, 20.9999, 195], [21, null, 225]] as [$min, $max, $rate]) {
+        $tariff->brackets()->create(['min_consumption' => $min, 'max_consumption' => $max, 'rate_per_m3' => $rate]);
+    }
+    SourceMeter::query()->whereIn('code', ['EXTRACTION', 'DOMESTIC'])->update(['installed_on' => '2026-09-01']);
+    $this->sources->recordMonth(['EXTRACTION' => '40', 'DOMESTIC' => '0'], Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), $this->agent);
+    $this->sources->recordMonth(['EXTRACTION' => '70', 'DOMESTIC' => '0'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
+    ($this->bill)('1', 'North', '2026-09-01', '12');   // 12 m³ at KES 175
+    ($this->bill)('2', 'South', '2026-09-01', '3');    // 3 m³ at KES 95
+    ($this->bill)('3', 'North', '2026-10-01', '5');    // 5 m³ at KES 125
+    // September's bills were issued in October and are past due; October's are not due yet.
+    DB::table('bills')->where('billing_period', '2026-09-01')->update(['due_date' => '2026-10-20']);
+    app(PaymentService::class)->recordAndAllocate(Customer::where('customer_number', 'CUS-WS1')->sole(), null, '2100.00', 'CASH', now(), $this->admin);
+
+    $bands = app(WaterBalance::class)->usageBands(Carbon::parse('2026-09-01'));
+    expect(collect($bands)->pluck('label')->all())->toBe(['0–4', '4–7', '7–11', '11–16', '16–21', '21+'])
+        ->and(collect($bands)->pluck('bills')->all())->toBe([1, 0, 0, 1, 0, 0])
+        ->and($bands[3]['title'])->toBe('11 to under 16 m³ (KES 175 per m³)');
+
+    // October: 30 m³ pumped (70 − 40), 5 billed, so 25 m³ lost; worth 25 × KES 125 = KES 3,125 at the month's charge.
+    $this->actingAs($this->admin)->get(route('admin.reports.water', ['month' => '2026-10']))->assertOk()
+        ->assertSeeText('about KES 3,100 of water at this month\'s average of KES 125 per m³')
+        ->assertSeeInOrder(['Bills paid, September', '88.1%'])   // 2,100 of 2,385: September is due
+        ->assertSeeText('October so far: 0.0% (due by')
+        ->assertSee('What the lost water cost, by month')->assertSee('Bills paid, by bill month');
 });
 
 it('matches the workbook water balance: September without a bulk meter, October with one', function () {
@@ -138,7 +169,7 @@ it('shows the water statistics with charts, data tables and the month\'s money',
         ->assertSee('Where the water went in October 2026')
         ->assertSee('Extracted and billed, last 1 month')
         ->assertSeeInOrder(['Water billed by zone', 'North', '12.0 m³', 'South', '3.0 m³'])
-        ->assertSeeInOrder(['How much households used', 'Under 5', '10–15'])
+        ->assertSeeInOrder(['How much households used', '0–5', '10–15']) // a flat-rate tariff: the fixed bands
         ->assertSee('Show as a table');
 
     // With no source readings at all, the page explains what to do instead of showing empty loss figures.

@@ -13,6 +13,9 @@ const DESIGN_RULE_RED_BOXES = 0;
 // The two allowed plain tables: source readings' wide-screen table (a meter agent screen, which has no admin.css;
 // phones get a list instead) and chart/table, the compact "show as a table" twin of every chart.
 const DESIGN_RULE_PLAIN_TABLES = 2;
+// Hand-written "KES " amounts: only where a component cannot go (a <select> option, a confirm button label, a toast
+// string) or a sentence a test pins word for word.
+const DESIGN_RULE_HANDWRITTEN_KES = 7;
 
 /** @return array<string, string> relative path => contents, for every Blade view except printed documents */
 function designRuleViews(): array
@@ -119,6 +122,11 @@ it('builds messages with x-ui.notice, not hand-made red boxes', function () {
     $hits = designRuleHits('/class="[^"]*\bborder-red-\d+[^"]*\bbg-red-50\b|class="[^"]*\bbg-red-50\b[^"]*\bborder-red-\d+/',
         fn (string $path): bool => ! str_starts_with($path, 'components/ui/'));
     expect(count($hits))->toBeLessThanOrEqual(DESIGN_RULE_RED_BOXES, designRuleMessage('Use <x-ui.notice variant="error">; '.count($hits).' found, '.DESIGN_RULE_RED_BOXES.' allowed.', $hits));
+});
+
+it('shows amounts with x-ui.money, not hand-written "KES " text', function () {
+    $hits = designRuleHits('/KES \\{\\{|\'KES \'\\./', fn (string $path): bool => ! str_starts_with($path, 'components/ui/'));
+    expect(count($hits))->toBeLessThanOrEqual(DESIGN_RULE_HANDWRITTEN_KES, designRuleMessage('Use <x-ui.money :amount="…" /> (add whole for whole shillings); '.count($hits).' found, '.DESIGN_RULE_HANDWRITTEN_KES.' allowed.', $hits));
 });
 
 it('lists rows in stacked ba-tables, so phones get cards instead of a sideways scroll', function () {

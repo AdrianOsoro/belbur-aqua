@@ -4,12 +4,15 @@ namespace App\Queries;
 
 use App\Enums\BillStatus;
 use App\Models\SourceMeter;
+use App\Models\TariffSchedule;
+use App\Services\BillingService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Where the water went each month, and how the money followed it.
@@ -47,14 +50,14 @@ final class WaterBalance
 
     public const FIRM_SHARED = 10;
 
-    /** @var list<array{min: int, max: int|null, label: string}> household use per bill, in m³ */
+    /** @var list<array{min: int, max: int|null}> household use per bill, in m³ */
     public const USAGE_BANDS = [
-        ['min' => 0, 'max' => 5, 'label' => 'Under 5'],
-        ['min' => 5, 'max' => 10, 'label' => '5–10'],
-        ['min' => 10, 'max' => 15, 'label' => '10–15'],
-        ['min' => 15, 'max' => 20, 'label' => '15–20'],
-        ['min' => 20, 'max' => 30, 'label' => '20–30'],
-        ['min' => 30, 'max' => null, 'label' => '30 or more'],
+        ['min' => 0, 'max' => 5],
+        ['min' => 5, 'max' => 10],
+        ['min' => 10, 'max' => 15],
+        ['min' => 15, 'max' => 20],
+        ['min' => 20, 'max' => 30],
+        ['min' => 30, 'max' => null],
     ];
 
     /** @var array<string, array<string, int>> meter code => [period => months its volume covers, when more than one] */
@@ -161,7 +164,7 @@ final class WaterBalance
     /**
      * Money billed for a month's water and how much of it has been paid.
      *
-     * @return list<array{period: CarbonImmutable, bills: int, paidBills: int, billed: string, paid: string, outstanding: string}>
+     * @return list<array{period: CarbonImmutable, bills: int, paidBills: int, billed: string, paid: string, outstanding: string, dueBy: CarbonImmutable|null, due: bool, chargePerM3: float|null}>
      */
     public function billing(CarbonInterface $from, CarbonInterface $to): array
     {
@@ -171,11 +174,11 @@ final class WaterBalance
             ->leftJoin('payment_allocations', 'payment_allocations.bill_id', '=', 'bills.id')
             ->where('bills.status', '<>', BillStatus::Void->value)
             ->whereBetween('bills.billing_period', [$from->toDateString(), $to->toDateString()])
-            ->groupBy('bills.id', 'bills.billing_period', 'bills.total_charges')
-            ->selectRaw('bills.billing_period, bills.total_charges, LEAST(COALESCE(SUM(payment_allocations.amount), 0), bills.total_charges) AS paid');
+            ->groupBy('bills.id', 'bills.billing_period', 'bills.total_charges', 'bills.due_date', 'bills.consumption_charge', 'bills.consumption')
+            ->selectRaw('bills.billing_period, bills.total_charges, bills.due_date, bills.consumption_charge, bills.consumption, LEAST(COALESCE(SUM(payment_allocations.amount), 0), bills.total_charges) AS paid');
         $rows = DB::query()->fromSub($perBill, 'b')
             ->groupBy('billing_period')
-            ->selectRaw('billing_period, COUNT(*) AS bills, COUNT(*) FILTER (WHERE paid >= total_charges) AS paid_bills, SUM(total_charges) AS billed, SUM(paid) AS paid')
+            ->selectRaw('billing_period, COUNT(*) AS bills, COUNT(*) FILTER (WHERE paid >= total_charges) AS paid_bills, SUM(total_charges) AS billed, SUM(paid) AS paid, MAX(due_date) AS due_by, SUM(consumption_charge) AS water_charge, SUM(consumption) AS m3')
             ->get()->keyBy(fn ($row) => CarbonImmutable::parse($row->billing_period)->toDateString());
 
         $months = [];
@@ -190,6 +193,13 @@ final class WaterBalance
                 'billed' => $billedAmount,
                 'paid' => $paid,
                 'outstanding' => Decimal::subtract($billedAmount, $paid),
+                // The last due date of the month's bills: until it has passed, "paid so far" is not a collection rate.
+                'dueBy' => $dueBy = ($row?->due_by !== null ? CarbonImmutable::parse((string) $row->due_by) : null),
+                // Every bill of the month past its due date: only then is "paid" a collection rate (one rule,
+                // used by the tile, the collection chart and the "so far" line).
+                'due' => $row !== null && (int) $row->bills > 0 && $dueBy !== null && $dueBy->lt(BusinessDate::today()),
+                // The water charge (no standing fees) per m³ billed: what a lost m³ would have earned this month.
+                'chargePerM3' => ($row !== null && (float) $row->m3 > 0) ? round((float) $row->water_charge / (float) $row->m3, 2) : null,
             ];
         }
 
@@ -199,7 +209,10 @@ final class WaterBalance
     /**
      * Water billed in a month by zone, largest first.
      *
-     * @return list<array{zone: string, m3: string, connections: int}>
+     * Each zone also gets its use per connection billed: totals alone hid a zone using four times as much per
+     * household as another (live data, October 2026).
+     *
+     * @return list<array{zone: string, m3: string, connections: int, perConnection: float}>
      */
     public function byZone(CarbonInterface $period): array
     {
@@ -211,29 +224,62 @@ final class WaterBalance
             ->selectRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone') AS zone, SUM(bills.consumption) AS m3, COUNT(DISTINCT bills.connection_id) AS connections")
             ->orderByDesc('m3')
             ->get()
-            ->map(fn ($row) => ['zone' => (string) $row->zone, 'm3' => Decimal::normalize((string) $row->m3, 4), 'connections' => (int) $row->connections])
+            ->map(fn ($row) => ['zone' => (string) $row->zone, 'm3' => Decimal::normalize((string) $row->m3, 4), 'connections' => (int) $row->connections,
+                'perConnection' => (int) $row->connections > 0 ? round((float) $row->m3 / (int) $row->connections, 1) : 0.0])
             ->all());
     }
 
     /**
-     * How many households fell into each usage band in a month.
+     * How many households fell into each usage band in a month. The bands are the domestic tariff's own brackets,
+     * counted over the bills charged under that tariff (so other categories' bills are not called "households at
+     * the domestic rate"), with the same inclusive bracket rule as billing; the chart then also says how many
+     * households paid each rate. With no such tariff, or one with fewer than three rates, fixed bands are used.
      *
-     * @return list<array{label: string, bills: int}>
+     * @return list<array{label: string, title: string, bills: int, rate: string|null}>
      */
     public function usageBands(CarbonInterface $period): array
     {
+        $month = CarbonImmutable::parse($period->toDateString())->startOfMonth();
+        try {
+            $tariff = app(BillingService::class)->findTariff($month, 'DOMESTIC')->load(['brackets' => fn ($q) => $q->orderBy('min_consumption')]);
+        } catch (ValidationException) {
+            $tariff = null;
+        }
+        $byTariff = $tariff !== null && $tariff->brackets->count() >= 3;
         $consumptions = DB::table('bills')->where('status', '<>', BillStatus::Void->value)
-            ->whereDate('billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
+            ->whereDate('billing_period', $month->toDateString())
+            ->when($byTariff, fn ($q) => $q->where('tariff_schedule_id', $tariff->id))
             ->pluck('consumption')
             ->map(fn ($m3) => Decimal::normalize((string) $m3, 4));
 
-        $bands = [];
-        foreach (self::USAGE_BANDS as $band) {
-            $bands[] = ['label' => $band['label'], 'bills' => $consumptions->filter(fn (string $m3) => Decimal::compare($m3, (string) $band['min'], 4) >= 0
-                && ($band['max'] === null || Decimal::compare($m3, (string) $band['max'], 4) < 0))->count()];
+        if (! $byTariff) {
+            return array_map(fn (array $band) => [
+                'label' => Decimal::quantity((string) $band['min']).($band['max'] === null ? '+' : '–'.Decimal::quantity((string) $band['max'])),
+                'title' => $band['max'] === null ? $band['min'].' m³ or more' : ($band['min'] === 0 ? 'Under '.$band['max'].' m³' : $band['min'].' to under '.$band['max'].' m³'),
+                'bills' => $consumptions->filter(fn (string $m3) => Decimal::compare($m3, (string) $band['min'], 4) >= 0
+                    && ($band['max'] === null || Decimal::compare($m3, (string) $band['max'], 4) < 0))->count(),
+                'rate' => null,
+            ], self::USAGE_BANDS);
         }
 
-        return $bands;
+        return array_values($tariff->brackets->map(function ($bracket) use ($consumptions) {
+            $min = Decimal::normalize((string) $bracket->min_consumption, 4);
+            $max = $bracket->max_consumption === null ? null : Decimal::normalize((string) $bracket->max_consumption, 4);
+            $from = Decimal::quantity($min);
+            // A bracket ending at 3.9999 reads "0–4" (under 4); one ending at 5 reads "0–5" (up to 5).
+            $to = $max === null ? null : Decimal::quantity(str_ends_with($max, '.9999') ? Decimal::add($max, '0.0001', 4) : $max);
+            $limit = $max === null ? null : TariffSchedule::bandLimit($max);
+            $rate = Decimal::normalize((string) $bracket->rate_per_m3);
+            // Whole shillings print without ".00"; a rate such as 162.50 keeps its cents.
+            $rateText = str_ends_with($rate, '.00') ? Decimal::format($rate, 0) : Decimal::format($rate);
+
+            return [
+                'label' => $to === null ? $from.'+' : $from.'–'.$to,
+                'title' => ($limit === null ? $from.' m³ or more' : (Decimal::compare($min, '0', 4) === 0 ? ucfirst($limit) : $from.' to '.$limit)).' (KES '.$rateText.' per m³)',
+                'bills' => $consumptions->filter(fn (string $m3) => Decimal::compare($m3, $min, 4) >= 0 && ($max === null || Decimal::compare($m3, $max, 4) <= 0))->count(),
+                'rate' => $rate,
+            ];
+        })->all());
     }
 
     /**

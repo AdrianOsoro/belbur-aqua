@@ -10,7 +10,7 @@ kept coming back. See ADR-0001.
 | Error on one field | Nothing: a labelled `flux:input`/`select`/`textarea` prints its own. Otherwise `<flux:error name="…" />` directly under the field. | red `flux:text`; the same error printed twice |
 | Short confirmation after an action | `$this->dispatch('toast', message: …, type: 'success')` | `Flux::toast` |
 | Anything that moves money, deletes, or texts customers | `<x-ui.confirm>`: validate, then `Flux::modal(name)->show()`, with the row in a `#[Locked]` property. The dialog says who, what and how much. | `wire:confirm`, `confirm()` |
-| An amount | `<x-ui.money :amount="…" />` (add `balance` for owed or credit) | `number_format((float) …)`, a hand-written `'KES '.` |
+| An amount | `<x-ui.money :amount="…" />` (add `balance` for owed or credit, `whole` for whole shillings in headlines and sentences) | `number_format((float) …)`, a hand-written `'KES '.` |
 | A status | `<x-ui.status-badge :status="…" />`; add new codes to its map | your own coloured pill |
 | A number tile, or a filter tile | `<x-ui.stat label="…" hint="…" tone="danger" :pressed="…" wire:click="…">42</x-ui.stat>` | a hand-made `rounded-xl border p-4` box |
 | Nothing to show | `<x-ui.empty title="…">One line on what to do.</x-ui.empty>` | a bare line of grey text |
