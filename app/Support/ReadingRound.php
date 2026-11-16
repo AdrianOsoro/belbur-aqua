@@ -46,6 +46,23 @@ final class ReadingRound
         return $day->startOfMonth();
     }
 
+    /**
+     * The round a reading taken on $day belongs to by the reading day alone (not whether a month was closed since:
+     * that changed the answer for a reading taken long ago). Before the reading day, the previous month.
+     */
+    public static function roundOf(CarbonInterface $day): CarbonImmutable
+    {
+        $day = CarbonImmutable::parse($day->toDateString(), BusinessDate::timezone());
+
+        return $day->day < self::cutoffDay() ? $day->startOfMonth()->subMonth() : $day->startOfMonth();
+    }
+
+    /** The day month $month's round starts (its reading day): a reading taken before it is for an earlier month. */
+    public static function startsOn(CarbonInterface $month): CarbonImmutable
+    {
+        return self::month($month)->day(self::cutoffDay());
+    }
+
     /** Whether the month's reading round is done: from the reading day of the following month. */
     public static function isDone(CarbonInterface $month): bool
     {

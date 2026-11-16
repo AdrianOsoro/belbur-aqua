@@ -20,7 +20,9 @@ It only reads the workbook, and writes two files to `storage/app/private/go-live
 
 The command prints the agreed opening balances total. That is the control total the go-live checklist asks for.
 
-Read the meters again just before go-live and add that month to the workbook first. The checklist only confirms an opening reading in bulk if it is at most 35 days old.
+Read and bill the latest month in the workbook first. The checklist only confirms an opening reading in bulk if it is at most 35 days old.
+
+**The first bill is for the round after the opening reading's.** The importer keeps each meter's `OpeningReadingDate` (`meter_installations.initial_reading_on`), and the reading round decides which month that reading belongs to (`ReadingRound::roundOf`: before the reading day, default the 25th, it is the previous month's). For example, a reading dated 2 November is October's, which the sheet already billed. So the app neither lists nor accepts an October reading for that meter, and its first bill is November's, read from 25 November. A meter last read in August starts in September, and its first bill covers every month since, with a standing fee for each. An undated import keeps the earlier rule: billing starts from the round it was imported in.
 
 ## Flow: Upload → Review → Import
 
@@ -47,7 +49,9 @@ After importing, **Customer Management → Go-live checklist** (`/admin/customer
 
 - **Opening reading:** confirm each active meter's opening reading, the baseline for its first bill. It can be corrected, with a reason, only while no reading has been recorded against that meter.
   - **Reading date:** each reading shows the date the import file gave it (`OpeningReadingDate`).
-  - **Old readings:** a reading more than 35 days old (`CutoverChecklist::READING_MAX_AGE_DAYS`) is confirmed as it stands only with a reason, such as "meter checked 14 Nov: unchanged". Otherwise, enter the meter's latest reading.
+  - **Old readings:** a reading more than 35 days old (`CutoverChecklist::READING_MAX_AGE_DAYS`) is confirmed as it stands only with a reason.
+    - **Not read since** (the sheet billed nothing after it): keep it. Its first bill covers every month since.
+    - **Billed after that date:** enter that latest billed reading. A replaced old or undated reading is dated today. A recent reading corrected for a typo keeps the file's date.
 - **Opening balance:** confirm the reconciled balance once, prefilled from the spreadsheet's `OpeningArrears`. Positive posts an `OPENING_BALANCE`, negative a `CREDIT_ADJUSTMENT`, zero just records the confirmation; each carries the page's "reconciled from" note and date. Later changes are ordinary account adjustments.
 
 Both steps are recorded once each in `cutover_events` (enforced by unique indexes), and the page shows overall progress.

@@ -37,9 +37,10 @@ beforeEach(function () {
         $installation = MeterInstallation::create([
             'connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => "M-BULK-{$suffix}", 'status' => 'INSTALLED'])->id,
             'installed_at' => '2024-08-09', 'initial_reading' => $reading, 'created_by' => $this->admin->id,
+            // Read last week, as go-live:prepare dates it (an undated or old reading is kept out of the batch).
+            'initial_reading_on' => BusinessDate::today()->subDays(7)->toDateString(),
         ]);
-        // Read last week, as go-live:prepare dates it (an undated or old reading is kept out of the batch).
-        $values = ['CustomerID' => $customer->legacy_customer_id, 'OpeningArrears' => $arrears, 'OpeningReadingDate' => BusinessDate::today()->subDays(7)->toDateString()];
+        $values = ['CustomerID' => $customer->legacy_customer_id, 'OpeningArrears' => $arrears];
         CustomerImportRow::query()->create([
             'batch_id' => $this->batch->id, 'source_row' => (int) $suffix + 3, 'category' => 'READY', 'legacy_customer_id' => $customer->legacy_customer_id,
             'fingerprint' => hash('sha256', $suffix), 'source_values' => $values, 'source_types' => [], 'normalized_values' => $values, 'issues' => [],
@@ -102,7 +103,7 @@ it('confirms every matching step only once the spreadsheet total agrees', functi
 
     $page->assertSee('Nothing left to confirm in bulk.')
         ->set('show', 'attention')->assertSee('Bulk 04')->assertDontSee('Bulk 01')
-        ->assertSee('No opening arrears in the spreadsheet');
+        ->assertSee('No opening arrears in the import file');
 });
 
 it('refuses a batch that changed after it was reviewed', function () {
@@ -239,28 +240,48 @@ it('confirms the matching steps in the background, and says so until it is done'
 
 it('keeps undated and old opening readings out of the batch, and asks a reason to keep an old one', function () {
     // Owes: read 60 days ago (the live sheet's OpeningReading was June's). Credit: no date (an older import file).
-    $date = fn (string $legacyId, ?string $value) => CustomerImportRow::query()->where('legacy_customer_id', $legacyId)->get()
-        ->each(fn (CustomerImportRow $row) => $row->update(['normalized_values' => ['OpeningReadingDate' => $value] + $row->normalized_values]));
     $old = BusinessDate::today()->subDays(60);
-    $date($this->owes->legacy_customer_id, $old->toDateString());
-    $date($this->credit->legacy_customer_id, null);
+    $this->owesMeter->update(['initial_reading_on' => $old->toDateString()]);
+    $this->creditMeter->update(['initial_reading_on' => null]);
 
     $review = app(CutoverChecklist::class)->review();
     expect(array_keys($review['readings']))->toBe([$this->smallMeter->id])
-        ->and($review['attention'][$this->owes->id])->toBe(['Opening reading dated '.$old->format('j M Y').', more than 35 days ago: its first bill would charge all the water used since. Enter the meter\'s latest reading, or give a reason to keep this one.'])
+        ->and($review['attention'][$this->owes->id])->toBe(['Opening reading dated '.$old->format('j M Y').', more than 35 days ago. Not read since? Keep it with a reason: its first bill covers every month since. Billed after that date? Enter that latest billed reading.'])
         ->and($review['attention'][$this->credit->id])->toBe(['Opening reading has no date in the import file: check it is the meter\'s latest reading, then verify it on its own.'])
         // Their balances wait too: a customer needing attention is confirmed by hand.
         ->and(array_keys($review['balances']))->toBe([$this->small->id]);
 
     // The page says when each was read.
     Livewire::test('admin.customers.cutover')
-        ->assertSee('Read '.$old->format('j M Y').': over 35 days ago. Enter the latest reading, or give a reason to keep it.')
-        ->assertSee('No reading date in the import file: check it is the latest reading.')
+        ->assertSee('Read '.$old->format('j M Y').': over 35 days ago. Keep it with a reason if not read since, or enter the latest billed reading.')
+        ->assertSee('No reading date in the import file: check it is the latest billed reading.')
         ->assertSee('Read '.BusinessDate::today()->subDays(7)->format('j M Y'));
 
     // Kept as it stands only with a reason; an undated one can be verified on its own.
     $cutover = app(CutoverService::class);
     expect(fn () => $cutover->verifyOpeningReading($this->owesMeter, '10.5000', $this->admin))->toThrow(ValidationException::class, 'more than 35 days ago')
         ->and($cutover->verifyOpeningReading($this->owesMeter, '10.5000', $this->admin, 'Meter checked 14 Nov: unchanged (house empty)')->reason)->toBe('Meter checked 14 Nov: unchanged (house empty)')
-        ->and($cutover->verifyOpeningReading($this->creditMeter, '10.5000', $this->admin)->confirmed_value)->toBe('10.5000');
+        ->and($cutover->verifyOpeningReading($this->creditMeter, '10.5000', $this->admin)->confirmed_value)->toBe('10.5000')
+        // Kept: the first bill covers every month since that reading.
+        ->and($this->owesMeter->refresh()->initial_reading_on->toDateString())->toBe($old->toDateString());
+});
+
+it('dates an old opening reading replaced on the checklist today, and a recent one fixed for a typo keeps its date', function () {
+    $this->owesMeter->update(['initial_reading_on' => BusinessDate::today()->subDays(60)->toDateString()]);
+    $cutover = app(CutoverService::class);
+
+    $cutover->verifyOpeningReading($this->owesMeter, '18.2500', $this->admin, 'Latest billed reading, October');
+    $cutover->verifyOpeningReading($this->smallMeter, '10.0500', $this->admin, 'Typo in the sheet');
+
+    expect($this->owesMeter->refresh()->initial_reading_on->toDateString())->toBe(BusinessDate::today()->toDateString())
+        ->and($this->smallMeter->refresh()->initial_reading_on->toDateString())->toBe(BusinessDate::today()->subDays(7)->toDateString());
+});
+
+it('starts from the note the last balance was confirmed with, so one more row needs no retyping', function () {
+    Livewire::test('admin.customers.cutover')->assertSet('balanceSource', '');
+
+    app(CutoverService::class)->confirmOpeningBalance($this->owes, '1400.25', now(), $this->admin, 'LIVE workbook, go-live:prepare 20 Nov — differs from the spreadsheet (KES 1,500.25): paid 100 on 19 Nov');
+
+    // (Without the "differs" part: that was about one customer.)
+    Livewire::test('admin.customers.cutover')->assertSet('balanceSource', 'LIVE workbook, go-live:prepare 20 Nov');
 });

@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon $installed_at
  * @property Carbon|null $removed_at
  * @property numeric-string $initial_reading
+ * @property Carbon|null $initial_reading_on the date an imported opening reading was read (null: fitted in the app)
  * @property numeric-string|null $final_reading
  */
 class MeterInstallation extends Model
@@ -26,6 +27,7 @@ class MeterInstallation extends Model
         'meter_id',
         'installed_at',
         'initial_reading',
+        'initial_reading_on',
         'removed_at',
         'final_reading',
         'removal_reason',
@@ -37,6 +39,7 @@ class MeterInstallation extends Model
         return [
             'installed_at' => 'date',
             'removed_at' => 'date',
+            'initial_reading_on' => 'date',
             'initial_reading' => 'decimal:4',
             'final_reading' => 'decimal:4',
         ];

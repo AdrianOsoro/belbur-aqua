@@ -13,6 +13,7 @@ use App\Models\TariffBracket;
 use App\Models\TariffSchedule;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -177,15 +178,19 @@ class BillingService
      */
     public function firstBillableMonth(Connection $connection): ?CarbonImmutable
     {
-        $installation = MeterInstallation::query()->where('connection_id', $connection->id)->orderBy('installed_at')->orderBy('id')->first(['installed_at', 'created_at']);
+        $installation = MeterInstallation::query()->where('connection_id', $connection->id)->orderBy('installed_at')->orderBy('id')->first(['installed_at', 'created_at', 'initial_reading_on']);
         if ($installation === null) {
             return null;
         }
         $months = array_filter([
             $installation->installed_at->format('Y-m'),
-            // The starting reading is the one entered then (an imported meter's is the spreadsheet's last, and a
-            // connection added by hand for an existing customer starts from the reading entered that day).
-            $installation->created_at?->timezone(BusinessDate::timezone())->format('Y-m'),
+            // The starting reading is the one entered then (a connection added by hand for an existing customer
+            // starts from the reading entered that day). An imported one dated in the file is that reading's round:
+            // its first bill is for the round after (2 November's reading is October's, billed in the sheet), and a
+            // meter last read in August is billed from September, every month since in its first bill.
+            $installation->initial_reading_on !== null
+                ? ReadingRound::roundOf($installation->initial_reading_on)->addMonth()->format('Y-m')
+                : $installation->created_at?->timezone(BusinessDate::timezone())->format('Y-m'),
             $connection->connected_at !== null ? CarbonImmutable::parse((string) $connection->connected_at)->format('Y-m') : null,
         ]);
 

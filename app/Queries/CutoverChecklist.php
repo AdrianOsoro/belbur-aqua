@@ -53,7 +53,7 @@ final class CutoverChecklist
     {
         return match (true) {
             $date === null => 'Opening reading has no date in the import file: check it is the meter\'s latest reading, then verify it on its own.',
-            self::readingTooOld($date) => 'Opening reading dated '.CarbonImmutable::parse($date)->format('j M Y').', more than '.self::READING_MAX_AGE_DAYS.' days ago: its first bill would charge all the water used since. Enter the meter\'s latest reading, or give a reason to keep this one.',
+            self::readingTooOld($date) => 'Opening reading dated '.CarbonImmutable::parse($date)->format('j M Y').', more than '.self::READING_MAX_AGE_DAYS.' days ago. Not read since? Keep it with a reason: its first bill covers every month since. Billed after that date? Enter that latest billed reading.',
             default => null,
         };
     }
@@ -125,7 +125,6 @@ final class CutoverChecklist
             $customer->setAttribute('verified_installation_ids', $events->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_READING)->pluck('meter_installation_id')->all());
             $customer->setAttribute('source_arrears', $arrears[$customer->legacy_customer_id] ?? null);
             $customer->setAttribute('source_arrears_raw', $this->rawArrears[$customer->legacy_customer_id] ?? null);
-            $customer->setAttribute('opening_reading_date', $this->readingDates[$customer->legacy_customer_id] ?? null);
         });
 
         return $page;
@@ -186,7 +185,7 @@ final class CutoverChecklist
             if ($amount === null) {
                 $attention[$customer->id][] = ($this->rawArrears[(string) $customer->legacy_customer_id] ?? null) !== null
                     ? 'The spreadsheet\'s arrears could not be read as an amount: enter the balance, or 0 if nothing is owed.'
-                    : 'No opening arrears in the spreadsheet: enter the balance, or 0 if nothing is owed.';
+                    : 'No opening arrears in the import file: enter the balance (go-live:prepare leaves it blank when the sheet and its payments disagree; the reconciliation report has both), or 0 if nothing is owed.';
             } elseif ($edit !== null && $this->decimal($edit, 2) !== $amount) {
                 $attention[$customer->id][] = 'Opening balance changed from the spreadsheet.';
             } elseif ($customer->status !== 'ACTIVE' && Decimal::compare($amount, '0') !== 0 && ! $this->typedAs($customer->id, $amount, $handTyped)) {
@@ -202,20 +201,19 @@ final class CutoverChecklist
             $sortKey[$customer->id] = $amount === null ? null : ltrim($amount, '-');
         }
 
-        $legacyIds = $customers->pluck('legacy_customer_id', 'id');
         $readings = [];
         foreach ($this->activeInstallations()->whereNotExists(fn ($query) => $query->selectRaw('1')->from('cutover_events')
             ->whereColumn('cutover_events.meter_installation_id', 'meter_installations.id')
             ->where('cutover_events.type', CutoverEvent::OPENING_READING))
             ->orderBy('meter_installations.id')
-            ->get(['meter_installations.id', 'meter_installations.initial_reading', 'connections.customer_id']) as $installation) {
+            ->get(['meter_installations.id', 'meter_installations.initial_reading', 'meter_installations.initial_reading_on', 'connections.customer_id']) as $installation) {
             $pending[(int) $installation->customer_id] = true;
             $imported = Decimal::normalize((string) $installation->initial_reading, 4);
             $edit = $readingEdits[$installation->id] ?? null;
             if ($edit !== null && $this->decimal($edit, 4) !== $imported) {
                 $attention[$installation->customer_id][] = 'Opening reading changed: give a reason and verify it on its own.';
                 $sortKey[$installation->customer_id] ??= null;
-            } elseif (($problem = self::readingDateProblem($this->readingDates[(string) ($legacyIds[$installation->customer_id] ?? '')] ?? null)) !== null) {
+            } elseif (($problem = self::readingDateProblem($installation->initial_reading_on !== null ? (string) $installation->initial_reading_on : null)) !== null) {
                 // Undated (an older import file) or old: confirmed one by one, never in a batch nobody looked at.
                 $attention[$installation->customer_id][] = $problem;
                 $sortKey[$installation->customer_id] ??= null;
@@ -317,20 +315,6 @@ final class CutoverChecklist
     /** @var array<string, string|null> the spreadsheet's OpeningArrears text when it was not a readable amount */
     private array $rawArrears = [];
 
-    /** @var array<string, string|null> the import file's OpeningReadingDate (Y-m-d), by legacy ID */
-    private array $readingDates = [];
-
-    /** The date the import file gives for this customer's opening reading (Y-m-d), or null when it gives none. */
-    public function readingDate(Customer $customer): ?string
-    {
-        if ($customer->legacy_customer_id === null) {
-            return null;
-        }
-        $this->sourceArrears([(string) $customer->legacy_customer_id]);
-
-        return $this->readingDates[(string) $customer->legacy_customer_id] ?? null;
-    }
-
     /** The spreadsheet's arrears for one customer, as an amount (null when not given or not an amount). */
     public function sheetArrears(Customer $customer): ?string
     {
@@ -342,8 +326,7 @@ final class CutoverChecklist
     }
 
     /**
-     * The spreadsheet OpeningArrears for each legacy ID (and its OpeningReadingDate, kept aside), from the upload
-     * that actually created the customer.
+     * The spreadsheet OpeningArrears for each legacy ID, from the upload that actually created the customer.
      * A file only previewed later (never imported) must not change the balance the go-live confirm posts.
      *
      * @param  array<int, string>  $legacyIds
@@ -367,7 +350,6 @@ final class CutoverChecklist
             ->get(['customer_import_rows.legacy_customer_id', 'customer_import_rows.normalized_values', 'customer_import_rows.source_values'])
             ->each(function (CustomerImportRow $row) use (&$arrears): void {
                 $arrears[(string) $row->legacy_customer_id] = $row->normalized_values['OpeningArrears'] ?? null;
-                $this->readingDates[(string) $row->legacy_customer_id] = $row->normalized_values['OpeningReadingDate'] ?? null;
                 // What the sheet said when it could not be read as an amount ("500/=", "see notes").
                 $raw = trim((string) ($row->source_values['OpeningArrears'] ?? ''));
                 $this->rawArrears[(string) $row->legacy_customer_id] = $arrears[(string) $row->legacy_customer_id] === null && $raw !== '' ? mb_substr($raw, 0, 60) : null;

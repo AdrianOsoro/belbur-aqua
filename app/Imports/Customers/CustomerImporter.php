@@ -37,7 +37,7 @@ use Throwable;
  * Re-running is safe: customers are matched on their unique legacy CustomerID, so a second run
  * skips rows that already exist and only fills in a missing service.
  *
- * @phpstan-type ServicePlan array{connectedAt:string, zone:?string, address:?string, meterNumber:string, initialReading:string, status:string, disconnectedDate:?string, disconnectedReason:?string, disconnectedNotes:?string}
+ * @phpstan-type ServicePlan array{connectedAt:string, zone:?string, address:?string, meterNumber:string, initialReading:string, initialReadingOn:?string, status:string, disconnectedDate:?string, disconnectedReason:?string, disconnectedNotes:?string}
  * @phpstan-type RowPlan array{source_row:int, legacy_customer_id:?string, name:?string, phone:?string, meter:?string, action:string, customer_id:?int, customer_number:?string, service:?ServicePlan, errors:list<string>, notes:list<string>}
  */
 final class CustomerImporter
@@ -513,6 +513,8 @@ final class CustomerImporter
             // manual form, search and the readings filter look it up exactly).
             'meterNumber' => mb_strtoupper((string) preg_replace('/\s+/u', '', (string) $meter)),
             'initialReading' => $values['OpeningReading'],
+            // When it was read: the first bill is for the round after that reading's (ReadingRound::roundOf).
+            'initialReadingOn' => $values['OpeningReadingDate'] ?? null,
             'status' => $status,
             'disconnectedDate' => $values['DisconnectedDate'],
             'disconnectedReason' => $values['DisconnectedReason'],
@@ -586,6 +588,7 @@ final class CustomerImporter
             'address' => $service['address'],
             'meterNumber' => $service['meterNumber'],
             'initialReading' => $service['initialReading'],
+            'initialReadingOn' => $service['initialReadingOn'],
         ], $actor, historical: true);
 
         if ($service['status'] === 'DISCONNECTED') {
