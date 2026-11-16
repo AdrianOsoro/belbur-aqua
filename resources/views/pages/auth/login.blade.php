@@ -1,6 +1,6 @@
-<x-layouts::auth :title="__('Log in')">
+<x-layouts::auth :title="__('Sign in')">
     <div class="flex flex-col gap-6">
-        <x-auth-header :title="__('Log in to your account')" :description="__('Use the email and password your administrator gave you.')" />
+        <x-auth-header :title="__('Sign in to Belbur Aqua')" :description="__('Use the email and password your administrator gave you.')" />
 
         <!-- Session Status -->
         <x-auth-session-status class="text-center" :status="session('status')" />
@@ -46,7 +46,7 @@
 
             <div class="flex items-center justify-end">
                 <flux:button variant="primary" type="submit" class="w-full" data-test="login-button">
-                    {{ __('Log in') }}
+                    {{ __('Sign in') }}
                 </flux:button>
             </div>
         </form>

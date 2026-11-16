@@ -10,7 +10,7 @@ setup('authenticate the dedicated fixture admin through the real login form', as
         await rememberSessionCookies(page.context());
         await page.getByLabel('Email address', { exact: true }).fill(admin.email);
         await page.getByLabel('Password', { exact: true }).fill(admin.password);
-        await page.getByRole('button', { name: 'Log in', exact: true }).click();
+        await page.getByRole('button', { name: 'Sign in', exact: true }).click();
         await expect(page).toHaveURL(/\/dashboard$/);
         await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
         await expect(page.locator('aside.ba-sidebar').getByText(admin.name, { exact: true })).toBeVisible();

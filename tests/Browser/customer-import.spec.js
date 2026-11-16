@@ -52,7 +52,7 @@ test('guests cannot access the customer import workspace', async ({ browser }) =
         const page = await context.newPage();
         await page.goto(`${baseURL}/admin/customers/import`);
         await expect(page).toHaveURL(/\/login$/);
-        await expect(page.getByRole('button', { name: 'Log in', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
         await expect(page.getByLabel('Customer workbook or CSV', { exact: true })).toHaveCount(0);
     } finally {
         try {
