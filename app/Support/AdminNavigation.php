@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\ApprovalRequest;
 use App\Models\MpesaTransaction;
 use App\Models\SmsMessage;
 use App\Models\WorkOrder;
@@ -31,6 +32,7 @@ final class AdminNavigation
                     ['admin.payments.mpesa', 'M-Pesa payments'],
                 ]),
                 self::item('admin.jobs.index', 'Jobs', 'wrench', ['admin.jobs.*']),
+                self::item('admin.approvals.index', 'Approvals', 'shield-check'),
                 self::hub('Messages', 'chat-bubble-left-right', [
                     ['admin.messages.index', 'All messages'],
                     ['admin.messages.bills', 'Bill texts to approve'],
@@ -155,6 +157,7 @@ final class AdminNavigation
     {
         return Cache::remember('admin-navigation-badges', 60, fn () => array_filter([
             'admin.jobs.index' => WorkOrder::query()->open()->count(),
+            'admin.approvals.index' => ApprovalRequest::query()->where('status', ApprovalRequest::PENDING)->count(),
             'admin.payments.mpesa' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW])->count(),
             'admin.messages.bills' => SmsMessage::query()->where('kind', 'bill_issued')->where('status', SmsMessage::HELD)
                 // Not texts for bills past their due date: they are skipped, not sent.

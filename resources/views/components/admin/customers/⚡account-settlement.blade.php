@@ -68,6 +68,16 @@ new class extends Component
         }
         // Accept "1,500" or "KES 1,500.00" as typed; anything unreadable goes to the service unchanged and is refused there.
         $this->amount = Decimal::fromMoneyInput($this->amount) ?? $this->amount;
+        // A large one waits for the other administrator, who carries it out by approving it.
+        $approvals = app(\App\Services\ApprovalService::class);
+        if (Decimal::fromMoneyInput($this->amount) !== null && $approvals->needed($this->amount, Auth::user())) {
+            $approvals->request($this->mode === 'writeoff' ? 'WRITE_OFF' : 'REFUND', $customer, $this->amount, $this->reason, Auth::user(),
+                $this->mode === 'refund' ? ['method' => $this->method, 'reference' => trim($this->reference)] : []);
+            Flux::modal('account-settlement')->close();
+            $this->dispatch('toast', message: ($this->mode === 'writeoff' ? 'Write-off' : 'Refund').' of KES '.Decimal::format($this->amount).' sent to the other administrator to approve (see Approvals).', type: 'success');
+
+            return;
+        }
         try {
             if ($this->mode === 'writeoff') {
                 $service->writeOff($customer, $this->amount, $this->reason, Auth::user(), $this->operationKey);

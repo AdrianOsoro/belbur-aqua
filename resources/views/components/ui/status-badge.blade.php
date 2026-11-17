@@ -31,6 +31,7 @@
         // Jobs (App\Models\WorkOrder::STATUSES).
         'IN_PROGRESS' => [\App\Models\WorkOrder::STATUSES['IN_PROGRESS'], 'blue'],
         'DONE' => [\App\Models\WorkOrder::STATUSES['DONE'], 'green'],
+        'REJECTED' => ['Refused', 'red'],
         'CANCELLED' => [\App\Models\WorkOrder::STATUSES['CANCELLED'], 'zinc'],
         // Meters (App\Models\Meter::STATUSES).
         'AVAILABLE' => [\App\Models\Meter::STATUSES['AVAILABLE'], 'blue'],

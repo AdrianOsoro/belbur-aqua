@@ -48,6 +48,7 @@ final class Settings
         'billing.reconnection_fee' => ['group' => 'collections', 'label' => 'Reconnection fee (KES)', 'type' => 'money', 'rules' => ['required', 'regex:/^\d{1,7}(\.\d{1,2})?$/', 'numeric', 'min:0', 'max:1000000']],
         'billing.reading_cutoff_day' => ['group' => 'collections', 'label' => 'Reading round is done from this day of the month', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:28'],
             'help' => 'From this day, Billing run can estimate all missing readings and close the month. Before it, only single meters can be estimated.'],
+        'billing.approval_threshold' => ['group' => 'collections', 'label' => 'Write-offs, refunds and payment reversals of at least this much need the other administrator\'s approval (KES, 0 for never)', 'type' => 'money', 'rules' => ['required', 'regex:/^\d{1,7}(\.\d{1,2})?$/', 'numeric', 'min:0', 'max:1000000']],
         'billing.reread_flagged' => ['group' => 'collections', 'label' => 'Send a reading that looks wrong back to the meter agent to read again', 'type' => 'boolean', 'rules' => ['boolean']],
         'billing.estimation.history_bills' => ['group' => 'collections', 'label' => 'Estimates use the average of the last (bills)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:12']],
         'billing.estimation.max_consecutive' => ['group' => 'collections', 'label' => 'Most estimates in a row before a meter must be read', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:6']],

@@ -166,6 +166,7 @@ Route::middleware([
 
     Route::livewire('/settings', 'admin.settings.settings')->name('settings.index');
     Route::livewire('/jobs', 'admin.jobs.jobs')->name('jobs.index');
+    Route::livewire('/approvals', 'admin.approvals.approvals')->name('approvals.index');
     Route::livewire('/meters', 'admin.meters.meters')->name('meters.index');
     Route::livewire('/plant', 'admin.plant.plant-log')->name('plant.index');
     Route::livewire('/service-management/interruptions', 'admin.service-management.interruptions')->name('interruptions.index');
