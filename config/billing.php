@@ -14,6 +14,10 @@ return [
     // missing readings can be estimated all at once and the month can be closed (app/Support/ReadingRound.php).
     'reading_cutoff_day' => (int) env('BILLING_READING_CUTOFF_DAY', 25),
 
+    // A bill held because its reading looks wrong goes back to the meter agent to read again (a "Read again"
+    // list on their phone); the check closes the job with what the dial showed.
+    'reread_flagged' => (bool) env('BILLING_REREAD_FLAGGED', true),
+
     'estimation' => [
         'history_bills' => (int) env('BILLING_ESTIMATE_HISTORY_BILLS', 3),
         'max_consecutive' => (int) env('BILLING_ESTIMATE_MAX_CONSECUTIVE', 2),

@@ -70,6 +70,7 @@ class SmsMessage extends Model
         'system_alert' => 'System alert to staff',
         // Shown on Messages with a label and a filter (they appeared as "missed_reading").
         'missed_reading' => 'Meter could not be read',
+        'leak_alert' => 'Possible leak',
         'instalment_reminder' => 'Instalment reminder',
         'arrangement_agreed' => 'Payment plan agreed',
         'interruption_notice' => 'Supply interruption',

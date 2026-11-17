@@ -71,6 +71,9 @@ final class BillTextInbox
                 'c.connection_number', 'c.zone', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
             // The usual use for as many months as this bill covers: a catch-up bill was flagged as "unusually high".
             ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption) * GREATEST(b.months_covered, 1)'), 'usual')
+            // The meter agent's second look, when the reading was sent back to read again.
+            ->selectSub(DB::table('work_orders')->whereRaw("work_orders.source = CONCAT('reread:bill:', b.id)")->orderByDesc('work_orders.id')->limit(1)
+                ->selectRaw("CASE WHEN work_orders.status = 'DONE' THEN work_orders.outcome WHEN work_orders.status IN ('OPEN', 'IN_PROGRESS') THEN 'Sent back to the meter agent to read again.' END"), 'reread')
             ->selectRaw('(SELECT name FROM users WHERE users.id = r.recorded_by) AS read_by')
             ->selectRaw('('.self::NO_PHOTO_SQL.') AS no_photo')
             ->when($month !== '', fn (Builder $q) => $q->whereDate('b.billing_period', $month.'-01'))
@@ -139,10 +142,40 @@ final class BillTextInbox
      */
     public function needsReview(Bill $bill): bool
     {
+        return $this->reviewReason($bill) !== null;
+    }
+
+    /**
+     * Why a new bill's reading needs checking, as a code: estimated, high, first_high, zero, low, no_photo or first
+     * (null when it looks normal). Re-reads and leak alerts act on the code, not on the wording.
+     */
+    public function reviewReason(Bill $bill): ?string
+    {
+        return $this->review($bill)['code'];
+    }
+
+    /** The wording of reviewReason(), for a job or a note. */
+    public function reviewText(Bill $bill): string
+    {
+        return $this->review($bill)['text'] ?? 'The reading looks worth checking.';
+    }
+
+    /**
+     * The meter's usual use for a bill of this length (the average of its last three actual bills), or null when it
+     * has no history: what a leak alert compares with.
+     */
+    public function usualUse(Bill $bill): ?float
+    {
+        return $this->review($bill)['usual'];
+    }
+
+    /** @return array{code: ?string, text: ?string, usual: ?float} */
+    private function review(Bill $bill): array
+    {
         $reading = DB::table('meter_readings as r')->where('r.id', $bill->meter_reading_id)
             ->selectRaw('r.meter_installation_id, r.is_estimated, ('.self::NO_PHOTO_SQL.') AS no_photo')->first();
         if ($reading === null) {
-            return true;
+            return ['code' => 'first', 'text' => null, 'usual' => null];
         }
         $usual = DB::query()->fromSub(DB::table('bills as pb')
             ->join('meter_readings as pr', 'pr.id', '=', 'pb.meter_reading_id')
@@ -152,15 +185,23 @@ final class BillTextInbox
             ->orderByDesc('pb.billing_period')->limit(3)->selectRaw('pb.consumption / GREATEST(pb.months_covered, 1) AS consumption'), 'avg_bills')->avg('consumption');
         $usual = $usual === null ? null : (float) $usual * max(1, (int) $bill->months_covered);
 
-        return $this->warning((object) [
+        $assessed = $this->assess((object) [
             'consumption' => $bill->consumption, 'months_covered' => $bill->months_covered, 'previous_reading' => $bill->previous_reading,
             'usual' => $usual, 'is_estimated' => $reading->is_estimated,
             'no_photo' => $reading->no_photo, 'edited_at' => null, 'customer_id' => null,
-        ]) !== null;
+        ]);
+
+        return ['code' => $assessed['code'] ?? null, 'text' => $assessed['text'] ?? null, 'usual' => $usual];
     }
 
     /** Why a reading should be checked before its bill is texted, or null when it looks normal. */
     public function warning(\stdClass $row): ?string
+    {
+        return $this->assess($row)['text'] ?? null;
+    }
+
+    /** @return array{code: string, text: string}|null */
+    private function assess(\stdClass $row): ?array
     {
         $used = (float) $row->consumption;
         $usual = $row->usual === null ? null : (float) $row->usual;
@@ -169,17 +210,17 @@ final class BillTextInbox
         $changedSinceEdit = $row->edited_at !== null && self::accountChangedSince((int) $row->customer_id, $row->edited_at);
 
         return match (true) {
-            $changedSinceEdit => 'Edited before the account changed (a payment, a charge or a correction): the amounts in it may be out of date. Edit it again, or check before sending.',
-            (bool) $row->is_estimated => 'Estimated: the meter was not read.',
-            $usual !== null && $usual > 0 && $used >= $usual * self::SPIKE_FACTOR && $used - $usual >= self::SPIKE_MIN => 'Unusually high: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
+            $changedSinceEdit => ['code' => 'edited', 'text' => 'Edited before the account changed (a payment, a charge or a correction): the amounts in it may be out of date. Edit it again, or check before sending.'],
+            (bool) $row->is_estimated => ['code' => 'estimated', 'text' => 'Estimated: the meter was not read.'],
+            $usual !== null && $usual > 0 && $used >= $usual * self::SPIKE_FACTOR && $used - $usual >= self::SPIKE_MIN => ['code' => 'high', 'text' => 'Unusually high: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.'],
             // A high first bill, before "no photo": the meter agent sends none, and it hid this warning on every
             // first bill at go-live. (Measured from an out-of-date opening reading, it charges every m³ since.)
-            $usual === null && $used > ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1)) => 'First bill on this meter, and high: '.Decimal::format((string) $used, 1).' m³, more than the '
-                .(ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1))).' m³ expected. Check the opening reading it was measured from'.(isset($row->previous_reading) ? ' ('.Decimal::quantity((string) $row->previous_reading).')' : '').'.',
-            $used == 0.0 && $usual !== null && $usual > 0 => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.',
-            $usual !== null && $usual > 0 && $used < $usual * self::DROP_FACTOR && $usual - $used >= self::SPIKE_MIN => 'Unusually low: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.',
-            (bool) ($row->no_photo ?? false) => 'No photo of the meter: check the reading looks right before sending.',
-            $usual === null => 'First bill on this meter: no earlier use to compare with.',
+            $usual === null && $used > ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1)) => ['code' => 'first_high', 'text' => 'First bill on this meter, and high: '.Decimal::format((string) $used, 1).' m³, more than the '
+                .(ConsumptionCheck::NEW_METER_CEILING * max(1, (int) ($row->months_covered ?? 1))).' m³ expected. Check the opening reading it was measured from'.(isset($row->previous_reading) ? ' ('.Decimal::quantity((string) $row->previous_reading).')' : '').'.'],
+            $used == 0.0 && $usual !== null && $usual > 0 => ['code' => 'zero', 'text' => 'No water used, though this meter usually uses '.Decimal::format((string) $usual, 1).' m³.'],
+            $usual !== null && $usual > 0 && $used < $usual * self::DROP_FACTOR && $usual - $used >= self::SPIKE_MIN => ['code' => 'low', 'text' => 'Unusually low: '.Decimal::format((string) $used, 1).' m³ against a usual '.Decimal::format((string) $usual, 1).' m³.'],
+            (bool) ($row->no_photo ?? false) => ['code' => 'no_photo', 'text' => 'No photo of the meter: check the reading looks right before sending.'],
+            $usual === null => ['code' => 'first', 'text' => 'First bill on this meter: no earlier use to compare with.'],
             default => null,
         };
     }

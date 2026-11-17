@@ -41,6 +41,12 @@ new class extends Component
     /** What was just done, shown above the search list once the meter's form has closed. */
     public ?string $listMessage = null;
     public string $readingPurpose = 'BILLING';
+
+    /** The open "read again" job for the selected meter: this visit records a check reading, not a bill. */
+    #[Locked]
+    public ?int $rereadJobId = null;
+
+    public ?string $rereadNote = null;
     public ?string $billNumber = null;
     public string $missedReason = '';
 
@@ -164,6 +170,14 @@ new class extends Component
         $this->currentReading = '';
         $this->operationalContext = '';
         $this->notes = '';
+        // Sent back because its bill's reading looked wrong: read the dial again, as a check (no new bill).
+        $reread = app(\App\Services\MeterRereadService::class)->openFor($connectionId);
+        $this->rereadJobId = $reread?->id;
+        $this->rereadNote = $reread?->description;
+        if ($reread !== null) {
+            $this->readingPurpose = 'MONITORING';
+            $this->readingDate = \App\Support\BusinessDate::today()->toDateString();
+        }
         // Back up to the form with the reading box ready: after saving at the bottom of a long page, the
         // next meter opened with the screen still scrolled down at the recent readings.
         $this->dispatch('reading-form-opened');
@@ -181,6 +195,11 @@ new class extends Component
         $this->currentReading = '';
         $this->operationalContext = '';
         $this->notes = '';
+        $this->rereadJobId = null;
+        $this->rereadNote = null;
+        if (! Gate::allows('manage')) {
+            $this->readingPurpose = 'BILLING';
+        }
     }
 
     public function recordReading(ReadingService $readingService): void
@@ -221,6 +240,14 @@ new class extends Component
     private function applyAgentDefaults(): void
     {
         if (Gate::allows('manage')) {
+            return;
+        }
+        // A meter sent back to read again: a check reading, read today (the bill already exists).
+        if ($this->rereadJobId !== null) {
+            $this->readingPurpose = 'MONITORING';
+            $this->readingDate = \App\Support\BusinessDate::today()->toDateString();
+            $this->operationalContext = '';
+
             return;
         }
         // The month being read now (early next month bills the previous month), the same as the billing run.
@@ -322,6 +349,15 @@ new class extends Component
             $savedValue = str_contains($this->currentReading, '.') ? rtrim(rtrim($this->currentReading, '0'), '.') : $this->currentReading;
             $savedUse = $bill !== null ? ' ('.\App\Support\Decimal::format((string) $bill->consumption, 1).' m³ used)' : '';
             $this->currentReading = '';
+            // A meter read again: back to the list, saying the office will compare it with the bill.
+            if ($this->rereadJobId !== null) {
+                $name = $connection->customer?->name;
+                $this->clearSelection();
+                $this->listMessage = 'Saved the check reading for '.$name.'. The office will compare it with the bill.';
+                $this->dispatch('toast', message: $this->listMessage, type: 'success');
+
+                return;
+            }
             // Walking the round: straight on to the next meter.
             $saved = $this->successMessage;
             $doneName = $connection->customer?->name;
@@ -444,6 +480,11 @@ new class extends Component
             'typicalUse' => $activeInstallation ? $readings->typicalConsumption($activeInstallation) : null,
             // The walk list: this month's meters still to read, in zone and connection order.
             'routeMonth' => \App\Support\ReadingRound::openMonth(),
+            'rereads' => $selectedConnection === null && strlen(trim($this->search)) < 2
+                ? app(\App\Services\MeterRereadService::class)->open()->with(['customer:id,name', 'connection:id,address'])
+                    ->leftJoin('zones', 'zones.name', '=', 'work_orders.zone')->select('work_orders.*')
+                    ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('work_orders.id')->limit(50)->get()
+                : collect(),
             'stillToRead' => $selectedConnection === null && strlen(trim($this->search)) < 2
                 ? $billingRun->missingReadings(\App\Support\ReadingRound::openMonth(), 15, 'routePage')
                 : null,
@@ -522,6 +563,30 @@ new class extends Component
             </div>
 
         @elseif ($stillToRead)
+
+            @if ($rereads->isNotEmpty())
+                {{-- Bills held because the reading looked wrong: read these again first. --}}
+                <section aria-labelledby="reread-heading" class="space-y-3">
+                    <div class="flex flex-wrap items-baseline justify-between gap-2">
+                        <flux:heading level="2" id="reread-heading" size="lg">Read again</flux:heading>
+                        <flux:text>{{ $rereads->count() }} {{ Str::plural('meter', $rereads->count()) }} whose reading looked wrong</flux:text>
+                    </div>
+                    <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-amber-200 bg-white">
+                        @foreach ($rereads as $job)
+                            <li>
+                                <button type="button" wire:click="selectConnection({{ $job->connection_id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                                    <span class="min-w-0">
+                                        <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $job->customer?->name }}</span>
+                                        @if ($address = \App\Models\Connection::usableAddress($job->connection?->address))<span class="block text-sm text-zinc-700 wrap-anywhere">{{ $address }}</span>@endif
+                                        <span class="block text-sm text-zinc-500">{{ $job->title }}@if ($job->zone) · {{ $job->zone }}@endif</span>
+                                    </span>
+                                    <flux:icon name="chevron-right" class="size-5 shrink-0 text-zinc-400" />
+                                </button>
+                            </li>
+                        @endforeach
+                    </ul>
+                </section>
+            @endif
 
             <section aria-labelledby="route-heading" class="space-y-3">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -667,10 +732,18 @@ new class extends Component
         </x-ui.notice>
     @endif
 
+    @if ($rereadNote)
+        <x-ui.notice variant="warning"><strong>Read this meter again.</strong> {{ $rereadNote }}</x-ui.notice>
+    @endif
+
     @cannot('manage')
         {{-- Agents always record this month's billing reading, read today (enforced on save). --}}
         {{-- (And how many months it covers: a meter not read since August got a two-month bill under "Monthly bill for October".) --}}
+        @if ($rereadJobId)
+        <flux:text>Check reading · read today, {{ \App\Support\BusinessDate::today()->format('j M') }} · no new bill</flux:text>
+        @else
         <flux:text>Monthly bill for <strong>{{ \App\Support\ReadingRound::openMonth()->format('F Y') }}</strong>{{ ($covers = $this->monthsThisBillCovers()) > 1 ? ' · covers '.$covers.' months, since it was last billed' : '' }} · read today, {{ \App\Support\BusinessDate::today()->format('j M') }}</flux:text>
+        @endif
     @else
     <flux:radio.group wire:model.live="readingPurpose" label="What is this reading for?" variant="segmented">
         <flux:radio value="BILLING" label="Monthly bill" />

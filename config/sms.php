@@ -48,6 +48,7 @@ return [
         'arrangement_agreed' => 'Belbur Aqua: {name}, your payment plan is agreed: KES {total} in {count} instalments, the first KES {amount} due {first_due}. Keep paying new bills too. Pay to M-Pesa {pay}. Queries: {phone}',
         'instalment_reminder' => 'Belbur Aqua: {name}, your payment plan instalment of KES {amount} is due on {due}. Pay to M-Pesa {pay} to keep your plan. Queries: {phone}',
         // (A photo cannot be sent by SMS on ordinary plans: asking for one by text could not be done.)
+        'leak_alert' => 'Belbur Aqua: {name}, you used {used} m3 of water in {month}, far more than your usual {usual} m3. Please check taps, tanks, toilets and pipes for a leak. Queries: {phone}',
         'missed_reading' => 'Belbur Aqua: {name}, we could not read your water meter ({reason}). Please let us in on our next visit, so your bill is not estimated. Queries: {phone}',
         'interruption_notice' => 'Belbur Aqua: {name}, water to {zones} will be off from {start}{until} for {cause}. Queries: {phone}',
         // Air in the pipes can keep taps dry for a while after a repair: say what to do then.
@@ -73,6 +74,7 @@ return [
         'arrangement_agreed' => (bool) env('SMS_SEND_ARRANGEMENT_AGREED', true),
         'interruption_notice' => (bool) env('SMS_SEND_INTERRUPTION_NOTICE', true),
         'missed_reading' => (bool) env('SMS_SEND_MISSED_READING', true),
+        'leak_alert' => (bool) env('SMS_SEND_LEAK_ALERT', true),
         'supply_restored' => (bool) env('SMS_SEND_SUPPLY_RESTORED', true),
         'instalment_reminder' => (bool) env('SMS_SEND_INSTALMENT_REMINDER', true),
     ],

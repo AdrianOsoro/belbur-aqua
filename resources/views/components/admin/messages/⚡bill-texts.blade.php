@@ -431,6 +431,7 @@ new #[Title('Bill texts to approve')] class extends Component
                             <td data-label="Check" class="min-w-56 max-w-80 !whitespace-normal">
                                 @if ($text->warning)
                                     <span class="text-xs font-medium text-amber-800">{{ $text->warning }}</span>
+                                    @if ($text->reread)<span class="mt-1 block text-xs text-zinc-700">{{ $text->reread }}</span>@endif
                                 @else
                                     <span class="text-xs text-green-700">Looks right</span>
                                 @endif

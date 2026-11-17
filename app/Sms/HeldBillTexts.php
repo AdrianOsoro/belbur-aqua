@@ -4,6 +4,7 @@ namespace App\Sms;
 
 use App\Models\SmsMessage;
 use App\Models\User;
+use App\Services\MeterRereadService;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -83,8 +84,13 @@ final class HeldBillTexts
     public function skip(User $actor, Builder $held, int $id, string $where): bool
     {
         $actor = Staff::admin($actor);
+        $subject = (clone $held)->whereKey($id)->value('subject');
+        $skipped = (clone $held)->whereKey($id)->update(SmsMessage::skipped('Not sent: skipped by '.$actor->name.' when '.$where.'.')) > 0;
+        if ($skipped) {
+            app(MeterRereadService::class)->withdrawForSubject(is_string($subject) ? $subject : null, 'Not needed: the bill text was skipped.');
+        }
 
-        return (clone $held)->whereKey($id)->update(SmsMessage::skipped('Not sent: skipped by '.$actor->name.' when '.$where.'.')) > 0;
+        return $skipped;
     }
 
     /**
