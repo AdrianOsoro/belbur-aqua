@@ -14,7 +14,12 @@ test('critical admin workspaces and customer account navigation keep the same Li
         fixtures.customers.owing.name,
     );
     await expect(page.locator('main')).toContainText('12,500.00');
-    await expect(page.locator('main')).toContainText(`${fixtures.prefix}-owing`);
+    // The tabs load when first opened: the opening balance's reference is on the Statement tab.
+    await page.getByRole('tab', { name: 'Statement', exact: true }).click();
+    // Each part of a tab loads as it scrolls into view: scroll down to the statement table.
+    await page.locator('#panel-statement').hover();
+    await page.mouse.wheel(0, 1500);
+    await expect(page.locator('#panel-statement')).toContainText(`${fixtures.prefix}-owing`);
     await wireNavigate(page, page.locator('main').getByRole('link', { name: 'Customers', exact: true }),
         `/admin/customers?search=${encodeURIComponent(fixtures.customers.owing.number)}`, 'Customers');
 
