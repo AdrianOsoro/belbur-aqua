@@ -264,6 +264,25 @@ final class CollectionsWorklist
             ->orderByDesc('overdue')->orderBy('id')->limit($limit)->get();
     }
 
+    /**
+     * How many are due and not yet on the field list, and the most overdue of them, in one query (the count is
+     * a window over all of them, taken before the limit).
+     *
+     * @return array{0: int, 1: Collection<int, \stdClass>}
+     */
+    public function unsentWithCount(int $limit = 10): array
+    {
+        $rows = $this->whereNotSent(DB::query()->fromSub($this->dueForDisconnection(), 'due'))
+            ->select('due.*')->selectRaw('COUNT(*) OVER () AS unsent_total')
+            ->orderByDesc('overdue')->orderBy('id')->limit($limit)->get();
+        $total = (int) ($rows->first()->unsent_total ?? 0);
+        $rows->each(function (\stdClass $row): void {
+            unset($row->unsent_total);
+        });
+
+        return [$total, $rows];
+    }
+
     private function whereNotSent(Builder $query): Builder
     {
         return $query->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('work_orders as w')

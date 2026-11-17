@@ -375,33 +375,34 @@ new class extends CustomerEditingComponent
             </div>
         </div>
 
+        {{-- The tabs below load the first time they are opened ("lazy"): building all of them up front was half the page's work. --}}
         <div x-show="tab === 'statement'" x-cloak role="tabpanel" id="panel-statement" aria-labelledby="tab-statement" class="space-y-6">
-            <livewire:admin.billing.account-summary :customer-id="$customer->id" :key="'account-summary-'.$customer->id" />
-            <livewire:admin.billing.account-statement :customer-id="$customer->id" :key="'account-statement-'.$customer->id" />
+            <livewire:admin.billing.account-summary :customer-id="$customer->id" :key="'account-summary-'.$customer->id" lazy />
+            <livewire:admin.billing.account-statement :customer-id="$customer->id" :key="'account-statement-'.$customer->id" lazy />
         </div>
 
         <div x-show="tab === 'bills'" x-cloak role="tabpanel" id="panel-bills" aria-labelledby="tab-bills">
-            <livewire:admin.billing.account-bills :customer-id="$customer->id" :key="'account-bills-'.$customer->id" />
+            <livewire:admin.billing.account-bills :customer-id="$customer->id" :key="'account-bills-'.$customer->id" lazy />
         </div>
 
         <div x-show="tab === 'payments'" x-cloak role="tabpanel" id="panel-payments" aria-labelledby="tab-payments">
-            <livewire:admin.billing.account-payments :customer-id="$customer->id" :key="'account-payments-'.$customer->id" />
+            <livewire:admin.billing.account-payments :customer-id="$customer->id" :key="'account-payments-'.$customer->id" lazy />
         </div>
 
         <div x-show="tab === 'connections'" x-cloak role="tabpanel" id="panel-connections" aria-labelledby="tab-connections">
-            <livewire:admin.customers.customer-connections :customer-id="$customer->id" :key="'account-connections-'.$customer->id" />
+            <livewire:admin.customers.customer-connections :customer-id="$customer->id" :key="'account-connections-'.$customer->id" lazy />
         </div>
 
         <div x-show="tab === 'adjustments'" x-cloak role="tabpanel" id="panel-adjustments" aria-labelledby="tab-adjustments">
-            <livewire:admin.billing.record-account-adjustment :customer-id="$customer->id" :key="'account-adjustment-'.$customer->id" />
+            <livewire:admin.billing.record-account-adjustment :customer-id="$customer->id" :key="'account-adjustment-'.$customer->id" lazy />
         </div>
 
         <div x-show="tab === 'messages'" x-cloak role="tabpanel" id="panel-messages" aria-labelledby="tab-messages">
-            <livewire:admin.billing.customer-messages :customer-id="$customer->id" :key="'account-messages-'.$customer->id" />
+            <livewire:admin.billing.customer-messages :customer-id="$customer->id" :key="'account-messages-'.$customer->id" lazy />
         </div>
 
         <div x-show="tab === 'history'" x-cloak role="tabpanel" id="panel-history" aria-labelledby="tab-history">
-            <livewire:admin.customers.customer-history :customer-id="$customer->id" :key="'account-history-'.$customer->id" />
+            <livewire:admin.customers.customer-history :customer-id="$customer->id" :key="'account-history-'.$customer->id" lazy />
         </div>
     </div>
 

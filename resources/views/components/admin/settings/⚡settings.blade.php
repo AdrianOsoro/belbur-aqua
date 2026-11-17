@@ -271,7 +271,7 @@ new #[Title('Settings')] class extends Component
                 <div class="divide-y rounded-lg border text-sm" aria-label="Automations">
                     @foreach (\App\Support\Automation::definitions() as $name => $auto)
                         @php($on = \App\Support\Automation::enabled($name))
-                        @php($last = \App\Support\Automation::lastRun($name))
+                        @php($last = ($lastRuns ??= \App\Support\Automation::lastRuns())[$name] ?? null)
                         <div class="space-y-1 px-3 py-2" wire:key="automation-{{ $name }}">
                             <div class="flex items-center justify-between gap-2">
                                 <span class="font-medium">{{ $auto['label'] }}</span>
