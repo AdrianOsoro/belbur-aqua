@@ -56,6 +56,17 @@ new class extends Component
         ], ['transferToId.required' => 'Choose the customer the payment belongs to.']);
 
         $payment = Payment::query()->where('customer_id', $this->customerId)->findOrFail($this->paymentId);
+        // A large one waits for the other administrator, who carries it out by approving it.
+        $approvals = app(\App\Services\ApprovalService::class);
+        if ($approvals->needed((string) $payment->amount, Auth::user())) {
+            $approvals->request($this->mode === 'move' ? 'TRANSFER' : 'REVERSAL', Customer::query()->findOrFail($this->customerId), (string) $payment->amount, $this->reason, Auth::user(),
+                $this->mode === 'move' ? ['to_customer_id' => $this->transferToId] : [], $payment);
+            session()->flash('payment-status', 'Payment '.$payment->payment_number.' sent to the other administrator to approve (see Approvals).');
+            Flux::modal('payment-correction')->close();
+            $this->reset('paymentId', 'reason', 'customerSearch', 'transferToId');
+
+            return;
+        }
         if ($this->mode === 'move') {
             $moved = $service->transfer($payment, Customer::query()->findOrFail($this->transferToId), Auth::user(), $this->reason);
             session()->flash('payment-status', 'Payment moved to '.$moved->customer->customer_number.' as '.$moved->payment_number.'.');

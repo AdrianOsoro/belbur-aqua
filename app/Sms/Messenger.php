@@ -18,6 +18,7 @@ use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
+use App\Services\MeterRereadService;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -288,6 +289,11 @@ final class Messenger
         foreach ($messages as $message) {
             if ($message->status === SmsMessage::HELD && $this->sendWaiting($message, SmsMessage::HELD)) {
                 $sent++;
+                // An approved bill with high use: the customer is told it may be a leak.
+                if ($message->kind === 'bill_issued') {
+                    app(CustomerNotifications::class)->leakAlertForSubject($message->subject);
+                    app(MeterRereadService::class)->withdrawForSubject($message->subject, 'Not needed: the bill text was approved and sent.');
+                }
             }
         }
 

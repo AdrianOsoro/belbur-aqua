@@ -128,10 +128,30 @@ final class Automation
     public static function lastRun(string $name): ?object
     {
         $row = DB::table('automation_runs')->where('automation', $name)->orderByDesc('id')->first();
-        if ($row === null) {
-            return null;
+
+        return $row === null ? null : self::runFromRow($row);
+    }
+
+    /**
+     * The last run of every automation, in one query.
+     *
+     * @return array<string, object{started_at: CarbonImmutable, finished_at: ?CarbonImmutable, failed: bool, summary: ?string}>
+     */
+    public static function lastRuns(): array
+    {
+        $rows = DB::table('automation_runs')->selectRaw('DISTINCT ON (automation) automation, started_at, finished_at, failed, summary')
+            ->orderBy('automation')->orderByDesc('id')->get();
+        $runs = [];
+        foreach ($rows as $row) {
+            $runs[(string) $row->automation] = self::runFromRow($row);
         }
 
+        return $runs;
+    }
+
+    /** @return object{started_at: CarbonImmutable, finished_at: ?CarbonImmutable, failed: bool, summary: ?string} */
+    private static function runFromRow(\stdClass $row): object
+    {
         return (object) [
             'started_at' => CarbonImmutable::parse($row->started_at, 'UTC'),
             'finished_at' => $row->finished_at ? CarbonImmutable::parse($row->finished_at, 'UTC') : null,
@@ -151,11 +171,12 @@ final class Automation
         $problems = [];
         // Runs logged since: right after an upgrade nothing has run yet, which is not a problem until each has had time to.
         $logSince = ($first = DB::table('automation_runs')->min('started_at')) !== null ? CarbonImmutable::parse($first, 'UTC') : null;
+        $lastRuns = self::lastRuns();
         foreach (self::definitions() as $name => $definition) {
             if (! self::enabled($name)) {
                 continue;
             }
-            $last = self::lastRun($name);
+            $last = $lastRuns[$name] ?? null;
             if ($last?->failed) {
                 $problems['automation-'.$name] = $definition['label'].' (automatic) failed at '.$last->started_at->timezone(BusinessDate::timezone())->format('j M H:i').': '.$last->summary;
             } elseif ((bool) config('monitoring.expected') && $logSince !== null && $logSince->lt(now()->subHours($definition['max_hours']))

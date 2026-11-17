@@ -135,9 +135,9 @@ final class TodayChecklist
                 ->where('r.status', 'APPROVED')->orderBy('r.updated_at')->limit(self::ROWS)->get(['c.id', 'c.connection_number', 'cu.name', 'cu.customer_number', 'r.updated_at'])
                 ->map(fn ($row) => ['label' => $row->name, 'detail' => $row->customer_number.' · '.$row->connection_number.' · approved '.CarbonImmutable::parse($row->updated_at)->format('j M'), 'url' => route('admin.reconnections.index', ['connection' => $row->id])])->all());
 
-        $notSent = $this->collections->unsentCount();
+        [$notSent, $unsentRows] = $this->collections->unsentWithCount(self::ROWS);
         $add('disconnect', $notSent > 0, 'amber', 'no-symbol', $notSent.' '.($notSent > 1 ? 'customers meet' : 'customer meets').' the disconnection rule and '.($notSent > 1 ? 'are' : 'is').' not on the field list yet. Most overdue first:', 'Work through the list', route('admin.disconnections.index', ['due' => 'unsent', 'start' => 1]),
-            fn () => $this->collections->unsent(self::ROWS)
+            fn () => $unsentRows
                 ->map(fn ($row) => ['label' => $row->name, 'detail' => $row->customer_number.' · '.$money($row->overdue).' overdue since '.CarbonImmutable::parse($row->since)->format('j M Y'), 'url' => $row->connection_id ? route('admin.disconnections.index', ['due' => 'unsent', 'connection' => $row->connection_id]) : route('admin.billing.accounts.show', $row->id)])->all());
 
         $broken = PaymentArrangement::query()->where('status', PaymentArrangement::BROKEN)->where('ended_at', '>=', now()->subDays(7))->count();
@@ -151,7 +151,7 @@ final class TodayChecklist
         $missing = $readingMonth->equalTo($month) && $missingReadings !== null ? $missingReadings : $this->billingRun->summary($readingMonth, includeDisconnected: false)['missing_readings'];
         $daysLeft = (int) $today->diffInDays(ReadingRound::doneFrom($readingMonth)->startOfDay());
         $add('readings', $missing > 0 && $daysLeft <= 5, 'amber', 'clipboard-document-check', $missing.' '.($missing > 1 ? 'meters' : 'meter').' still unread for '.$readingMonth->format('F').', with '.$daysLeft.' '.($daysLeft === 1 ? 'day' : 'days').' left in the round. Read or estimate them.', 'Start reading', route('readings.record', ['start' => 1]),
-            fn () => collect($this->billingRun->missingReadings($readingMonth, self::ROWS)->items())
+            fn () => $this->billingRun->firstMissingReadings($readingMonth, self::ROWS)
                 ->map(fn ($row) => ['label' => $row->customer_name, 'detail' => $row->connection_number.($row->zone ? ' · '.$row->zone : '').($row->missed_reason ? ' · not read: '.MissedReading::label($row->missed_reason) : ''), 'url' => route('readings.record', ['connection' => $row->id])])->all());
 
         // The month before the one being read: its round is over. The calendar month before used to be asked

@@ -228,7 +228,14 @@ class ReadingService
             ]);
             $reading->forceFill(['operational_context' => $operationalContext])->save();
 
-            return $readingPurpose === 'MONITORING' ? null : $this->billingService->createBill($reading, $previousReading);
+            if ($readingPurpose === 'MONITORING') {
+                // A check asked for because the bill's reading looked wrong: record what the dial showed on that job.
+                app(MeterRereadService::class)->recordResult($reading, $recordedBy);
+
+                return null;
+            }
+
+            return $this->billingService->createBill($reading, $previousReading);
         });
     }
 

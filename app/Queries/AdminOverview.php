@@ -98,7 +98,7 @@ final class AdminOverview
             // Counted as on the Customers page: active customers with a disconnected connection.
             'disconnected' => Customer::query()->where('status', 'ACTIVE')
                 ->whereHas('connections', fn ($q) => $q->where('status', 'DISCONNECTED'))->count(),
-            'toRead' => collect($this->billingRun->missingReadings($month, self::WORKLIST_SIZE)->items()),
+            'toRead' => $this->billingRun->firstMissingReadings($month, self::WORKLIST_SIZE),
             'overdueAccounts' => $overdue,
             'overdueCount' => $overdueCount,
             'overdueTotal' => $overdueTotal,

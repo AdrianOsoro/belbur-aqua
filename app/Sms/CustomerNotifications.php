@@ -10,14 +10,17 @@ use App\Models\PaymentArrangement;
 use App\Models\PaymentArrangementInstalment;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
+use App\Models\User;
 use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
+use App\Services\MeterRereadService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\PaymentInstructions;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -37,10 +40,50 @@ final class CustomerNotifications
         $this->safely('bill_issued', function () use ($bill) {
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
             // Held for review, or only when it looks worth checking (a normal bill texts the customer straight away).
+            $reason = app(BillTextInbox::class)->reviewReason($bill);
             $hold = (bool) config('sms.bill_review', true)
-                && (! config('sms.bill_review_flagged_only', true) || app(BillTextInbox::class)->needsReview($bill));
+                && (! config('sms.bill_review_flagged_only', true) || $reason !== null);
             $this->messenger->queue($customer, 'bill_issued', $this->billBody($bill), 'bill:'.$bill->id, hold: $hold);
+            // A reading that looks wrong goes back to the meter agent; its text waits meanwhile.
+            if ($hold && in_array($reason, MeterRereadService::REASONS, true) && ($actor = Auth::user()) instanceof User) {
+                app(MeterRereadService::class)->raise($bill, 'Held: '.app(BillTextInbox::class)->reviewText($bill), $actor);
+            }
+            // Sent straight away with high use (texts not held for review): the leak alert goes with it.
+            if (! $hold && $reason === 'high') {
+                $this->leakAlert($bill);
+            }
         });
+    }
+
+    /**
+     * A bill whose use was far above the meter's usual: tell the customer, who may have a leak they cannot see.
+     * Sent once per bill, when its (reviewed) bill text goes out.
+     */
+    public function leakAlert(Bill $bill): void
+    {
+        $this->safely('leak_alert', function () use ($bill) {
+            $bill = $bill->fresh() ?? $bill;
+            $inbox = app(BillTextInbox::class);
+            // Checked again now: a corrected reading may no longer be high.
+            if ($inbox->reviewReason($bill) !== 'high' || ($usual = $inbox->usualUse($bill)) === null) {
+                return;
+            }
+            $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
+            $body = $this->render('leak_alert', $customer, [
+                '{used}' => Decimal::format((string) $bill->consumption, 1),
+                '{usual}' => Decimal::format(number_format($usual, 4, '.', ''), 1),
+                '{month}' => $bill->billing_period->format('F Y'),
+            ]);
+            $this->messenger->queue($customer, 'leak_alert', $body, 'leak:bill:'.$bill->id);
+        });
+    }
+
+    /** The leak alert for a bill text that has just gone out after review (subject "bill:N"). */
+    public function leakAlertForSubject(?string $subject): void
+    {
+        if (preg_match('/\Abill:(\d+)\z/', (string) $subject, $match) === 1 && ($bill = Bill::query()->find((int) $match[1])) !== null) {
+            $this->leakAlert($bill);
+        }
     }
 
     /**

@@ -11,6 +11,7 @@ use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /** What a billing month looks like: bills issued and connections still awaiting their billing reading. */
@@ -63,6 +64,23 @@ final class BillingRun
      */
     public function missingReadings(CarbonInterface $month, int $perPage = 25, string $pageName = 'missingPage', bool $includeDisconnected = false): LengthAwarePaginator
     {
+        return $this->missingReadingsRows($month, $includeDisconnected)->paginate($perPage, pageName: $pageName);
+    }
+
+    /**
+     * The first unread meters in walk-list order, without counting them all (the caller has the count from
+     * summary()): what the dashboard lists.
+     *
+     * @return Collection<int, \stdClass>
+     */
+    public function firstMissingReadings(CarbonInterface $month, int $limit): Collection
+    {
+        return $this->missingReadingsRows($month)->limit($limit)->get();
+    }
+
+    /** The unread meters with what the walk list shows for each, in walk-list order. */
+    private function missingReadingsRows(CarbonInterface $month, bool $includeDisconnected = false): Builder
+    {
         $period = $this->period($month);
         // Why the meter was not read, when an agent reported it from the walk list.
         $missed = DB::table('missed_readings')->whereColumn('missed_readings.connection_id', 'connections.id')
@@ -78,8 +96,7 @@ final class BillingRun
             ->selectSub((clone $missed)->select('missed_readings.reason'), 'missed_reason')
             ->selectSub((clone $missed)->select('missed_readings.notes'), 'missed_notes')
             ->leftJoin('zones', 'zones.name', '=', 'connections.zone')
-            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number')
-            ->paginate($perPage, pageName: $pageName);
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number');
     }
 
     /** @return array<int, int> every connection still missing its billing reading for the month */
