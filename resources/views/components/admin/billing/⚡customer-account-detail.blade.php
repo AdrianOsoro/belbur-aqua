@@ -34,6 +34,14 @@ new class extends CustomerEditingComponent
     #[Locked]
     public int $listTotal = 0;
 
+    /** Opened to add a connection (?add=connection): the Connections tab starts with its form open. */
+    #[Locked]
+    public bool $addConnection = false;
+
+    /** Opened straight after the customer was added (?new=1): says so, and what comes next. */
+    #[Locked]
+    public bool $justAdded = false;
+
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
@@ -50,6 +58,8 @@ new class extends CustomerEditingComponent
         if (request()->boolean('edit')) {
             $this->editCustomer($customer->id);
         }
+        $this->addConnection = request()->query('add') === 'connection';
+        $this->justAdded = request()->boolean('new');
     }
 
     /** Where this customer sits in the list they came from, for Previous / Next. */
@@ -129,7 +139,7 @@ new class extends CustomerEditingComponent
         ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,
         \App\Support\Decimal::compare($serviceFeeOutstanding, '0') > 0 ? ['blue', 'wrench-screwdriver', 'New service fee still due: KES '.\App\Support\Decimal::format($serviceFeeOutstanding).'.'] : null,
         $customer->sms_opt_out ? ['zinc', 'speaker-x-mark', 'Asked not to receive announcements. Bills and receipts are still texted.'] : null,
-        $connections->isEmpty() ? ['zinc', 'link-slash', 'No water connection yet. Add one under Connections and meters.'] : null,
+        $connections->isEmpty() ? ['zinc', 'link-slash', 'No water connection yet.'] : null,
     ]);
     $flagTones = ['red' => 'border-red-200 bg-red-50 text-red-900', 'amber' => 'border-amber-200 bg-amber-50 text-amber-900', 'blue' => 'border-blue-200 bg-blue-50 text-blue-900', 'zinc' => 'border-zinc-200 bg-zinc-50 text-zinc-700'];
 @endphp
@@ -299,7 +309,11 @@ new class extends CustomerEditingComponent
     @if ($flags !== [] || $pinned->isNotEmpty())
         <ul class="grid gap-2 md:grid-cols-2" aria-label="Needs attention">
             @foreach ($flags as [$tone, $icon, $text])
-                <li class="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm {{ $flagTones[$tone] }}"><flux:icon :name="$icon" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span>{{ $text }}</span></li>
+                <li class="flex flex-wrap items-start gap-2 rounded-lg border px-3 py-2 text-sm {{ $flagTones[$tone] }}"><flux:icon :name="$icon" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span>{{ $text }}</span>
+                    @if ($icon === 'link-slash')
+                        <a href="{{ route('admin.billing.accounts.show', ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection']) }}" wire:navigate class="ba-touch-link ml-auto font-semibold text-accent underline-offset-2 hover:underline">Add connection and meter</a>
+                    @endif
+                </li>
             @endforeach
             @foreach ($pinned as $note)
                 <li class="flex items-start gap-2 rounded-lg border border-yellow-200 bg-yellow-50 px-3 py-2 text-sm text-yellow-900"><flux:icon name="bookmark" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span class="whitespace-pre-line">{{ Str::limit($note->body, 200) }}</span></li>
@@ -390,7 +404,7 @@ new class extends CustomerEditingComponent
         </div>
 
         <div x-show="tab === 'connections'" x-cloak role="tabpanel" id="panel-connections" aria-labelledby="tab-connections">
-            <livewire:admin.customers.customer-connections :customer-id="$customer->id" :key="'account-connections-'.$customer->id" lazy />
+            <livewire:admin.customers.customer-connections :customer-id="$customer->id" :open-form="$addConnection" :just-added="$justAdded" :key="'account-connections-'.$customer->id" lazy />
         </div>
 
         <div x-show="tab === 'adjustments'" x-cloak role="tabpanel" id="panel-adjustments" aria-labelledby="tab-adjustments">
