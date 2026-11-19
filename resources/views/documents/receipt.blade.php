@@ -7,6 +7,10 @@
 
 @section('title', 'Payment receipt')
 
+@section('toolbar')
+    @include('documents.partials.receipt-sizes')
+@endsection
+
 @section('reference')
     <div class="num">{{ $payment->payment_number }}</div>
 @endsection

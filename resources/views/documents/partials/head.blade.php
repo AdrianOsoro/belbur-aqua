@@ -11,6 +11,11 @@
         .toolbar { max-width: 760px; margin: 16px auto 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 0 16px; }
         .toolbar button, .toolbar a { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: #fff; color: var(--ink); text-decoration: none; cursor: pointer; }
         .toolbar button { background: var(--accent); border-color: var(--accent); color: #fff; }
+        .toolbar .sizes { display: inline-flex; gap: 0; margin-right: auto; }
+        .toolbar .sizes a { border-radius: 0; }
+        .toolbar .sizes a:first-child { border-radius: 6px 0 0 6px; }
+        .toolbar .sizes a:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+        .toolbar .sizes a[aria-current] { background: #e6f4f1; border-color: var(--accent); color: #115e59; font-weight: 600; position: relative; }
         header { display: flex; justify-content: space-between; gap: 24px; border-bottom: 2px solid var(--brand); padding-bottom: 16px; margin-bottom: 24px; }
         h1 { margin: 0; font-size: 0; }
         .logo { display: block; width: 220px; height: auto; margin-bottom: 8px; }

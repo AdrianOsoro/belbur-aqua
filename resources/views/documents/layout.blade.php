@@ -9,6 +9,7 @@
     <div class="toolbar">
         {{-- Documents open in a new tab from the app: closing it returns there; opened directly, it goes back. --}}
         <a href="{{ url()->previous() }}" onclick="if (window.opener) { window.close(); return false; }">Back</a>
+        @yield('toolbar')
         <button type="button" onclick="window.print()">Print / Save as PDF</button>
     </div>
     <main class="page">
