@@ -136,7 +136,8 @@
 
     border-radius: 8px;
 
-    font-size: 13px;
+    /* 14px: the menu is read on small laptops and phones too. */
+    font-size: 14px;
 
     text-decoration: none;
 
@@ -465,7 +466,8 @@
 
     text-align: left;
 
-    font-size: 12px;
+    /* Row text at 14px (names, balances, dates); headers and small print stay smaller. */
+    font-size: 14px;
 }
 
 .ba-table th {
@@ -948,7 +950,7 @@
     .ba-table th,
     .ba-table td {
         padding: 10px 12px;
-        font-size: 13px;
+        font-size: 14px;
     }
 
     
@@ -1339,7 +1341,7 @@
         position: static;
         background: transparent;
         box-shadow: none;
-        font-size: 13px;
+        font-size: 14px;
     }
 
     .ba-table-stack td[data-label]::before {
@@ -1376,7 +1378,7 @@
         width: auto;
         display: block;
         text-align: left;
-        font-size: 15px;
+        font-size: 16px;
         font-weight: 600;
         color: var(--ba-ink);
     }
@@ -1394,7 +1396,7 @@
         width: auto;
         display: block;
         margin-left: auto;
-        font-size: 15px;
+        font-size: 16px;
         font-weight: 600;
         text-align: right;
     }

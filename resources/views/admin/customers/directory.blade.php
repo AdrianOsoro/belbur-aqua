@@ -117,7 +117,7 @@
                         $initials = collect(preg_split('/\s+/', trim($customer->name)))->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->join('');
                         $url = route('admin.billing.accounts.show', ['customer' => $customer->id] + ($listContext === [] ? [] : ['list' => $listContext]));
                     @endphp
-                    <tr wire:key="customer-row-{{ $customer->id }}" class="cursor-pointer hover:bg-zinc-50"
+                    <tr wire:key="customer-row-{{ $customer->id }}" class="cursor-pointer hover:bg-surface-subtle"
                         x-on:click="if (! $event.target.closest('a, button, input, label')) $el.querySelector('a[data-open]').click()">
                         <td>
                             {{-- A thumb-sized hit area: a near miss would otherwise open the customer. --}}

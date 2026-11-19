@@ -204,7 +204,7 @@ new class extends Component
                 @elseif ($action === 'owner')
                     <flux:text>For a sale or new tenant. This customer gets the final bill for this month and keeps their balance. The new owner gets a new connection with the same meter, first billed next month from the final reading.</flux:text>
                     @if ($newOwner)
-                        <div class="flex items-center justify-between rounded-lg border bg-zinc-50 px-3 py-2 text-sm">
+                        <div class="flex items-center justify-between rounded-lg border bg-surface-subtle px-3 py-2 text-sm">
                             <span><strong>{{ $newOwner->name }}</strong> · {{ $newOwner->customer_number }}</span>
                             <flux:button size="xs" variant="ghost" wire:click="$set('newOwnerId', null)">Change</flux:button>
                         </div>
@@ -215,7 +215,7 @@ new class extends Component
                         @endif
                         @if ($matches->isNotEmpty())
                             <ul class="divide-y rounded-lg border">
-                                @foreach ($matches as $m)<li><button type="button" class="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" wire:click="$set('newOwnerId', {{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
+                                @foreach ($matches as $m)<li><button type="button" class="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-surface-subtle" wire:click="$set('newOwnerId', {{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
                             </ul>
                         @endif
                     @endif

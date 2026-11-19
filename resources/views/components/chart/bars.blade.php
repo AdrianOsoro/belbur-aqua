@@ -18,7 +18,7 @@
     @else
         <ul class="space-y-1">
             @foreach ($rows as $i => $row)
-                <li class="relative grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-center gap-3 rounded-md px-1 py-1 outline-none transition-colors hover:bg-zinc-100/80 focus-visible:ring-2 focus-visible:ring-accent sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]"
+                <li class="relative grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-center gap-3 rounded-md px-1 py-1 outline-none transition-colors hover:bg-surface-muted/80 focus-visible:ring-2 focus-visible:ring-accent sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]"
                     tabindex="0" aria-label="{{ $row['label'] }}: {{ ChartScale::format($row['value'], $unit) }}{{ ! empty($row['note']) ? ', '.$row['note'] : '' }}"
                     x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" x-on:focus="tip = {{ $i }}" x-on:blur="tip = null">
                     <span class="min-w-0 text-sm text-zinc-700" aria-hidden="true">

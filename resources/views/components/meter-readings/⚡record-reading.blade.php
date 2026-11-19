@@ -533,7 +533,7 @@ new class extends Component
                     <button
                         type="button"
                         wire:click="selectConnection({{ $connection->id }})"
-                        class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50"
+                        class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-subtle"
                     >
                         <span class="min-w-0">
                             <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $connection->customer->name }}</span>
@@ -574,7 +574,7 @@ new class extends Component
                     <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-amber-200 bg-white">
                         @foreach ($rereads as $job)
                             <li>
-                                <button type="button" wire:click="selectConnection({{ $job->connection_id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                                <button type="button" wire:click="selectConnection({{ $job->connection_id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-subtle">
                                     <span class="min-w-0">
                                         <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $job->customer?->name }}</span>
                                         @if ($address = \App\Models\Connection::usableAddress($job->connection?->address))<span class="block text-sm text-zinc-700 wrap-anywhere">{{ $address }}</span>@endif
@@ -601,11 +601,11 @@ new class extends Component
                         @foreach ($stillToRead as $stop)
                             @if ($stop->zone !== $lastZone)
                                 {{-- A heading each time the zone changes, so the agent sees where one area ends. --}}
-                                <li class="bg-zinc-50 px-4 py-1.5 text-xs font-semibold text-zinc-600" role="presentation">{{ $stop->zone ?: 'No zone' }}</li>
+                                <li class="bg-surface-subtle px-4 py-1.5 text-xs font-semibold text-zinc-600" role="presentation">{{ $stop->zone ?: 'No zone' }}</li>
                                 @php($lastZone = $stop->zone)
                             @endif
                             <li>
-                                <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                                <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-subtle">
                                     <span class="min-w-0">
                                         <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $stop->customer_name }}</span>
                                         @if ($address = \App\Models\Connection::usableAddress($stop->address))<span class="block text-sm text-zinc-700 wrap-anywhere">{{ $address }}</span>@endif
@@ -827,7 +827,7 @@ new class extends Component
         aria-live="polite"
         class="-mt-2 space-y-2 text-sm"
     >
-        <div class="flex justify-between rounded-lg bg-zinc-50 px-3 py-2">
+        <div class="flex justify-between rounded-lg bg-surface-subtle px-3 py-2">
             <span class="text-zinc-600">Water used since last bill</span>
             <strong class="tabular-nums text-zinc-900"><span x-text="used"></span> m³</strong>
         </div>
@@ -864,7 +864,7 @@ new class extends Component
                 $wire.upload('photo', upload, () => { photoBusy = false }, () => { photoBusy = false; failed = true });
             " />
         {{-- Where the photo stands, said plainly: uploading, attached, or failed with a way to try again. --}}
-        <p x-show="photoBusy" x-cloak role="status" class="flex items-center gap-2 rounded-lg bg-zinc-100 px-3 py-2 text-sm font-medium text-zinc-700"><flux:icon.loading class="size-4" /> Uploading the photo…</p>
+        <p x-show="photoBusy" x-cloak role="status" class="flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2 text-sm font-medium text-zinc-700"><flux:icon.loading class="size-4" /> Uploading the photo…</p>
         <x-ui.notice variant="error" x-show="failed" x-cloak>
             The photo did not upload. Check the signal, then try again.
             <x-slot:actions>

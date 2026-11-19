@@ -211,9 +211,9 @@ new #[Title('New message')] class extends Component
         <p><strong>{{ $label }}</strong>: {{ number_format($count['recipients'] ?? 0) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients'] ?? 0) }}, about {{ number_format(($count['recipients'] ?? 0) * $parts) }} SMS {{ \Illuminate\Support\Str::plural('part', ($count['recipients'] ?? 0) * $parts) }} in all.</p>
         @if ($preview !== '')
             <p class="text-xs font-medium text-zinc-500">How it reads for one of them:</p>
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $preview }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $preview }}</p>
         @else
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $body }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $body }}</p>
         @endif
         <p>Texts cannot be recalled once sent.</p>
     </x-ui.confirm>

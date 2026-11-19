@@ -376,8 +376,8 @@ new #[Title('Bill texts to approve')] class extends Component
             </flux:select>
         @endif
         <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
-            <button type="button" wire:click="$set('flagged', false)" aria-pressed="{{ ! $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => ! $flagged, 'text-zinc-600 hover:bg-zinc-100' => $flagged])>All <span class="opacity-75">{{ $inView }}</span></button>
-            <button type="button" wire:click="$set('flagged', true)" aria-pressed="{{ $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $flagged, 'text-zinc-600 hover:bg-zinc-100' => ! $flagged])>Check these first <span class="opacity-75">{{ $inView - $normal }}</span></button>
+            <button type="button" wire:click="$set('flagged', false)" aria-pressed="{{ ! $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => ! $flagged, 'text-zinc-600 hover:bg-surface-muted' => $flagged])>All <span class="opacity-75">{{ $inView }}</span></button>
+            <button type="button" wire:click="$set('flagged', true)" aria-pressed="{{ $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $flagged, 'text-zinc-600 hover:bg-surface-muted' => ! $flagged])>Check these first <span class="opacity-75">{{ $inView - $normal }}</span></button>
         </div>
     </div>
 
@@ -385,7 +385,7 @@ new #[Title('Bill texts to approve')] class extends Component
         <x-ui.empty title="All done: no bill texts are waiting for approval.">Bills that look unusual appear here when they are issued.</x-ui.empty>
     @else
         @if (count($selected) > 0)
-            <div class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2 text-sm">
+            <div class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-surface-subtle p-2 text-sm">
                 <span class="font-medium">{{ count($selected) }} ticked</span>
                 <flux:button size="sm" variant="primary" wire:click="confirmSend('selected')">Send ticked</flux:button>
                 <flux:button size="sm" variant="ghost" wire:click="$set('selected', [])">Clear</flux:button>
@@ -438,7 +438,7 @@ new #[Title('Bill texts to approve')] class extends Component
                                 <details class="mt-1 text-xs">
                                     <summary class="ba-tap cursor-pointer text-accent">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
                                     @if ($text->error)<p class="mt-1 text-xs font-medium text-amber-800">{{ $text->error }}</p>@endif
-                                    <p class="mt-1 max-w-md whitespace-pre-line rounded bg-zinc-50 p-2 text-zinc-700">{{ $text->body }}</p>
+                                    <p class="mt-1 max-w-md whitespace-pre-line rounded bg-surface-subtle p-2 text-zinc-700">{{ $text->body }}</p>
                                 </details>
                             </td>
                             <td class="ba-table-actions whitespace-nowrap text-right">
@@ -476,7 +476,7 @@ new #[Title('Bill texts to approve')] class extends Component
         </p>
         @if ($sendSample !== '')
             <p class="text-xs font-medium text-zinc-500">The first one:</p>
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $sendSample }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $sendSample }}</p>
         @endif
     </x-ui.confirm>
 
@@ -486,7 +486,7 @@ new #[Title('Bill texts to approve')] class extends Component
             @if ($confirming['warning'])<p class="font-medium text-amber-800">Marked to check. {{ $confirming['warning'] }}</p>
             @if ($confirming['warning'])<p>A misread sent now has to be corrected with a second text.</p>@endif@endif
             <p class="text-xs font-medium text-zinc-500">The text:</p>
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $confirming['body'] }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $confirming['body'] }}</p>
         @endif
     </x-ui.confirm>
 
@@ -500,7 +500,7 @@ new #[Title('Bill texts to approve')] class extends Component
         @if ($loggedConfirm !== [])
             <p>{{ number_format($loggedConfirm['count']) }} {{ Str::plural('customer', $loggedConfirm['count']) }} get a bill text approved while texts were only being logged. Each is sent with the account's figures as they are today; texts that are out of date are skipped.</p>
             <p class="text-xs font-medium text-zinc-500">The first one, as it was approved:</p>
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $loggedConfirm['sample'] }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $loggedConfirm['sample'] }}</p>
         @endif
     </x-ui.confirm>
 

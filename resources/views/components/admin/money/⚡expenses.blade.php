@@ -227,7 +227,7 @@ new #[Title('Expenses')] class extends Component
                     @php $share = (float) $total > 0 ? (float) $row['amount'] / (float) $total * 100 : 0; @endphp
                     <li class="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-sm">
                         <span class="min-w-0 truncate font-medium text-zinc-900">{{ $row['name'] }}</span>
-                        <span class="h-2.5 overflow-hidden rounded-full bg-zinc-100" role="img" aria-label="{{ number_format($share, 0) }}% of the month's spending">
+                        <span class="h-2.5 overflow-hidden rounded-full bg-surface-muted" role="img" aria-label="{{ number_format($share, 0) }}% of the month's spending">
                             <span class="block h-full rounded-full bg-accent" style="width: {{ round($share, 1) }}%"></span>
                         </span>
                         <span class="text-right tabular-nums"><x-ui.money :amount="$row['amount']" /> <span class="text-xs text-zinc-500">{{ number_format($share, 0) }}%</span></span>

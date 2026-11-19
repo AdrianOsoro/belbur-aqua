@@ -220,7 +220,7 @@ new class extends Component
                     </div>
                     <p class="text-zinc-600"><x-ui.money :amount="(string) $plan->total_amount" /> in {{ $plan->instalments->count() }} instalments, agreed {{ $plan->created_at->timezone(BusinessDate::timezone())->format('j M Y') }}. New bills are paid as usual on top.</p>
                     @php($pct = Decimal::compare($progress['required'], '0') > 0 ? min(100, (int) round(((float) $progress['paid'] / (float) $progress['required']) * 100)) : 0)
-                    <div class="h-2 overflow-hidden rounded bg-zinc-100" role="progressbar" aria-valuenow="{{ $pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Plan paid"><div class="h-2 bg-accent" style="width: {{ $pct }}%"></div></div>
+                    <div class="h-2 overflow-hidden rounded bg-surface-muted" role="progressbar" aria-valuenow="{{ $pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Plan paid"><div class="h-2 bg-accent" style="width: {{ $pct }}%"></div></div>
                     <p class="text-xs text-zinc-500">Paid <x-ui.money :amount="$progress['paid']" /> of <x-ui.money :amount="$progress['required']" /> (plan plus new bills).
                         @if ($progress['nextDue']) Next: <x-ui.money :amount="(string) $progress['nextDue']->amount" /> by {{ $progress['nextDue']->due_date->format('j M Y') }}. @endif
                         @if (! $progress['onTrack']) <span class="text-amber-800"><x-ui.money :amount="$progress['shortfall']" /> behind; it breaks at the next daily review unless paid.</span> @endif

@@ -70,7 +70,7 @@ new class extends Component
                 @php $height = $month['consumption'] > 0 ? max(4, round($month['consumption'] / $peak * 100)) : 0; @endphp
                 <li class="flex h-full flex-col items-center justify-end gap-1" title="{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} m³{{ $month['estimated'] ? ' (estimated)' : '' }}">
                     <span class="text-xs tabular-nums text-zinc-600">{{ $month['consumption'] > 0 ? rtrim(rtrim(number_format($month['consumption'], 1), '0'), '.') : '' }}</span>
-                    <span @class(['w-full rounded-t', 'bg-accent' => ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-zinc-100' => $height === 0])
+                    <span @class(['w-full rounded-t', 'bg-accent' => ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-surface-muted' => $height === 0])
                         style="height: {{ $height === 0 ? 2 : $height }}%"></span>
                     <span class="sr-only">{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} cubic metres{{ $month['estimated'] ? ', estimated' : '' }}</span>
                 </li>
@@ -87,7 +87,7 @@ new class extends Component
             <div class="flex flex-wrap gap-1" role="group" aria-label="Show in timeline">
                 @foreach ($kinds as $value => $label)
                     <button type="button" wire:click="$set('kind', '{{ $value }}')" aria-pressed="{{ $kind === $value ? 'true' : 'false' }}"
-                        @class(['rounded-full px-2.5 py-0.5 text-xs font-medium transition', 'bg-zinc-900 text-white' => $kind === $value, 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200' => $kind !== $value])>{{ $label }}</button>
+                        @class(['rounded-full px-2.5 py-0.5 text-xs font-medium transition', 'bg-accent text-white' => $kind === $value, 'bg-surface-muted text-zinc-700 hover:bg-line' => $kind !== $value])>{{ $label }}</button>
                 @endforeach
             </div>
         </div>
@@ -95,7 +95,7 @@ new class extends Component
         @php
             $tones = [
                 'blue' => 'bg-blue-50 text-blue-700', 'green' => 'bg-green-50 text-green-700', 'amber' => 'bg-amber-50 text-amber-700',
-                'zinc' => 'bg-zinc-100 text-zinc-600', 'violet' => 'bg-violet-50 text-violet-700', 'sky' => 'bg-sky-50 text-sky-700',
+                'zinc' => 'bg-surface-muted text-zinc-600', 'violet' => 'bg-violet-50 text-violet-700', 'sky' => 'bg-sky-50 text-sky-700',
                 'red' => 'bg-red-50 text-red-700', 'yellow' => 'bg-yellow-50 text-yellow-700',
             ];
             $lastDay = null;
@@ -106,7 +106,7 @@ new class extends Component
                     @php $lastDay = $event['at']->format('Y-m-d'); @endphp
                     <li class="pb-1 pt-3 text-xs font-semibold text-zinc-500 first:pt-0">{{ $event['at']->isToday() ? 'Today' : ($event['at']->isYesterday() ? 'Yesterday' : $event['at']->format('j F Y')) }}</li>
                 @endif
-                <li wire:key="{{ $event['key'] }}" class="flex gap-3 rounded-lg px-2 py-2 hover:bg-zinc-50">
+                <li wire:key="{{ $event['key'] }}" class="flex gap-3 rounded-lg px-2 py-2 hover:bg-surface-subtle">
                     <span class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full {{ $tones[$event['tone']] ?? $tones['zinc'] }}">
                         <flux:icon :name="$event['icon']" variant="micro" class="size-4" />
                     </span>

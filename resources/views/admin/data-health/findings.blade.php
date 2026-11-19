@@ -14,7 +14,7 @@
                 <flux:button size="sm" icon="arrow-down-tray" wire:click="export">Export CSV</flux:button>
             @endif
         </div>
-        <div class="rounded-lg bg-zinc-50 p-3 text-sm"><strong>What to do:</strong> {{ $check->guidance() }}</div>
+        <div class="rounded-lg bg-surface-subtle p-3 text-sm"><strong>What to do:</strong> {{ $check->guidance() }}</div>
         @if ($c['error'])
             <x-ui.notice variant="error">{{ $c['error'] }} Re-run the checks; if it keeps failing, contact support.</x-ui.notice>
         @endif

@@ -576,7 +576,7 @@ new class extends Component
                 <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
 
                 @if ($balanceAfter !== null)
-                    <div class="flex items-center justify-between rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                    <div class="flex items-center justify-between rounded-lg bg-surface-subtle px-3 py-2 text-sm">
                         <span class="text-zinc-600">Balance after this payment</span>
                         <x-ui.money :amount="$balanceAfter" balance />
                     </div>
@@ -592,7 +592,7 @@ new class extends Component
                 </div>
 
                 <button type="button" wire:click="automaticAllocation" aria-pressed="{{ $targeted ? 'false' : 'true' }}"
-                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => ! $targeted, 'border-zinc-200 hover:bg-zinc-50' => $targeted])>
+                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => ! $targeted, 'border-zinc-200 hover:bg-surface-subtle' => $targeted])>
                     <span>
                         <span class="block font-medium text-zinc-900">Oldest charges first</span>
                         <span class="block text-sm text-zinc-500">Recommended for ordinary payments. A new-service fee is paid only when chosen below.</span>
@@ -606,7 +606,7 @@ new class extends Component
                         @foreach ($outstandingBills as $bill)
                             <li wire:key="bill-{{ $bill->id }}">
                                 <button type="button" wire:click="selectBill({{ $bill->id }})" aria-pressed="{{ $selectedBillId === $bill->id ? 'true' : 'false' }}"
-                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $selectedBillId === $bill->id, 'border-zinc-200 hover:bg-zinc-50' => $selectedBillId !== $bill->id])>
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $selectedBillId === $bill->id, 'border-zinc-200 hover:bg-surface-subtle' => $selectedBillId !== $bill->id])>
                                     <span class="min-w-0">
                                         <span class="block font-medium text-zinc-900">Water bill · {{ $bill->billing_period->format('F Y') }}</span>
                                         <span class="block text-sm text-zinc-500">{{ $bill->bill_number }} · {{ $bill->connection->connection_number }}</span>
@@ -622,7 +622,7 @@ new class extends Component
                             @php($chargeSelected = ['reconnection_request_id' => $selectedReconnectionRequestId, 'service_fee_id' => $selectedServiceFeeId, 'account_adjustment_id' => $selectedAdjustmentId][$charge->target_type] === $charge->id)
                             <li wire:key="charge-{{ $charge->target_type }}-{{ $charge->id }}">
                                 <button type="button" wire:click="selectCharge('{{ $charge->target_type }}', {{ $charge->id }})" aria-pressed="{{ $chargeSelected ? 'true' : 'false' }}"
-                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $chargeSelected, 'border-zinc-200 hover:bg-zinc-50' => ! $chargeSelected])>
+                                    @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $chargeSelected, 'border-zinc-200 hover:bg-surface-subtle' => ! $chargeSelected])>
                                     <span>
                                         <span class="block font-medium text-zinc-900">{{ $chargeLabels[$charge->target_type] }}</span>
                                         <span class="block text-sm text-zinc-500">#{{ $charge->id }} · {{ \Illuminate\Support\Carbon::parse($charge->charge_date)->format('j M Y') }}</span>

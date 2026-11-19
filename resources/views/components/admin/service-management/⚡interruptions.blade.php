@@ -166,7 +166,7 @@ new #[Title('Interruptions')] class extends Component
                     <div class="grid gap-1 sm:grid-cols-3">
                         @foreach ($zoneOptions as $option)
                             {{-- Plain boxes: each Flux checkbox repeated the zones error under itself. --}}
-                            <label class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-1 text-sm hover:bg-zinc-50"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-5 rounded border-zinc-300 text-accent"> {{ $option }}</label>
+                            <label class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-1 text-sm hover:bg-surface-subtle"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-5 rounded border-zinc-300 text-accent"> {{ $option }}</label>
                         @endforeach
                     </div>
                 @endunless

@@ -313,7 +313,7 @@ new class extends Component
             </dl>
 
             @if ($selectedReading->bill)
-                <div class="mt-6 rounded-lg bg-zinc-50 p-4">
+                <div class="mt-6 rounded-lg bg-surface-subtle p-4">
                     <dl class="grid gap-4 md:grid-cols-4">
                         <div>
                             <dt class="text-sm text-zinc-500">Bill</dt>

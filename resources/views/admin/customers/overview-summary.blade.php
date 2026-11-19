@@ -42,7 +42,7 @@
                 <span class="font-semibold text-zinc-800">Account health</span>
                 <span class="text-zinc-500">{{ $share($settled + $stats['credit']) }}% settled or in credit</span>
             </div>
-            <div class="mt-2 flex h-2.5 overflow-hidden rounded-full bg-zinc-100" role="img"
+            <div class="mt-2 flex h-2.5 overflow-hidden rounded-full bg-surface-muted" role="img"
                 aria-label="{{ $stats['owing'] }} owing, {{ $settled }} settled, {{ $stats['credit'] }} in credit">
                 <span class="bg-amber-400" style="width: {{ $share($stats['owing']) }}%"></span>
                 <span class="bg-zinc-300" style="width: {{ $share($settled) }}%"></span>

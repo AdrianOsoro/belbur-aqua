@@ -72,7 +72,7 @@
                         @php
                             $summary = $titles[$i].': '.collect($series)->map(fn ($s) => $s['name'].' '.ChartScale::format($s['values'][$i], $unit))->join(', ');
                         @endphp
-                        <div class="relative flex h-full flex-1 items-end justify-center gap-[2px] rounded-sm outline-none transition-colors hover:bg-zinc-100/80 focus-visible:ring-2 focus-visible:ring-accent {{ $highlight === $i ? 'bg-zinc-100/70' : '' }}"
+                        <div class="relative flex h-full flex-1 items-end justify-center gap-[2px] rounded-sm outline-none transition-colors hover:bg-surface-muted/80 focus-visible:ring-2 focus-visible:ring-accent {{ $highlight === $i ? 'bg-surface-muted/70' : '' }}"
                              tabindex="0" role="img" aria-label="{{ $summary }}"
                              x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" x-on:focus="tip = {{ $i }}" x-on:blur="tip = null">
                             @foreach ($series as $s)

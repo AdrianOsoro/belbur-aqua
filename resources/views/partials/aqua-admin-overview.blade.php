@@ -45,7 +45,7 @@
                         @else
                             {{-- Click to see exactly who: the most urgent records, each one click from being dealt with. --}}
                             <details class="group">
-                                <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-50">
+                                <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-subtle">
                                     <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ \App\Support\MaskedMoney::html($item['text']) }}</span></span>
                                     <span class="flex items-center gap-1 font-medium text-accent"><span class="group-open:hidden">Show who</span><span class="hidden group-open:inline">Hide</span><flux:icon name="chevron-down" variant="micro" class="size-4 transition group-open:rotate-180" /></span>
                                 </summary>
@@ -104,7 +104,7 @@
                 </span>
             </span>
             @if ($rateDelta !== null)
-                <span @class(['mt-4 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium', 'bg-green-50 text-green-800' => $rateDelta > 0, 'bg-red-50 text-red-800' => $rateDelta < 0, 'bg-zinc-100 text-zinc-700' => $rateDelta == 0])>
+                <span @class(['mt-4 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium', 'bg-green-50 text-green-800' => $rateDelta > 0, 'bg-red-50 text-red-800' => $rateDelta < 0, 'bg-surface-muted text-zinc-700' => $rateDelta == 0])>
                     @if ($rateDelta > 0)<flux:icon.arrow-up-right variant="micro" class="size-3.5" aria-hidden="true" />@elseif ($rateDelta < 0)<flux:icon.arrow-down-right variant="micro" class="size-3.5" aria-hidden="true" />@endif
                     {{ $rateDelta == 0 ? 'Level with '.$previousMonthName.' at this date' : abs($rateDelta).' '.Str::plural('point', (int) abs($rateDelta)).' '.($rateDelta > 0 ? 'ahead of' : 'behind').' '.$previousMonthName.' at this date' }}
                 </span>

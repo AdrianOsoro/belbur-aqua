@@ -141,7 +141,7 @@ new class extends CustomerEditingComponent
         $customer->sms_opt_out ? ['zinc', 'speaker-x-mark', 'Asked not to receive announcements. Bills and receipts are still texted.'] : null,
         $connections->isEmpty() ? ['zinc', 'link-slash', 'No water connection yet.'] : null,
     ]);
-    $flagTones = ['red' => 'border-red-200 bg-red-50 text-red-900', 'amber' => 'border-amber-200 bg-amber-50 text-amber-900', 'blue' => 'border-blue-200 bg-blue-50 text-blue-900', 'zinc' => 'border-zinc-200 bg-zinc-50 text-zinc-700'];
+    $flagTones = ['red' => 'border-red-200 bg-red-50 text-red-900', 'amber' => 'border-amber-200 bg-amber-50 text-amber-900', 'blue' => 'border-blue-200 bg-blue-50 text-blue-900', 'zinc' => 'border-zinc-200 bg-surface-subtle text-zinc-700'];
 @endphp
 
 <div class="space-y-6">
@@ -173,7 +173,7 @@ new class extends CustomerEditingComponent
     @php
         $isOverdue = \App\Support\Decimal::compare($overdue, '0') > 0;
         [$waterTone, $waterText] = match (true) {
-            $connections->isEmpty() => ['bg-zinc-100 text-zinc-700', 'No water connection'],
+            $connections->isEmpty() => ['bg-surface-muted text-zinc-700', 'No water connection'],
             $active->isEmpty() && $disconnected->isNotEmpty() => ['bg-red-50 text-red-800', 'Water off: disconnected'],
             $disconnected->isNotEmpty() => ['bg-amber-50 text-amber-800', 'Water on · '.$disconnected->count().' of '.$connections->count().' connections off'],
             default => ['bg-green-50 text-green-800', 'Water on'],

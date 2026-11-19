@@ -188,6 +188,16 @@ new class extends Component
     })->all();
     $lastDue = collect($dueRate)->filter(fn ($v) => $v !== null)->keys()->last();
 
+    // One plain sentence per section (x-ui.takeaway): what the chart says for the chosen month.
+    $monthName = $period->format('F');
+    $extractedNow = $n($s['extracted']);
+    $billedShare = $s['complete'] && $extractedNow > 0 && $s['hasBills'] ? round((float) $s['billed'] / $extractedNow * 100) : null;
+    $lostShare = $s['complete'] && $extractedNow > 0 && $s['totalLoss'] !== null ? round(max(0, (float) $s['totalLoss']) / $extractedNow * 100) : null;
+    $billingTotals = collect($billing)->reduce(fn (array $t, array $m) => [$t[0] + (float) $m['billed'], $t[1] + (float) $m['paid']], [0.0, 0.0]);
+    $paidShare = $billingTotals[0] > 0 ? round($billingTotals[1] / $billingTotals[0] * 100) : null;
+    $topZone = collect($zones)->sortByDesc(fn ($z) => (float) $z['m3'])->first();
+    $topBand = collect($bands)->sortByDesc(fn ($b) => (int) $b['bills'])->first();
+
     // Where the extracted water went. Without a bulk meter reading the loss cannot be split.
     // Text inside a segment is white or near-black, whichever passes WCAG 2 AA (4.5:1) on that fill: white on the
     // teal was 3.74:1 (axe); near-black is 5.26:1 there and 4.98:1 on the red, white 5.77:1 on the violet.
@@ -282,6 +292,9 @@ new class extends Component
     <section class="space-y-5 rounded-xl border border-line bg-white p-5" aria-labelledby="flow-heading">
         <div>
             <flux:heading level="2" id="flow-heading" size="lg">Where the water went in {{ $period->format('F Y') }}</flux:heading>
+        <x-ui.takeaway :period="$period->format('F Y')" unit="m³">
+            @if ($billedShare !== null){{ $billedShare }}% of the water extracted was billed to customers{{ $lostShare !== null ? '; '.$lostShare.'% was lost on the way' : '' }}{{ $soFar ? ' (month still being read)' : '' }}.@else Waiting for {{ $monthName }}'s source meter readings and bills. @endif
+        </x-ui.takeaway>
             <flux:text class="mt-1">From the borehole, through storage and the bulk supply meter, to customers' taps.</flux:text>
         </div>
         <x-chart.water-flow :balance="$s" :colors="$colors" />
@@ -306,6 +319,9 @@ new class extends Component
         <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="trend-heading">
             <div>
                 <flux:heading level="2" id="trend-heading" size="lg">Extracted and billed, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
+            <x-ui.takeaway :period="'To '.$period->format('F Y')" unit="m³">
+                Extracted: {{ $extractedDelta['text'] ?? 'no earlier month to compare' }}. Billed: {{ $billedDelta['text'] ?? 'no earlier month to compare' }}.
+            </x-ui.takeaway>
                 <flux:text class="mt-1">The shaded gap between the lines is water that earned nothing (the homestead's own small use sits inside it).</flux:text>
             </div>
             <x-chart.line :labels="$monthLabels" :titles="$monthTitles" unit="m3" caption="Water extracted and billed by month (m³)"
@@ -319,6 +335,9 @@ new class extends Component
         <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="nrw-heading">
             <div>
                 <flux:heading level="2" id="nrw-heading" size="lg">Non-revenue water, last {{ count($history) }} {{ Str::plural('month', count($history)) }}</flux:heading>
+            <x-ui.takeaway :period="'To '.$period->format('F Y')" unit="%">
+                @if ($nrw !== null){{ round($nrw) }}% never billed in {{ $monthName }} ({{ strtolower($nrwLevel['label']) }}){{ $nrwDelta['text'] ? ', '.$nrwDelta['text'] : '' }}.@else Not known for {{ $monthName }} until its readings and bills are in. @endif
+            </x-ui.takeaway>
                 <flux:text class="mt-1">Share of extracted water that was never billed. Lower is better; {{ $period->format('F') }} is highlighted.</flux:text>
             </div>
             {{-- Emphasis, not alarm: the chosen month in the loss colour, the others grey. A bar's height already says
@@ -336,6 +355,9 @@ new class extends Component
         <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="lost-cost-heading">
             <div>
                 <flux:heading level="2" id="lost-cost-heading" size="lg">What the lost water cost, by month</flux:heading>
+            <x-ui.takeaway :period="'To '.$period->format('F Y')" unit="KES">
+                @if ($lostKes !== null)About <x-ui.money :amount="(string) $lostKes" whole /> of water lost in {{ $monthName }}{{ $soFar ? ' so far' : '' }}.@else {{ $monthName }} cannot be costed yet. @endif
+            </x-ui.takeaway>
                 <flux:text class="mt-1">Water pumped but never billed, at each month's average water charge per m³. {{ $period->format('F') }} is highlighted.</flux:text>
             </div>
             @if (collect($lostCost)->filter(fn ($v) => $v !== null)->isEmpty())
@@ -350,6 +372,9 @@ new class extends Component
         <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="collection-heading">
             <div>
                 <flux:heading level="2" id="collection-heading" size="lg">Bills paid, by bill month</flux:heading>
+            <x-ui.takeaway :period="$collected ? $collected['period']->format('F Y') : 'No month due yet'" unit="%">
+                @if ($collected){{ round((float) $collectRate($collected)) }}% of {{ $collected['period']->format('F') }}'s bills are paid{{ $collectedDelta['text'] ? ', '.$collectedDelta['text'] : '' }}.@else No month's bills are all past due yet. @endif
+            </x-ui.takeaway>
                 <flux:text class="mt-1">Share of each month's bills paid, once all of them are past due; a month still due shows no bar yet. Payments go to each customer's oldest charges first.</flux:text>
             </div>
             @if ($lastDue === null)
@@ -365,6 +390,9 @@ new class extends Component
         <div class="flex flex-wrap items-start justify-between gap-4">
             <div>
                 <flux:heading level="2" id="money-heading" size="lg">Billed and paid, last {{ count($billing) }} {{ Str::plural('month', count($billing)) }}</flux:heading>
+                <x-ui.takeaway :period="'Last '.count($billing).' '.Str::plural('month', count($billing))" unit="KES">
+                    @if ($paidShare !== null){{ $paidShare }}% of the water bills in these months has been paid so far.@else Nothing billed in these months. @endif
+                </x-ui.takeaway>
                 <flux:text class="mt-1">Each month's water bills and how much of them has been paid so far. The newest months are not all due yet.</flux:text>
             </div>
             <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
@@ -384,6 +412,9 @@ new class extends Component
         <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="zone-heading">
             <div>
                 <flux:heading level="2" id="zone-heading" size="lg">Water billed by zone, {{ $period->format('F Y') }}</flux:heading>
+            <x-ui.takeaway :period="$period->format('F Y')" unit="m³">
+                @if ($topZone){{ $topZone['zone'] }} used the most: {{ ChartScale::format((float) $topZone['m3'], 'm3') }}.@else No bills by zone for {{ $monthName }} yet. @endif
+            </x-ui.takeaway>
                 <flux:text class="mt-1">Largest first, with each zone's use per connection: totals alone hide a zone where each household uses far more.</flux:text>
             </div>
             <x-chart.bars :rows="collect($zones)->map(fn ($z) => ['label' => $z['zone'], 'value' => (float) $z['m3'], 'note' => $z['connections'].' '.Str::plural('connection', $z['connections']).' · '.str_replace(' ', $nbsp, ChartScale::format($z['perConnection'], 'm3').' each')])->all()"
@@ -393,6 +424,9 @@ new class extends Component
         <section class="space-y-4 rounded-xl border border-line bg-white p-5" aria-labelledby="usage-heading">
             <div>
                 <flux:heading level="2" id="usage-heading" size="lg">How much households used, {{ $period->format('F Y') }}</flux:heading>
+            <x-ui.takeaway :period="$period->format('F Y')" unit="bills">
+                @if ($topBand && (int) $topBand['bills'] > 0)Most households ({{ number_format((int) $topBand['bills']) }} bills) used {{ $topBand['label'] }} m³.@else No bills for {{ $monthName }} yet. @endif
+            </x-ui.takeaway>
                 <flux:text class="mt-1">Number of bills in each tariff band (m³ used), so also how many households paid each rate.</flux:text>
             </div>
             <x-chart.columns :labels="collect($bands)->pluck('label')->all()" :titles="collect($bands)->pluck('title')->all()" unit="count" label-heading="Water used (m³)" caption="Bills by water used in {{ $period->format('F Y') }}"

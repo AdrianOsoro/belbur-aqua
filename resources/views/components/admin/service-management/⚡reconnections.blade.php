@@ -377,7 +377,7 @@ new class extends Component
         <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Show">
             @foreach (['all' => 'All disconnected', 'ready' => 'Paid up, ready', 'started' => 'Reconnection started'] as $value => $label)
                 <button type="button" wire:click="$set('show', '{{ $value }}')" aria-pressed="{{ $show === $value ? 'true' : 'false' }}"
-                    @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === $value, 'text-zinc-600 hover:bg-zinc-100' => $show !== $value])>{{ $label }} <span class="opacity-75">{{ $counts[$value] }}</span></button>
+                    @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === $value, 'text-zinc-600 hover:bg-surface-muted' => $show !== $value])>{{ $label }} <span class="opacity-75">{{ $counts[$value] }}</span></button>
             @endforeach
         </div>
     </div>
@@ -391,7 +391,7 @@ new class extends Component
             <thead><tr><th scope="col">Customer</th><th scope="col">Connection</th><th scope="col">Off since</th><th scope="col">Reason</th><th scope="col" class="text-right">Overdue water bills</th><th scope="col">Reconnection</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
             <tbody>
                 @forelse ($connections as $connection)
-                    <tr wire:key="reconnect-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-zinc-50">
+                    <tr wire:key="reconnect-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-surface-subtle">
                         <td data-label="Customer"><span class="font-semibold text-zinc-900">{{ $connection->customer->name }}</span><span class="block text-xs text-zinc-500">{{ $connection->customer->customer_number }}</span></td>
                         <td data-label="Connection">{{ $connection->connection_number }}@if ($connection->zone)<span class="block text-xs text-zinc-500">{{ $connection->zone }}</span>@endif</td>
                         <td data-label="Off since" class="whitespace-nowrap">{{ $connection->latestDisconnection?->effective_date->format('j M Y') ?? '—' }}</td>
