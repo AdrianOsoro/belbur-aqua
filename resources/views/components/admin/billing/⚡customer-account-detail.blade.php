@@ -169,17 +169,26 @@ new class extends CustomerEditingComponent
         @endif
     </div>
 
-    {{-- Who they are, and where their account stands --}}
-    {{-- The balance tiles sit beside the name only on wide screens: on a laptop they squeezed the name to one word a line. --}}
-    <header class="ba-card grid items-start gap-5 p-5 2xl:grid-cols-[minmax(0,1fr)_auto]">
-        <div class="flex min-w-0 gap-4">
-            <div class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-lg font-semibold text-white" aria-hidden="true">{{ $initials }}</div>
-            <div class="min-w-0 space-y-2">
-                <div class="flex flex-wrap items-center gap-2">
-                    <flux:heading size="xl" level="1" class="min-w-0 wrap-anywhere">{{ $customer->name }}</flux:heading>
-                    <x-ui.status-badge :status="$customer->status" />
-                </div>
-                <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm text-zinc-600">
+    {{-- Who they are, where the account and the water stand, and what to do: one block, read top to bottom. --}}
+    @php
+        $isOverdue = \App\Support\Decimal::compare($overdue, '0') > 0;
+        [$waterTone, $waterText] = match (true) {
+            $connections->isEmpty() => ['bg-zinc-100 text-zinc-700', 'No water connection'],
+            $active->isEmpty() && $disconnected->isNotEmpty() => ['bg-red-50 text-red-800', 'Water off: disconnected'],
+            $disconnected->isNotEmpty() => ['bg-amber-50 text-amber-800', 'Water on · '.$disconnected->count().' of '.$connections->count().' connections off'],
+            default => ['bg-green-50 text-green-800', 'Water on'],
+        };
+    @endphp
+    <header class="ba-card overflow-hidden">
+        <div class="grid items-start gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)]">
+            <div class="flex min-w-0 gap-4">
+                <div class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-accent text-lg font-semibold text-white" aria-hidden="true">{{ $initials }}</div>
+                <div class="min-w-0 space-y-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <flux:heading size="xl" level="1" class="min-w-0 wrap-anywhere">{{ $customer->name }}</flux:heading>
+                        <x-ui.status-badge :status="$customer->status" />
+                    </div>
+                    <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm text-zinc-600">
                     <div><dt class="sr-only">Customer number</dt><dd class="font-medium text-zinc-800">{{ $customer->customer_number }}</dd></div>
                     <div><dt class="sr-only">Phone</dt><dd>
                         @if ($customer->phone)
@@ -191,15 +200,8 @@ new class extends CustomerEditingComponent
                         @endif
                     </dd></div>
                     @if ($zones !== '')<div><dt class="sr-only">Zone</dt><dd><flux:icon name="map-pin" variant="micro" class="inline size-4 text-zinc-400" /> {{ $zones }}</dd></div>@endif
-                    @if ($addresses !== '')<div><dt class="sr-only">Address</dt><dd>{{ $addresses }}</dd></div>@endif
-                    <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('M Y') }}</dd></div>
-                    @if ($customer->legacy_customer_id)<div><dt class="sr-only">Spreadsheet ID</dt><dd>Sheet ID {{ $customer->legacy_customer_id }}</dd></div>@endif
-                    @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="ba-tap font-medium text-accent hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
-                    @if ($customer->kind !== 'PERSON')<div><dt class="sr-only">Kind</dt><dd>{{ $customer->kind === 'BUSINESS' ? 'Business' : 'Institution' }}</dd></div>@endif
-                    @if ($customer->id_number)<div><dt class="sr-only">ID</dt><dd>ID {{ $customer->id_number }}</dd></div>@endif
-                    @if ($customer->email)<div><dt class="sr-only">Email</dt><dd><a class="hover:underline" href="mailto:{{ $customer->email }}">{{ $customer->email }}</a></dd></div>@endif
-                    @if ($customer->landlord_name || $customer->landlord_phone)<div><dt class="sr-only">Landlord</dt><dd>Landlord: {{ $customer->landlord_name }}@if ($customer->landlord_phone) · <a class="font-medium text-accent hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->landlord_phone) }}">{{ $customer->landlord_phone }}</a>@endif</dd></div>@endif
-                </dl>
+                    </dl>
+                    <p class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-medium {{ $waterTone }}"><flux:icon name="beaker" variant="micro" class="size-4" aria-hidden="true" />{{ $waterText }}</p>
                 @php
                     $payTo = \App\Support\PaymentInstructions::text($customer);
                 @endphp
@@ -214,26 +216,46 @@ new class extends CustomerEditingComponent
                         x-text="copied ? 'Copied' : 'Copy'">Copy</button>
                 </div>
                 @endif
+                    <details class="group text-sm">
+                        <summary class="ba-touch-link inline-flex cursor-pointer list-none items-center gap-1 font-medium text-zinc-600 hover:text-zinc-900 [&::-webkit-details-marker]:hidden">More details <flux:icon name="chevron-down" variant="micro" class="size-4 transition group-open:rotate-180" /></summary>
+                        <dl class="mt-2 grid gap-x-5 gap-y-1 text-zinc-600 sm:grid-cols-2">
+                    @if ($addresses !== '')<div><dt class="sr-only">Address</dt><dd>{{ $addresses }}</dd></div>@endif
+                    <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('M Y') }}</dd></div>
+                    @if ($customer->legacy_customer_id)<div><dt class="sr-only">Spreadsheet ID</dt><dd>Sheet ID {{ $customer->legacy_customer_id }}</dd></div>@endif
+                    @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="ba-tap font-medium text-accent hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
+                    @if ($customer->kind !== 'PERSON')<div><dt class="sr-only">Kind</dt><dd>{{ $customer->kind === 'BUSINESS' ? 'Business' : 'Institution' }}</dd></div>@endif
+                    @if ($customer->id_number)<div><dt class="sr-only">ID</dt><dd>ID {{ $customer->id_number }}</dd></div>@endif
+                    @if ($customer->email)<div><dt class="sr-only">Email</dt><dd><a class="hover:underline" href="mailto:{{ $customer->email }}">{{ $customer->email }}</a></dd></div>@endif
+                    @if ($customer->landlord_name || $customer->landlord_phone)<div><dt class="sr-only">Landlord</dt><dd>Landlord: {{ $customer->landlord_name }}@if ($customer->landlord_phone) · <a class="font-medium text-accent hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->landlord_phone) }}">{{ $customer->landlord_phone }}</a>@endif</dd></div>@endif
+                
+                        </dl>
+                    </details>
+                </div>
+            </div>
+
+            {{-- The account: the balance first and largest, then what is overdue and the last payment. --}}
+            <div class="rounded-xl bg-surface-subtle p-4">
+                <p class="text-sm text-zinc-600">Account balance</p>
+                <p class="mt-1 text-3xl font-semibold tracking-tight text-ink"><x-ui.money :amount="$balance" balance /></p>
+                <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
+                    <div>
+                        <dt class="text-zinc-600">Overdue</dt>
+                        <dd @class(['mt-0.5 font-semibold', 'text-amber-800' => $isOverdue, 'text-zinc-500 font-normal' => ! $isOverdue])>
+                            @if ($isOverdue)<x-ui.money :amount="$overdue" /><span class="block text-xs font-normal text-zinc-600">{{ $overdueDays }} {{ Str::plural('day', $overdueDays) }}</span>@else Nothing overdue @endif
+                        </dd>
+                    </div>
+                    <div>
+                        <dt class="text-zinc-600">Last payment</dt>
+                        <dd class="mt-0.5 font-semibold text-ink">
+                            @if ($lastPayment)<x-ui.money :amount="(string) $lastPayment->amount" /><span class="block text-xs font-normal text-zinc-600">{{ \Carbon\CarbonImmutable::parse($lastPayment->paid_at, 'UTC')->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}</span>@else<span class="font-normal text-zinc-500">None yet</span>@endif
+                        </dd>
+                    </div>
+                </dl>
             </div>
         </div>
 
-        @php
-            $isOverdue = \App\Support\Decimal::compare($overdue, '0') > 0;
-        @endphp
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:min-w-[26rem]">
-            <x-ui.stat label="Account balance"><x-ui.money :amount="$balance" balance /></x-ui.stat>
-            <x-ui.stat label="Overdue" :tone="$isOverdue ? 'warning' : null" :highlight="$isOverdue" :hint="$isOverdue ? $overdueDays.' '.Str::plural('day', $overdueDays) : null">
-                @if ($isOverdue)<x-ui.money :amount="$overdue" />@else<span class="text-sm font-normal text-zinc-500">Nothing overdue</span>@endif
-            </x-ui.stat>
-            <x-ui.stat label="Last payment" class="col-span-2 sm:col-span-1"
-                :hint="$lastPayment ? \Carbon\CarbonImmutable::parse($lastPayment->paid_at, 'UTC')->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y') : null">
-                @if ($lastPayment)<x-ui.money :amount="(string) $lastPayment->amount" />@else<span class="text-sm font-normal text-zinc-500">None yet</span>@endif
-            </x-ui.stat>
-        </div>
-    </header>
-
-    {{-- Everything that can be done for this customer --}}
-    <div class="flex flex-wrap gap-2">
+        {{-- Everything that can be done for this customer, at the foot of the same block --}}
+        <div class="flex flex-wrap gap-2 border-t border-line bg-surface-subtle/60 px-5 py-3">
         <flux:button :href="route('admin.payments.record', ['customer' => $customer->id])" wire:navigate variant="primary" icon="banknotes">Record payment</flux:button>
         <flux:button icon="chat-bubble-left-right" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Send message</flux:button>
         @foreach ($connectionActions as $action)
@@ -289,6 +311,7 @@ new class extends CustomerEditingComponent
             </flux:menu>
         </flux:dropdown>
     </div>
+    </header>
 
     @if ($actionError)
         <x-ui.notice variant="error">{{ $actionError }}</x-ui.notice>
@@ -324,6 +347,9 @@ new class extends CustomerEditingComponent
     {{-- Tabs; the selected tab is kept in the URL so a refresh or shared link reopens it. --}}
     @php
         $tabs = ['overview' => 'Overview', 'statement' => 'Statement', 'bills' => 'Bills', 'payments' => 'Payments', 'connections' => 'Connections and meters', 'adjustments' => 'Adjustments', 'messages' => 'Messages', 'history' => 'History'];
+        // On a phone the four used most stay in the tab row; the rest are one tap away under More.
+        $phoneTabs = ['overview', 'payments', 'bills', 'connections'];
+        $moreTabs = array_diff_key($tabs, array_flip($phoneTabs));
     @endphp
     <div
         x-data="{
@@ -334,15 +360,33 @@ new class extends CustomerEditingComponent
         class="space-y-6"
     >
         {{-- Arrow keys, Home and End move between the tabs (the selected one is the only Tab stop). --}}
-        <div class="flex gap-x-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Customer account" x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')]; const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
+        <div class="flex items-end border-b border-line">
+        <div class="flex min-w-0 flex-1 gap-x-1 md:overflow-x-auto" role="tablist" aria-label="Customer account" x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')].filter((t) => t.offsetParent !== null); const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
             @foreach ($tabs as $key => $label)
                 <button type="button" role="tab" id="tab-{{ $key }}" aria-controls="panel-{{ $key }}"
                     x-on:click="select('{{ $key }}')"
                     x-bind:aria-selected="tab === '{{ $key }}'"
                     x-bind:tabindex="tab === '{{ $key }}' ? 0 : -1"
                     x-bind:class="tab === '{{ $key }}' ? 'border-accent text-accent' : 'border-transparent text-zinc-600 hover:text-zinc-900'"
-                    class="-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition">{{ $label }}</button>
+                    @class(['-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition', 'max-md:hidden' => ! in_array($key, $phoneTabs, true)])>{{ $label }}</button>
             @endforeach
+        </div>
+            {{-- Phones: the other tabs, named in the button once one of them is open. --}}
+            <div class="relative ml-auto md:hidden" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape="open = false">
+                <button type="button" class="-mb-px inline-flex min-h-11 items-center gap-1 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium"
+                    x-bind:class="@js(array_keys($moreTabs)).includes(tab) ? 'border-accent text-accent' : 'border-transparent text-zinc-600'"
+                    x-on:click="open = ! open" x-bind:aria-expanded="open" aria-haspopup="true">
+                    <span x-text="({{ Js::from($moreTabs) }})[tab] ?? 'More'">More</span>
+                    <flux:icon name="chevron-down" variant="micro" class="size-4" aria-hidden="true" />
+                </button>
+                <div x-show="open" x-cloak class="absolute right-0 z-20 mt-1 w-48 rounded-lg border border-line bg-white py-1 shadow-lg">
+                    @foreach ($moreTabs as $key => $label)
+                        <button type="button" class="block min-h-11 w-full px-4 py-2 text-left text-sm hover:bg-surface-subtle"
+                            x-bind:class="tab === '{{ $key }}' ? 'font-semibold text-accent' : 'text-zinc-700'"
+                            x-on:click="select('{{ $key }}'); open = false">{{ $label }}</button>
+                    @endforeach
+                </div>
+            </div>
         </div>
 
         <div x-show="tab === 'overview'" x-cloak role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">

@@ -169,3 +169,17 @@ it('goes straight from adding a customer to adding their water connection and me
         ->assertSee(route('admin.billing.accounts.show', ['customer' => $other->id, 'tab' => 'connections', 'add' => 'connection']));
     Livewire::test('admin.customers.customer-connections', ['customerId' => $other->id])->assertSet('showConnectionForm', false);
 });
+
+it('reads the customer page top to bottom: who, where the account and water stand, and what to do', function () {
+    $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $customer = Customer::create(['customer_number' => 'CUS-HEAD', 'name' => 'Header Customer', 'status' => 'ACTIVE', 'phone' => '0712345678', 'email' => 'header@example.invalid']);
+    Connection::create(['connection_number' => 'CON-HEAD', 'customer_id' => $customer->id, 'status' => 'DISCONNECTED', 'connected_at' => '2026-01-01']);
+
+    $this->actingAs($admin)->get(route('admin.billing.accounts.show', $customer))->assertOk()
+        ->assertSeeInOrder(['Header Customer', 'CUS-HEAD', 'Water off: disconnected', 'More details', 'header@example.invalid', 'Account balance', 'Overdue', 'Last payment', 'Record payment'])
+        // On a phone four tabs stay in the row and the others sit under More.
+        ->assertSee('max-md:hidden', false)->assertSee('aria-haspopup="true"', false);
+
+    // The customer list folds its filters behind one button below laptop width.
+    $this->get(route('admin.customers.index'))->assertOk()->assertSee('Filters and sort')->assertSee('aria-controls="customer-filters"', false);
+});

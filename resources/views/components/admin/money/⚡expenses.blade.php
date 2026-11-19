@@ -246,15 +246,15 @@ new #[Title('Expenses')] class extends Component
                     <tbody>
                         @foreach ($expenses as $expense)
                             <tr @class(['text-zinc-500' => $expense->cancelled_at])>
-                                <td data-label="Date" class="ba-stack-title whitespace-nowrap">{{ $expense->spent_on->format('j M Y') }}</td>
-                                <td data-label="Spent on">
+                                <td data-label="Date" class="whitespace-nowrap">{{ $expense->spent_on->format('j M Y') }}</td>
+                                <td data-label="Spent on" class="ba-stack-title">
                                     {{ $expense->category->name }}
                                     @if ($expense->plant_log_entry_id)<span class="block text-xs text-zinc-500">From the plant log</span>@endif
                                     @if ($expense->notes)<span class="block text-xs text-zinc-500">{{ $expense->notes }}</span>@endif
                                 </td>
                                 <td data-label="Paid to">{{ $expense->payee ?? '—' }}@if ($expense->reference)<span class="block text-xs text-zinc-500">{{ $expense->reference }}</span>@endif</td>
                                 <td data-label="Paid by">{{ Expense::paidByLabel($expense->paid_by) }}</td>
-                                <td data-label="Amount" class="text-right">
+                                <td data-label="Amount" class="ba-stack-key text-right">
                                     <x-ui.money :amount="(string) $expense->amount" :class="$expense->cancelled_at ? 'line-through' : ''" />
                                     @if ($expense->cancelled_at)
                                         <span class="block text-xs">Cancelled by {{ $expense->canceller?->name ?? 'an administrator' }}: {{ $expense->cancel_reason }}</span>

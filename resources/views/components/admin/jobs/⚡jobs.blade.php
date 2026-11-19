@@ -470,7 +470,7 @@ new #[Title('Jobs')] class extends Component
                             <td data-label="Customer">{{ $order->customer?->name ?? '—' }}@if ($order->connection)<span class="block text-xs text-zinc-500">{{ $order->connection->connection_number }}</span>@endif</td>
                             <td data-label="Who">{{ $order->assignee ?? 'Not assigned' }}</td>
                             <td data-label="By" @class(['whitespace-nowrap', 'font-medium text-red-700' => $order->isOpen() && $order->due_on && $order->due_on->toDateString() < $today])>{{ $order->due_on?->format('j M') ?? '—' }}</td>
-                            <td data-label="Status">
+                            <td data-label="Status" class="ba-stack-key">
                                 @if ($order->priority === 'URGENT' && $order->isOpen())<flux:badge size="sm" color="red" class="mr-1">Urgent</flux:badge>@endif
                                 <x-ui.status-badge :status="$order->status" />
                             </td>

@@ -468,7 +468,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                     <td data-label="Record now"><label class="ba-tap-button inline-flex items-center gap-2 text-sm"><input type="checkbox" wire:click="toggleHold({{ $row->id }})" @checked(! $held) class="size-4 rounded border-zinc-300" /> {{ $held ? 'On hold' : 'Record' }}</label></td>
                                     <td data-label="Receipt" class="tabular-nums">{{ $row->trans_id }}</td>
                                     <td data-label="Paid">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                                    <td data-label="Amount" class="text-right"><x-ui.money :amount="(string) $row->amount" /></td>
+                                    <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $row->amount" /></td>
                                     <td data-label="Account typed">{{ $row->account_reference }}</td>
                                     <td data-label="Customer">{{ $row->customer?->name }} <span class="text-xs text-zinc-500">{{ $row->customer?->customer_number }}</span></td>
                                     <td data-label="Payer" class="text-zinc-600">{{ $row->payer }}</td>
@@ -528,7 +528,7 @@ new #[Title('M-Pesa payments')] class extends Component
                         <tr wire:key="queue-{{ $row->id }}" class="align-top">
                             <td data-label="Receipt" class="ba-stack-title tabular-nums">{{ $row->trans_id }} <span class="text-xs text-zinc-500">· {{ $row->source === 'C2B' ? 'Safaricom' : 'Statement' }}</span></td>
                             <td data-label="Paid">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                            <td data-label="Amount" class="text-right"><x-ui.money :amount="(string) $row->amount" /></td>
+                            <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $row->amount" /></td>
                             <td data-label="Account typed · payer">{{ $row->account_reference ?? '—' }}<div class="text-xs text-zinc-500">{{ $row->payer }}</div></td>
                             <td data-label="Why" class="whitespace-normal text-zinc-600">
                                 {{ $row->status === 'MATCHED' ? 'Matched '.$row->customer?->name.'; confirm to record.' : $row->note }}

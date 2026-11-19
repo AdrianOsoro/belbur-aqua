@@ -396,7 +396,7 @@ new class extends Component
                         <td data-label="Connection">{{ $connection->connection_number }}@if ($connection->zone)<span class="block text-xs text-zinc-500">{{ $connection->zone }}</span>@endif</td>
                         <td data-label="Off since" class="whitespace-nowrap">{{ $connection->latestDisconnection?->effective_date->format('j M Y') ?? '—' }}</td>
                         <td data-label="Reason" class="text-zinc-600">{{ Str::limit((string) $connection->latestDisconnection?->reason, 40) ?: '—' }}</td>
-                        <td data-label="Overdue water bills" class="whitespace-nowrap text-right">
+                        <td data-label="Overdue water bills" class="ba-stack-key whitespace-nowrap text-right">
                             @if (\App\Support\Decimal::compare((string) $connection->water_arrears, '0') > 0)
                                 <span class="font-medium text-red-700"><x-ui.money :amount="(string) $connection->water_arrears" /></span>
                             @else

@@ -477,7 +477,7 @@ new class extends Component
                             <tr wire:key="due-{{ $row->id }}">
                                 <td data-label="Customer"><a class="ba-tap font-semibold text-ink underline hover:text-accent" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
                                 <td data-label="Tick to disconnect">@if ($row->connection_id)<label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}"></label>@endif</td>
-                                <td data-label="Overdue"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                <td data-label="Overdue" class="ba-stack-key"><x-ui.money :amount="(string) $row->overdue" /></td>
                                 <td data-label="Since" class="whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
                                 <td data-label="Warned" class="whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
                                 <td class="ba-table-actions">@if ($row->connection_id)
@@ -553,12 +553,12 @@ new class extends Component
                                         <td data-label="Customer">{{ $row->name }} <span class="text-xs text-zinc-500">{{ $row->customer_number }}</span>
                                             @if ($row->warned_at === null)<span class="block text-xs font-medium text-amber-800">Not warned yet</span>@endif
                                         </td>
-                                        <td data-label="Overdue" class="whitespace-nowrap text-right"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                        <td data-label="Overdue" class="ba-stack-key whitespace-nowrap text-right"><x-ui.money :amount="(string) $row->overdue" /></td>
                                     </tr>
                                 @endforeach
                             </tbody>
                             <tfoot class="font-semibold">
-                                <tr><td data-label="Total overdue">Total overdue</td><td data-label="Total overdue" class="whitespace-nowrap text-right"><x-ui.money :amount="\App\Support\Decimal::normalize((string) $bulkRows->reduce(fn ($sum, $row) => bcadd($sum, (string) $row->overdue, 2), '0'))" /></td></tr>
+                                <tr><td data-label="Total overdue" class="ba-stack-key">Total overdue</td><td data-label="Total overdue" class="ba-stack-key whitespace-nowrap text-right"><x-ui.money :amount="\App\Support\Decimal::normalize((string) $bulkRows->reduce(fn ($sum, $row) => bcadd($sum, (string) $row->overdue, 2), '0'))" /></td></tr>
                             </tfoot>
                         </table>
                     </div>

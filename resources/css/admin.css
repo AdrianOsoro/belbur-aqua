@@ -1306,7 +1306,15 @@
         width: 100%;
     }
 
+    /* A phone row reads as: the record's name and its key figure on one line, then the secondary details in a
+       compact wrapped line, then its action. (Every cell as its own labelled line made lists long and hard
+       to compare.) Mark the figure that matters with .ba-stack-key; the first cell is the name. */
     .ba-table-stack tr {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 14px;
+        row-gap: 2px;
         padding: 12px 16px;
         border-bottom: 1px solid var(--ba-line);
     }
@@ -1344,20 +1352,73 @@
         text-align: left;
     }
 
+    /* Secondary details: label and value side by side, flowing on one line where they fit. */
+    .ba-admin .ba-table-stack td {
+        order: 3;
+        flex: 1 1 100%;
+    }
+
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key) td:not(.ba-stack-key):not(.ba-table-actions):not(.ba-stack-title):not([data-label="Customer"]):not(:first-child),
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key):has(td.ba-stack-title, td[data-label="Customer"]) td:first-child:not(.ba-stack-title):not([data-label="Customer"]):not(.ba-stack-key) {
+        flex: 0 1 auto;
+        width: auto;
+        justify-content: flex-start;
+        gap: 6px;
+        text-align: left;
+        color: var(--ba-muted);
+    }
+
     .ba-table-stack td[data-label="Customer"],
-    .ba-admin .ba-table-stack td.ba-stack-title {
+    .ba-admin .ba-table-stack td.ba-stack-title,
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key):not(:has(td.ba-stack-title, td[data-label="Customer"])) td:first-child {
+        order: 1;
+        flex: 1 1 0;
+        width: auto;
         display: block;
         text-align: left;
         font-size: 15px;
+        font-weight: 600;
+        color: var(--ba-ink);
     }
 
-    .ba-table-stack td[data-label="Customer"]::before {
+    .ba-table-stack td[data-label="Customer"]::before,
+    .ba-table-stack tr:has(td.ba-stack-key):not(:has(td.ba-stack-title, td[data-label="Customer"])) td:first-child::before,
+    .ba-table-stack td.ba-stack-key::before {
         content: none;
     }
 
+    /* The figure that matters for this row (a balance, an amount, a status), level with the name. */
+    .ba-admin .ba-table-stack td.ba-stack-key {
+        order: 2;
+        flex: 0 0 auto;
+        width: auto;
+        display: block;
+        margin-left: auto;
+        font-size: 15px;
+        font-weight: 600;
+        text-align: right;
+    }
+
     .ba-table-stack td.ba-table-actions {
+        order: 5;
         justify-content: flex-end;
         padding-top: 8px;
+    }
+
+    /* A line break after the name and key figure, so the details always start on their own line. */
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key)::after {
+        content: "";
+        order: 3;
+        flex-basis: 100%;
+        height: 0;
+    }
+
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key) td:not(.ba-stack-key):not(.ba-stack-title):not([data-label="Customer"]):not(.ba-table-actions) {
+        order: 4;
+    }
+
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key) td.ba-stack-title::before {
+        content: none;
     }
 }
 
@@ -1760,4 +1821,11 @@
 @media (max-width: 560px) {
     .ba-eye { padding: 0 11px; }
     .ba-eye-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+}
+
+/* A cell marked to hide on phones stays hidden in a stacked row (the stacked rows set display on every cell). */
+@media (max-width: 639px) {
+    .ba-admin .ba-table-stack td.max-sm\:hidden {
+        display: none;
+    }
 }
