@@ -61,6 +61,10 @@ final class AdminNavigation
                 ]),
             ]],
             ['label' => 'Reports', 'items' => [
+                self::hub('Money flow', 'arrows-right-left', [
+                    ['admin.money-flow', 'Money flow'],
+                    ['admin.expenses.index', 'Expenses'],
+                ]),
                 self::item('admin.reports.finance', 'Financial reports', 'presentation-chart-line'),
                 self::item('admin.reports.water', 'Water statistics', 'chart-bar'),
                 self::item('admin.reports.data-health', 'Data health', 'shield-check'),

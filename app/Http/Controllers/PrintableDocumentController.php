@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\WorkOrder;
 use App\Queries\BillingDocuments;
+use App\Queries\MoneyFlow;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -77,6 +78,14 @@ class PrintableDocumentController extends Controller
         abort_unless($order->photo_path !== null && $disk->exists($order->photo_path), 404);
 
         return $disk->response($order->photo_path, $order->number().'.'.pathinfo($order->photo_path, PATHINFO_EXTENSION), ['Cache-Control' => 'private, max-age=3600', 'X-Content-Type-Options' => 'nosniff']);
+    }
+
+    /** A month's money in and out (YYYY-MM), for the owners' meeting or the file. */
+    public function moneyFlow(string $month, MoneyFlow $flow): View
+    {
+        abort_unless(preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) === 1, 404);
+
+        return view('documents.money-flow', $flow->month(CarbonImmutable::createFromFormat('!Y-m', $month)));
     }
 
     public function statement(Customer $customer): View
