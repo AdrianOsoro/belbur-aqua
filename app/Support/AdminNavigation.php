@@ -7,6 +7,7 @@ use App\Models\MpesaTransaction;
 use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Queries\CollectionsWorklist;
+use App\Queries\DataHealthReport;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -165,6 +166,10 @@ final class AdminNavigation
                     ->orWhere(fn ($q) => $q->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->where('due_date', '>=', BusinessDate::today()->toDateString())->select('id'))))->count(),
             'admin.reconnections.index' => DB::table('reconnection_requests')->where('status', 'PENDING')->count(),
             'admin.disconnections.index' => DB::query()->fromSub(app(CollectionsWorklist::class)->dueForDisconnection(), 'due')->count(),
+            // The website's health, backups and data checks: kept off the overview's Today list, so counted here.
+            'admin.system.index' => count(SystemHealth::problems()),
+            'admin.backups.index' => (BackupStatus::backupProblem() !== null ? 1 : 0) + (BackupStatus::restoreCheckProblem() !== null ? 1 : 0),
+            'admin.reports.data-health' => (fn (array $h): int => $h['integrityFailures'] + $h['urgentIssues'])(app(DataHealthReport::class)->summary()),
         ]));
     }
 

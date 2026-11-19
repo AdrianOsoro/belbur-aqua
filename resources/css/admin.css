@@ -1729,3 +1729,30 @@
         padding: 5px 9px;
     }
 }
+
+/* The eye button in the header: hide or show money amounts (x-ui.money, app.css). */
+.ba-eye {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    background: var(--color-white);
+    color: var(--color-ink);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.ba-eye:hover { border-color: var(--color-accent-line); }
+.ba-eye:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.ba-amounts-hidden .ba-eye { background: var(--color-accent-soft); border-color: var(--color-accent-line); color: var(--color-accent-strong); }
+.ba-eye .ba-eye-hidden { display: none; }
+.ba-amounts-hidden .ba-eye .ba-eye-hidden { display: inline; }
+.ba-amounts-hidden .ba-eye .ba-eye-shown { display: none; }
+
+@media (max-width: 560px) {
+    .ba-eye { padding: 0 11px; }
+    .ba-eye-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+}

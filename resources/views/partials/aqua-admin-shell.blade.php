@@ -2,6 +2,7 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
 <head>
     <meta charset="utf-8">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
 
     <meta
         name="viewport"
@@ -22,7 +23,7 @@
 </head>
 
 
-<body class="ba-admin">
+<body @class(['ba-admin', 'ba-amounts-hidden' => auth()->user()->hide_amounts])>
 
     <a href="#ba-main-content" class="ba-skip-link">Skip to content</a>
 
@@ -70,9 +71,11 @@
             @foreach (\App\Support\AdminNavigation::groups() as $group)
                 @php
                     $groupActive = collect($group['items'])->contains(fn ($item) => request()->routeIs(...$item['active']));
+                    $groupWaiting = collect($group['items'])->contains(fn ($item) => ($navBadges[$item['route']] ?? 0) > 0);
                 @endphp
-                {{-- Rarely used groups fold away so daily work fits on a laptop screen; they open when one of their pages is current. --}}
-                <details class="ba-navgroup" @if (! ($group['collapsible'] ?? false) || $groupActive) open @endif
+                {{-- Rarely used groups fold away so daily work fits on a laptop screen; they open when one of their pages is
+                     current, or has something waiting (a server or backup problem, counted on System health and Backups). --}}
+                <details class="ba-navgroup" @if (! ($group['collapsible'] ?? false) || $groupActive || $groupWaiting) open @endif
                     @if ($group['collapsible'] ?? false) data-collapsible @endif>
                     <summary class="ba-navgroup-label">{{ $group['label'] }}</summary>
                     @foreach ($group['items'] as $item)
@@ -168,6 +171,13 @@
 
 
             <div class="ba-header-right">
+
+                {{-- Hide or show money amounts on screen, like the hidden balance in the M-Pesa app. Saved per person. --}}
+                <button type="button" class="ba-eye" data-amounts-toggle>
+                    <flux:icon.eye-slash variant="mini" class="ba-eye-hidden size-5" aria-hidden="true" />
+                    <flux:icon.eye variant="mini" class="ba-eye-shown size-5" aria-hidden="true" />
+                    <span class="ba-eye-label"><span class="ba-eye-hidden">Show amounts</span><span class="ba-eye-shown">Hide amounts</span></span>
+                </button>
 
                 <time id="ba-local-date">{{ \App\Support\BusinessDate::today()->format('j M Y') }}</time>
 
@@ -281,9 +291,35 @@
             /*
             * Runs after every Livewire wire:navigate navigation.
             */
+            /*
+            * The eye button. The click swaps the body class at once, then saves the choice; a page opened with
+            * wire:navigate before the save lands is put right from the last choice made here.
+            */
+            if (! window.baAmountsToggle) {
+                window.baAmountsToggle = true;
+                document.addEventListener('click', (event) => {
+                    const button = event.target.closest('[data-amounts-toggle]');
+                    if (! button) return;
+                    const hidden = ! document.body.classList.contains('ba-amounts-hidden');
+                    window.baAmountsHidden = hidden;
+                    applyBelburAmounts();
+                    fetch(@json(route('preferences.amounts', absolute: false)), {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content ?? '' },
+                        body: JSON.stringify({ hidden }),
+                    }).catch(() => {});
+                });
+            }
+            function applyBelburAmounts() {
+                if (typeof window.baAmountsHidden !== 'boolean') return;
+                document.body.classList.toggle('ba-amounts-hidden', window.baAmountsHidden);
+            }
+
             document.addEventListener(
                 'livewire:navigated',
                 () => {
+                    applyBelburAmounts();
                     updateBelburLocalDate();
                     resetBelburScroll();
                 }

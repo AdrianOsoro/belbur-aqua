@@ -4,6 +4,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title }} · {{ $business['name'] }}</title>
     <style>
+        [data-money-mask] { display: none; }
         :root { --ink: #0f172a; --muted: #475569; --line: #cbd5e1; --brand: #0b2078; --accent: #0f766e; }
         * { box-sizing: border-box; }
         body { margin: 0; font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #f1f5f9; }

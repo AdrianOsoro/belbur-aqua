@@ -38,6 +38,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
     )->name('dashboard');
 });
 
+// The eye button in the admin header: hide or show money amounts on screen. Saved without the activity log
+// (a display preference, pressed many times a day).
+Route::middleware(['auth', 'ability:manage'])->post('/preferences/amounts', function () {
+    $user = request()->user();
+    $user->forceFill(['hide_amounts' => request()->boolean('hidden')])->saveQuietly();
+
+    return response()->noContent();
+})->name('preferences.amounts');
+
 /*
 |--------------------------------------------------------------------------
 | Meter operations

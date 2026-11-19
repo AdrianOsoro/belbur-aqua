@@ -39,6 +39,24 @@ final class TodayChecklist
     public const ROWS = 10;
 
     /**
+     * Items the overview leaves out (administrators, 19 Nov 2026: a shorter list of the day's business): the
+     * website's own health, backups, SMS account notices and cash not yet banked. They stay on their own pages
+     * (System health, Backups, Messages, Cash-up), and the menu counts the system and backup ones.
+     */
+    public const NOT_ON_OVERVIEW = ['backup', 'restore-check', 'cash', 'sms-credit', 'sms-unconfirmed'];
+
+    /**
+     * The overview's list: the day's business, without the items in NOT_ON_OVERVIEW or the website's health.
+     *
+     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
+     */
+    public function forOverview(?int $missingReadings = null): array
+    {
+        return array_values(array_filter($this->items($missingReadings),
+            fn (array $item): bool => ! in_array($item['key'], self::NOT_ON_OVERVIEW, true) && ! str_starts_with($item['key'], 'system-')));
+    }
+
+    /**
      * @param  int|null  $missingReadings  this month's unread meters, when the caller already has the billing-run summary
      * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
      */

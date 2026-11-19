@@ -180,3 +180,16 @@ select[data-flux-control]:not(:focus),
 [data-flux-badge].text-amber-700 button { color: var(--color-amber-800) !important; }
 [data-flux-badge].text-orange-700,
 [data-flux-badge].text-orange-700 button { color: var(--color-orange-800) !important; }
+
+/* The eye button (admin header) hides money on screen: x-ui.money prints each amount with a masked twin and the
+   body class swaps them. A confirmation dialog always shows the real amount, since it says how much will move. */
+[data-money-mask] { display: none; }
+.ba-amounts-hidden [data-money-value] { display: none; }
+.ba-amounts-hidden [data-money-mask] { display: inline; letter-spacing: 0.08em; color: var(--color-zinc-500); }
+/* (The plain line first: a browser without alternative text for generated content keeps it.) */
+.ba-amounts-hidden [data-money-mask]::before { content: attr(data-money-mask) " ••••••"; content: attr(data-money-mask) " ••••••" / "amount hidden"; }
+/* A chart's SVG label has a written-out twin (data-money-alt) for when amounts are hidden. */
+[data-money-alt] { display: none; }
+.ba-amounts-hidden [data-money-alt] { display: inline; }
+.ba-amounts-hidden dialog [data-money-value] { display: inline; }
+.ba-amounts-hidden dialog [data-money-mask] { display: none; }
