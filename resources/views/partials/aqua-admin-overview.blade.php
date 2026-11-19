@@ -118,7 +118,7 @@
                 <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
             </span>
             <x-chart.mini-columns class="mt-4" :labels="$historyLabels" :first="array_map(fn ($row) => (float) $row['billed'], $history)" :second="array_map(fn ($row) => (float) $row['collected'], $history)"
-                :partial="$partialIndex === false ? null : $partialIndex" first-name="Billed" second-name="Collected (% of that month's billing)"
+                :partial="$partialIndex === false ? null : $partialIndex" first-name="Billed" second-name="Collected (% of that month's billing)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
                 :notes="array_map(fn ($row) => $row['efficiency'] !== null ? Decimal::format($row['efficiency'], 0).'%' : ($row['partial'] && $collectionRate !== null ? number_format($collectionRate, 0).'%' : null), $history)"
                 :summary="'Share of billing collected: '.collect($history)->map(fn ($row) => $row['month']->format('F').' '.($row['efficiency'] !== null ? Decimal::format($row['efficiency'], 0).'%' : ($row['partial'] ? 'month so far' : 'nothing billed')))->implode(', ')" />
         </a>

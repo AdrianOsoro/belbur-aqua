@@ -46,7 +46,13 @@
         .meter-register--sm { font-size: 13px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         footer { margin-top: 32px; font-size: 12px; color: var(--muted); text-align: center; }
-        @media (max-width: 600px) { .page { padding: 20px; margin: 0; border-radius: 0; } .grid, .headline { grid-template-columns: 1fr; } header { flex-direction: column; } h2 { text-align: left; } table { display: block; overflow-x: auto; } th, td { font-size: 12px; padding-left: 4px; padding-right: 4px; } }
+        @media (max-width: 600px) { .page { padding: 20px; margin: 0; border-radius: 0; } .grid, .headline { grid-template-columns: 1fr; } header { flex-direction: column; } header > * { text-align: left; } h2 { text-align: left; } table { display: block; overflow-x: auto; } th, td { font-size: 12px; padding-left: 4px; padding-right: 4px; } /* A wide table marked "stack" turns each row into a small card on a phone instead of scrolling sideways:
+           cells sit on a three-column grid, a "wide" cell takes the whole line, and data-label names the figure. */
+           table.stack { display: table; overflow: visible; } table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+           table.stack tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+           table.stack td { display: block; border: 0; padding: 0; font-size: 14px; text-align: left; } table.stack td.wide { grid-column: 1 / -1; } table.stack td.pair { grid-column: span 2; }
+           table.stack td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+           table.stack td.phone-hidden { display: none; } }
         @media print {
             body { background: #fff; }
             .toolbar { display: none; }

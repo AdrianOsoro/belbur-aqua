@@ -1,13 +1,14 @@
 {{--
     Two series over a few months as paired columns (billed against collected), with no amounts printed: the
     shape is the point, and the card opens the report with the figures. Faint guide lines at a quarter, half and
-    three quarters of the tallest column; the first series pale, the second in the accent; the month still
+    three quarters of the tallest column; each series in the colour it has on every chart (App\Support\ChartColours,
+    passed as firstColor and secondColor; pale grey and the accent when not given); the month still
     running is lighter and its label says "so far". notes (optional) prints a short figure over each pair, such
     as the share collected ("93%"), which is not money. Screen readers get the summary.
 
     labels: short month labels; first/second: list<float> of the same length; partial: index of a month so far
 --}}
-@props(['labels', 'first', 'second', 'summary', 'partial' => null, 'notes' => null, 'firstName' => null, 'secondName' => null])
+@props(['labels', 'first', 'second', 'summary', 'partial' => null, 'notes' => null, 'firstName' => null, 'secondName' => null, 'firstColor' => 'var(--color-line-strong)', 'secondColor' => 'var(--color-accent)'])
 
 @php
     $max = max(1.0, (float) max([0, ...$first, ...$second]));
@@ -27,8 +28,8 @@
                         <span @class(['mb-1 text-xs tabular-nums', 'font-semibold text-accent-strong' => $partial === $i, 'text-zinc-500' => $partial !== $i])>{{ $notes[$i] }}</span>
                     @endif
                     <div class="flex w-full items-end justify-center gap-1" style="height: calc(100% - {{ $notes ? '1.25rem' : '0px' }})">
-                        <span class="w-3 rounded-t-[5px] bg-line-strong sm:w-3.5" style="height: {{ $height($first[$i] ?? 0) }}%"></span>
-                        <span @class(['w-3 rounded-t-[5px] sm:w-3.5', 'bg-accent' => $partial !== $i, 'bg-accent/55' => $partial === $i]) style="height: {{ $height($second[$i] ?? 0) }}%"></span>
+                        <span @class(['w-3 rounded-t-[5px] sm:w-3.5', 'opacity-55' => $partial === $i]) style="height: {{ $height($first[$i] ?? 0) }}%; background-color: {{ $firstColor }}"></span>
+                        <span @class(['w-3 rounded-t-[5px] sm:w-3.5', 'opacity-55' => $partial === $i]) style="height: {{ $height($second[$i] ?? 0) }}%; background-color: {{ $secondColor }}"></span>
                     </div>
                 </div>
             @endforeach
@@ -41,8 +42,8 @@
     </div>
     @if ($firstName && $secondName)
         <figcaption class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-600">
-            <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-line-strong" aria-hidden="true"></span>{{ $firstName }}</span>
-            <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-accent" aria-hidden="true"></span>{{ $secondName }}</span>
+            <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm" style="background-color: {{ $firstColor }}" aria-hidden="true"></span>{{ $firstName }}</span>
+            <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm" style="background-color: {{ $secondColor }}" aria-hidden="true"></span>{{ $secondName }}</span>
         </figcaption>
     @endif
 </figure>

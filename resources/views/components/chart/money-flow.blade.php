@@ -28,7 +28,8 @@
     $height = $plot + $top + 40;
     $k = ($plot - $gap * (max(count($left), count($right)) - 1)) / $total;
     [$xL, $xM, $xR, $nw] = [210, 420, 630, 12];
-    $colour = ['in' => 'var(--color-accent)', 'held' => 'var(--color-warning)', 'out' => 'var(--color-ink)', 'kept' => 'var(--color-success)'];
+    // The same colours as money in, out and kept on every other chart (App\Support\ChartColours).
+    $colour = ['in' => \App\Support\ChartColours::MONEY_IN, 'held' => 'var(--color-warning)', 'out' => \App\Support\ChartColours::MONEY_OUT, 'kept' => \App\Support\ChartColours::KEPT];
 
     $ribbon = function (float $x0, float $y0, float $x1, float $y1, float $h): string {
         $mx = ($x0 + $x1) / 2;
@@ -86,7 +87,7 @@
 
         @foreach ($right as $row)
             <rect x="{{ $xR }}" y="{{ round($row['y'], 2) }}" width="{{ $nw }}" height="{{ round(max($row['h'], 2), 2) }}" rx="2" style="fill: {{ $colour[$row['kind']] }}" />
-            <text x="{{ $xR + $nw + 10 }}" y="{{ round($row['labelY'] - 2, 2) }}" font-size="13" font-weight="{{ $row['kind'] === 'kept' ? 700 : 600 }}" style="fill: {{ $row['kind'] === 'kept' ? 'var(--color-success)' : 'var(--color-ink)' }}">{{ Str::limit($row['label'], 28) }}</text>
+            <text x="{{ $xR + $nw + 10 }}" y="{{ round($row['labelY'] - 2, 2) }}" font-size="13" font-weight="{{ $row['kind'] === 'kept' ? 700 : 600 }}" style="fill: {{ $row['kind'] === 'kept' ? $colour['kept'] : 'var(--color-ink)' }}">{{ Str::limit($row['label'], 28) }}</text>
             <text x="{{ $xR + $nw + 10 }}" y="{{ round($row['labelY'] + 13, 2) }}" font-size="12" style="fill: var(--color-zinc-500)" data-money-value>{{ $money($row['amount']) }} · {{ $share($row['amount']) }}</text>
             <text x="{{ $xR + $nw + 10 }}" y="{{ round($row['labelY'] + 13, 2) }}" font-size="12" style="fill: var(--color-zinc-500)" data-money-alt>{{ $share($row['amount']) }}</text>
         @endforeach

@@ -30,22 +30,22 @@
         </div>
     </div>
 
-    <table>
+    <table class="stack">
         <thead>
             <tr><th>Date</th><th>Entry</th><th>Reference</th><th class="num">Charged</th><th class="num">Paid</th><th class="num">Balance</th></tr>
         </thead>
         <tbody>
             @forelse ($ledger as $entry)
                 <tr>
-                    <td style="white-space: nowrap">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('j M Y') }}</td>
-                    <td>{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}@if ($entry['connection'])<div class="muted" style="font-size: 12px">{{ $entry['connection'] }}</div>@endif</td>
-                    <td style="word-break: break-word">{{ $entry['reference'] ?? '—' }}</td>
-                    <td class="num">{{ Decimal::compare($entry['debit'], '0') > 0 ? $money($entry['debit']) : '—' }}</td>
-                    <td class="num">{{ Decimal::compare($entry['credit'], '0') > 0 ? $money($entry['credit']) : '—' }}</td>
-                    <td class="num">{{ Decimal::compare($entry['balance'], '0') < 0 ? $money(ltrim($entry['balance'], '-')).' credit' : $money($entry['balance']) }}</td>
+                    <td style="white-space: nowrap; font-weight: 600">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('j M Y') }}</td>
+                    <td class="pair">{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}@if ($entry['connection'])<div class="muted" style="font-size: 12px">{{ $entry['connection'] }}</div>@endif</td>
+                    <td class="wide" data-label="Reference" style="word-break: break-word">{{ $entry['reference'] ?? '—' }}</td>
+                    <td class="num" data-label="Charged">{{ Decimal::compare($entry['debit'], '0') > 0 ? $money($entry['debit']) : '—' }}</td>
+                    <td class="num" data-label="Paid">{{ Decimal::compare($entry['credit'], '0') > 0 ? $money($entry['credit']) : '—' }}</td>
+                    <td class="num" data-label="Balance">{{ Decimal::compare($entry['balance'], '0') < 0 ? $money(ltrim($entry['balance'], '-')).' credit' : $money($entry['balance']) }}</td>
                 </tr>
             @empty
-                <tr><td colspan="6" class="muted">No account activity yet.</td></tr>
+                <tr><td colspan="6" class="muted wide">No account activity yet.</td></tr>
             @endforelse
         </tbody>
     </table>

@@ -83,6 +83,7 @@ new class extends Component
 ?>
 
 @php
+    use App\Support\ChartColours;
     use App\Support\ChartScale;
     use App\Support\Decimal;
 
@@ -95,8 +96,8 @@ new class extends Component
         'distribution' => '#eda100',
         'transmission' => '#e34948',
         // Money has its own pair, so "billed" is not teal in one chart and blue in the next.
-        'moneyBilled' => '#64748b',
-        'moneyPaid' => '#15803d',
+        'moneyBilled' => ChartColours::BILLED,
+        'moneyPaid' => ChartColours::MONEY_IN,
         // De-emphasis grey for "the other months" in an emphasis chart. At 2.5:1 it is below 3:1 by design (it
         // recedes); every value it carries is also in the tooltip and the table view (dataviz relief rule).
         'context' => '#a1a1aa',
