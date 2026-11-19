@@ -55,7 +55,7 @@
         {{-- Y axis --}}
         <div class="relative w-12 shrink-0 text-right text-xs tabular-nums text-zinc-500" style="height: {{ $height }}px" aria-hidden="true">
             @foreach ($axis['ticks'] as $tick)
-                <span class="absolute right-0 translate-y-1/2" style="bottom: {{ $pct($tick) }}%">{{ ChartScale::tick($tick, $unit) }}</span>
+                <span class="absolute right-0 translate-y-1/2" style="bottom: {{ $pct($tick) }}%">{{ ChartScale::html($tick, $unit, tick: true) }}</span>
             @endforeach
         </div>
 
@@ -79,7 +79,7 @@
                                 @php $v = $s['values'][$i]; $negative = $v !== null && $v < 0; $fill = $s['colors'][$i] ?? $s['color']; @endphp
                                 <div class="relative {{ $negative ? 'rounded-b-[4px]' : 'rounded-t-[4px]' }}" style="width: {{ $barWidth }}; height: {{ $v === null ? 0 : abs($pct($v) - $zero) }}%; bottom: {{ $negative ? $pct($v) : $zero }}%; background: {{ $fill }}">
                                     @if ($capValue && $highlight === $i && $v !== null && count($series) === 1)
-                                        <span class="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 whitespace-nowrap text-xs font-semibold text-zinc-900" aria-hidden="true">{{ ChartScale::format($v, $unit) }}</span>
+                                        <span class="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 whitespace-nowrap text-xs font-semibold text-zinc-900" aria-hidden="true">{{ ChartScale::html($v, $unit) }}</span>
                                     @endif
                                 </div>
                             @endforeach
@@ -92,7 +92,7 @@
                                     {{-- Value first and strong, the series name secondary, keyed by a short line. --}}
                                     <div class="flex items-center justify-between gap-4">
                                         <span class="flex items-center gap-1.5 text-zinc-600"><span class="h-0.5 w-3 rounded-full" style="background: {{ $s['colors'][$i] ?? $s['color'] }}"></span>{{ $s['name'] }}</span>
-                                        <span class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::format($s['values'][$i], $unit) }}</span>
+                                        <span class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::html($s['values'][$i], $unit) }}</span>
                                     </div>
                                 @endforeach
                             </div>

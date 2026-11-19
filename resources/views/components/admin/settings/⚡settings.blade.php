@@ -248,7 +248,7 @@ new #[Title('Settings')] class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Settings" description="Business details, collection rules, text messages and zones. Changes apply straight away and are kept in the activity log." />
 
     <div role="tablist" aria-label="Settings sections" x-data class="flex flex-wrap gap-1 border-b border-zinc-200">

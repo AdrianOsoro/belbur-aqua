@@ -177,7 +177,7 @@ new #[Title('Expenses')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Expenses" description="Money the business spends: electricity, fuel, chemicals, repairs and anything else. Costs logged in the plant log appear here too, so each is typed once.">
         <x-slot:actions>
             <flux:button icon="arrows-right-left" :href="route('admin.money-flow')" wire:navigate>Money flow</flux:button>

@@ -161,7 +161,7 @@ new #[Title('New message')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="New message" description="Send an announcement to a group of customers, such as a supply interruption or a payment reminder.">
         <x-slot:actions>
             <flux:button :href="route('admin.messages.index')" wire:navigate>All messages</flux:button>

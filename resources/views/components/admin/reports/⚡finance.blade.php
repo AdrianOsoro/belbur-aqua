@@ -73,7 +73,7 @@ new #[Title('Financial reports')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Financial reports" description="Who owes what and for how long, and how much of each month's billing is being collected." />
 
     @php($financeTabs = ['aged' => 'Aged debt', 'collections' => 'Billing and collections', 'cashup' => 'Cash-up'])

@@ -208,7 +208,7 @@ new class extends CustomerEditingComponent
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Customers" description="Everyone you supply, where their accounts stand and who needs attention. Open a customer to see and manage everything about them.">
         <x-slot:actions>
             <flux:button icon="arrow-up-tray" :href="route('admin.customers.import')" wire:navigate>Import customers</flux:button>

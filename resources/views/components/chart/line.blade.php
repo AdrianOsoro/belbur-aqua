@@ -73,7 +73,7 @@
     <div class="flex gap-2">
         <div class="relative w-12 shrink-0 text-right text-xs tabular-nums text-zinc-500" style="height: {{ $height }}px" aria-hidden="true">
             @foreach ($axis['ticks'] as $tick)
-                <span class="absolute right-0 translate-y-1/2" style="bottom: {{ $y($tick) }}%">{{ ChartScale::tick($tick, $unit) }}</span>
+                <span class="absolute right-0 translate-y-1/2" style="bottom: {{ $y($tick) }}%">{{ ChartScale::html($tick, $unit, tick: true) }}</span>
             @endforeach
         </div>
 
@@ -103,7 +103,7 @@
                         <span class="absolute size-3 -translate-x-1/2 translate-y-1/2 rounded-full ring-2 ring-white" style="left: {{ $x($p['last']) }}%; bottom: {{ $y($p['values'][$p['last']]) }}%; background: {{ $p['color'] }}" aria-hidden="true"></span>
                         @if ($endLabels)
                             {{-- A white backing keeps the end value readable where it crosses another line (it sat on the line on a phone). --}}
-                            <span class="absolute mb-1 -translate-y-full whitespace-nowrap rounded-sm bg-white/90 px-1 text-xs font-semibold tabular-nums text-zinc-900" style="right: {{ 100 - $x($p['last']) }}%; bottom: {{ $y($p['values'][$p['last']]) }}%" aria-hidden="true">{{ ChartScale::format($p['values'][$p['last']], $unit, true) }}</span>
+                            <span class="absolute mb-1 -translate-y-full whitespace-nowrap rounded-sm bg-white/90 px-1 text-xs font-semibold tabular-nums text-zinc-900" style="right: {{ 100 - $x($p['last']) }}%; bottom: {{ $y($p['values'][$p['last']]) }}%" aria-hidden="true">{{ ChartScale::html($p['values'][$p['last']], $unit, true) }}</span>
                         @endif
                     @endif
                 @endforeach
@@ -132,13 +132,13 @@
                                     @foreach ($series as $s)
                                         <div class="flex items-center justify-between gap-4">
                                             <span class="flex items-center gap-1.5 text-zinc-600"><span class="h-0.5 w-3 rounded-full" style="background: {{ $s['color'] }}"></span>{{ $s['name'] }}</span>
-                                            <span class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::format($s['values'][$i], $unit) }}</span>
+                                            <span class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::html($s['values'][$i], $unit) }}</span>
                                         </div>
                                     @endforeach
                                     @if ($gapPaths !== [] && $gapValue($i) !== null)
                                         <div class="mt-1 flex items-center justify-between gap-4 border-t border-zinc-100 pt-1">
                                             <span class="flex items-center gap-1.5 text-zinc-600"><span class="h-2 w-3 rounded-sm" style="background: color-mix(in srgb, {{ $gap['color'] }} 22%, white)"></span>{{ $gap['name'] }}</span>
-                                            <span class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::format($gapValue($i), $unit) }}</span>
+                                            <span class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::html($gapValue($i), $unit) }}</span>
                                         </div>
                                     @endif
                                 </div>

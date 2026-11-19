@@ -144,7 +144,7 @@ new class extends CustomerEditingComponent
     $flagTones = ['red' => 'border-red-200 bg-red-50 text-red-900', 'amber' => 'border-amber-200 bg-amber-50 text-amber-900', 'blue' => 'border-blue-200 bg-blue-50 text-blue-900', 'zinc' => 'border-zinc-200 bg-surface-subtle text-zinc-700'];
 @endphp
 
-<div class="space-y-6">
+<div class="space-y-8">
     {{-- Back to the list, and Previous / Next through it --}}
     <div class="flex flex-wrap items-center justify-between gap-3 text-sm">
         <a href="{{ route('admin.customers.index', array_filter([

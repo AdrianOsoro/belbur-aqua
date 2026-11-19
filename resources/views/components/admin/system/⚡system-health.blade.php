@@ -80,7 +80,7 @@ new #[Title('System health')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="System health" description="Whether the website's background work is running, and anything that went wrong on the server. Problems here also show on the dashboard and are texted to the staff alert phones." />
 
     @if ($problems === [])

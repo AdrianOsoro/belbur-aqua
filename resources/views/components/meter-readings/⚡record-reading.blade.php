@@ -493,7 +493,7 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     <x-ui.page-header title="Record meter reading" description="Pick the next meter on the list below, or search for a customer, connection or meter." />
 

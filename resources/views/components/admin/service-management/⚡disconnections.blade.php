@@ -414,7 +414,7 @@ new class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     <x-ui.page-header title="Disconnections" description="Review an active connection's balance, then record the day water was turned off." />
 

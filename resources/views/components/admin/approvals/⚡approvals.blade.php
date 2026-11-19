@@ -82,7 +82,7 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Approvals" description="Large write-offs, refunds and payment reversals wait here until the other administrator approves them.">
     </x-ui.page-header>
 

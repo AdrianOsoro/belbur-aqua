@@ -61,7 +61,7 @@ new #[Title('Activity log')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Activity log" description="Who did what: customers, connections, meters, tariffs, fees, staff, settings, payment plans, reversed or moved payments, cash banked and texts sent again. Bills and reading corrections keep their own detailed history on each account." />
 
     <div class="flex flex-wrap items-end gap-4">

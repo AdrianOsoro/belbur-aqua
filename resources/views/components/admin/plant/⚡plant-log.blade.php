@@ -64,7 +64,7 @@ new #[Title('Plant log')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Plant log" description="Pump hours, electricity, chemicals, repairs and water tests. Running costs are compared with the water pumped and billed each month." />
 
     <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Latest water tests">

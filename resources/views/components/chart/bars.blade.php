@@ -27,11 +27,11 @@
                     </span>
                     <span class="flex min-w-0 items-center gap-2" aria-hidden="true">
                         <span class="h-5 shrink-0 rounded-r-[4px]" style="width: max(2px, calc({{ $row['value'] / $max * 100 }}% - 5.5rem)); background: {{ $color }}"></span>
-                        <span class="shrink-0 text-xs font-medium tabular-nums text-zinc-900">{{ ChartScale::format($row['value'], $unit) }}</span>
+                        <span class="shrink-0 text-xs font-medium tabular-nums text-zinc-900">{{ ChartScale::html($row['value'], $unit) }}</span>
                     </span>
                     <div x-show="tip === {{ $i }}" x-cloak class="pointer-events-none absolute bottom-full left-0 z-20 mb-1 w-max max-w-[16rem] rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs shadow-lg" aria-hidden="true">
                         <div class="mb-1 text-zinc-600">{{ $row['label'] }}</div>
-                        <div class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::format($row['value'], $unit) }}</div>
+                        <div class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::html($row['value'], $unit) }}</div>
                         @if (! empty($row['note']))<div class="text-zinc-600">{{ $row['note'] }}</div>@endif
                     </div>
                 </li>

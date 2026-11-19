@@ -415,7 +415,7 @@ new #[Title('Jobs')] class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Jobs" description="Field work and customer requests: leaks, no water, meters to check, disconnections and reconnections to carry out.">
         <x-slot:actions>
             <flux:button :href="route('admin.jobs.print', array_filter(['zone' => $zone, 'type' => $type]))" target="_blank" icon="printer">Print field list</flux:button>

@@ -7,7 +7,7 @@
     $today = BusinessDate::today();
 @endphp
 
-<div class="space-y-6">
+<div class="space-y-8">
     <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
             <flux:heading size="xl" level="1">Business overview</flux:heading>

@@ -32,7 +32,7 @@ new #[Title('Backups')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Backups" description="The database is backed up every night by a script on the server, and once a week the newest backup is restored into a scratch database and checked. This page shows what that script reported." />
 
     @if (! $reporting)

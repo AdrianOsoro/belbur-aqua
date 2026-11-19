@@ -279,7 +279,7 @@ new class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     {{-- =============================================================
          HEADER

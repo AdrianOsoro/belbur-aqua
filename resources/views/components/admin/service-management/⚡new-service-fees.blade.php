@@ -282,7 +282,7 @@ new class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     <x-ui.page-header title="New connections" description="The one-off new-service fee for each new connection (standard fee plus piping), and what has been paid towards it." />
 

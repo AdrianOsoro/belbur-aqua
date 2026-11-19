@@ -207,7 +207,7 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Source meters" description="Once a month, read the borehole, domestic homestead and bulk supply meters. They show how much water was pumped, used on site and sent to the community, which is how water loss is worked out." />
 
     @if ($successMessage)

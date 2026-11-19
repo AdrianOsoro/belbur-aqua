@@ -405,7 +405,7 @@ new #[Title('M-Pesa payments')] class extends Component
     $statusLabels = ['MATCHED' => ['Matched', 'green'], 'NEEDS_REVIEW' => ['Needs attention', 'amber'], 'RECORDED' => ['Recorded', 'zinc'], 'ALREADY_RECORDED' => ['Already recorded', 'zinc'], 'IGNORED' => ['Not a customer payment', 'zinc']];
 @endphp
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="M-Pesa payments" description="Record Paybill payments in bulk from the M-Pesa statement, and deal with any that do not match a customer." />
 
     <x-ui.notice variant="info">

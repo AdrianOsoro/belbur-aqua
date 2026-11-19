@@ -187,7 +187,7 @@ new #[Title('Messages')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Messages" description="Text messages to customers: bills, payment receipts, reminders, warnings and announcements.">
         <x-slot:actions>
             <flux:button variant="primary" icon="paper-airplane" :href="route('admin.messages.compose')" wire:navigate>New message</flux:button>

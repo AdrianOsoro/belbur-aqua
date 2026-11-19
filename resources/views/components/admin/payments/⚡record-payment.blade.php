@@ -450,7 +450,7 @@ new class extends Component
     $targeted = $selectedBillId || $selectedReconnectionRequestId || $selectedAdjustmentId || $selectedServiceFeeId;
 @endphp
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Record payment" description="Find the customer, check what they owe, then record the money received. A receipt is ready as soon as it is saved." />
 
     @if ($successMessage)
