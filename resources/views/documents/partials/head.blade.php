@@ -23,11 +23,17 @@
         h2 { margin: 0 0 4px; font-size: 18px; text-align: right; }
         .muted { color: var(--muted); }
         .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 32px; margin-bottom: 24px; }
-        .label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+        .label { font-size: 12px; font-weight: 600; color: var(--muted); }
         table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
         th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
         th:last-child, td:last-child { padding-right: 0; }
-        th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+        th { font-size: 12px; color: var(--muted); font-weight: 600; }
+        /* The three things a reader looks for first (what to pay or what was paid, by when or when, and the
+           reference), set larger than everything else on the page. */
+        .headline { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
+        .headline > div { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+        .headline .value { font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+        .headline .primary { border-color: var(--ink); border-width: 2px; }
         .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .total td { font-weight: 700; font-size: 16px; border-bottom: 2px solid var(--ink); }
         .note { border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; margin-top: 8px; }
@@ -40,7 +46,7 @@
         .meter-register--sm { font-size: 13px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         footer { margin-top: 32px; font-size: 12px; color: var(--muted); text-align: center; }
-        @media (max-width: 600px) { .page { padding: 20px; margin: 0; border-radius: 0; } .grid { grid-template-columns: 1fr; } header { flex-direction: column; } h2 { text-align: left; } table { display: block; overflow-x: auto; } th, td { font-size: 12px; padding-left: 4px; padding-right: 4px; } }
+        @media (max-width: 600px) { .page { padding: 20px; margin: 0; border-radius: 0; } .grid, .headline { grid-template-columns: 1fr; } header { flex-direction: column; } h2 { text-align: left; } table { display: block; overflow-x: auto; } th, td { font-size: 12px; padding-left: 4px; padding-right: 4px; } }
         @media print {
             body { background: #fff; }
             .toolbar { display: none; }

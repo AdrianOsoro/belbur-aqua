@@ -33,7 +33,7 @@
         hr { border: 0; border-top: 1px dashed #000; margin: 8px 0; }
         .row { display: flex; justify-content: space-between; gap: 8px; }
         .row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
-        .total { font-size: 15px; font-weight: 700; }
+        .total { font-size: 17px; font-weight: 700; }
         .void { border: 2px solid #000; padding: 4px 6px; font-weight: 700; margin-bottom: 8px; }
         .small { font-size: 11.5px; }
         @media print {

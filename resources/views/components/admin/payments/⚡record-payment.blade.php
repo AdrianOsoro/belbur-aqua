@@ -544,6 +544,47 @@ new class extends Component
 
         <div class="grid gap-6 lg:grid-cols-5">
             {{-- 2. What the payment settles --}}
+            {{-- First in the page as well as on screen, so the keyboard meets it in the order it is shown. --}}
+            <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
+                <flux:heading level="2" id="payment-details" size="lg">Payment details</flux:heading>
+                <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
+                <x-admin.billing.repeat-check label="This is another payment" />
+                <flux:select wire:model="method" label="Method">
+                    @foreach ($methodLabels as $value => $label)
+                        <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
+                @if ($referenceInUse)
+                    <x-ui.notice variant="warning">
+                        @if (isset($referenceInUse['message']))
+                            {{ $referenceInUse['message'] }}
+                            @if ($referenceInUse['confirm'])<flux:checkbox wire:model="differentPayment" :label="$referenceInUse['confirm']" class="mt-2" />@endif
+                        @else
+                        This reference is already recorded: {{ $referenceInUse['label'] }}.
+                        @endif
+                        @if (isset($referenceInUse['message']))
+                        @elseif ($method === 'MPESA' && $referenceInUse['same_customer'])
+                            It is already on this customer's account: record one payment for the full amount instead.
+                        @elseif ($method === 'MPESA')
+                            <flux:checkbox wire:model="differentPayment" label="This M-Pesa payment is being split between customers (e.g. one payment for several meters)" class="mt-2" />
+                        @else
+                            <flux:checkbox wire:model="differentPayment" label="This is a different payment with the same reference" class="mt-2" />
+                        @endif
+                    </x-ui.notice>
+                @endif
+                <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
+
+                @if ($balanceAfter !== null)
+                    <div class="flex items-center justify-between rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                        <span class="text-zinc-600">Balance after this payment</span>
+                        <x-ui.money :amount="$balanceAfter" balance />
+                    </div>
+                @endif
+
+                <flux:button type="submit" variant="primary" class="w-full" wire:loading.attr="disabled" wire:target="review">Review payment</flux:button>
+            </form>
+
             <section class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-3" aria-labelledby="payment-target">
                 <div>
                     <flux:heading level="2" id="payment-target" size="lg">What this payment pays</flux:heading>
@@ -627,45 +668,6 @@ new class extends Component
 
             {{-- 3. Payment details --}}
             {{-- First on a phone: the amount is the one step every payment needs; choosing a charge is optional. --}}
-            <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 max-lg:order-first lg:col-span-2" aria-labelledby="payment-details">
-                <flux:heading level="2" id="payment-details" size="lg">Payment details</flux:heading>
-                <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
-                <x-admin.billing.repeat-check label="This is another payment" />
-                <flux:select wire:model="method" label="Method">
-                    @foreach ($methodLabels as $value => $label)
-                        <flux:select.option :value="$value">{{ $label }}</flux:select.option>
-                    @endforeach
-                </flux:select>
-                <flux:input wire:model.blur="transactionReference" :label="in_array($method, ['MPESA', 'BANK'], true) ? 'Reference (required)' : 'Reference'" :placeholder="$method === 'MPESA' ? 'M-Pesa code, e.g. QK12AB34CD' : ($method === 'BANK' ? 'Bank reference or slip number' : 'Receipt number (optional)')" />
-                @if ($referenceInUse)
-                    <x-ui.notice variant="warning">
-                        @if (isset($referenceInUse['message']))
-                            {{ $referenceInUse['message'] }}
-                            @if ($referenceInUse['confirm'])<flux:checkbox wire:model="differentPayment" :label="$referenceInUse['confirm']" class="mt-2" />@endif
-                        @else
-                        This reference is already recorded: {{ $referenceInUse['label'] }}.
-                        @endif
-                        @if (isset($referenceInUse['message']))
-                        @elseif ($method === 'MPESA' && $referenceInUse['same_customer'])
-                            It is already on this customer's account: record one payment for the full amount instead.
-                        @elseif ($method === 'MPESA')
-                            <flux:checkbox wire:model="differentPayment" label="This M-Pesa payment is being split between customers (e.g. one payment for several meters)" class="mt-2" />
-                        @else
-                            <flux:checkbox wire:model="differentPayment" label="This is a different payment with the same reference" class="mt-2" />
-                        @endif
-                    </x-ui.notice>
-                @endif
-                <flux:input wire:model="paidAt" type="datetime-local" label="Date and time received" :max="$maxPaidAt" description:trailing="Nairobi time." />
-
-                @if ($balanceAfter !== null)
-                    <div class="flex items-center justify-between rounded-lg bg-zinc-50 px-3 py-2 text-sm">
-                        <span class="text-zinc-600">Balance after this payment</span>
-                        <x-ui.money :amount="$balanceAfter" balance />
-                    </div>
-                @endif
-
-                <flux:button type="submit" variant="primary" class="w-full" wire:loading.attr="disabled" wire:target="review">Review payment</flux:button>
-            </form>
         </div>
 
         <x-ui.confirm name="confirm-payment" title="Record this payment?" action="recordPayment" confirmLabel="Record payment">

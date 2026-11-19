@@ -128,6 +128,27 @@ final class AdminNavigation
     }
 
     /**
+     * Where each menu item goes. An item grouping several pages opens the page with something waiting when
+     * there is one (Messages with bill texts to approve opens that queue), so the count leads to the work;
+     * otherwise its first page.
+     *
+     * @return array<string, string> item route => route to open
+     */
+    public static function destinations(): array
+    {
+        $counts = self::routeCounts();
+        $destinations = [];
+        foreach (self::groups() as $group) {
+            foreach ($group['items'] as $item) {
+                $waiting = collect($item['tabs'] ?? [])->first(fn (array $tab): bool => ($counts[$tab['route']] ?? 0) > 0);
+                $destinations[$item['route']] = $waiting['route'] ?? $item['route'];
+            }
+        }
+
+        return $destinations;
+    }
+
+    /**
      * What each badge adds up, for its tooltip: e.g. "28 Disconnections, 3 Reconnections" behind 31.
      *
      * @return array<string, string>

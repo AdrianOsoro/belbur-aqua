@@ -67,6 +67,7 @@
             @php
                 $navBadges = \App\Support\AdminNavigation::badges();
                 $navBadgeTitles = \App\Support\AdminNavigation::badgeTitles();
+                $navDestinations = \App\Support\AdminNavigation::destinations();
             @endphp
             @foreach (\App\Support\AdminNavigation::groups() as $group)
                 @php
@@ -82,8 +83,9 @@
                         @php
                             $isActive = request()->routeIs(...$item['active']);
                         @endphp
-                        <a href="{{ route($item['route']) }}" wire:navigate
+                        <a href="{{ route($navDestinations[$item['route']] ?? $item['route']) }}" wire:navigate
                             class="ba-navitem {{ $isActive ? 'is-active' : '' }}"
+                            @isset($item['tabs']) title="{{ collect($item['tabs'])->pluck('label')->join(', ') }}" @endisset
                             @if ($isActive) aria-current="page" @endif>
                             <flux:icon :name="$item['icon']" class="size-5" />
                             <span>{{ $item['label'] }}</span>

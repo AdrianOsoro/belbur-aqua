@@ -847,7 +847,7 @@ new class extends Component
     {{-- Keyed by meter: the browser kept the last file name in the field on the next meter, though nothing was attached. --}}
     {{-- photoBusy (on the form) covers the shrinking too, which takes a few seconds on a cheap phone: saving then
          stored the reading without its photo, and the late upload landed on the next meter's form. --}}
-    <div class="space-y-2" x-data="{ failed: false }" wire:key="photo-{{ $selectedConnectionId }}">
+    <div class="space-y-2" x-data="{ failed: false }" x-ref="photoField" wire:key="photo-{{ $selectedConnectionId }}">
         <flux:input type="file" accept="image/*" capture="environment"
             :label="Gate::allows('manage') ? 'Photo of the meter (optional)' : 'Photo of the meter (recommended)'"
             :description="Gate::allows('manage') || ! config('sms.bill_review')
@@ -863,10 +863,19 @@ new class extends Component
                 if ($wire.selectedConnectionId !== forMeter) { photoBusy = false; return; }
                 $wire.upload('photo', upload, () => { photoBusy = false }, () => { photoBusy = false; failed = true });
             " />
-        <p x-show="photoBusy" x-cloak class="text-sm text-zinc-500">Uploading photo…</p>
-        <p x-show="failed" x-cloak class="text-sm text-red-700">The photo did not upload. Check the signal and choose it again.</p>
+        {{-- Where the photo stands, said plainly: uploading, attached, or failed with a way to try again. --}}
+        <p x-show="photoBusy" x-cloak role="status" class="flex items-center gap-2 rounded-lg bg-zinc-100 px-3 py-2 text-sm font-medium text-zinc-700"><flux:icon.loading class="size-4" /> Uploading the photo…</p>
+        <x-ui.notice variant="error" x-show="failed" x-cloak>
+            The photo did not upload. Check the signal, then try again.
+            <x-slot:actions>
+                <button type="button" class="ba-tap-button rounded-lg border border-red-300 bg-white px-3 font-medium text-red-800" x-on:click="$refs.photoField.querySelector('input[type=file]').click()">Try again</button>
+            </x-slot:actions>
+        </x-ui.notice>
         @if ($photo && method_exists($photo, 'isPreviewable') && $photo->isPreviewable())
-            <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
+            <div x-show="! photoBusy && ! failed" class="flex items-center gap-3">
+                <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
+                <p role="status" class="flex items-center gap-1.5 text-sm font-medium text-green-800"><flux:icon.check-circle variant="mini" class="size-5" /> Photo attached</p>
+            </div>
         @endif
     </div>
 
@@ -909,6 +918,14 @@ new class extends Component
     @enderror
     @if (! $pendingConfirmation && $readingPurpose === 'BILLING')
         <flux:checkbox wire:model="nextAfterSave" label="Then open the next meter on the list" />
+    @endif
+
+    @if (! $pendingConfirmation && ! $photo && $readingPurpose === 'BILLING' && ! Gate::allows('manage') && config('sms.bill_review'))
+        {{-- Said again where the agent is about to save, not only under the photo field higher up. --}}
+        <p x-show="! photoBusy" class="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <flux:icon.camera variant="mini" class="mt-0.5 size-4 shrink-0" />
+            <span>No photo yet: the customer's bill text will wait for the office to check this reading.</span>
+        </p>
     @endif
 
     @if (! $pendingConfirmation)
