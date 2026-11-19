@@ -13,10 +13,12 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Queries\TodayChecklist;
+use App\Services\AccountService;
 use App\Services\ConnectionStatusService;
 use App\Services\MissedReadingService;
 use App\Services\PaymentService;
 use App\Services\WorkOrderService;
+use App\Support\Decimal;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -110,7 +112,7 @@ it('opens a record in its own window from the full-width lists', function () {
         ->assertSet('showDetail', false)
         ->call('selectConnection', $this->connection->id)
         ->assertSet('showDetail', true)
-        ->assertSee('Assess reconnection fee')
+        ->assertSee('Charge reconnection fee')
         ->call('clearSelection')
         ->assertSet('showDetail', false)
         ->set('show', 'ready')
@@ -220,4 +222,20 @@ it('goes back to the first meter still unread after reading the last one on the 
     Livewire::test('meter-readings.record-reading')->call('selectConnection', $second->id)
         ->set('currentReading', '15')->call('recordReading')->assertHasNoErrors()
         ->assertDontSee('All done')->assertSet('selectedConnectionId', $this->connection->id);
+});
+
+it('shows what a disconnected customer pays to reconnect, and takes the payment from there', function () {
+    config(['billing.reconnection_automatic' => true]);
+    app(ConnectionStatusService::class)->disconnect($this->connection, Carbon::parse('2026-11-01'), 'Arrears', $this->admin);
+    $water = app(AccountService::class)->overdueWaterArrears($this->customer);
+    $total = Decimal::add($water, Decimal::normalize((string) config('billing.reconnection_fee')));
+
+    Livewire::test('admin.service-management.reconnections')->call('selectConnection', $this->connection->id)
+        ->assertSeeInOrder(['To reconnect, the customer pays', 'KES '.Decimal::format($total), 'Overdue water bills', 'KES '.Decimal::format($water), 'Reconnection fee', 'KES 1,000.00', 'Take payment', 'the system approves the reconnection'])
+        ->assertSee(route('admin.payments.record', ['customer' => $this->customer->id, 'amount' => $total]));
+
+    // Record payment opens with the customer and that amount filled in.
+    Livewire::withQueryParams(['customer' => (string) $this->customer->id, 'amount' => $total])->test('admin.payments.record-payment')
+        ->assertSet('selectedCustomerId', $this->customer->id)->assertSet('amount', $total);
+    Livewire::withQueryParams(['customer' => (string) $this->customer->id, 'amount' => 'lots'])->test('admin.payments.record-payment')->assertSet('amount', '');
 });

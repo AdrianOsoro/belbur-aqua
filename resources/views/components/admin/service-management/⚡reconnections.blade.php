@@ -5,6 +5,7 @@ use App\Models\ReconnectionRequest;
 use App\Queries\ConnectionSearch;
 use App\Services\AccountService;
 use App\Services\ReconnectionService;
+use App\Support\Decimal;
 use Carbon\Carbon;
 use Flux\Flux;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -303,6 +304,28 @@ new class extends Component
         }
     }
 
+    /**
+     * What the customer pays to have the water back: overdue water bills plus the reconnection fee (charged, or
+     * still to be charged), less any credit not yet used. Null once the request is approved (nothing left to pay).
+     *
+     * @return array{total: string, water: string, fee: string, credit: string}|null
+     */
+    private function toCollect(Connection $connection, ?ReconnectionRequest $request): ?array
+    {
+        if ($request?->status === 'APPROVED') {
+            return null;
+        }
+        $accounts = app(AccountService::class);
+        $water = $accounts->overdueWaterArrears($connection->customer);
+        $fee = $request ? app(ReconnectionService::class)->feeOutstanding($request) : Decimal::normalize((string) config('billing.reconnection_fee'));
+        // Once the fee is charged, credit already pays it (feeOutstanding is net of it); before, it will.
+        $balance = $accounts->accountBalance($connection->customer);
+        $credit = $request === null && Decimal::compare($balance, '0') < 0 ? ltrim($balance, '-') : '0.00';
+        $total = Decimal::subtract(Decimal::add($water, $fee), $credit);
+
+        return ['total' => Decimal::compare($total, '0') > 0 ? $total : '0.00', 'water' => $water, 'fee' => $fee, 'credit' => $credit];
+    }
+
     /** @return array<string, mixed> */
     public function with(ConnectionSearch $search): array
     {
@@ -325,6 +348,8 @@ new class extends Component
             'feeOutstanding' => $request ? app(ReconnectionService::class)->feeOutstanding($request) : null,
             // Credit on the account pays the fee: staff asked why "outstanding" was lower than the fee.
             'accountBalance' => $selectedConnection ? app(AccountService::class)->accountBalance($selectedConnection->customer) : '0.00',
+            'toCollect' => $selectedConnection ? $this->toCollect($selectedConnection, $request) : null,
+            'automatic' => (bool) config('billing.reconnection_automatic', false),
             'onPlan' => $selectedConnection !== null && \App\Models\PaymentArrangement::query()
                 ->where('customer_id', $selectedConnection->customer_id)->where('status', 'ACTIVE')->exists(),
         ];
@@ -333,7 +358,9 @@ new class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-ui.page-header title="Reconnections" description="Three steps: assess the fee, approve eligibility, then confirm the day service was actually restored. Only the last step turns water back on." />
+    <x-ui.page-header title="Reconnections" :description="config('billing.reconnection_automatic')
+        ? 'To get the water back, a disconnected customer pays their overdue water bills and the reconnection fee. Take the payment here: the system then approves the reconnection and raises a job for the field team. Confirm here once the water is flowing.'
+        : 'To get the water back, a disconnected customer pays their overdue water bills and the reconnection fee. Take the payment here, approve the reconnection, and confirm once the water is flowing.'" />
 
     @if ($successMessage)
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
@@ -452,11 +479,32 @@ new class extends Component
                     </div>
                 @endif
 
+                @if ($toCollect !== null)
+                    {{-- The customer's side of it: what to pay, taken from here (Record payment opens filled in). --}}
+                    <div class="space-y-3 rounded-xl border border-accent-line bg-accent-soft p-4 text-sm">
+                        @if (\App\Support\Decimal::compare($toCollect['total'], '0') > 0)
+                            <p class="font-semibold text-ink">To reconnect, the customer pays <x-ui.money :amount="$toCollect['total']" /></p>
+                            <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-zinc-700">
+                                <dt>Overdue water bills</dt><dd class="text-right"><x-ui.money :amount="$toCollect['water']" /></dd>
+                                <dt>Reconnection fee{{ $request ? ' still due' : '' }}</dt><dd class="text-right"><x-ui.money :amount="$toCollect['fee']" /></dd>
+                                @if (\App\Support\Decimal::compare($toCollect['credit'], '0') > 0)
+                                    <dt>Less account credit</dt><dd class="text-right text-green-700">−<x-ui.money :amount="$toCollect['credit']" /></dd>
+                                @endif
+                            </dl>
+                            <flux:button variant="primary" icon="banknotes" :href="route('admin.payments.record', ['customer' => $selectedConnection->customer_id, 'amount' => $toCollect['total']])" wire:navigate>Take payment</flux:button>
+                            <p class="text-zinc-600">{{ $automatic ? 'Once it is recorded, the system approves the reconnection and raises a job for the field team. Nothing else to do until the water is on.' : 'Once it is recorded, come back and approve the reconnection below.' }}</p>
+                        @else
+                            <p class="font-semibold text-ink">Everything needed is paid.</p>
+                            <p class="text-zinc-600">{{ $automatic ? 'The system approves the reconnection within a few minutes and raises a job for the field team, or approve it now below.' : 'Approve the reconnection below.' }}</p>
+                        @endif
+                    </div>
+                @endif
+
                 <div class="space-y-4 border-t border-line pt-5">
                     @if (! $request)
-                        <flux:text>Step 1. The reconnection fee is <x-ui.money :amount="(string) config('billing.reconnection_fee')" />. Assessing it does not turn service back on.</flux:text>
+                        <flux:text>{{ $automatic ? 'Charging the fee before the customer pays (for example, they will pay at the office later):' : 'Step 1.' }} The reconnection fee is <x-ui.money :amount="(string) config('billing.reconnection_fee')" />. Charging it does not turn the water back on.</flux:text>
                         <flux:modal.trigger name="confirm-reconnection-fee">
-                            <flux:button>Assess reconnection fee</flux:button>
+                            <flux:button>Charge reconnection fee</flux:button>
                         </flux:modal.trigger>
                         <x-ui.confirm name="confirm-reconnection-fee" title="Charge the reconnection fee?" action="requestFee" confirmLabel="Charge {{ 'KES '.\App\Support\Decimal::format((string) config('billing.reconnection_fee')) }}">
                             <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} is charged <strong><x-ui.money :amount="(string) config('billing.reconnection_fee')" /></strong> now. Any credit on the account pays it straight away.</p>

@@ -91,6 +91,13 @@ new class extends Component
                     $this->allocationReason = 'New service fee payment';
                 }
             }
+
+            // ...or with the amount to collect filled in (Reconnections: overdue water plus the fee).
+            $amount = request()->query('amount');
+            $parsed = is_string($amount) ? Decimal::fromMoneyInput($amount) : null;
+            if ($this->amount === '' && $parsed !== null && Decimal::compare($parsed, '0') > 0) {
+                $this->amount = $parsed;
+            }
         }
     }
 
