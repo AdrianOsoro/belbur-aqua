@@ -134,7 +134,9 @@ new class extends CustomerEditingComponent
         // The list's own row: its amount is what is overdue past the disconnection days, as in the warning text
         // (all overdue water, a bigger figure, was shown here).
         $active->isNotEmpty() && ($due = app(\App\Queries\CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->first()) !== null
-            ? ['red', 'exclamation-triangle', 'Due for disconnection: KES '.\App\Support\Decimal::format((string) $due->overdue).' overdue since '.\Carbon\CarbonImmutable::parse($due->since)->format('j M Y').'.'] : null,
+            // (Said as part of the overdue figure above it: "KES 48,112 overdue" under "Overdue KES 50,902" read as two
+            // answers to one question.)
+            ? ['red', 'exclamation-triangle', 'Due for disconnection: KES '.\App\Support\Decimal::format((string) $due->overdue).' of what is overdue has been unpaid for '.config('billing.collections.disconnect_after_days', 30).'+ days, since '.\Carbon\CarbonImmutable::parse($due->since)->format('j M Y').'.'] : null,
         $estimated ? ['amber', 'calculator', 'The last bill used an estimated reading. Read the meter on the next round.'] : null,
         ! $reachable ? ['amber', 'phone-x-mark', 'No usable phone number, so this customer gets no texts.'] : null,
         \App\Support\Decimal::compare($serviceFeeOutstanding, '0') > 0 ? ['blue', 'wrench-screwdriver', 'New service fee still due: KES '.\App\Support\Decimal::format($serviceFeeOutstanding).'.'] : null,
@@ -362,18 +364,20 @@ new class extends CustomerEditingComponent
     >
         {{-- Arrow keys, Home and End move between the tabs (the selected one is the only Tab stop). --}}
         <div class="flex items-end border-b border-line">
-        <div class="flex min-w-0 flex-1 gap-x-1 md:overflow-x-auto" role="tablist" aria-label="Customer account" x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')].filter((t) => t.offsetParent !== null); const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
+        {{-- (Scrolls on every width, and More never shrinks: on a phone "Connections and meters" ran under More and
+             could not be tapped.) --}}
+        <div class="flex min-w-0 flex-1 gap-x-1 overflow-x-auto" role="tablist" aria-label="Customer account" x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')].filter((t) => t.offsetParent !== null); const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
             @foreach ($tabs as $key => $label)
                 <button type="button" role="tab" id="tab-{{ $key }}" aria-controls="panel-{{ $key }}"
                     x-on:click="select('{{ $key }}')"
                     x-bind:aria-selected="tab === '{{ $key }}'"
                     x-bind:tabindex="tab === '{{ $key }}' ? 0 : -1"
                     x-bind:class="tab === '{{ $key }}' ? 'border-accent text-accent' : 'border-transparent text-zinc-600 hover:text-zinc-900'"
-                    @class(['-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition', 'max-md:hidden' => ! in_array($key, $phoneTabs, true)])>{{ $label }}</button>
+                    @class(['-mb-px min-h-11 whitespace-nowrap border-b-2 px-2.5 py-2 text-sm font-medium transition md:px-3', 'max-md:hidden' => ! in_array($key, $phoneTabs, true)])>@if ($key === 'connections')<span class="md:hidden">Meters</span><span class="max-md:hidden">{{ $label }}</span>@else{{ $label }}@endif</button>
             @endforeach
         </div>
             {{-- Phones: the other tabs, named in the button once one of them is open. --}}
-            <div class="relative ml-auto md:hidden" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape="open = false">
+            <div class="relative ml-auto shrink-0 md:hidden" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape="open = false">
                 <button type="button" class="-mb-px inline-flex min-h-11 items-center gap-1 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium"
                     x-bind:class="@js(array_keys($moreTabs)).includes(tab) ? 'border-accent text-accent' : 'border-transparent text-zinc-600'"
                     x-on:click="open = ! open" x-bind:aria-expanded="open" aria-haspopup="true">

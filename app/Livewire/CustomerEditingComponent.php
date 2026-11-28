@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\Customer;
 use App\Services\CustomerConnectionLifecycleService;
+use App\Sms\PhoneNumber;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -107,10 +108,12 @@ abstract class CustomerEditingComponent extends Component
         // got a second account, and payment search showed two of them with the same phone.
         $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer($this->editingCustomerId, [
             'name' => trim($validated['name']),
-            'phone' => filled($validated['phone']) ? trim($validated['phone']) : null,
+            // Kept as 0712345678 however it was typed: "+254 712 345 678" was shown as typed beside everyone's 07….
+            'phone' => PhoneNumber::forStorage($validated['phone']),
             'status' => $validated['status'],
             'sms_opt_out' => $this->smsOptOut,
-        ] + array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details), Auth::user(), $editing ? $this->editingVersion : null, refuseTwin: ! $editing && ! $this->confirmDuplicate);
+        ] + array_merge(array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details),
+            ['alt_phone' => PhoneNumber::forStorage($this->details['alt_phone'] ?? null), 'landlord_phone' => PhoneNumber::forStorage($this->details['landlord_phone'] ?? null)]), Auth::user(), $editing ? $this->editingVersion : null, refuseTwin: ! $editing && ! $this->confirmDuplicate);
 
         $this->resetForm();
         $this->announceCustomerChange($customer, $editing ? 'Customer details saved.' : "{$customer->name} added as {$customer->customer_number}.");

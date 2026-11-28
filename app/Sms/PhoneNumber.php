@@ -19,6 +19,21 @@ final class PhoneNumber
     }
 
     /**
+     * A phone as it is kept and shown: a Kenyan mobile as 0712345678 however it was typed ("+254 712 345 678",
+     * "712-345-678"), so every customer's number looks the same; anything else trimmed, as typed.
+     */
+    public static function forStorage(?string $phone): ?string
+    {
+        $phone = trim((string) $phone);
+        if ($phone === '') {
+            return null;
+        }
+        $kenyan = self::kenyan($phone);
+
+        return $kenyan !== null ? '0'.substr($kenyan, 4) : $phone;
+    }
+
+    /**
      * Every Kenyan mobile in a typed list, as +2547…: separated by commas, semicolons or new lines, or by
      * spaces between whole numbers ("0712 345 678" is one number written with spaces).
      *

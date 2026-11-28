@@ -81,5 +81,6 @@ it('keeps fuller contact details for a customer and shows them on their page', f
         ->assertHasNoErrors()
         ->assertSee('Landlord: Mama Wanjiku')->assertSee('ID PVT-123')->assertSee('Business');
 
-    expect($customer->fresh())->alt_phone->toBe('0733 000 111')->kind->toBe('BUSINESS');
+    // Kept as 0733000111 however it was typed, as every other number.
+    expect($customer->fresh())->alt_phone->toBe('0733000111')->kind->toBe('BUSINESS');
 });

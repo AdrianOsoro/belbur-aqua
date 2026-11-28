@@ -40,7 +40,7 @@ new class extends Component
         $events = $timeline->for($customer, $this->kind === '' ? $this->limit : 300);
         $filtered = $this->kind === '' ? $events : $events->where('kind', $this->kind)->take($this->limit)->values();
         $use = $timeline->monthlyUse($customer);
-        $billed = array_values(array_filter($use, fn ($month) => $month['consumption'] > 0));
+        $billed = array_values(array_filter($use, fn ($month) => $month['billed']));
 
         return [
             'events' => $filtered,
@@ -68,11 +68,13 @@ new class extends Component
         <ol class="mt-4 grid h-36 grid-cols-12 items-end gap-1.5" aria-label="Cubic metres billed each month">
             @foreach ($use as $month)
                 @php $height = $month['consumption'] > 0 ? max(4, round($month['consumption'] / $peak * 100)) : 0; @endphp
-                <li class="flex h-full flex-col items-center justify-end gap-1" title="{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} m³{{ $month['estimated'] ? ' (estimated)' : '' }}">
+                {{-- A month with no bill (before the first one, or not read) says so: it showed as "0.0 m³", as if no water was used. --}}
+                @php $useText = $month['billed'] ? \App\Support\Decimal::quantity((string) $month['consumption']).' m³'.($month['estimated'] ? ' (estimated)' : '') : 'no bill'; @endphp
+                <li class="flex h-full flex-col items-center justify-end gap-1" title="{{ $month['month']->format('F Y') }}: {{ $useText }}">
                     <span class="text-xs tabular-nums text-zinc-600">{{ $month['consumption'] > 0 ? rtrim(rtrim(number_format($month['consumption'], 1), '0'), '.') : '' }}</span>
-                    <span @class(['w-full rounded-t', 'bg-accent' => ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-surface-muted' => $height === 0])
+                    <span @class(['w-full rounded-t', 'bg-accent' => $month['billed'] && ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-surface-muted' => $height === 0, 'opacity-0' => ! $month['billed']])
                         style="height: {{ $height === 0 ? 2 : $height }}%"></span>
-                    <span class="sr-only">{{ $month['month']->format('F Y') }}: {{ number_format($month['consumption'], 1) }} cubic metres{{ $month['estimated'] ? ', estimated' : '' }}</span>
+                    <span class="sr-only">{{ $month['month']->format('F Y') }}: {{ $month['billed'] ? \App\Support\Decimal::quantity((string) $month['consumption']).' cubic metres'.($month['estimated'] ? ', estimated' : '') : 'no bill' }}</span>
                 </li>
             @endforeach
         </ol>
