@@ -7,7 +7,9 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Services\AccountService;
+use App\Services\WalkingRouteService;
 use App\Support\Decimal;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -31,6 +33,22 @@ final class BillingDocuments
     ];
 
     public function __construct(private AccountService $accounts) {}
+
+    /**
+     * An entry as customers read it on printed statements and receipts. The imported balance is "Balance
+     * brought forward" with no reference: its CUTOVER-<old customer number> reference is the system's own,
+     * and still showed the CUS- number customers no longer use.
+     */
+    public static function customerLabel(string $type): string
+    {
+        return $type === 'OPENING_BALANCE' ? 'Balance brought forward' : (self::ENTRY_LABELS[$type] ?? $type);
+    }
+
+    /** The reference printed for customers: none for one the system made at cutover. */
+    public static function customerReference(?string $reference): ?string
+    {
+        return $reference === null || str_starts_with($reference, 'CUTOVER-') ? null : $reference;
+    }
 
     /**
      * What a bill still asks for, never more than the customer owes: credit on the account (an opening credit,
@@ -81,7 +99,7 @@ final class BillingDocuments
 
     /**
      * Every bill of a month (optionally one zone), ready to print, ordered for delivery by zone then
-     * connection. Payments and balances are read in batches, not per bill.
+     * the walk inside each zone. Payments and balances are read in batches, not per bill.
      *
      * @return array<int, array{bill: Bill, paid: string, outstanding: string, accountBalance: string}>
      */
@@ -89,7 +107,10 @@ final class BillingDocuments
     {
         $bills = $this->monthQuery($month, $zone)
             ->leftJoin('zones', 'zones.name', '=', 'connections.zone')
-            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number')->orderBy('bills.id')
+            ->join('customers', 'customers.id', '=', 'connections.customer_id')
+            // Delivered on the meter agent's walk (WalkingRouteService), not by the random connection number.
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')
+            ->tap(fn ($query) => WalkingRouteService::walkingOrder($query->getQuery()))->orderBy('bills.id')
             // One part of printPart() bills (review item 8): a whole month in one document grew without bound.
             ->when($part !== null, fn ($query) => $query->offset(($part - 1) * self::printPart())->limit(self::printPart()))
             ->select('bills.*')
@@ -113,7 +134,7 @@ final class BillingDocuments
     {
         $payment->load(['customer', 'connection', 'recordedBy:id,name', 'transferredTo.customer:id,customer_number']);
         $allocations = $payment->allocations()
-            ->with(['bill:id,bill_number,billing_period', 'reconnectionRequest:id,request_number', 'accountAdjustment:id,type,reference,category,refund_method', 'serviceFee:id'])
+            ->with(['bill:id,bill_number,billing_period', 'reconnectionRequest:id,request_number', 'accountAdjustment:id,type,reference,category,refund_method,adjustment_date', 'serviceFee:id'])
             ->where('amount', '>', 0)->orderBy('id')->get();
 
         $lines = $allocations->map(fn (PaymentAllocation $allocation): array => [
@@ -124,7 +145,9 @@ final class BillingDocuments
                 // A refund paid out is "Credit refunded (cash)", not an internal "Debit adjustment Cash".
                 default => $allocation->accountAdjustment?->category === 'REFUND'
                     ? 'Credit refunded ('.strtolower((string) ($allocation->accountAdjustment->refund_method ?? 'cash')).')'
-                    : str_replace('_', ' ', ucfirst(strtolower((string) $allocation->accountAdjustment?->type))).' '.$allocation->accountAdjustment->reference,
+                    : trim(self::customerLabel((string) $allocation->accountAdjustment?->type)
+                        .' ('.CarbonImmutable::parse((string) $allocation->accountAdjustment?->adjustment_date)->format('j M Y').') '
+                        .self::customerReference($allocation->accountAdjustment?->reference)),
             },
             'amount' => Decimal::normalize((string) $allocation->amount),
         ])->values()->all();

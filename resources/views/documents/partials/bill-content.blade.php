@@ -3,10 +3,21 @@
     $customer = $bill->connection->customer;
     $money = fn (string $amount): string => 'KES '.\App\Support\Decimal::format($amount);
     $pay = \App\Support\PaymentInstructions::text($customer);
+    // The headline is everything owed, as the bill text's TOTAL DUE: with only this bill's amount there, a
+    // customer with an imported balance read "KES 1,517.50" on paper and "TOTAL DUE KES 50,789.50" by text.
+    $totalToPay = \App\Support\Decimal::compare($accountBalance, '0') > 0 ? $accountBalance : '0.00';
+    $earlier = \App\Support\Decimal::subtract($totalToPay, $outstanding);
+    $nothingToPay = \App\Support\Decimal::compare($totalToPay, '0') === 0;
 @endphp
     <div class="headline">
-        <div class="primary"><div class="label">Amount due on this bill</div><div class="value">{{ $money($outstanding) }}</div></div>
-        <div><div class="label">Pay by</div><div class="value">{{ $bill->due_date?->format('j M Y') ?? '—' }}</div></div>
+        <div class="primary"><div class="label">Total to pay</div><div class="value">{{ $money($totalToPay) }}</div>
+            @if ($nothingToPay)
+                <div class="muted">{{ \App\Support\Decimal::compare($accountBalance, '0') < 0 ? 'Nothing to pay: covered by your credit' : 'Nothing to pay: paid in full' }}</div>
+            @elseif (\App\Support\Decimal::compare($earlier, '0') > 0)
+                <div class="muted">This bill {{ $money($outstanding) }} + earlier balance {{ $money($earlier) }}</div>
+            @endif
+        </div>
+        <div><div class="label">Pay by</div><div class="value">{{ $nothingToPay ? 'Nothing to pay' : ($bill->due_date?->format('j M Y') ?? '—') }}</div></div>
         <div><div class="label">Customer number</div><div class="value">{{ $customer->customer_number }}</div><div class="muted">Bill {{ $bill->bill_number }}</div></div>
     </div>
     <div class="grid">

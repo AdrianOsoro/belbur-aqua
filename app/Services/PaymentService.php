@@ -20,6 +20,7 @@ use App\Mpesa\MpesaPayments;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
+use App\Support\ReceiptNumber;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -642,7 +643,7 @@ class PaymentService
                     $paidAt = now()->utc()->startOfSecond();
                 }
                 $payment = Payment::create([
-                    'payment_number' => 'PAY-'.Str::uuid(),
+                    'payment_number' => ReceiptNumber::next(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,
                     'amount' => $amount, 'method' => $method, 'paid_at' => $paidAt,
                     'transaction_reference' => $transactionReference, 'recorded_by' => $recordedBy->id,

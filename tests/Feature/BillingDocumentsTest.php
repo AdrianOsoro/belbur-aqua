@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AccountAdjustment;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -105,4 +106,40 @@ it('prints the account statement with a running balance', function () {
 
     Livewire::test('admin.billing.account-statement', ['customerId' => $this->customer->id])
         ->assertSee('Print statement')->assertSee('Water bill')->assertSee('KES 350.00');
+});
+
+it('heads the printed bill with the total to pay, as the bill text does, including an imported balance', function () {
+    AccountAdjustment::create(['customer_id' => $this->customer->id, 'type' => 'OPENING_BALANCE', 'amount' => '1000.00',
+        'adjustment_date' => '2026-09-01', 'reason' => 'Opening', 'reference' => 'CUTOVER-CUS-DOCS0001', 'created_by' => $this->admin->id]);
+
+    $this->actingAs($this->admin)->get(route('admin.billing.bills.print', $this->bill))
+        ->assertOk()
+        ->assertSeeInOrder(['Total to pay', 'KES 1,600.00', 'This bill KES 600.00 + earlier balance KES 1,000.00', 'Pay by', '4 Nov 2026']);
+});
+
+it('says there is nothing to pay on a bill covered by credit, with no date to pay by', function () {
+    app(PaymentService::class)->recordAndAllocate($this->customer, null, '900.00', 'MPESA', now(), $this->admin, 'QX9B3C4D5E');
+
+    $this->actingAs($this->admin)->get(route('admin.billing.bills.print', $this->bill))
+        ->assertOk()
+        ->assertSeeInOrder(['Total to pay', 'KES 0.00', 'Nothing to pay: covered by your credit', 'Pay by', 'Nothing to pay']);
+});
+
+it('numbers receipts R- and five digits, and prints an imported balance as balance brought forward', function () {
+    AccountAdjustment::create(['customer_id' => $this->customer->id, 'type' => 'OPENING_BALANCE', 'amount' => '1000.00',
+        'adjustment_date' => '2026-09-01', 'reason' => 'Opening', 'reference' => 'CUTOVER-CUS-DOCS0001', 'created_by' => $this->admin->id]);
+    $payments = app(PaymentService::class);
+    $first = $payments->recordAndAllocate($this->customer, null, '300.00', 'CASH', now(), $this->admin);
+    $second = $payments->recordAndAllocate($this->customer, null, '200.00', 'CASH', now(), $this->admin);
+
+    expect($first->payment_number)->toMatch('/^R-\d{5}$/')
+        ->and((int) substr($second->payment_number, 2))->toBe((int) substr($first->payment_number, 2) + 1);
+
+    foreach (['a4', 'small'] as $size) {
+        $this->actingAs($this->admin)->get(route('admin.payments.receipt', ['payment' => $first, 'size' => $size]))
+            ->assertOk()->assertSee($first->payment_number)
+            ->assertSee('Balance brought forward (1 Sep 2026)')->assertDontSee('CUTOVER-');
+    }
+    $this->actingAs($this->admin)->get(route('admin.customers.statement.print', $this->customer))
+        ->assertOk()->assertSee('Balance brought forward')->assertDontSee('CUTOVER-');
 });
