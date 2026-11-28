@@ -41,7 +41,7 @@ Read and bill the latest month in the workbook first. The checklist only confirm
 - A source `Address` of `0` is treated as blank. Past disconnection/reconnection dates on active rows are not imported as history.
 - A row whose name + phone match an existing customer **without** a `CustomerID` is skipped, to avoid creating a duplicate account.
 - **`OpeningArrears` is not imported as money.** It is kept as evidence and prefilled on the go-live checklist below, where an administrator confirms the reconciled opening balance. The import itself never writes bills, payments, adjustments or balances.
-- Imported customers are ordinary `ACTIVE` customers with generated `CUS-` numbers.
+- Imported customers are ordinary `ACTIVE` customers with generated five-digit customer numbers (a running number and a check digit, e.g. `10427`; see `App\Support\CustomerNumber`).
 
 ## Go-live checklist
 

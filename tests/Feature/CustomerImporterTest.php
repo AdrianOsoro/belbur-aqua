@@ -11,6 +11,7 @@ use App\Models\CustomerImportResult;
 use App\Models\CustomerImportTask;
 use App\Models\Meter;
 use App\Models\User;
+use App\Support\CustomerNumber;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -74,7 +75,7 @@ it('creates new customers with their connection, meter and opening reading', fun
     expect($customer->name)->toBe('Customer 9100000000001')
         ->and($customer->phone)->toBe('0700000001')
         ->and($customer->status)->toBe('ACTIVE')
-        ->and($customer->customer_number)->toStartWith('CUS-');
+        ->and(CustomerNumber::isValid($customer->customer_number))->toBeTrue();
 
     $connection = $customer->connections()->sole();
     expect($connection->status)->toBe('ACTIVE')

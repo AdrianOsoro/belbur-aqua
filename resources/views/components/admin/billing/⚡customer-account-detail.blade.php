@@ -221,6 +221,7 @@ new class extends CustomerEditingComponent
                         <dl class="mt-2 grid gap-x-5 gap-y-1 text-zinc-600 sm:grid-cols-2">
                     @if ($addresses !== '')<div><dt class="sr-only">Address</dt><dd>{{ $addresses }}</dd></div>@endif
                     <div><dt class="sr-only">Customer since</dt><dd>Since {{ $customer->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('M Y') }}</dd></div>
+                    @if ($customer->previous_customer_number)<div><dt class="sr-only">Previous customer number</dt><dd>Was {{ $customer->previous_customer_number }} (payments to it still match)</dd></div>@endif
                     @if ($customer->legacy_customer_id)<div><dt class="sr-only">Spreadsheet ID</dt><dd>Sheet ID {{ $customer->legacy_customer_id }}</dd></div>@endif
                     @if ($customer->alt_phone)<div><dt class="sr-only">Second phone</dt><dd>Also {{ $customer->alt_phone }} <a class="ba-tap font-medium text-accent hover:underline" href="tel:{{ preg_replace('/[^0-9+]/', '', $customer->alt_phone) }}">Call</a></dd></div>@endif
                     @if ($customer->kind !== 'PERSON')<div><dt class="sr-only">Kind</dt><dd>{{ $customer->kind === 'BUSINESS' ? 'Business' : 'Institution' }}</dd></div>@endif

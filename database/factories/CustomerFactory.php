@@ -13,8 +13,6 @@ class CustomerFactory extends Factory
     public function definition(): array
     {
         return [
-            // customer_number is at most 30 characters (a UUID did not fit).
-            'customer_number' => 'CUS-'.fake()->unique()->regexify('[A-Z0-9]{10}'),
 
             'name' => fake()->name(),
 
