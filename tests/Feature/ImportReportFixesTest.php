@@ -89,7 +89,8 @@ it('does not count a borehole\'s lifetime total as one month when no opening rea
     $september = app(WaterBalance::class)->month(Carbon::parse('2026-09-01'));
 
     expect($september['nrw'])->toBeNull()
-        ->and(implode(' ', $september['warnings']))->toContain('has no opening reading');
+        ->and($september['extracted'])->toBeNull() // its starting point, not a month's pumping
+        ->and(implode(' ', $september['warnings']))->toContain('first reading, its starting point');
     expect(SourceMeter::query()->where('code', 'EXTRACTION')->value('opening_reading'))->toBe('0.0000');
 });
 
