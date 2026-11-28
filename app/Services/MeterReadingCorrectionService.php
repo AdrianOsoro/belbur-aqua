@@ -360,8 +360,16 @@ class MeterReadingCorrectionService
     {
         $latest = collect($bills)->sortBy(fn (Bill $bill) => $bill->billing_period->toDateString())->last();
         $subjects = array_map(fn (Bill $bill) => 'bill:'.$bill->id, $bills);
-        $texts = SmsMessage::query()->where('kind', 'bill_issued')->whereIn('subject', $subjects);
-        if ($latest === null || (clone $texts)->where('subject', 'bill:'.$latest->id)->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])->exists()) {
+        // The bill text, or an overdue reminder for the bill: either put the old figure in front of the customer
+        // (a reminder said KES 14,475 was owed on a bill then corrected to 1,670.58, and nothing followed).
+        $texts = SmsMessage::query()->whereIn('kind', ['bill_issued', 'overdue_reminder'])->whereIn('subject', $subjects);
+        // The bill text still waiting goes out with the corrected figures: nothing more, unless a reminder already
+        // reached the customer or the text can no longer go (its due date passed, so it is dropped unsent).
+        $waiting = $latest !== null && SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'bill:'.$latest->id)
+            ->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])->exists();
+        $stillGoes = $waiting && ! $latest->due_date->lt(BusinessDate::today())
+            && ! SmsMessage::query()->where('kind', 'overdue_reminder')->where('subject', 'bill:'.$latest->id)->whereNotIn('status', [SmsMessage::HELD, SmsMessage::SKIPPED, SmsMessage::FAILED])->exists();
+        if ($latest === null || $stillGoes) {
             return;
         }
         $reached = [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED];
@@ -395,7 +403,7 @@ class MeterReadingCorrectionService
      * next month's, each before and after, using the same baselines and tariff calculation as apply().
      * Empty for a monitoring reading or a value the correction would refuse (apply() explains why).
      *
-     * @return list<array{bill_number: string, month: string, before: string, after: string}>
+     * @return list<array{bill_id: int, bill_number: string, month: string, before: string, after: string}>
      */
     public function previewBills(MeterReading $reading, string $correctedValue): array
     {
@@ -422,12 +430,13 @@ class MeterReadingCorrectionService
         }
     }
 
-    /** @return array{bill_number: string, month: string, before: string, after: string} */
+    /** @return array{bill_id: int, bill_number: string, month: string, before: string, after: string} */
     private function billChange(Bill $bill, string $previous, string $current): array
     {
         $tariff = TariffSchedule::query()->findOrFail($bill->tariff_schedule_id);
 
         return [
+            'bill_id' => (int) $bill->id,
             'bill_number' => (string) $bill->bill_number,
             'month' => $bill->billing_period->format('F Y'),
             'before' => (string) $bill->total_charges,

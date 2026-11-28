@@ -97,8 +97,10 @@ new class extends Component
 
         $this->readingId = $reading->id;
 
-        $this->correctedValue =
-            (string) $reading->reading_value;
+        // As read ("99.4"), not "99.4000".
+        $this->correctedValue = \App\Support\Decimal::quantity((string) $reading->reading_value);
+        // To the top of the reading chosen: on a phone it opened scrolled down into the bill's details.
+        $this->js("document.getElementById('correct-reading')?.scrollIntoView({ block: 'start' })");
 
         $this->reason = '';
 
@@ -145,6 +147,13 @@ new class extends Component
         $this->errorMessage = '';
         $this->validateCorrection();
         $reading = \App\Models\MeterReading::query()->find($this->readingId);
+        // Below the reading before it is refused by the correction itself: said now, not after the confirmation.
+        if ($reading !== null && $reading->reading_purpose === 'BILLING' && ($previous = $this->previousValue($reading)) !== null
+            && \App\Support\Decimal::compare(\App\Support\Decimal::normalize(trim((string) $this->correctedValue), 4), $previous, 4) < 0) {
+            $this->addError('correctedValue', 'This is below the previous reading, '.\App\Support\Decimal::quantity($previous).' m³: a meter only counts up. Check the dial, or correct the earlier reading first.');
+
+            return;
+        }
         // The same check as the reading form: a corrected 5000 for 19.88 went through with one click.
         if ($reading !== null && $reading->reading_purpose === 'BILLING' && ! $this->confirmHighUse && ($installation = $reading->meterInstallation) !== null) {
             $check = app(\App\Services\ConsumptionCheck::class);
@@ -163,10 +172,22 @@ new class extends Component
     /**
      * Bills the correction would change, before and after, shown on the confirmation (display only).
      *
-     * @var list<array{bill_number: string, month: string, before: string, after: string}>
+     * @var list<array{bill_id: int, bill_number: string, month: string, before: string, after: string}>
      */
     #[\Livewire\Attributes\Locked]
     public array $billChanges = [];
+
+    /** The billing reading before this one (what its bill's water used is counted from); null for a check reading. */
+    private function previousValue(MeterReading $reading): ?string
+    {
+        if ($reading->reading_purpose !== 'BILLING' || $reading->meterInstallation === null) {
+            return null;
+        }
+        $bill = \App\Models\Bill::query()->where('meter_reading_id', $reading->id)->first();
+
+        return $bill !== null ? (string) $bill->previous_reading
+            : app(\App\Services\ConsumptionCheck::class)->previousReading($reading->meterInstallation, $reading->billing_period);
+    }
 
     /** @return array<string, mixed> */
     private function validateCorrection(): array
@@ -181,6 +202,8 @@ new class extends Component
                 'required',
                 'numeric',
                 'min:0',
+                // A plain reading as on the dial ("1e3" passed as numeric).
+                'regex:/\A\d+(\.\d{1,4})?\z/',
             ],
 
             'reason' => [
@@ -188,7 +211,32 @@ new class extends Component
                 'string',
                 'max:1000',
             ],
+        ], [
+            'correctedValue.regex' => 'Enter the reading as the dial shows it, e.g. 1245.5 (at most 4 decimal places).',
         ]);
+    }
+
+    /**
+     * What the correction changed and what the customer is told, said plainly (it used to say only that "its bill,
+     * the following billing period's bill (if present), and affected payment allocations have been recalculated").
+     */
+    private function outcome(MeterReading $reading, string $before): string
+    {
+        $reading->refresh();
+        $bills = collect($this->billChanges)->map(fn (array $change) => $change['bill_number'].' '.$change['month'].': KES '.\App\Support\Decimal::format($change['before']).' → '.\App\Support\Decimal::format($change['after']))->join('; ');
+        $text = 'Reading corrected from '.$before.' to '.\App\Support\Decimal::quantity((string) $reading->reading_value).' m³.'.($bills !== '' ? ' '.$bills.'.' : '');
+        $billIds = collect($this->billChanges)->pluck('bill_id')->filter()->all() ?: array_filter([\App\Models\Bill::query()->where('meter_reading_id', $reading->id)->value('id')]);
+        $subjects = array_map(fn ($id) => 'bill:'.$id, $billIds);
+        $corrected = \App\Models\SmsMessage::query()->where('kind', 'bill_issued')->where(fn ($q) => collect($subjects)->each(fn ($s) => $q->orWhere('subject', 'like', $s.':corrected:%')))
+            ->where('updated_at', '>=', now()->subMinute())->latest('id')->first();
+        $waiting = \App\Models\SmsMessage::query()->where('kind', 'bill_issued')->whereIn('subject', $subjects)->where('status', \App\Models\SmsMessage::HELD)->exists();
+
+        return $text.' '.match (true) {
+            $corrected !== null && $corrected->status === \App\Models\SmsMessage::HELD => 'A text with the corrected figures is waiting for your approval on Bill texts.',
+            $corrected !== null => 'The customer is being sent the corrected figures.',
+            $waiting => 'The bill text waiting on Bill texts now shows the corrected figures.',
+            default => 'The customer has not been texted about this bill, so no corrected text is needed.',
+        };
     }
 
     public function correctReading(
@@ -220,9 +268,10 @@ new class extends Component
                 reviewedValue: $this->reviewedValue,
             );
 
+            $before = \App\Support\Decimal::quantity($this->reviewedValue !== '' ? $this->reviewedValue : (string) $reading->getOriginal('reading_value'));
             $this->successMessage = ($reading->reading_purpose ?? 'BILLING') === 'MONITORING'
-                ? 'Monitoring reading corrected successfully. No bill or payment allocations were changed.'
-                : 'Meter reading corrected successfully. Its bill, the following billing period’s bill (if present), and affected payment allocations have been recalculated. Bill changes are recorded in Correction History.';
+                ? 'Check reading corrected from '.$before.' to '.\App\Support\Decimal::quantity((string) $validated['correctedValue']).' m³. No bill or payment changed.'
+                : $this->outcome($reading, $before);
 
             $this->reason = '';
 
@@ -264,7 +313,9 @@ new class extends Component
                 perPage: in_array($this->perPage, [25, 50, 100], true) ? $this->perPage : 25,
                 valid: ! Validator::make($filters, $this->filterRules())->fails(),
             ),
-            'selectedReading' => $this->readingId === null ? null : $readings->forCorrection($this->readingId),
+            'selectedReading' => $selected = $this->readingId === null ? null : $readings->forCorrection($this->readingId),
+            'previousValue' => $selected !== null ? $this->previousValue($selected) : null,
+            'usualUse' => $selected?->bill !== null ? app(\App\Queries\BillTextInbox::class)->usualUse($selected->bill) : null,
             // Readings in a closed month cannot be corrected until the month is reopened.
             'closedMonths' => \App\Models\BillingPeriod::query()->where('status', 'CLOSED')->pluck('period')
                 ->map(fn ($period) => \Carbon\CarbonImmutable::parse($period)->format('Y-m'))->all(),
@@ -305,7 +356,12 @@ new class extends Component
             $timezone = \App\Support\BusinessDate::timezone();
         @endphp
 
-        <div class="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
+        @php
+            $isBillingReading = ($selectedReading->reading_purpose ?? 'BILLING') === 'BILLING';
+            $monthClosed = $isBillingReading && in_array($selectedReading->billing_period->format('Y-m'), $closedMonths, true);
+            $usedNow = $previousValue !== null ? \App\Support\Decimal::subtract((string) $selectedReading->reading_value, $previousValue, 4) : null;
+        @endphp
+        <div id="correct-reading" class="scroll-mt-4 rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <flux:heading level="2" size="lg">Correct reading</flux:heading>
@@ -330,6 +386,12 @@ new class extends Component
                 <div><dt class="text-sm text-zinc-500">Meter</dt><dd class="mt-1 font-medium">{{ $installation->meter->meter_number }}</dd></div>
                 <div><dt class="text-sm text-zinc-500">Billing period</dt><dd class="mt-1 font-medium">{{ $selectedReading->billing_period->format('M Y') }}</dd></div>
                 <div><dt class="text-sm text-zinc-500">Current reading</dt><dd class="mt-1"><x-ui.meter-register size="sm" :value="$selectedReading->reading_value" /></dd></div>
+                {{-- What decides whether a reading is wrong: where the meter was before, and the water that makes. --}}
+                @if ($previousValue !== null)
+                    <div><dt class="text-sm text-zinc-500">Previous reading</dt><dd class="mt-1 font-medium tabular-nums">{{ \App\Support\Decimal::quantity($previousValue) }} m³</dd></div>
+                    <div><dt class="text-sm text-zinc-500">Water used</dt><dd class="mt-1"><span class="font-medium tabular-nums">{{ \App\Support\Decimal::quantity($usedNow) }} m³</span>
+                        <span class="block text-xs text-zinc-500">{{ $usualUse !== null ? 'usually '.\App\Support\Decimal::quantity(number_format($usualUse, 2, '.', '')).' m³' : 'no earlier bills to compare with' }}</span></dd></div>
+                @endif
             </dl>
 
             @if ($selectedReading->bill)
@@ -355,12 +417,23 @@ new class extends Component
                 </div>
             @endif
 
-            @if (($selectedReading->reading_purpose ?? 'BILLING') === 'MONITORING')
+            @if ($monthClosed)
+                {{-- Said when the reading opens: the form used to be filled in and confirmed before the refusal came. --}}
+                <x-ui.notice variant="warning" class="mt-6">
+                    <strong>{{ $selectedReading->billing_period->format('F Y') }} is closed, so this reading cannot be corrected.</strong>
+                    Reopen the month on Billing run to correct it, or put the difference right with an account adjustment in an open month.
+                    <x-slot:actions>
+                        <flux:button size="sm" :href="route('admin.billing.run', ['month' => $selectedReading->billing_period->format('Y-m')])" wire:navigate>Open {{ $selectedReading->billing_period->format('F Y') }} on Billing run</flux:button>
+                        <flux:button size="sm" variant="ghost" :href="route('admin.billing.accounts.show', ['customer' => $installation->connection->customer, 'tab' => 'adjustments'])" wire:navigate>Account adjustments</flux:button>
+                    </x-slot:actions>
+                </x-ui.notice>
+            @elseif (($selectedReading->reading_purpose ?? 'BILLING') === 'MONITORING')
                 <flux:text class="mt-6">Monitoring corrections update the reading and its correction history only. No bill is generated or recalculated.</flux:text>
             @elseif (! $selectedReading->bill)
                 <flux:text class="mt-6">This billing reading has no bill to recalculate and cannot be corrected here.</flux:text>
             @endif
 
+            @unless ($monthClosed)
             <form wire:submit="review" class="mt-6 space-y-5">
                 <flux:input wire:model.live.debounce.150ms="correctedValue" label="Corrected reading (m³)" type="number" inputmode="decimal" step="0.0001" min="0" required />
                 @error('confirmHighUse')
@@ -373,7 +446,7 @@ new class extends Component
 
                 @php
                     $currentValue = (float) $selectedReading->reading_value;
-                    $newValue = is_numeric($correctedValue) ? (float) $correctedValue : null;
+                    $newValue = preg_match('/\A\d+(\.\d{1,4})?\z/', trim((string) $correctedValue)) === 1 ? (float) $correctedValue : null;
                 @endphp
                 {{-- Both readings drawn like the meter's window and the same width, so the changed digits stand out. --}}
                 <div class="space-y-2 rounded-lg border border-line bg-surface-subtle p-3 text-sm" aria-live="polite">
@@ -385,7 +458,16 @@ new class extends Component
                         <span class="font-medium text-zinc-900">Corrected</span>
                         <x-ui.meter-register :value="$newValue !== null ? $correctedValue : null" :align-with="$selectedReading->reading_value" />
                     </div>
-                    @if ($newValue !== null && $newValue < $currentValue)
+                    @if ($previousValue !== null && $newValue !== null)
+                        @php
+                            $usedAfter = \App\Support\Decimal::subtract(\App\Support\Decimal::normalize(trim((string) $correctedValue), 4), $previousValue, 4);
+                        @endphp
+                        @if (\App\Support\Decimal::compare($usedAfter, '0', 4) < 0)
+                            <p class="text-xs font-medium text-red-700">Below the previous reading ({{ \App\Support\Decimal::quantity($previousValue) }} m³): a meter only counts up.</p>
+                        @else
+                            <p class="text-xs text-zinc-600">Water used would be <strong class="tabular-nums">{{ \App\Support\Decimal::quantity($usedAfter) }} m³</strong> (now {{ \App\Support\Decimal::quantity($usedNow) }} m³{{ $usualUse !== null ? ', usually '.\App\Support\Decimal::quantity(number_format($usualUse, 2, '.', '')) : '' }}).</p>
+                        @endif
+                    @elseif ($newValue !== null && $newValue < $currentValue)
                         <p class="text-xs font-medium text-red-700">Lower than the current reading.</p>
                     @endif
                 </div>
@@ -397,6 +479,7 @@ new class extends Component
                     <flux:button type="button" variant="ghost" wire:click="cancelCorrection">Cancel</flux:button>
                 </div>
             </form>
+            @endunless
 
             @php
                 $isMonitoring = ($selectedReading->reading_purpose ?? 'BILLING') === 'MONITORING';
@@ -465,7 +548,7 @@ new class extends Component
                                                     <div>{{ $revision->after['bill_number'] }}</div>
                                                     {{-- (One "KES a → b" range: the before and after totals read as a pair.) --}}
                                                     <div class="tabular-nums">KES {{ \App\Support\Decimal::format((string) $revision->before['total_charges']) }} → {{ \App\Support\Decimal::format((string) $revision->after['total_charges']) }}</div>
-                                                    <div class="text-xs text-zinc-500">Consumption: {{ $revision->before['consumption'] }} → {{ $revision->after['consumption'] }} m³</div>
+                                                    <div class="text-xs text-zinc-500">Water used: {{ \App\Support\Decimal::quantity((string) $revision->before['consumption']) }} → {{ \App\Support\Decimal::quantity((string) $revision->after['consumption']) }} m³</div>
                                                 </div>
                                             @empty
                                                 <span class="text-zinc-500">No bill revisions recorded</span>
