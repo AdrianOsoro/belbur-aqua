@@ -17,6 +17,7 @@ use App\Services\SourceReadingService;
 use App\Support\ChartScale;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -283,4 +284,10 @@ it('keeps every correction of a source reading, not only the first value and the
     $changes = Activity::query()->where('subject_type', 'SourceReading')->where('action', 'updated')->orderBy('id')->get()
         ->map(fn ($entry) => $entry->changes['reading_value'] ?? null)->all();
     expect($changes)->toBe([['1100.0000', '1110.0000'], ['1110.0000', '1105.0000']]);
+});
+
+it('leads a chart section with its period, unit and one plain sentence', function () {
+    $html = Blade::render('<x-ui.takeaway period="October 2026" unit="m³">18% never billed in October.</x-ui.takeaway>');
+
+    expect($html)->toContain('October 2026 · m³')->toContain('18% never billed in October.');
 });

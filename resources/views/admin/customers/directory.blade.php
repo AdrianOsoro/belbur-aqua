@@ -11,12 +11,23 @@
 <section class="ba-card" aria-labelledby="customer-list-heading">
     <h2 id="customer-list-heading" class="sr-only">Customer list</h2>
 
-    <div class="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-end">
-        <div class="min-w-0 flex-1">
-            <flux:input wire:model.live.debounce.300ms="search" label="Search customers" icon="magnifying-glass"
-                placeholder="Name, number, phone or zone" clearable />
+    @php
+        $activeFilters = (int) ($customerStatusFilter !== 'ACTIVE') + (int) ($balanceFilter !== 'ALL') + (int) ($connectionFilter !== 'ALL') + (int) ($zone !== '') + (int) ($sort !== 'NAME');
+    @endphp
+    {{-- Below laptop width the filters fold behind one button, so the list starts near the top of a phone. --}}
+    <div class="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-end" x-data="{ filtersOpen: false }">
+        <div class="flex min-w-0 flex-1 items-end gap-2">
+            <div class="min-w-0 flex-1">
+                <flux:input wire:model.live.debounce.300ms="search" label="Search customers" icon="magnifying-glass"
+                    placeholder="Name, number, phone or zone" clearable />
+            </div>
+            <button type="button" class="ba-tap inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-sm font-medium text-zinc-700 lg:hidden"
+                x-on:click="filtersOpen = ! filtersOpen" x-bind:aria-expanded="filtersOpen" aria-controls="customer-filters">
+                <flux:icon name="adjustments-horizontal" variant="mini" class="size-4" aria-hidden="true" />
+                Filters and sort @if ($activeFilters > 0)<span class="rounded-full bg-accent px-1.5 text-xs font-semibold text-white">{{ $activeFilters }}</span>@endif
+            </button>
         </div>
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:flex lg:flex-none">
+        <div id="customer-filters" class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:flex lg:flex-none" x-bind:class="filtersOpen ? '' : 'max-lg:hidden'">
             <flux:select wire:model.live="customerStatusFilter" label="Customers" size="sm">
                 <flux:select.option value="ACTIVE">Active</flux:select.option>
                 <flux:select.option value="INACTIVE">Inactive</flux:select.option>
@@ -106,7 +117,7 @@
                         $initials = collect(preg_split('/\s+/', trim($customer->name)))->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->join('');
                         $url = route('admin.billing.accounts.show', ['customer' => $customer->id] + ($listContext === [] ? [] : ['list' => $listContext]));
                     @endphp
-                    <tr wire:key="customer-row-{{ $customer->id }}" class="cursor-pointer hover:bg-zinc-50"
+                    <tr wire:key="customer-row-{{ $customer->id }}" class="cursor-pointer hover:bg-surface-subtle"
                         x-on:click="if (! $event.target.closest('a, button, input, label')) $el.querySelector('a[data-open]').click()">
                         <td>
                             {{-- A thumb-sized hit area: a near miss would otherwise open the customer. --}}

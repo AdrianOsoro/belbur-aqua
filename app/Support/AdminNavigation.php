@@ -7,6 +7,7 @@ use App\Models\MpesaTransaction;
 use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Queries\CollectionsWorklist;
+use App\Queries\DataHealthReport;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -60,6 +61,10 @@ final class AdminNavigation
                 ]),
             ]],
             ['label' => 'Reports', 'items' => [
+                self::hub('Money flow', 'arrows-right-left', [
+                    ['admin.money-flow', 'Money flow'],
+                    ['admin.expenses.index', 'Expenses'],
+                ]),
                 self::item('admin.reports.finance', 'Financial reports', 'presentation-chart-line'),
                 self::item('admin.reports.water', 'Water statistics', 'chart-bar'),
                 self::item('admin.reports.data-health', 'Data health', 'shield-check'),
@@ -123,6 +128,27 @@ final class AdminNavigation
     }
 
     /**
+     * Where each menu item goes. An item grouping several pages opens the page with something waiting when
+     * there is one (Messages with bill texts to approve opens that queue), so the count leads to the work;
+     * otherwise its first page.
+     *
+     * @return array<string, string> item route => route to open
+     */
+    public static function destinations(): array
+    {
+        $counts = self::routeCounts();
+        $destinations = [];
+        foreach (self::groups() as $group) {
+            foreach ($group['items'] as $item) {
+                $waiting = collect($item['tabs'] ?? [])->first(fn (array $tab): bool => ($counts[$tab['route']] ?? 0) > 0);
+                $destinations[$item['route']] = $waiting['route'] ?? $item['route'];
+            }
+        }
+
+        return $destinations;
+    }
+
+    /**
      * What each badge adds up, for its tooltip: e.g. "28 Disconnections, 3 Reconnections" behind 31.
      *
      * @return array<string, string>
@@ -165,6 +191,10 @@ final class AdminNavigation
                     ->orWhere(fn ($q) => $q->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->where('due_date', '>=', BusinessDate::today()->toDateString())->select('id'))))->count(),
             'admin.reconnections.index' => DB::table('reconnection_requests')->where('status', 'PENDING')->count(),
             'admin.disconnections.index' => DB::query()->fromSub(app(CollectionsWorklist::class)->dueForDisconnection(), 'due')->count(),
+            // The website's health, backups and data checks: kept off the overview's Today list, so counted here.
+            'admin.system.index' => count(SystemHealth::problems()),
+            'admin.backups.index' => (BackupStatus::backupProblem() !== null ? 1 : 0) + (BackupStatus::restoreCheckProblem() !== null ? 1 : 0),
+            'admin.reports.data-health' => (fn (array $h): int => $h['integrityFailures'] + $h['urgentIssues'])(app(DataHealthReport::class)->summary()),
         ]));
     }
 

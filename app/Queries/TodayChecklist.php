@@ -39,6 +39,24 @@ final class TodayChecklist
     public const ROWS = 10;
 
     /**
+     * Items the overview leaves out (administrators, 19 Nov 2026: a shorter list of the day's business): the
+     * website's own health, backups, SMS account notices and cash not yet banked. They stay on their own pages
+     * (System health, Backups, Messages, Cash-up), and the menu counts the system and backup ones.
+     */
+    public const NOT_ON_OVERVIEW = ['backup', 'restore-check', 'cash', 'sms-credit', 'sms-unconfirmed'];
+
+    /**
+     * The overview's list: the day's business, without the items in NOT_ON_OVERVIEW or the website's health.
+     *
+     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
+     */
+    public function forOverview(?int $missingReadings = null): array
+    {
+        return array_values(array_filter($this->items($missingReadings),
+            fn (array $item): bool => ! in_array($item['key'], self::NOT_ON_OVERVIEW, true) && ! str_starts_with($item['key'], 'system-')));
+    }
+
+    /**
      * @param  int|null  $missingReadings  this month's unread meters, when the caller already has the billing-run summary
      * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
      */
@@ -72,6 +90,14 @@ final class TodayChecklist
         // avoid disconnection" (Settings, Business details).
         $missing = array_keys(array_filter(['the M-Pesa Paybill' => config('billing.business.mpesa_paybill'), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
         $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(' and ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
+
+        // Connections with no tariff for this month: every reading for them is refused, and before this the gap
+        // showed only on Tariffs and the Billing run (19 Nov 2026: a database left with no tariff at all).
+        $gaps = app(TariffCoverage::class)->gaps($month);
+        $uncovered = (int) $gaps->sum('connections');
+        $add('tariff', $uncovered > 0, 'red', 'exclamation-triangle',
+            'No '.$gaps->pluck('label')->map(fn (string $label) => mb_strtolower($label))->implode(' or ').' tariff for '.$month->format('F').': readings for '.$uncovered.' '.($uncovered === 1 ? 'connection' : 'connections').' cannot be billed.',
+            'Set the tariff', route('admin.billing.tariffs'));
 
         // Backups: reported by the backup tool on the server (config/backup.php).
         $backup = BackupStatus::backupProblem();

@@ -7,9 +7,11 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\WorkOrder;
 use App\Queries\BillingDocuments;
+use App\Queries\MoneyFlow;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -37,9 +39,22 @@ class PrintableDocumentController extends Controller
             'documents' => $this->documents->billsForMonth($period, $zone, $parts > 1 ? $part : null)]);
     }
 
-    public function receipt(Payment $payment): View
+    /** Receipt paper sizes: A4 for the office printer, small for an 80 mm receipt printer. */
+    public const RECEIPT_SIZES = ['a4', 'small'];
+
+    /**
+     * A payment receipt on A4 or on 80 mm receipt paper. The size switch on the page sets ?size=; the choice is
+     * kept in a cookie, so the office's receipt printer gets its size each time without asking.
+     */
+    public function receipt(Request $request, Payment $payment): Response
     {
-        return view('documents.receipt', $this->documents->receipt($payment));
+        $asked = $request->query('size');
+        $size = in_array($asked, self::RECEIPT_SIZES, true) ? $asked : $request->cookie('receipt_size');
+        $size = in_array($size, self::RECEIPT_SIZES, true) ? $size : 'a4';
+
+        $response = response()->view($size === 'small' ? 'documents.receipt-small' : 'documents.receipt', $this->documents->receipt($payment) + ['size' => $size]);
+
+        return in_array($asked, self::RECEIPT_SIZES, true) ? $response->withCookie(cookie()->forever('receipt_size', $size)) : $response;
     }
 
     /** Open jobs for the field, by zone (optionally one zone or type). */
@@ -63,6 +78,14 @@ class PrintableDocumentController extends Controller
         abort_unless($order->photo_path !== null && $disk->exists($order->photo_path), 404);
 
         return $disk->response($order->photo_path, $order->number().'.'.pathinfo($order->photo_path, PATHINFO_EXTENSION), ['Cache-Control' => 'private, max-age=3600', 'X-Content-Type-Options' => 'nosniff']);
+    }
+
+    /** A month's money in and out (YYYY-MM), for the owners' meeting or the file. */
+    public function moneyFlow(string $month, MoneyFlow $flow): View
+    {
+        abort_unless(preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) === 1, 404);
+
+        return view('documents.money-flow', $flow->month(CarbonImmutable::createFromFormat('!Y-m', $month)));
     }
 
     public function statement(Customer $customer): View

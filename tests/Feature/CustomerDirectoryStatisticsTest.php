@@ -122,9 +122,10 @@ it('recomputes the statistics after the page adds or changes a customer', functi
     $component = Livewire::test('admin.customers.manage-customers')
         ->assertViewHas('stats', fn ($stats) => $stats['total'] === 0 && $stats['inactive'] === 0);
 
+    // Adding a customer goes on to their page (to add the connection); the list counts them when opened again.
     $component->call('createCustomer')->set('name', 'Fresh Customer')->set('status', 'ACTIVE')->call('saveCustomer')
-        ->assertHasNoErrors()
-        ->assertViewHas('stats', fn ($stats) => $stats['total'] === 1);
+        ->assertHasNoErrors()->assertRedirect();
+    $component = Livewire::test('admin.customers.manage-customers')->assertViewHas('stats', fn ($stats) => $stats['total'] === 1);
 
     $customer = Customer::query()->where('name', 'Fresh Customer')->sole();
     $component->call('requestDeactivateCustomer', $customer->id)->call('deactivateCustomer')

@@ -187,7 +187,7 @@ new #[Title('Messages')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Messages" description="Text messages to customers: bills, payment receipts, reminders, warnings and announcements.">
         <x-slot:actions>
             <flux:button variant="primary" icon="paper-airplane" :href="route('admin.messages.compose')" wire:navigate>New message</flux:button>
@@ -308,7 +308,7 @@ new #[Title('Messages')] class extends Component
         @if ($confirmingAnyway !== [])
             <p><strong>{{ $confirmingAnyway['name'] }}</strong>@if ($confirmingAnyway['phone']) ({{ $confirmingAnyway['phone'] }})@endif gets this text again. 1 customer.</p>
             <p class="font-medium text-amber-800">It may already have reached them. Check the Africa's Talking dashboard first: sending again could text them twice.</p>
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $confirmingAnyway['body'] }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $confirmingAnyway['body'] }}</p>
         @endif
     </x-ui.confirm>
 
@@ -320,7 +320,7 @@ new #[Title('Messages')] class extends Component
                 Texts that are out of date by now are skipped, not sent.
             </p>
             <p class="text-xs font-medium text-zinc-500">The first one:</p>
-            <p class="whitespace-pre-line rounded-lg bg-zinc-50 p-3">{{ $batch['sample'] }}</p>
+            <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $batch['sample'] }}</p>
         @endif
     </x-ui.confirm>
 </div>

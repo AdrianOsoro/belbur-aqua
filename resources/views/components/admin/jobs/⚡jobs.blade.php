@@ -415,7 +415,7 @@ new #[Title('Jobs')] class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Jobs" description="Field work and customer requests: leaks, no water, meters to check, disconnections and reconnections to carry out.">
         <x-slot:actions>
             <flux:button :href="route('admin.jobs.print', array_filter(['zone' => $zone, 'type' => $type]))" target="_blank" icon="printer">Print field list</flux:button>
@@ -461,7 +461,7 @@ new #[Title('Jobs')] class extends Component
                 <thead><tr><th scope="col">Job</th><th scope="col">Customer</th><th scope="col">Who</th><th scope="col">By</th><th scope="col">Status</th></tr></thead>
                 <tbody>
                     @forelse ($orders as $order)
-                        <tr wire:key="job-{{ $order->id }}" wire:click="open({{ $order->id }})" @class(['cursor-pointer hover:bg-zinc-50', 'bg-accent-soft' => $openId === $order->id])>
+                        <tr wire:key="job-{{ $order->id }}" wire:click="open({{ $order->id }})" @class(['cursor-pointer hover:bg-surface-subtle', 'bg-accent-soft' => $openId === $order->id])>
                             <td data-label="Job">
                                 {{-- A real button, so the job opens from the keyboard too (the row click is a mouse shortcut). --}}
                                 <button type="button" class="ba-touch-link text-left font-medium text-zinc-900 hover:underline" wire:click.stop="open({{ $order->id }})">{{ $order->title }}</button>
@@ -470,7 +470,7 @@ new #[Title('Jobs')] class extends Component
                             <td data-label="Customer">{{ $order->customer?->name ?? '—' }}@if ($order->connection)<span class="block text-xs text-zinc-500">{{ $order->connection->connection_number }}</span>@endif</td>
                             <td data-label="Who">{{ $order->assignee ?? 'Not assigned' }}</td>
                             <td data-label="By" @class(['whitespace-nowrap', 'font-medium text-red-700' => $order->isOpen() && $order->due_on && $order->due_on->toDateString() < $today])>{{ $order->due_on?->format('j M') ?? '—' }}</td>
-                            <td data-label="Status">
+                            <td data-label="Status" class="ba-stack-key">
                                 @if ($order->priority === 'URGENT' && $order->isOpen())<flux:badge size="sm" color="red" class="mr-1">Urgent</flux:badge>@endif
                                 <x-ui.status-badge :status="$order->status" />
                             </td>
@@ -490,7 +490,7 @@ new #[Title('Jobs')] class extends Component
                 @endif
             @php($jobPosition = array_search($selected->id, $jobQueue, true))
             @if ($jobPosition !== false)
-                <div class="mb-4 flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                <div class="mb-4 flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
                     <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$jobPosition === 0">Previous</flux:button>
                     <span class="font-medium">{{ $jobPosition + 1 }} of {{ count($jobQueue) }}</span>
                     <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$jobPosition >= count($jobQueue) - 1">Next</flux:button>
@@ -555,7 +555,7 @@ new #[Title('Jobs')] class extends Component
                         </div>
                     </div>
                 @else
-                    <div class="rounded-lg bg-zinc-50 p-3 text-sm">
+                    <div class="rounded-lg bg-surface-subtle p-3 text-sm">
                         <p class="font-medium">{{ WorkOrder::STATUSES[$selected->status] }} {{ $selected->completed_at?->timezone(BusinessDate::timezone())->format('j M Y') }} by {{ $selected->completer?->name ?? '—' }}</p>
                         <p class="text-zinc-700">{{ $selected->outcome }}</p>
                         @if ($selected->photo_path)<a class="text-accent underline" href="{{ route('admin.jobs.photo', $selected) }}" target="_blank">Photo</a>@endif
@@ -585,7 +585,7 @@ new #[Title('Jobs')] class extends Component
             <flux:error name="type" />
             <flux:input wire:model="form.title" label="Short title (optional)" placeholder="e.g. Burst pipe outside plot 12" />
             @if ($formCustomer)
-                <div class="flex items-center justify-between rounded-lg border bg-zinc-50 px-3 py-2 text-sm">
+                <div class="flex items-center justify-between rounded-lg border bg-surface-subtle px-3 py-2 text-sm">
                     <span><strong>{{ $formCustomer->name }}</strong> · {{ $formCustomer->customer_number }}</span>
                     <flux:button size="sm" variant="ghost" wire:click="chooseCustomer(null)">Change</flux:button>
                 </div>
@@ -598,7 +598,7 @@ new #[Title('Jobs')] class extends Component
                 <flux:input wire:model.live.debounce.300ms="customerSearch" label="Customer (optional)" icon="magnifying-glass" placeholder="Leave empty for network work" />
                 @if ($matches->isNotEmpty())
                     <ul class="divide-y rounded-lg border">
-                        @foreach ($matches as $m)<li><button type="button" class="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" wire:click="chooseCustomer({{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
+                        @foreach ($matches as $m)<li><button type="button" class="w-full px-3 py-2 text-left text-sm hover:bg-surface-subtle" wire:click="chooseCustomer({{ $m->id }})">{{ $m->name }} · {{ $m->customer_number }}</button></li>@endforeach
                     </ul>
                 @endif
                 @if ($zones !== [])
@@ -643,7 +643,7 @@ new #[Title('Jobs')] class extends Component
                     @endforeach
                 </div>
             @endif
-            <form wire:submit="saveRepeating" class="space-y-3 rounded-lg border bg-zinc-50 p-3">
+            <form wire:submit="saveRepeating" class="space-y-3 rounded-lg border bg-surface-subtle p-3">
                 <flux:heading size="sm">{{ $repeat['id'] ? 'Edit repeating job' : 'Add a repeating job' }}</flux:heading>
                 <div class="grid gap-3 sm:grid-cols-2">
                     <flux:select wire:model="repeat.type" label="Type">

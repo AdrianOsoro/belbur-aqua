@@ -3,14 +3,15 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use App\Support\CustomerNumber;
 use Database\Factories\CustomerFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
 
 /**
  * @property string|null $customer_number
+ * @property string|null $previous_customer_number the CUS- number from before five-digit numbers, still matched on M-Pesa
  */
 class Customer extends Model
 {
@@ -52,8 +53,10 @@ class Customer extends Model
                 return;
             }
 
+            // Five digits with a check digit (CustomerNumber). The sequence never repeats, but a number typed
+            // in by hand earlier could match, so skip any already taken.
             do {
-                $customerNumber = 'CUS-'.Str::upper(Str::random(8));
+                $customerNumber = CustomerNumber::next();
             } while (
                 static::where('customer_number', $customerNumber)->exists()
             );

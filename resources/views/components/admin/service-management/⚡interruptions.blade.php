@@ -140,7 +140,7 @@ new #[Title('Interruptions')] class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Interruptions" description="Planned maintenance and outages: who loses water, and for how long. Customers in the affected zones are texted when you log it and when supply is back.">
         <x-slot:actions>
             <flux:button variant="primary" icon="plus" wire:click="startNew">Log interruption</flux:button>
@@ -166,7 +166,7 @@ new #[Title('Interruptions')] class extends Component
                     <div class="grid gap-1 sm:grid-cols-3">
                         @foreach ($zoneOptions as $option)
                             {{-- Plain boxes: each Flux checkbox repeated the zones error under itself. --}}
-                            <label class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-1 text-sm hover:bg-zinc-50"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-5 rounded border-zinc-300 text-accent"> {{ $option }}</label>
+                            <label class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-1 text-sm hover:bg-surface-subtle"><input type="checkbox" wire:model="zones" value="{{ $option }}" class="size-5 rounded border-zinc-300 text-accent"> {{ $option }}</label>
                         @endforeach
                     </div>
                 @endunless

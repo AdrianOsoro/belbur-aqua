@@ -25,7 +25,7 @@
                 @endif
                 <div x-show="tip === {{ $i }}" x-cloak class="pointer-events-none absolute bottom-full z-20 mb-2 w-max rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs shadow-lg" style="{{ $i < $parts->count() / 2 ? 'left: 0' : 'right: 0' }}">
                     <div class="font-semibold text-zinc-900">{{ $part['label'] }}</div>
-                    <div class="tabular-nums text-zinc-700">{{ ChartScale::format($part['value'], $unit) }} · {{ number_format($share, 1) }}%</div>
+                    <div class="tabular-nums text-zinc-700">{{ ChartScale::html($part['value'], $unit) }} · {{ number_format($share, 1) }}%</div>
                 </div>
             </div>
         @endforeach
@@ -35,7 +35,7 @@
         @foreach ($parts as $part)
             <li class="flex items-center justify-between gap-3">
                 <span class="flex items-center gap-2 text-zinc-700"><span class="size-2.5 shrink-0 rounded-sm" style="background: {{ $part['color'] }}"></span>{{ $part['label'] }}</span>
-                <span class="tabular-nums text-zinc-900">{{ ChartScale::format($part['value'], $unit) }}</span>
+                <span class="tabular-nums text-zinc-900">{{ ChartScale::html($part['value'], $unit) }}</span>
             </li>
         @endforeach
     </ul>

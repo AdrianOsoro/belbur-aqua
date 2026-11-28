@@ -59,3 +59,15 @@ it('still lets an administrator record a check reading or another month', functi
 
     expect(MeterReading::query()->sole()->reading_purpose)->toBe('MONITORING')->and(Bill::count())->toBe(0);
 });
+
+it('tells the agent, just above Save, that a reading without a photo holds the bill text for the office', function () {
+    config(['sms.bill_review' => true]);
+    $this->actingAs($this->agent);
+
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $this->connection->id)
+        ->assertSeeInOrder(['Photo of the meter (recommended)', 'No photo yet: the customer\'s bill text will wait for the office to check this reading.', 'Save reading and create bill']);
+
+    // Not said to an administrator, whose readings do not wait for a photo.
+    $this->actingAs($this->admin);
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $this->connection->id)->assertDontSee('No photo yet');
+});

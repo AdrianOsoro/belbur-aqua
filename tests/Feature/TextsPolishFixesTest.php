@@ -134,3 +134,14 @@ it('warns when the payment details texts depend on are not set', function () {
 
     expect(collect(app(TodayChecklist::class)->items())->firstWhere('key', 'business-details')['text'])->toContain('the business phone');
 });
+
+it('says on the overview when no tariff covers the month, as with a database left without one', function () {
+    Connection::query()->create(['customer_id' => $this->customer->id, 'connection_number' => 'F5-C1', 'status' => 'ACTIVE', 'connected_at' => '2026-01-01', 'tariff_category' => 'DOMESTIC']);
+    $tariffItem = fn () => collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'tariff');
+
+    expect($tariffItem()['text'])->toBe('No domestic tariff for November: readings for 1 connection cannot be billed.')
+        ->and($tariffItem()['url'])->toBe(route('admin.billing.tariffs'));
+
+    TariffSchedule::create(['name' => 'F5', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    expect($tariffItem())->toBeNull();
+});

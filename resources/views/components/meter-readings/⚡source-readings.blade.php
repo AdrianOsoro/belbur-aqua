@@ -207,7 +207,7 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Source meters" description="Once a month, read the borehole, domestic homestead and bulk supply meters. They show how much water was pumped, used on site and sent to the community, which is how water loss is worked out." />
 
     @if ($successMessage)
@@ -231,11 +231,11 @@ new class extends Component
                         <div class="text-xs text-zinc-500">{{ $meter->description }}</div>
                     </div>
                     @if ($row['existing'])
-                        <div class="rounded-md bg-zinc-50 px-3 py-2 text-sm">
+                        <div class="rounded-md bg-surface-subtle px-3 py-2 text-sm">
                             Recorded for {{ $periodLabel }}: <x-ui.meter-register size="sm" :value="$row['existing']->reading_value" />
                         </div>
                     @elseif ($row['notYetInstalled'])
-                        <div class="rounded-md bg-zinc-50 px-3 py-2 text-sm text-zinc-500">Installed {{ $meter->installed_on->format('F Y') }}; no reading for {{ $periodLabel }}.</div>
+                        <div class="rounded-md bg-surface-subtle px-3 py-2 text-sm text-zinc-500">Installed {{ $meter->installed_on->format('F Y') }}; no reading for {{ $periodLabel }}.</div>
                     @else
                         <flux:input wire:model="values.{{ $code }}" x-on:input="value = $event.target.value" type="number" inputmode="decimal" step="0.0001" min="0"
                             :label="$meter->name.' reading (m³)'" placeholder="Number on the meter" />
@@ -317,7 +317,7 @@ new class extends Component
         <div class="mt-3 hidden overflow-x-auto sm:block">
             <table class="w-full text-sm [&_td]:px-4 [&_td]:py-2.5 [&_th]:px-4 [&_th]:py-2.5">
                 <caption class="sr-only">Source meter readings and the volume each measured, by month</caption>
-                <thead class="border-y border-zinc-100 bg-zinc-50 text-left text-xs font-medium text-zinc-500">
+                <thead class="border-y border-zinc-100 bg-surface-subtle text-left text-xs font-medium text-zinc-500">
                     <tr>
                         <th scope="col">Month</th>
                         @foreach ($rows as $row)

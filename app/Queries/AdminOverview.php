@@ -25,7 +25,7 @@ final class AdminOverview
     /** How many rows each worklist shows; each links to the full screen. */
     public const WORKLIST_SIZE = 6;
 
-    public function __construct(private BillingRun $billingRun, private DataHealthReport $health) {}
+    public function __construct(private BillingRun $billingRun, private DataHealthReport $health, private FinancialReports $reports) {}
 
     /**
      * @return array{
@@ -42,6 +42,10 @@ final class AdminOverview
      *     overdueAccounts: Collection<int, \stdClass>,
      *     overdueCount: int,
      *     overdueTotal: string,
+     *     overdueLong: int,
+     *     history: list<array{month: CarbonImmutable, billed: string, collected: string, efficiency: string|null, partial: bool}>,
+     *     collectionRate: float|null,
+     *     previousRate: float|null,
      *     reconnections: Collection<int, ReconnectionRequest>,
      *     pendingReconnections: int,
      *     checklist: list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>,
@@ -75,15 +79,29 @@ final class AdminOverview
         // so the overdue figures cost one scan instead of three.
         $overdue = DB::query()->fromSub($this->overdueByCustomer($today), 'o')
             ->select('o.*')
-            ->selectRaw('COUNT(*) OVER () AS overdue_count, SUM(o.overdue) OVER () AS overdue_total')
+            ->selectRaw('COUNT(*) OVER () AS overdue_count, SUM(o.overdue) OVER () AS overdue_total, SUM(CASE WHEN o.since <= ? THEN 1 ELSE 0 END) OVER () AS overdue_long', [$today->subDays((int) config('billing.collections.disconnect_after_days', 30))->toDateString()])
             ->orderByDesc('overdue')->orderBy('id')
             ->limit(self::WORKLIST_SIZE)
             ->get();
         $overdueCount = (int) ($overdue->first()->overdue_count ?? 0);
         $overdueTotal = Decimal::normalize((string) ($overdue->first()->overdue_total ?? '0'));
+        $overdueLong = (int) ($overdue->first()->overdue_long ?? 0);
         $overdue->each(function (\stdClass $row): void {
-            unset($row->overdue_count, $row->overdue_total);
+            unset($row->overdue_count, $row->overdue_total, $row->overdue_long);
         });
+
+        // Six months of billing and collections, as on the financial report (the last month is this one so far).
+        // Always six slots, so a new system's chart keeps its shape (months before the first bill are empty).
+        $rows = collect($this->reports->billingAndCollections(6))->keyBy(fn (array $row): string => $row['month']->format('Y-m'));
+        $history = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $slot = $calendarMonth->subMonths($i);
+            $row = $rows->get($slot->format('Y-m'));
+            $history[] = ['month' => $slot, 'billed' => $row['billed'] ?? '0.00', 'collected' => $row['collected'] ?? '0.00', 'efficiency' => $row['efficiency'] ?? null, 'partial' => $i === 0];
+        }
+        // The last slot is this calendar month.
+        $collectionRate = self::rate($history[5]['collected'], $history[5]['billed']);
+        $previousRate = $this->previousRateToDate($history, $calendarMonth, $today);
 
         return [
             'month' => $month,
@@ -102,11 +120,15 @@ final class AdminOverview
             'overdueAccounts' => $overdue,
             'overdueCount' => $overdueCount,
             'overdueTotal' => $overdueTotal,
+            'overdueLong' => $overdueLong,
+            'history' => $history,
+            'collectionRate' => $collectionRate,
+            'previousRate' => $previousRate,
             'reconnections' => ReconnectionRequest::query()->where('status', 'APPROVED')
                 ->with('connection.customer')->oldest('updated_at')->limit(self::WORKLIST_SIZE)->get(),
             'pendingReconnections' => ReconnectionRequest::query()->where('status', 'PENDING')->count(),
             'readyToReconnect' => ($checklist = app(TodayChecklist::class))->readyToReconnect()->count(),
-            'checklist' => $checklist->items($run['missing_readings']),
+            'checklist' => $checklist->forOverview($run['missing_readings']),
             'interruptions' => ServiceInterruption::query()->unresolved()->where('starts_at', '<=', BusinessDate::instant(now()->addDays(7)))->orderBy('starts_at')->get(),
             'jobs' => [
                 'open' => WorkOrder::query()->open()->count(),
@@ -115,6 +137,36 @@ final class AdminOverview
             ],
             'health' => array_intersect_key($this->health->summary(), array_flip(['openIssues', 'urgentIssues', 'newIssues', 'integrityFailures'])),
         ];
+    }
+
+    /** Collected as a share of billed, in percent; null when nothing was billed. */
+    private static function rate(string $collected, string $billed): ?float
+    {
+        return Decimal::compare($billed, '0') > 0 ? round((float) bcdiv(bcmul(Decimal::normalize($collected), '100', 4), Decimal::normalize($billed), 4), 1) : null;
+    }
+
+    /**
+     * Last month's collections up to the same day of the month, as a share of last month's billing: the fair
+     * comparison for this month so far (comparing with all of last month always looks behind until the month ends).
+     *
+     * @param  list<array{month: CarbonImmutable, billed: string, collected: string, efficiency: string|null, partial: bool}>  $history
+     */
+    private function previousRateToDate(array $history, CarbonImmutable $calendarMonth, CarbonImmutable $today): ?float
+    {
+        $previousMonth = $calendarMonth->subMonth();
+        $previous = collect($history)->first(fn (array $row): bool => $row['month']->isSameMonth($previousMonth));
+        if ($previous === null) {
+            return null;
+        }
+        $from = BusinessDate::instant($previousMonth);
+        $to = BusinessDate::instant($previousMonth->addDays(min($today->day, $previousMonth->daysInMonth)));
+        // Counted as in billingAndCollections: received less reversed, a moved payment counted once.
+        $collected = Decimal::subtract(
+            Decimal::normalize((string) Payment::query()->whereNull('transferred_from_payment_id')->where('paid_at', '>=', $from)->where('paid_at', '<', $to)->sum('amount')),
+            Decimal::normalize((string) Payment::query()->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', $from)->where('reversed_at', '<', $to)->sum('amount')),
+        );
+
+        return self::rate($collected, $previous['billed']);
     }
 
     /**

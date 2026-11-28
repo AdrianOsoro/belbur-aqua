@@ -51,6 +51,24 @@ it('prints a receipt showing what the payment settled and any credit left', func
         ->assertSee('KES 100.00 credit');
 });
 
+it('prints the receipt on 80 mm receipt paper when asked, and remembers that size', function () {
+    $payment = app(PaymentService::class)->recordAndAllocate($this->customer, null, '700.00', 'MPESA', now(), $this->admin, 'QX2B3C4D5E');
+
+    $small = $this->actingAs($this->admin)->get(route('admin.payments.receipt', [$payment, 'size' => 'small']))
+        ->assertOk()
+        ->assertSee('size: 80mm auto', false)
+        ->assertSeeInOrder(['Payment receipt', $payment->payment_number, 'CUS-DOCS0001', 'Amina Wanjiku', 'M-Pesa', 'QX2B3C4D5E'])
+        ->assertSeeInOrder(['Water bill '.$this->bill->bill_number, 'KES 600.00', 'Held as account credit', 'KES 100.00', 'Amount', 'KES 700.00', 'KES 100.00 credit', 'Cashier One'])
+        ->assertCookie('receipt_size', 'small');
+
+    // The next receipt opens on the remembered size; A4 can be chosen again on the page.
+    $this->withCookie('receipt_size', 'small')->get(route('admin.payments.receipt', $payment))->assertOk()->assertSee('size: 80mm auto', false);
+    $this->withCookie('receipt_size', 'small')->get(route('admin.payments.receipt', [$payment, 'size' => 'a4']))
+        ->assertOk()->assertSee('Amount received')->assertDontSee('size: 80mm auto', false)->assertCookie('receipt_size', 'a4');
+    // Anything else falls back to A4.
+    $this->withCookie('receipt_size', 'huge')->get(route('admin.payments.receipt', [$payment, 'size' => 'tiny']))->assertOk()->assertSee('Amount received');
+});
+
 it('keeps printed documents for administrators only', function () {
     $payment = Payment::query()->create([
         'payment_number' => 'PAY-DOCS', 'customer_id' => $this->customer->id, 'amount' => '1.00', 'method' => 'CASH',

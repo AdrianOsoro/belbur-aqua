@@ -13,6 +13,8 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\ServiceFee;
 use App\Models\User;
+use App\Queries\DataHealthReport;
+use App\Support\AdminNavigation;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
@@ -188,11 +190,13 @@ it('replaces an abandoned scan and keeps a bounded history', function () {
         ->and(DataHealthRun::query()->where('status', 'FINISHED')->count())->toBe(2);
 });
 
-it('flags data issues on the dashboard and links to the report', function () {
+it('keeps data issues off the overview and counts the urgent ones on the Data health menu item', function () {
     ($this->scan)();
+    $summary = app(DataHealthReport::class)->summary();
 
-    $this->actingAs($this->admin)->get(route('dashboard'))
-        ->assertSee('data issues')->assertSee('Open data health');
+    // (The administrators asked for a shorter overview: system and data notices live on their own pages.)
+    $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()->assertDontSee('Open data health');
+    expect(AdminNavigation::routeCounts()['admin.reports.data-health'] ?? 0)->toBe($summary['integrityFailures'] + $summary['urgentIssues']);
 });
 
 it('runs from the console command used by the nightly schedule', function () {

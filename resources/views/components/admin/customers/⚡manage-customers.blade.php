@@ -45,9 +45,6 @@ new class extends CustomerEditingComponent
     /** @var list<int> customers ticked for a group message or export */
     public array $selected = [];
 
-    /** Shown after adding a customer, linking to their page to add a connection. */
-    public ?int $createdCustomerId = null;
-
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
@@ -130,8 +127,12 @@ new class extends CustomerEditingComponent
 
     protected function customerSaved(Customer $customer, string $message): void
     {
-        $this->createdCustomerId = $customer->wasRecentlyCreated ? $customer->id : null;
         $this->forgetStats();
+        // A new customer goes straight on to their water connection and meter (administrators, 19 Nov 2026: adding
+        // a customer and then hunting for the Connections tab felt like two separate jobs).
+        if ($customer->wasRecentlyCreated) {
+            $this->redirectRoute('admin.billing.accounts.show', ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection', 'new' => 1], navigate: true);
+        }
     }
 
     /** @return array<string, string> the list as CustomerDirectory and the customer page understand it */
@@ -201,14 +202,13 @@ new class extends CustomerEditingComponent
             }, ARRAY_FILTER_USE_BOTH),
             'filtered' => $filters['search'] !== '' || $filters['zone'] !== '' || $filters['flag'] !== ''
                 || $filters['status'] !== 'ACTIVE' || $filters['connection'] !== 'ALL' || $filters['balance'] !== 'ALL',
-            'createdCustomer' => $this->createdCustomerId ? Customer::query()->find($this->createdCustomerId) : null,
         ];
     }
 };
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Customers" description="Everyone you supply, where their accounts stand and who needs attention. Open a customer to see and manage everything about them.">
         <x-slot:actions>
             <flux:button icon="arrow-up-tray" :href="route('admin.customers.import')" wire:navigate>Import customers</flux:button>
@@ -216,12 +216,6 @@ new class extends CustomerEditingComponent
         </x-slot:actions>
     </x-ui.page-header>
 
-    @if ($createdCustomer)
-        <x-ui.notice>
-            {{ $createdCustomer->name }} was added as {{ $createdCustomer->customer_number }}.
-            <a class="font-semibold underline" href="{{ route('admin.billing.accounts.show', $createdCustomer) }}" wire:navigate>Open their page</a> to add a water connection and meter.
-        </x-ui.notice>
-    @endif
     @if ($actionError)
         <x-ui.notice variant="error">{{ $actionError }}</x-ui.notice>
     @endif

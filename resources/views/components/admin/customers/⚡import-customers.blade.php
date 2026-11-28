@@ -187,6 +187,17 @@ new class extends Component
         $this->resetPage();
     }
 
+    /** The per-customer balance reconciliation kept beside an uploaded billing workbook. */
+    public function downloadReconciliation(): StreamedResponse
+    {
+        $this->administrator();
+        $batch = CustomerImportBatch::query()->findOrFail((string) $this->batchId);
+        $disk = \Illuminate\Support\Facades\Storage::disk('customer-imports');
+        abort_unless($disk->exists($batch->id.'/reconciliation.csv'), 404);
+
+        return $disk->download($batch->id.'/reconciliation.csv', 'balance-reconciliation-'.$batch->created_at?->format('Y-m-d').'.csv');
+    }
+
     public function downloadTemplate(): StreamedResponse
     {
         $this->administrator();
@@ -310,7 +321,7 @@ new class extends Component
 @endphp
 
 <div class="space-y-6">
-    <x-ui.page-header title="Import customers" description="Upload the customer spreadsheet, check what will happen to each row, then import.">
+    <x-ui.page-header title="Import customers" description="Three steps: upload the billing workbook, check and import, then confirm each customer's opening reading and balance on the go-live checklist.">
         <x-slot:actions>
             <flux:button :href="route('admin.customers.index')" wire:navigate>Manage customers</flux:button>
         </x-slot:actions>
@@ -324,7 +335,7 @@ new class extends Component
         x-on:livewire-upload-cancel="uploading = false"
         class="space-y-4 rounded-xl border p-5">
         <flux:heading level="2" size="lg">1. Upload a file</flux:heading>
-        <flux:text>An .xlsx workbook with a <strong>Customers</strong> sheet, or a .csv using the template columns. Headers on row 1 or 3. Maximum {{ $maxUploadMiB }} MiB.</flux:text>
+        <flux:text>Upload the <strong>billing workbook</strong> (.xlsx) just as it is. Its Arrears column goes out of date, so each customer's opening balance is worked out from their bills and payments instead. A .csv using the template columns also works. Maximum {{ $maxUploadMiB }} MiB.</flux:text>
         <flux:input type="file" wire:model="upload" accept=".xlsx,.csv" label="Customer workbook or CSV" />
         <div class="flex flex-wrap gap-3">
             <flux:button type="submit" variant="primary" x-bind:disabled="uploading" wire:loading.attr="disabled" wire:target="stage,upload">Upload and check</flux:button>
@@ -350,6 +361,17 @@ new class extends Component
                     This file could not be read{{ $batch->error_code ? ' ('.str_replace('_', ' ', strtolower($batch->error_code)).')' : '' }}. Check the sheet is named <strong>Customers</strong> and the headers match the template, then upload it again.
                 </x-ui.notice>
             @else
+                @if ($prepared = $batch->summary['prepared'] ?? null)
+                    {{-- The billing workbook: say where the balances came from, and what the checklist will need. --}}
+                    <x-ui.notice variant="info">
+                        <p class="font-semibold">Opening balances were worked out from each customer's bills and payments.</p>
+                        <p class="mt-1">{{ number_format($prepared['agreed']) }} {{ Str::plural('customer', $prepared['agreed']) }} agree with the workbook, totalling <strong><x-ui.money :amount="$prepared['arrears_total']" /></strong>: type this total on the go-live checklist.
+                            @if ($prepared['to_decide'] > 0) {{ number_format($prepared['to_decide']) }} {{ Str::plural('customer', $prepared['to_decide']) }} {{ $prepared['to_decide'] === 1 ? 'disagrees' : 'disagree' }} with their own bills and payments, so {{ $prepared['to_decide'] === 1 ? 'that balance is' : 'those balances are' }} left for you to decide on the checklist. @endif</p>
+                        <x-slot:actions>
+                            <flux:button size="sm" icon="arrow-down-tray" wire:click="downloadReconciliation">Download the reconciliation</flux:button>
+                        </x-slot:actions>
+                    </x-ui.notice>
+                @endif
                 <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     <x-ui.stat label="New customers" :hint="($counts['CREATE'] === 1 ? 'new customer' : 'new customers').' will be created'" :pressed="$actionFilter === 'CREATE'" wire:click="$set('actionFilter', 'CREATE')">{{ number_format($counts['CREATE']) }}</x-ui.stat>
                     <x-ui.stat label="Connections for existing customers" :hint="$counts['ADD_SERVICE'] === 1 ? 'existing customer will get their connection' : 'existing customers will get their connection'" :pressed="$actionFilter === 'ADD_SERVICE'" wire:click="$set('actionFilter', 'ADD_SERVICE')">{{ number_format($counts['ADD_SERVICE']) }}</x-ui.stat>
@@ -493,6 +515,13 @@ new class extends Component
             </section>
         @endif
     @endif
+
+    {{-- Step 3: where the work continues once customers are in --}}
+    <section class="space-y-3 rounded-xl border p-5" aria-labelledby="import-next">
+        <flux:heading level="2" id="import-next" size="lg">3. Confirm readings and balances</flux:heading>
+        <flux:text>Imported customers are billed from their opening meter reading, and their opening balance appears on their account only once confirmed. On the go-live checklist, type the balance total from step 2 and confirm everything that matches in one go; only the customers it lists need you one by one.</flux:text>
+        <flux:button :href="route('admin.customers.cutover')" wire:navigate icon="clipboard-document-check">Open the go-live checklist</flux:button>
+    </section>
 
     {{-- Recent uploads --}}
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="recent-imports">

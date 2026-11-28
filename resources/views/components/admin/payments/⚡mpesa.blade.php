@@ -405,7 +405,7 @@ new #[Title('M-Pesa payments')] class extends Component
     $statusLabels = ['MATCHED' => ['Matched', 'green'], 'NEEDS_REVIEW' => ['Needs attention', 'amber'], 'RECORDED' => ['Recorded', 'zinc'], 'ALREADY_RECORDED' => ['Already recorded', 'zinc'], 'IGNORED' => ['Not a customer payment', 'zinc']];
 @endphp
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="M-Pesa payments" description="Record Paybill payments in bulk from the M-Pesa statement, and deal with any that do not match a customer." />
 
     <x-ui.notice variant="info">
@@ -468,7 +468,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                     <td data-label="Record now"><label class="ba-tap-button inline-flex items-center gap-2 text-sm"><input type="checkbox" wire:click="toggleHold({{ $row->id }})" @checked(! $held) class="size-4 rounded border-zinc-300" /> {{ $held ? 'On hold' : 'Record' }}</label></td>
                                     <td data-label="Receipt" class="tabular-nums">{{ $row->trans_id }}</td>
                                     <td data-label="Paid">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                                    <td data-label="Amount" class="text-right"><x-ui.money :amount="(string) $row->amount" /></td>
+                                    <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $row->amount" /></td>
                                     <td data-label="Account typed">{{ $row->account_reference }}</td>
                                     <td data-label="Customer">{{ $row->customer?->name }} <span class="text-xs text-zinc-500">{{ $row->customer?->customer_number }}</span></td>
                                     <td data-label="Payer" class="text-zinc-600">{{ $row->payer }}</td>
@@ -528,7 +528,7 @@ new #[Title('M-Pesa payments')] class extends Component
                         <tr wire:key="queue-{{ $row->id }}" class="align-top">
                             <td data-label="Receipt" class="ba-stack-title tabular-nums">{{ $row->trans_id }} <span class="text-xs text-zinc-500">· {{ $row->source === 'C2B' ? 'Safaricom' : 'Statement' }}</span></td>
                             <td data-label="Paid">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
-                            <td data-label="Amount" class="text-right"><x-ui.money :amount="(string) $row->amount" /></td>
+                            <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $row->amount" /></td>
                             <td data-label="Account typed · payer">{{ $row->account_reference ?? '—' }}<div class="text-xs text-zinc-500">{{ $row->payer }}</div></td>
                             <td data-label="Why" class="whitespace-normal text-zinc-600">
                                 {{ $row->status === 'MATCHED' ? 'Matched '.$row->customer?->name.'; confirm to record.' : $row->note }}
@@ -555,7 +555,7 @@ new #[Title('M-Pesa payments')] class extends Component
                             </td>
                         </tr>
                         @if ($assigningId === $row->id)
-                            <tr wire:key="assign-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-zinc-50 p-4 max-sm:!block max-sm:!text-left">
+                            <tr wire:key="assign-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-surface-subtle p-4 max-sm:!block max-sm:!text-left">
                                 <form wire:submit="assign" class="space-y-3">
                                     @if ($chosen)
                                         <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-sm">
@@ -594,7 +594,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                 </form>
                             </td></tr>
                         @elseif ($splittingId === $row->id)
-                            <tr wire:key="split-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-zinc-50 p-4 max-sm:!block max-sm:!text-left">
+                            <tr wire:key="split-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-surface-subtle p-4 max-sm:!block max-sm:!text-left">
                                 <form wire:submit="reviewSplit" class="space-y-3">
                                     <flux:text>Split <x-ui.money :amount="(string) $row->amount" /> between customers who shared one M-Pesa payment. Each part is recorded on that customer's account, oldest charge first.</flux:text>
                                     {{-- Who each typed number belongs to, before anything is recorded: a one-digit slip put money
@@ -643,7 +643,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                 </x-ui.confirm>
                             </td></tr>
                         @elseif ($correctingId === $row->id)
-                            <tr wire:key="correct-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-zinc-50 p-4 max-sm:!block max-sm:!text-left">
+                            <tr wire:key="correct-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-surface-subtle p-4 max-sm:!block max-sm:!text-left">
                                 <form wire:submit="correctAmount" class="flex flex-wrap items-end gap-2">
                                     <flux:input wire:model="correctedAmount" label="Right amount for {{ $row->trans_id }} (KES)" class="w-full sm:w-48" />
                                     <flux:input wire:model="reason" label="How you checked it" placeholder="e.g. M-Pesa statement line" class="w-full sm:w-72" />
@@ -652,7 +652,7 @@ new #[Title('M-Pesa payments')] class extends Component
                                 </form>
                             </td></tr>
                         @elseif ($ignoringId === $row->id)
-                            <tr wire:key="ignore-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-zinc-50 p-4 max-sm:!block max-sm:!text-left">
+                            <tr wire:key="ignore-{{ $row->id }}"><td colspan="6" class="whitespace-normal bg-surface-subtle p-4 max-sm:!block max-sm:!text-left">
                                 <form wire:submit="ignore" class="flex flex-wrap items-end gap-2">
                                     <flux:input wire:model="reason" label="Why is this not a customer payment?" placeholder="e.g. owner's top-up, refunded to payer" class="w-full sm:w-96" />
                                     <flux:button type="submit" size="sm">Confirm</flux:button>

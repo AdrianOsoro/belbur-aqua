@@ -82,7 +82,7 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Approvals" description="Large write-offs, refunds and payment reversals wait here until the other administrator approves them.">
     </x-ui.page-header>
 
@@ -110,7 +110,7 @@ new class extends Component
                                 @if ($request->payment)<span class="block text-xs text-zinc-500">{{ $request->payment->payment_number }}{{ $request->payment->transaction_reference ? ' · '.$request->payment->transaction_reference : '' }}{{ ($to = $transferTo($request)) ? ' → '.$to : '' }}</span>@endif
                                 @if ($request->kind === 'REFUND')<span class="block text-xs text-zinc-500">{{ $request->payload['method'] ?? '' }}{{ ($request->payload['reference'] ?? '') !== '' ? ' · '.$request->payload['reference'] : '' }}</span>@endif
                             </td>
-                            <td data-label="Amount" class="text-right"><x-ui.money :amount="$request->amount" /></td>
+                            <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="$request->amount" /></td>
                             <td data-label="Reason" class="!whitespace-normal">{{ $request->reason }}</td>
                             <td class="ba-table-actions">
                                 @if ($request->requested_by === $meId)
@@ -139,7 +139,7 @@ new class extends Component
                             <td data-label="Decided">{{ $request->decided_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}<span class="block text-xs text-zinc-500">asked by {{ $request->requester?->name }}, {{ $request->status === 'CANCELLED' ? 'withdrawn' : 'decided by '.$request->decider?->name }}</span></td>
                             <td data-label="Customer"><a class="ba-touch-link text-accent" href="{{ route('admin.billing.accounts.show', $request->customer_id) }}" wire:navigate>{{ $request->customer?->name }}</a></td>
                             <td data-label="What">{{ $request->label() }}</td>
-                            <td data-label="Amount" class="text-right"><x-ui.money :amount="$request->amount" /></td>
+                            <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="$request->amount" /></td>
                             <td data-label="Status"><x-ui.status-badge :status="$request->status" /></td>
                             <td data-label="Outcome" class="!whitespace-normal">{{ $request->result ?? $request->decision_note }}</td>
                         </tr>

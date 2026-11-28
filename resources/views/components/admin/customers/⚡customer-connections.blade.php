@@ -33,6 +33,19 @@ new class extends Component
     public ?string $replacementToken = null;
 
     public bool $showConnectionForm = false;
+
+    /** The customer was added a moment ago: the form opens with a word on what comes next. */
+    #[Locked]
+    public bool $justAdded = false;
+
+    public function mount(int $customerId, bool $openForm = false, bool $justAdded = false): void
+    {
+        $this->customerId = $customerId;
+        $this->justAdded = $justAdded;
+        if ($openForm) {
+            $this->createConnection();
+        }
+    }
     
     public string $zone = '';
     public string $address = '';
@@ -162,6 +175,7 @@ new class extends Component
             'Connection and meter installed successfully.';
 
         $this->dispatch('connection-created');
+        $this->justAdded = false;
 
         $this->resetConnectionForm();
     }
@@ -251,6 +265,10 @@ new class extends Component
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
+    @if ($justAdded && $showConnectionForm)
+        <x-ui.notice variant="success">{{ $customer->name }} was added as {{ $customer->customer_number }}. Now add their water connection and meter below, so they can be read and billed.</x-ui.notice>
+    @endif
+
     @if ($showConnectionForm)
         <form wire:submit="saveConnection" class="space-y-5 rounded-lg border p-5">
             <div>
@@ -269,7 +287,7 @@ new class extends Component
                 @else
                     <flux:input wire:model="zone" label="Zone" placeholder="e.g. Zone A" />
                 @endif
-                <flux:input wire:model="address" label="Premises / address" />
+                <flux:input wire:model="address" label="Directions or landmark" description="Shown to the meter agent, e.g. blue gate opposite the church." />
             </div>
 
             <div class="border-t pt-5">

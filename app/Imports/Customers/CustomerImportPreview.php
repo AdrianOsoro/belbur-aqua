@@ -8,6 +8,7 @@ use App\Imports\Customers\Readers\ReaderMemoryBudget;
 use App\Models\CustomerImportBatch;
 use App\Models\CustomerImportRow;
 use App\Models\User;
+use App\Support\Csv;
 use App\Support\Staff;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +31,7 @@ class CustomerImportPreview
     public function __construct(
         private readonly CustomerSourceReader $reader,
         private readonly CustomerImportNormalizer $normalizer,
+        private readonly GoLivePreparation $preparation,
     ) {}
 
     public function stage(UploadedFile $upload, User $actor): CustomerImportBatch
@@ -64,8 +66,24 @@ class CustomerImportPreview
             $header = null;
             $error = null;
             $plan = [];
+            // The live billing workbook (a Readings_Bills sheet beside Customers): its Arrears column goes stale, so
+            // each customer's opening balance is worked out from their bills and payments (go-live:prepare), and
+            // the per-customer reconciliation is kept beside the upload. Any other file is read as it is.
+            $prepared = null;
+            if ($extension === 'xlsx') {
+                try {
+                    $prepared = $this->preparation->fromWorkbook($disk->path($path));
+                } catch (\Exception) {
+                    // Not the billing workbook, or not a readable workbook at all: the ordinary reader decides
+                    // (and reports a broken file as it always has).
+                    $prepared = null;
+                }
+            }
             try {
-                $source = $this->reader->read($disk->path($path), $extension);
+                $source = $prepared !== null ? $this->preparedSource($prepared['import']) : $this->reader->read($disk->path($path), $extension);
+                if ($prepared !== null) {
+                    $disk->put($id.'/reconciliation.csv', $this->csv(GoLivePreparation::REPORT_HEADERS, $prepared['report']), ['visibility' => 'private']);
+                }
                 $sheet = $source['sheet'];
                 $header = $source['header_row'];
                 foreach ($source['rows'] as $row) {
@@ -94,12 +112,20 @@ class CustomerImportPreview
                 $plan = [];
             }
 
-            return DB::transaction(function () use ($actor, $id, $path, $upload, $extension, $checksum, $sheet, $header, $error, $plan, $budget): CustomerImportBatch {
+            return DB::transaction(function () use ($actor, $id, $path, $upload, $extension, $checksum, $sheet, $header, $error, $plan, $budget, $prepared): CustomerImportBatch {
                 // Authorization must remain valid through audit commit, including FK creator locks.
                 $lockedActor = Staff::admin($actor);
                 $summary = ['total' => count($plan), 'ready' => 0, 'deferred' => 0, 'conflict' => 0, 'identical_retry' => 0];
                 foreach ($plan as $row) {
                     $summary[strtolower($row['category'])]++;
+                }
+                if ($prepared !== null && $error === null) {
+                    $summary['prepared'] = [
+                        'agreed' => (int) $prepared['summary']['balances_agreed'],
+                        'to_decide' => (int) $prepared['summary']['balances_to_decide'],
+                        'arrears_total' => (string) $prepared['summary']['arrears_total'],
+                        'to_check' => (int) $prepared['summary']['to_check'],
+                    ];
                 }
                 $manifestContext = hash_init('sha256');
                 hash_update($manifestContext, self::POLICY_VERSION.':'.$checksum);
@@ -144,6 +170,51 @@ class CustomerImportPreview
             $disk->delete($path);
             throw $exception;
         }
+    }
+
+    /**
+     * The prepared rows in the shape the readers return (every value text, rows numbered from 2 under a header).
+     *
+     * @param  list<array<string, string>>  $rows
+     * @return array{sheet: string, header_row: int, rows: list<array{row_number: int, values: array<string, ?string>, types: array<string, string>}>}
+     */
+    private function preparedSource(array $rows): array
+    {
+        $out = [];
+        foreach ($rows as $index => $row) {
+            $values = [];
+            $types = [];
+            foreach ($row as $header => $value) {
+                if (in_array($header, CustomerSourceReader::HEADERS, true)) {
+                    $values[$header] = trim((string) $value) === '' ? null : (string) $value;
+                    $types[$header] = 'text';
+                }
+            }
+            $out[] = ['row_number' => $index + 2, 'values' => $values, 'types' => $types];
+        }
+
+        return ['sheet' => 'Customers (balances from bills and payments)', 'header_row' => 1, 'rows' => $out];
+    }
+
+    /**
+     * @param  list<string>  $headers
+     * @param  list<array<string, string>>  $rows
+     */
+    private function csv(array $headers, array $rows): string
+    {
+        $handle = fopen('php://temp', 'r+');
+        if ($handle === false) {
+            throw new RuntimeException('Could not write the reconciliation report.');
+        }
+        Csv::row($handle, $headers);
+        foreach ($rows as $row) {
+            Csv::row($handle, array_map(fn (string $header): string => (string) ($row[$header] ?? ''), $headers));
+        }
+        rewind($handle);
+        $csv = (string) stream_get_contents($handle);
+        fclose($handle);
+
+        return $csv;
     }
 
     /** @param list<Issue> $issues */

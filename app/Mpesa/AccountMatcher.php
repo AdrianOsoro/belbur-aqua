@@ -80,6 +80,13 @@ final class AccountMatcher
         foreach (DB::table('customers')->select('id', 'customer_number')->cursor() as $row) {
             $add($row->customer_number, (int) $row->id);
         }
+        // The CUS- number a customer had before the five-digit numbers (CustomerNumber): anyone who saved it keeps
+        // paying with it. A current number always wins over an old one that happens to look the same.
+        foreach (DB::table('customers')->whereNotNull('previous_customer_number')->select('id', 'previous_customer_number')->cursor() as $row) {
+            if (! isset($index[self::key($row->previous_customer_number)])) {
+                $add($row->previous_customer_number, (int) $row->id);
+            }
+        }
         foreach (DB::table('connections')->select('customer_id', 'connection_number')->cursor() as $row) {
             $key = self::key($row->connection_number);
             // A customer number always wins over a connection number that happens to look the same.

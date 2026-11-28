@@ -204,3 +204,44 @@ it('bills an imported meter from the round after its dated opening reading', fun
     expect($bill->months_covered)->toBe(2)
         ->and((string) $bill->standing_fee)->toBe('400.00');
 });
+
+it('works out opening balances from bills and payments when the billing workbook itself is uploaded', function () {
+    $workbook = sys_get_temp_dir().'/go-live-direct-'.bin2hex(random_bytes(4)).'.xlsx';
+    $this->sheets['Customers'][3][2] = 'GL-M-3';
+    $writer = new Writer;
+    $writer->openToFile($workbook);
+    $first = true;
+    foreach ($this->sheets as $name => $rows) {
+        $sheet = $first ? $writer->getCurrentSheet() : $writer->addNewSheetAndMakeItCurrent();
+        $sheet->setName($name);
+        $first = false;
+        foreach ($rows as $row) {
+            $writer->addRow(Row::fromValues($row));
+        }
+    }
+    $writer->close();
+
+    Storage::fake('customer-imports');
+    Storage::fake('local');
+    $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->actingAs($admin);
+    try {
+        $batch = app(CustomerImportPreview::class)->stage(new UploadedFile($workbook, 'Billing - LIVE.xlsx', null, null, true), $admin);
+    } finally {
+        @unlink($workbook);
+    }
+
+    // The workbook's own Arrears column says 100 and 200; the balances come from bills and payments instead.
+    expect($batch->summary['prepared'])->toBe(['agreed' => 2, 'to_decide' => 1, 'arrears_total' => '1000.00', 'to_check' => $batch->summary['prepared']['to_check']])
+        ->and(Storage::disk('customer-imports')->exists($batch->id.'/reconciliation.csv'))->toBeTrue();
+    // Before importing, the page says where the balances came from, offers the reconciliation, and points on.
+    Livewire::withQueryParams(['batch' => $batch->id])->test('admin.customers.import-customers')
+        ->assertSeeText('Opening balances were worked out from each customer\'s bills and payments.', false)
+        ->assertSeeText('1 customer disagrees with their own bills and payments')
+        ->assertSee('KES 1,000.00')->assertSee('Download the reconciliation')
+        ->assertSee('3. Confirm readings and balances')
+        ->call('downloadReconciliation')->assertFileDownloaded();
+
+    app(CustomerImporter::class)->import($batch, $admin);
+    expect(app(CutoverChecklist::class)->review()['importedTotal'])->toBe('1000.00');
+});

@@ -115,7 +115,7 @@ new #[Title('Staff')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Staff" description="Who can sign in. Administrators can do everything; meter agents can only record meter readings.">
         <x-slot:actions>
             <flux:button variant="primary" icon="plus" wire:click="add">Add staff member</flux:button>

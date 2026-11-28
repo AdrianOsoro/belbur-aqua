@@ -27,6 +27,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property Carbon|null $two_factor_confirmed_at
  * @property string|null $remember_token
  * @property bool $is_system
+ * @property bool $hide_amounts
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -43,6 +44,9 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     /** @use HasFactory<UserFactory> */
     use HasFactory, LogsActivity, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
 
+    /** As the column defaults, so a user just created has them before it is read back. */
+    protected $attributes = ['hide_amounts' => true];
+
     /**
      * Get the attributes that should be cast.
      *
@@ -55,6 +59,7 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             'password' => 'hashed',
             'active' => 'boolean',
             'is_system' => 'boolean',
+            'hide_amounts' => 'boolean',
             'last_login_at' => 'datetime',
         ];
     }

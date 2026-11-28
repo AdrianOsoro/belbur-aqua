@@ -414,7 +414,7 @@ new class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     <x-ui.page-header title="Disconnections" description="Review an active connection's balance, then record the day water was turned off." />
 
@@ -433,8 +433,8 @@ new class extends Component
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <flux:heading level="2" id="due-heading" size="lg">Due for disconnection · {{ number_format($due->total()) }}</flux:heading>
                 <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Show">
-                    <button type="button" wire:click="$set('dueFilter', 'all')" aria-pressed="{{ $dueFilter !== 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-accent text-white' => $dueFilter !== 'unsent', 'text-zinc-600 hover:bg-zinc-100' => $dueFilter === 'unsent'])>All due</button>
-                    <button type="button" wire:click="$set('dueFilter', 'unsent')" aria-pressed="{{ $dueFilter === 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-accent text-white' => $dueFilter === 'unsent', 'text-zinc-600 hover:bg-zinc-100' => $dueFilter !== 'unsent'])>Not on field list yet <span class="opacity-75">{{ $dueUnsent }}</span></button>
+                    <button type="button" wire:click="$set('dueFilter', 'all')" aria-pressed="{{ $dueFilter !== 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-accent text-white' => $dueFilter !== 'unsent', 'text-zinc-600 hover:bg-surface-muted' => $dueFilter === 'unsent'])>All due</button>
+                    <button type="button" wire:click="$set('dueFilter', 'unsent')" aria-pressed="{{ $dueFilter === 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-accent text-white' => $dueFilter === 'unsent', 'text-zinc-600 hover:bg-surface-muted' => $dueFilter !== 'unsent'])>Not on field list yet <span class="opacity-75">{{ $dueUnsent }}</span></button>
                 </div>
             </div>
             <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" /> or more. Each is sent a warning text first; record the disconnection here only once water is actually turned off.</flux:text>
@@ -477,7 +477,7 @@ new class extends Component
                             <tr wire:key="due-{{ $row->id }}">
                                 <td data-label="Customer"><a class="ba-tap font-semibold text-ink underline hover:text-accent" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
                                 <td data-label="Tick to disconnect">@if ($row->connection_id)<label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}"></label>@endif</td>
-                                <td data-label="Overdue"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                <td data-label="Overdue" class="ba-stack-key"><x-ui.money :amount="(string) $row->overdue" /></td>
                                 <td data-label="Since" class="whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
                                 <td data-label="Warned" class="whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
                                 <td class="ba-table-actions">@if ($row->connection_id)
@@ -553,12 +553,12 @@ new class extends Component
                                         <td data-label="Customer">{{ $row->name }} <span class="text-xs text-zinc-500">{{ $row->customer_number }}</span>
                                             @if ($row->warned_at === null)<span class="block text-xs font-medium text-amber-800">Not warned yet</span>@endif
                                         </td>
-                                        <td data-label="Overdue" class="whitespace-nowrap text-right"><x-ui.money :amount="(string) $row->overdue" /></td>
+                                        <td data-label="Overdue" class="ba-stack-key whitespace-nowrap text-right"><x-ui.money :amount="(string) $row->overdue" /></td>
                                     </tr>
                                 @endforeach
                             </tbody>
                             <tfoot class="font-semibold">
-                                <tr><td data-label="Total overdue">Total overdue</td><td data-label="Total overdue" class="whitespace-nowrap text-right"><x-ui.money :amount="\App\Support\Decimal::normalize((string) $bulkRows->reduce(fn ($sum, $row) => bcadd($sum, (string) $row->overdue, 2), '0'))" /></td></tr>
+                                <tr><td data-label="Total overdue" class="ba-stack-key">Total overdue</td><td data-label="Total overdue" class="ba-stack-key whitespace-nowrap text-right"><x-ui.money :amount="\App\Support\Decimal::normalize((string) $bulkRows->reduce(fn ($sum, $row) => bcadd($sum, (string) $row->overdue, 2), '0'))" /></td></tr>
                             </tfoot>
                         </table>
                     </div>

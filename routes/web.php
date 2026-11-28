@@ -38,6 +38,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
     )->name('dashboard');
 });
 
+// The eye button in the admin header: hide or show money amounts on screen. Saved without the activity log
+// (a display preference, pressed many times a day).
+Route::middleware(['auth', 'ability:manage'])->post('/preferences/amounts', function () {
+    $user = request()->user();
+    $user->forceFill(['hide_amounts' => request()->boolean('hidden')])->saveQuietly();
+
+    return response()->noContent();
+})->name('preferences.amounts');
+
 /*
 |--------------------------------------------------------------------------
 | Meter operations
@@ -151,6 +160,7 @@ Route::middleware([
     Route::get('/billing/bills/{bill}/print', [PrintableDocumentController::class, 'bill'])->name('billing.bills.print');
     Route::get('/billing/run/{month}/bills/print', [PrintableDocumentController::class, 'bills'])->name('billing.run.bills.print');
     Route::get('/payments/{payment}/receipt', [PrintableDocumentController::class, 'receipt'])->name('payments.receipt');
+    Route::get('/money-flow/{month}/print', [PrintableDocumentController::class, 'moneyFlow'])->name('money-flow.print');
     Route::get('/customers/lookup', CustomerLookupController::class)->name('customers.lookup');
     Route::get('/customers/{customer}/statement/print', [PrintableDocumentController::class, 'statement'])->name('customers.statement.print');
 
@@ -169,6 +179,8 @@ Route::middleware([
     Route::livewire('/approvals', 'admin.approvals.approvals')->name('approvals.index');
     Route::livewire('/meters', 'admin.meters.meters')->name('meters.index');
     Route::livewire('/plant', 'admin.plant.plant-log')->name('plant.index');
+    Route::livewire('/money-flow', 'admin.money.money-flow')->name('money-flow');
+    Route::livewire('/expenses', 'admin.money.expenses')->name('expenses.index');
     Route::livewire('/service-management/interruptions', 'admin.service-management.interruptions')->name('interruptions.index');
     Route::get('/jobs/print', [PrintableDocumentController::class, 'jobs'])->name('jobs.print');
     Route::get('/jobs/{order}/photo', [PrintableDocumentController::class, 'jobPhoto'])->name('jobs.photo');

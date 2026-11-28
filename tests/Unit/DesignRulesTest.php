@@ -86,6 +86,11 @@ it('uses the colour tokens, not raw teal or hex colours in classes', function ()
     expect($hits)->toBe([], designRuleMessage('Use the @theme tokens: text-accent, bg-accent-soft, text-ink, border-line …', $hits));
 });
 
+it('gives every background a job: page, panel, inset or track, not a stray grey', function () {
+    $hits = designRuleHits('/(?<![\w-])(?:[a-z-]+:)*bg-(?:zinc|gray|slate|neutral)-(?:50|100|200)(?![\w-])/');
+    expect($hits)->toBe([], designRuleMessage('Use bg-canvas (page), bg-white (panel), bg-surface-subtle (inset, hover) or bg-surface-muted (tracks, dividers).', $hits));
+});
+
 it('keeps text at 12px or larger', function () {
     $hits = designRuleHits('/text-\[(?:[0-9]|1[01])px\]/');
     expect($hits)->toBe([], designRuleMessage('Use text-xs (12px) at the smallest.', $hits));

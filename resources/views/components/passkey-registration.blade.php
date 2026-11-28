@@ -82,7 +82,7 @@
     </template>
 
     <template x-if="supported && showForm">
-        <div class="space-y-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+        <div class="space-y-4 rounded-lg border border-zinc-200 bg-surface-subtle p-4">
             <flux:input
                 label="{{ __('Passkey name') }}"
                 x-model="name"

@@ -258,7 +258,7 @@ new class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     <x-ui.page-header title="Meter reading corrections" description="Correct a submitted meter reading. The original value and every correction are kept in its history." />
 
@@ -313,7 +313,7 @@ new class extends Component
             </dl>
 
             @if ($selectedReading->bill)
-                <div class="mt-6 rounded-lg bg-zinc-50 p-4">
+                <div class="mt-6 rounded-lg bg-surface-subtle p-4">
                     <dl class="grid gap-4 md:grid-cols-4">
                         <div>
                             <dt class="text-sm text-zinc-500">Bill</dt>

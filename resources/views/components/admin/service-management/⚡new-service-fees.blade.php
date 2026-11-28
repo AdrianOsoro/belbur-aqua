@@ -282,7 +282,7 @@ new class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     <x-ui.page-header title="New connections" description="The one-off new-service fee for each new connection (standard fee plus piping), and what has been paid towards it." />
 
@@ -323,9 +323,9 @@ new class extends Component
                         <button
                             type="button"
                             wire:click="selectConnection({{ $connection->id }})"
-                            class="block w-full border-b px-4 py-3 text-left transition last:border-b-0 hover:bg-zinc-50
+                            class="block w-full border-b px-4 py-3 text-left transition last:border-b-0 hover:bg-surface-subtle
                                 {{ $selectedConnectionId === $connection->id
-                                    ? 'bg-zinc-50'
+                                    ? 'bg-surface-subtle'
                                     : '' }}"
                         >
 
@@ -415,7 +415,7 @@ new class extends Component
                                 </thead>
                                 <tbody>
                                     @foreach ($serviceFeeAttention as $connection)
-                                        <tr wire:key="service-fee-attention-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-zinc-50">
+                                        <tr wire:key="service-fee-attention-{{ $connection->id }}" wire:click="selectConnection({{ $connection->id }})" class="cursor-pointer hover:bg-surface-subtle">
                                             <td data-label="Customer">
                                                 {{-- A real button, so the fee opens from the keyboard too (the row click is a mouse shortcut). --}}
                                                 <button type="button" wire:click.stop="selectConnection({{ $connection->id }})" class="ba-tap text-left font-semibold text-ink hover:text-accent hover:underline">{{ $connection->customer->name }}</button>

@@ -5,6 +5,7 @@ use App\Models\ErrorReport;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Sms\SmsGateway;
+use App\Support\AdminNavigation;
 use App\Support\SystemHealth;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -99,12 +100,14 @@ it('sends nothing when all is well', function () {
     expect($this->gateway->sent)->toBe([]);
 });
 
-it('shows problems on the dashboard and the System health page, and lets an admin deal with them', function () {
+it('counts problems on the System health menu item and shows them on its page, and lets an admin deal with them', function () {
     ($this->failJob)();
     SystemHealth::record(new RuntimeException('Disk full'));
     $this->actingAs($this->admin);
 
-    $this->get(route('dashboard'))->assertOk()->assertSee('background task failed')->assertSee('server error');
+    // Kept off the overview's Today list (administrators, 19 Nov 2026); the menu counts them instead.
+    $this->get(route('dashboard'))->assertOk()->assertDontSee('background task failed')->assertDontSee('server error');
+    expect(AdminNavigation::routeCounts()['admin.system.index'] ?? 0)->toBe(count(SystemHealth::problems()))->toBeGreaterThan(0);
     $page = Livewire::test('admin.system.system-health')->assertSee('Disk full')->assertSee('Send Sms');
 
     $page->call('markAllFixed');

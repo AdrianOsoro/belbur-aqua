@@ -279,7 +279,7 @@ new class extends Component
 
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     {{-- =============================================================
          HEADER
@@ -327,7 +327,7 @@ new class extends Component
                         <div>
                             <flux:heading level="3" size="lg">
                                 {{ $tariff->name }}
-                                <span class="ml-1 rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-700">{{ \App\Models\TariffSchedule::CATEGORIES[$tariff->category] ?? $tariff->category }}</span>
+                                <span class="ml-1 rounded bg-surface-muted px-1.5 py-0.5 text-xs font-medium text-zinc-700">{{ \App\Models\TariffSchedule::CATEGORIES[$tariff->category] ?? $tariff->category }}</span>
                             </flux:heading>
 
                             <flux:text class="mt-1">

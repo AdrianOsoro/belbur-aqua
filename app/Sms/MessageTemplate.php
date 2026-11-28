@@ -42,7 +42,7 @@ final class MessageTemplate
     public static function longest(string $body): string
     {
         $longestName = (string) (Customer::query()->orderByRaw('LENGTH(name) DESC')->value('name') ?? 'Customer');
-        $longestNumber = (string) (Customer::query()->orderByRaw('LENGTH(customer_number) DESC')->value('customer_number') ?? 'CUS-00000000');
+        $longestNumber = (string) (Customer::query()->orderByRaw('LENGTH(customer_number) DESC')->value('customer_number') ?? '10000');
         $sample = new Customer(['name' => $longestName]);
         $sample->customer_number = $longestNumber;
 

@@ -140,7 +140,7 @@ new class extends Component
                             @if (preg_match('/M-Pesa time ([^:]+:\d{2}): .+ was closed/', (string) $payment->notes, $mpesaTime) === 1)<span class="block text-xs text-zinc-500">M-Pesa time {{ $mpesaTime[1] }}</span>@endif
                         </td>
                         <td data-label="Connection">{{ $payment->connection?->connection_number ?? '—' }}</td>
-                        <td data-label="Amount" class="text-right font-medium">
+                        <td data-label="Amount" class="ba-stack-key text-right font-medium">
                             <span @class(['line-through' => $payment->reversed_at])><x-ui.money :amount="(string) $payment->amount" /></span>
                             @if ($payment->reversed_at)
                                 {{-- (Wraps, and without "Moved to …" twice: a long reason pushed every row's amount and actions off-screen.) --}}

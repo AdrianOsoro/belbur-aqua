@@ -112,6 +112,8 @@ try {
             'email_verified_at' => now(),
             'role' => 'ADMIN',
             'active' => true,
+            // The specs read amounts on screen; the eye button's hidden default has its own feature test.
+            'hide_amounts' => false,
         ])->save();
 
         $makeCustomer = function (string $suffix, string $label, string $status = 'ACTIVE', ?string $connectionStatus = null) use ($prefix, &$owned): array {

@@ -18,7 +18,7 @@
     @else
         <ul class="space-y-1">
             @foreach ($rows as $i => $row)
-                <li class="relative grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-center gap-3 rounded-md px-1 py-1 outline-none transition-colors hover:bg-zinc-100/80 focus-visible:ring-2 focus-visible:ring-accent sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]"
+                <li class="relative grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-center gap-3 rounded-md px-1 py-1 outline-none transition-colors hover:bg-surface-muted/80 focus-visible:ring-2 focus-visible:ring-accent sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]"
                     tabindex="0" aria-label="{{ $row['label'] }}: {{ ChartScale::format($row['value'], $unit) }}{{ ! empty($row['note']) ? ', '.$row['note'] : '' }}"
                     x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" x-on:focus="tip = {{ $i }}" x-on:blur="tip = null">
                     <span class="min-w-0 text-sm text-zinc-700" aria-hidden="true">
@@ -27,11 +27,11 @@
                     </span>
                     <span class="flex min-w-0 items-center gap-2" aria-hidden="true">
                         <span class="h-5 shrink-0 rounded-r-[4px]" style="width: max(2px, calc({{ $row['value'] / $max * 100 }}% - 5.5rem)); background: {{ $color }}"></span>
-                        <span class="shrink-0 text-xs font-medium tabular-nums text-zinc-900">{{ ChartScale::format($row['value'], $unit) }}</span>
+                        <span class="shrink-0 text-xs font-medium tabular-nums text-zinc-900">{{ ChartScale::html($row['value'], $unit) }}</span>
                     </span>
                     <div x-show="tip === {{ $i }}" x-cloak class="pointer-events-none absolute bottom-full left-0 z-20 mb-1 w-max max-w-[16rem] rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs shadow-lg" aria-hidden="true">
                         <div class="mb-1 text-zinc-600">{{ $row['label'] }}</div>
-                        <div class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::format($row['value'], $unit) }}</div>
+                        <div class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::html($row['value'], $unit) }}</div>
                         @if (! empty($row['note']))<div class="text-zinc-600">{{ $row['note'] }}</div>@endif
                     </div>
                 </li>

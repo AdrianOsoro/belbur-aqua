@@ -24,7 +24,7 @@
                     <tr>
                         <th scope="row" class="py-1.5 pr-4 font-normal text-zinc-700">{{ $label }}</th>
                         @foreach ($series as $s)
-                            <td class="py-1.5 pl-4 text-right tabular-nums text-zinc-900">{{ ChartScale::format($s['values'][$i], $s['unit'] ?? $unit) }}</td>
+                            <td class="py-1.5 pl-4 text-right tabular-nums text-zinc-900">{{ ChartScale::html($s['values'][$i], $s['unit'] ?? $unit) }}</td>
                         @endforeach
                     </tr>
                 @endforeach

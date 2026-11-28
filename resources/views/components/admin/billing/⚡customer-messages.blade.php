@@ -89,7 +89,7 @@ new class extends Component
         <form wire:submit="send" class="space-y-3">
             <flux:textarea wire:model.live.debounce.300ms="body" rows="3" label="Message" placeholder="Hello {first_name}, ..." />
             @if ($preview !== '')
-                <div class="rounded-lg bg-zinc-50 p-3 text-sm"><span class="text-xs text-zinc-500">They will receive ({{ mb_strlen($preview) }} characters, {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }}):</span><div class="mt-1">{{ $preview }}</div></div>
+                <div class="rounded-lg bg-surface-subtle p-3 text-sm"><span class="text-xs text-zinc-500">They will receive ({{ mb_strlen($preview) }} characters, {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }}):</span><div class="mt-1">{{ $preview }}</div></div>
             @endif
             <flux:button type="submit" variant="primary" icon="paper-airplane" :disabled="$phone === null">Send message</flux:button>
         </form>

@@ -7,7 +7,7 @@
     $today = BusinessDate::today();
 @endphp
 
-<div class="space-y-6">
+<div class="space-y-8">
     <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
             <flux:heading size="xl" level="1">Business overview</flux:heading>
@@ -29,7 +29,17 @@
             <span class="text-sm text-zinc-500">{{ $checklist === [] ? 'Nothing waiting' : count($checklist).' to do' }}</span>
         </div>
         @if ($checklist === [])
-            <p class="px-4 py-4 text-sm text-zinc-600">Nothing needs you right now. Readings, payments and texts are up to date.</p>
+            {{-- Unread meters reach the list only near the end of the round, so say the round is still going
+                 instead of calling readings up to date while the meters card below shows them unread. --}}
+            <p class="px-4 py-4 text-sm text-zinc-600">
+                @if ($readingsExpected > $readingsDone)
+                    Nothing urgent. The {{ $month->format('F') }} reading round is under way:
+                    {{ number_format($readingsExpected - $readingsDone) }} {{ $readingsExpected - $readingsDone === 1 ? 'meter' : 'meters' }}
+                    to read by {{ \App\Support\ReadingRound::doneFrom($month)->format('j M') }}.
+                @else
+                    Nothing urgent. Every meter is read for {{ $month->format('F') }}.
+                @endif
+            </p>
         @else
             <ul class="divide-y divide-zinc-100">
                 @foreach ($checklist as $item)
@@ -39,21 +49,21 @@
                     <li class="text-sm">
                         @if ($item['rows'] === [])
                             <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                                <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ $item['text'] }}</span></span>
+                                <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ \App\Support\MaskedMoney::html($item['text']) }}</span></span>
                                 <a href="{{ $item['url'] }}" wire:navigate class="font-medium text-accent hover:underline">{{ $item['action'] }}</a>
                             </div>
                         @else
                             {{-- Click to see exactly who: the most urgent records, each one click from being dealt with. --}}
                             <details class="group">
-                                <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-50">
-                                    <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ $item['text'] }}</span></span>
+                                <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-subtle">
+                                    <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ \App\Support\MaskedMoney::html($item['text']) }}</span></span>
                                     <span class="flex items-center gap-1 font-medium text-accent"><span class="group-open:hidden">Show who</span><span class="hidden group-open:inline">Hide</span><flux:icon name="chevron-down" variant="micro" class="size-4 transition group-open:rotate-180" /></span>
                                 </summary>
                                 <ol class="mx-4 mb-3 divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
                                     @foreach ($item['rows'] as $row)
                                         <li>
                                             <a href="{{ $row['url'] }}" wire:navigate class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 hover:bg-accent-soft">
-                                                <span class="min-w-0"><span class="font-medium text-zinc-900">{{ $row['label'] }}</span><span class="block text-xs text-zinc-500">{{ $row['detail'] }}</span></span>
+                                                <span class="min-w-0"><span class="font-medium text-zinc-900">{{ \App\Support\MaskedMoney::html($row['label']) }}</span><span class="block text-xs text-zinc-500">{{ \App\Support\MaskedMoney::html($row['detail']) }}</span></span>
                                                 <flux:icon name="chevron-right" variant="micro" class="size-4 shrink-0 text-zinc-400" />
                                             </a>
                                         </li>
@@ -68,124 +78,223 @@
         @endif
     </section>
 
-    @if ($health['integrityFailures'] > 0 || $health['openIssues'] > 0)
-        <x-ui.notice :variant="$health['integrityFailures'] > 0 ? 'error' : 'warning'">
-            @if ($health['integrityFailures'] > 0)
-                <strong>{{ number_format($health['integrityFailures']) }} system integrity {{ Str::plural('problem', $health['integrityFailures']) }}</strong> need support.
-            @endif
-            @if ($health['openIssues'] > 0)
-                <strong>{{ number_format($health['openIssues']) }} data {{ Str::plural('issue', $health['openIssues']) }}</strong> to look at{{ $health['urgentIssues'] > 0 ? ', '.number_format($health['urgentIssues']).' urgent' : '' }}{{ $health['newIssues'] > 0 ? ' · '.number_format($health['newIssues']).' new' : '' }}.
-            @endif
-            <x-slot:actions>
-                <a href="{{ route('admin.reports.data-health') }}" wire:navigate class="ba-tap font-medium underline">Open data health</a>
-            </x-slot:actions>
-        </x-ui.notice>
-    @endif
 
-    {{-- This month at a glance --}}
-    <section aria-label="This month" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <x-ui.stat size="lg" :href="route('admin.billing.run')" wire:navigate :label="'Meters read for '.$month->format('F')"
-            :hint="$readingsExpected === 0 ? 'No meters are on the reading round yet' : $readingPercent.'% · '.number_format($readingsExpected - $readingsDone).' still to read'">
-            {{ number_format($readingsDone) }} <span class="text-base font-normal text-zinc-500">of {{ number_format($readingsExpected) }}</span>
+    {{-- This month at a glance: pictures first. Amounts sit under the eye button (hidden by default), and each card
+         opens the page with the full figures. --}}
+    @php
+        $historyLabels = array_map(fn ($row) => $row['month']->format('M'), $history);
+        $partialIndex = collect($history)->search(fn ($row) => $row['partial']);
+        $currentRow = end($history);
+        $rateDelta = $collectionRate !== null && $previousRate !== null ? round($collectionRate - $previousRate) : null;
+        $previousMonthName = ($calendarMonth ?? $month)->subMonth()->format('F');
+        $recentOverdue = $overdueCount - $overdueLong;
+        $cutoffDays = (int) config('billing.collections.disconnect_after_days', 30);
+        $card = 'group block min-w-0 rounded-xl border border-line bg-white p-5 shadow-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
+        $initials = fn (string $name) => collect(preg_split('/\s+/', trim($name)) ?: [])->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->implode('');
+    @endphp
+    <section aria-label="This month" class="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-12">
+        {{-- Collections: the ring and the two amounts behind it. --}}
+        <a href="{{ route('admin.reports.finance', ['tab' => 'collections']) }}" wire:navigate class="{{ $card }} lg:col-span-5">
+            <span class="flex items-center justify-between gap-2">
+                <span class="text-sm font-medium text-zinc-600">Collections this month</span>
+                <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
+            </span>
+            <span class="mt-4 flex flex-wrap items-center gap-6">
+                <x-chart.ring :percent="$collectionRate" :caption="$collectionRate === null ? 'nothing billed' : 'collected'"
+                    :summary="$collectionRate === null ? 'No bills issued yet this month' : number_format($collectionRate, 0).'% of this month\'s billing collected'" />
+                <span class="min-w-0 flex-1 space-y-3">
+                    <span class="block">
+                        <span class="flex items-center gap-2 text-xs text-zinc-500"><span class="size-2 rounded-full bg-accent" aria-hidden="true"></span>Collected</span>
+                        <x-ui.money :amount="$collected" whole class="mt-0.5 block text-xl font-semibold text-ink" />
+                    </span>
+                    <span class="block">
+                        <span class="flex items-center gap-2 text-xs text-zinc-500"><span class="size-2 rounded-full bg-accent-soft ring-1 ring-accent-line" aria-hidden="true"></span>Billed in {{ ($calendarMonth ?? $month)->format('F') }}</span>
+                        <x-ui.money :amount="$currentRow['billed']" whole class="mt-0.5 block text-xl font-semibold text-ink" />
+                    </span>
+                </span>
+            </span>
+            @if ($rateDelta !== null)
+                <span @class(['mt-4 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium', 'bg-green-50 text-green-800' => $rateDelta > 0, 'bg-red-50 text-red-800' => $rateDelta < 0, 'bg-surface-muted text-zinc-700' => $rateDelta == 0])>
+                    @if ($rateDelta > 0)<flux:icon.arrow-up-right variant="micro" class="size-3.5" aria-hidden="true" />@elseif ($rateDelta < 0)<flux:icon.arrow-down-right variant="micro" class="size-3.5" aria-hidden="true" />@endif
+                    {{ $rateDelta == 0 ? 'Level with '.$previousMonthName.' at this date' : abs($rateDelta).' '.Str::plural('point', (int) abs($rateDelta)).' '.($rateDelta > 0 ? 'ahead of' : 'behind').' '.$previousMonthName.' at this date' }}
+                </span>
+            @endif
+        </a>
+
+        {{-- Six months of billing against collections, with the share collected over each month. --}}
+        <a href="{{ route('admin.reports.finance', ['tab' => 'collections']) }}" wire:navigate class="{{ $card }} lg:col-span-7">
+            <span class="flex items-center justify-between gap-2">
+                <span class="text-sm font-medium text-zinc-600">Billed and collected, last 6 months</span>
+                <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
+            </span>
+            <x-chart.mini-columns class="mt-4" :labels="$historyLabels" :first="array_map(fn ($row) => (float) $row['billed'], $history)" :second="array_map(fn ($row) => (float) $row['collected'], $history)"
+                :partial="$partialIndex === false ? null : $partialIndex" first-name="Billed" second-name="Collected (% of that month's billing)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
+                :notes="array_map(fn ($row) => $row['efficiency'] !== null ? Decimal::format($row['efficiency'], 0).'%' : ($row['partial'] && $collectionRate !== null ? number_format($collectionRate, 0).'%' : null), $history)"
+                :summary="'Share of billing collected: '.collect($history)->map(fn ($row) => $row['month']->format('F').' '.($row['efficiency'] !== null ? Decimal::format($row['efficiency'], 0).'%' : ($row['partial'] ? 'month so far' : 'nothing billed')))->implode(', ')" />
+        </a>
+
+        {{-- Overdue customers: how many, and how many are past the disconnection point. Counts, not money. --}}
+        <a href="{{ route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH']) }}" wire:navigate class="{{ $card }} lg:col-span-6">
+            <span class="flex items-center justify-between gap-2">
+                <span class="text-sm font-medium text-zinc-600">Customers overdue</span>
+                <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
+            </span>
+            <span class="mt-3 flex items-baseline gap-2">
+                <span class="text-4xl font-semibold tracking-tight text-ink">{{ number_format($overdueCount) }}</span>
+                <span class="text-sm text-zinc-500">{{ Str::plural('customer', $overdueCount) }} · {{ number_format($disconnected) }} disconnected</span>
+            </span>
+            @if ($overdueCount > 0)
+                <span class="mt-4 flex h-3 w-full gap-1" role="img" aria-label="{{ $recentOverdue }} overdue under {{ $cutoffDays }} days, {{ $overdueLong }} overdue {{ $cutoffDays }} days or more">
+                    @if ($recentOverdue > 0)<span class="h-full rounded-full bg-amber-400" style="flex: {{ $recentOverdue }} 1 0%"></span>@endif
+                    @if ($overdueLong > 0)<span class="h-full rounded-full bg-red-600" style="flex: {{ $overdueLong }} 1 0%"></span>@endif
+                </span>
+                <span class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-zinc-600">
+                    <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-amber-400" aria-hidden="true"></span>{{ number_format($recentOverdue) }} under {{ $cutoffDays }} days</span>
+                    <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-red-600" aria-hidden="true"></span>{{ number_format($overdueLong) }} for {{ $cutoffDays }}+ days</span>
+                    <span>Owed <x-ui.money :amount="$overdueTotal" whole class="font-semibold text-ink" /></span>
+                </span>
+            @else
+                <span class="mt-4 flex items-center gap-2 text-sm text-green-800"><flux:icon name="check-circle" variant="mini" class="size-5" aria-hidden="true" />No water bills are overdue.</span>
+            @endif
+        </a>
+
+        {{-- The reading round. --}}
+        <a href="{{ route('admin.billing.run') }}" wire:navigate class="{{ $card }} lg:col-span-6">
+            <span class="flex items-center justify-between gap-2">
+                <span class="text-sm font-medium text-zinc-600">Meters read for {{ $month->format('F') }}</span>
+                <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
+            </span>
+            <span class="mt-3 flex items-baseline gap-2">
+                <span class="text-4xl font-semibold tracking-tight text-ink">{{ number_format($readingsDone) }}</span>
+                <span class="text-sm text-zinc-500">of {{ number_format($readingsExpected) }}</span>
+                @if ($readingsExpected > 0)<span class="ml-auto text-sm font-semibold text-accent-strong">{{ $readingPercent }}%</span>@endif
+            </span>
             {{-- No bar when nothing is expected: "0 of 0" drew a full bar and read as all done. --}}
             @if ($readingsExpected > 0)
-                <x-slot:footer>
-                    <span class="block h-2 overflow-hidden rounded-full bg-zinc-100" role="progressbar" aria-label="Meters read" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $readingPercent }}">
-                        <span class="block h-full rounded-full bg-accent" style="width: {{ $readingPercent }}%"></span>
-                    </span>
-                </x-slot:footer>
+                <span class="mt-4 block h-3 overflow-hidden rounded-full bg-accent-soft" role="progressbar" aria-label="Meters read" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $readingPercent }}">
+                    <span class="block h-full rounded-full bg-accent" style="width: {{ $readingPercent }}%"></span>
+                </span>
+                <span class="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm text-zinc-600">
+                    <span>{{ $readingPercent }}% · {{ number_format($readingsExpected - $readingsDone) }} still to read</span>
+                    @if ($estimatedBills > 0)<span class="font-medium text-amber-800">{{ number_format($estimatedBills) }} on ESTIMATED readings</span>@endif
+                </span>
+            @else
+                <span class="mt-4 block text-sm text-zinc-600">No meters are on the reading round yet</span>
             @endif
-        </x-ui.stat>
-
-        <x-ui.stat size="lg" :href="route('admin.billing.run')" wire:navigate :label="'Billed for '.$month->format('F')" :hint="'Water bills for '.$month->format('F')">
-            <x-ui.money :amount="$billed" />
-            @if ($estimatedBills > 0)
-                <x-slot:footer><span class="text-xs font-medium text-amber-700">{{ number_format($estimatedBills) }} on ESTIMATED readings</span></x-slot:footer>
-            @endif
-        </x-ui.stat>
-
-        <x-ui.stat size="lg" label="Collected this month" tone="success" :hint="'All payments received since 1 '.($calendarMonth ?? $month)->format('F')">
-            <x-ui.money :amount="$collected" />
-        </x-ui.stat>
-
-        <x-ui.stat size="lg" label="Overdue water bills" :tone="$overdueCount > 0 ? 'warning' : null"
-            :hint="number_format($overdueCount).' '.Str::plural('customer', $overdueCount).' past the due date · '.number_format($disconnected).' disconnected'">
-            <x-ui.money :amount="$overdueTotal" />
-        </x-ui.stat>
+        </a>
     </section>
 
-    {{-- Today's work --}}
-    <div class="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-3">
-        <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="to-read-heading">
-            <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <flux:heading level="2" id="to-read-heading" size="lg">Meters still to read</flux:heading>
-                <a href="{{ route('admin.billing.run') }}" wire:navigate class="ba-touch-link text-sm font-medium text-accent hover:underline">See all</a>
-            </div>
-            <ul class="divide-y divide-zinc-100">
+    {{-- Today's work: three short lists, folded until opened, so the page stays short. Each heading says how many. --}}
+    @php
+        $stillToRead = max(0, $readingsExpected - $readingsDone);
+        $listBox = 'group min-w-0 rounded-xl border border-line bg-white shadow-sm open:shadow-md';
+        $listSummary = 'flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-xl px-5 py-4 hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden';
+    @endphp
+    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-3">
+        <details class="{{ $listBox }}">
+            <summary class="{{ $listSummary }}">
+                <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-strong" aria-hidden="true"><flux:icon name="clipboard-document-check" variant="mini" class="size-5" /></span>
+                <span class="min-w-0 flex-1">
+                    <flux:heading level="2" id="to-read-heading" size="lg">Meters still to read</flux:heading>
+                    <span class="block text-sm text-zinc-500">{{ $stillToRead === 0 ? 'All read for '.$month->format('F') : number_format($stillToRead).' for '.$month->format('F') }}</span>
+                </span>
+                @if ($stillToRead > 0)<span class="rounded-full bg-accent-soft px-2.5 py-0.5 text-sm font-semibold text-accent-strong">{{ number_format($stillToRead) }}</span>@endif
+                <flux:icon name="chevron-down" variant="mini" class="size-5 shrink-0 text-zinc-400 transition group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <ul class="divide-y divide-zinc-100 border-t border-zinc-100 px-2 py-2">
                 @forelse ($toRead as $connection)
-                    <li class="flex items-center justify-between gap-3 px-5 py-3">
-                        <div class="min-w-0">
-                            <div class="truncate text-sm font-medium text-zinc-900">{{ $connection->customer_name }}</div>
-                            <div class="text-xs text-zinc-500">{{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</div>
-                        </div>
+                    <li class="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-subtle">
+                        <span class="grid size-9 shrink-0 place-items-center rounded-full bg-surface-muted text-xs font-semibold text-ink" aria-hidden="true">{{ $initials($connection->customer_name) }}</span>
+                        <span class="min-w-0 flex-1">
+                            <span class="block truncate text-sm font-medium text-zinc-900">{{ $connection->customer_name }}</span>
+                            <span class="block text-xs text-zinc-500">{{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</span>
+                        </span>
                         <flux:button size="sm" :href="route('readings.record', ['connection' => $connection->id])" wire:navigate>Read</flux:button>
                     </li>
                 @empty
-                    <li class="px-5 py-8 text-center text-sm text-zinc-500">Every meter has been read for {{ $month->format('F') }}.</li>
+                    <li class="flex flex-col items-center gap-2 px-5 py-6 text-center">
+                        <span class="grid size-11 place-items-center rounded-full bg-green-50 text-green-700" aria-hidden="true"><flux:icon name="check" variant="mini" class="size-6" /></span>
+                        <span class="text-sm text-zinc-600">Every meter has been read for {{ $month->format('F') }}.</span>
+                    </li>
                 @endforelse
             </ul>
-        </section>
+            <div class="border-t border-zinc-100 px-5 py-3 text-right"><a href="{{ route('admin.billing.run') }}" wire:navigate class="ba-touch-link text-sm font-medium text-accent hover:underline">See all</a></div>
+        </details>
 
-        <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="overdue-heading">
-            <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <flux:heading level="2" id="overdue-heading" size="lg">Overdue accounts</flux:heading>
-                <a href="{{ route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH']) }}" wire:navigate class="ba-touch-link text-sm font-medium text-accent hover:underline">All who owe</a>
-            </div>
-            <ul class="divide-y divide-zinc-100">
+        <details class="{{ $listBox }}">
+            <summary class="{{ $listSummary }}">
+                <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-700" aria-hidden="true"><flux:icon name="clock" variant="mini" class="size-5" /></span>
+                <span class="min-w-0 flex-1">
+                    <flux:heading level="2" id="overdue-heading" size="lg">Overdue accounts</flux:heading>
+                    <span class="block text-sm text-zinc-500">{{ $overdueCount === 0 ? 'None overdue' : number_format($overdueCount).' '.Str::plural('customer', $overdueCount).', largest first' }}</span>
+                </span>
+                @if ($overdueCount > 0)<span class="rounded-full bg-amber-50 px-2.5 py-0.5 text-sm font-semibold text-amber-800">{{ number_format($overdueCount) }}</span>@endif
+                <flux:icon name="chevron-down" variant="mini" class="size-5 shrink-0 text-zinc-400 transition group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <ul class="divide-y divide-zinc-100 border-t border-zinc-100 px-2 py-2">
                 @forelse ($overdueAccounts as $account)
                     @php($days = (int) \Carbon\CarbonImmutable::parse($account->since, BusinessDate::timezone())->diffInDays($today))
                     <li>
-                        <a href="{{ route('admin.billing.accounts.show', $account->id) }}" wire:navigate class="flex items-center justify-between gap-3 px-5 py-3 hover:bg-zinc-50">
-                            <div class="min-w-0">
-                                <div class="truncate text-sm font-medium text-zinc-900">{{ $account->name }}</div>
-                                <div class="text-xs text-zinc-500">{{ $account->customer_number }} · {{ $days }} {{ Str::plural('day', $days) }} overdue</div>
-                            </div>
-                            <x-ui.money :amount="Decimal::normalize((string) $account->overdue)" class="text-sm font-semibold text-amber-700" />
+                        <a href="{{ route('admin.billing.accounts.show', $account->id) }}" wire:navigate class="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-subtle">
+                            <span class="grid size-9 shrink-0 place-items-center rounded-full bg-surface-muted text-xs font-semibold text-ink" aria-hidden="true">{{ $initials($account->name) }}</span>
+                            <span class="min-w-0 flex-1">
+                                <span class="block truncate text-sm font-medium text-zinc-900">{{ $account->name }}</span>
+                                <span class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
+                                    {{ $account->customer_number }}
+                                    <span @class(['rounded-full px-2 py-0.5 font-medium', 'bg-red-50 text-red-800' => $days >= $cutoffDays, 'bg-amber-50 text-amber-800' => $days < $cutoffDays])>{{ $days }} {{ Str::plural('day', $days) }} overdue</span>
+                                </span>
+                            </span>
+                            <x-ui.money :amount="Decimal::normalize((string) $account->overdue)" whole class="text-sm font-semibold text-ink" />
                         </a>
                     </li>
                 @empty
-                    <li class="px-5 py-8 text-center text-sm text-zinc-500">No water bills are overdue.</li>
+                    <li class="flex flex-col items-center gap-2 px-5 py-6 text-center">
+                        <span class="grid size-11 place-items-center rounded-full bg-green-50 text-green-700" aria-hidden="true"><flux:icon name="check" variant="mini" class="size-6" /></span>
+                        <span class="text-sm text-zinc-600">No water bills are overdue.</span>
+                    </li>
                 @endforelse
             </ul>
-        </section>
+            <div class="border-t border-zinc-100 px-5 py-3 text-right"><a href="{{ route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH']) }}" wire:navigate class="ba-touch-link text-sm font-medium text-accent hover:underline">All who owe</a></div>
+        </details>
 
-        <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="reconnect-heading">
-            <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <flux:heading level="2" id="reconnect-heading" size="lg">Reconnections</flux:heading>
-                <a href="{{ route('admin.reconnections.index') }}" wire:navigate class="ba-touch-link text-sm font-medium text-accent hover:underline">Reconnections</a>
-            </div>
-            <ul class="divide-y divide-zinc-100">
+        @php($reconnectWaiting = $reconnections->count() + $pendingReconnections + $readyToReconnect)
+        <details class="{{ $listBox }}">
+            <summary class="{{ $listSummary }}">
+                <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-strong" aria-hidden="true"><flux:icon name="arrow-path" variant="mini" class="size-5" /></span>
+                <span class="min-w-0 flex-1">
+                    <flux:heading level="2" id="reconnect-heading" size="lg">Reconnections</flux:heading>
+                    <span class="block text-sm text-zinc-500">{{ $reconnections->isEmpty() ? 'None waiting to be turned on' : $reconnections->count().' approved, water still off' }}</span>
+                </span>
+                @if ($reconnectWaiting > 0)<span class="rounded-full bg-accent-soft px-2.5 py-0.5 text-sm font-semibold text-accent-strong">{{ $reconnectWaiting }}</span>@endif
+                <flux:icon name="chevron-down" variant="mini" class="size-5 shrink-0 text-zinc-400 transition group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <ul class="divide-y divide-zinc-100 border-t border-zinc-100 px-2 py-2">
                 @forelse ($reconnections as $request)
-                    <li class="flex items-center justify-between gap-3 px-5 py-3">
-                        <div class="min-w-0">
-                            <div class="truncate text-sm font-medium text-zinc-900">{{ $request->connection->customer->name }}</div>
-                            <div class="text-xs text-zinc-500">{{ $request->connection->connection_number }} · approved, water still off</div>
-                        </div>
+                    <li class="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-subtle">
+                        <span class="grid size-9 shrink-0 place-items-center rounded-full bg-surface-muted text-xs font-semibold text-ink" aria-hidden="true">{{ $initials($request->connection->customer->name) }}</span>
+                        <span class="min-w-0 flex-1">
+                            <span class="block truncate text-sm font-medium text-zinc-900">{{ $request->connection->customer->name }}</span>
+                            <span class="block text-xs text-zinc-500">{{ $request->connection->connection_number }} · approved, water still off</span>
+                        </span>
                         <flux:button size="sm" :href="route('admin.reconnections.index', ['connection' => $request->connection_id])" wire:navigate>Confirm</flux:button>
                     </li>
                 @empty
-                    <li class="px-5 py-6 text-center text-sm text-zinc-500">None approved and waiting to be turned back on.</li>
+                    <li class="flex flex-col items-center gap-2 px-5 py-6 text-center">
+                        <span class="grid size-11 place-items-center rounded-full bg-green-50 text-green-700" aria-hidden="true"><flux:icon name="check" variant="mini" class="size-6" /></span>
+                        <span class="text-sm text-zinc-600">None approved and waiting to be turned back on.</span>
+                    </li>
                 @endforelse
             </ul>
-            {{-- The other two stages, so this panel and the Today list tell one story. --}}
-            <div class="space-y-1 border-t border-zinc-100 px-5 py-3 text-xs text-zinc-500">
+            {{-- The other two stages, so this list and the Today list tell one story. --}}
+            <div class="space-y-1 border-t border-zinc-100 px-5 py-3 text-xs text-zinc-600">
                 @if ($pendingReconnections > 0)
                     <p>{{ $pendingReconnections }} {{ Str::plural('request', $pendingReconnections) }} started, waiting for fee payment or approval.</p>
                 @endif
                 @if ($readyToReconnect > 0)
                     <p><a href="{{ route('admin.reconnections.index', ['show' => 'ready']) }}" wire:navigate class="underline">{{ $readyToReconnect }} paid up</a>, reconnection not started yet.</p>
                 @endif
+                <p class="text-right"><a href="{{ route('admin.reconnections.index') }}" wire:navigate class="ba-touch-link text-sm font-medium text-accent hover:underline">See all</a></p>
             </div>
-        </section>
+        </details>
     </div>
 </div>

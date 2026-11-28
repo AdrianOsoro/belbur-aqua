@@ -18,7 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $sheet_name
  * @property int|null $header_row
  * @property string $manifest_hash
- * @property array{total:int,ready:int,deferred:int,conflict:int,identical_retry:int} $summary
+ * @property array{total:int,ready:int,deferred:int,conflict:int,identical_retry:int,prepared?:array{agreed:int,to_decide:int,arrears_total:string,to_check:int}} $summary
  * @property string|null $error_code
  */
 class CustomerImportBatch extends Model

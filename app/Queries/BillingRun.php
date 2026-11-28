@@ -4,6 +4,7 @@ namespace App\Queries;
 
 use App\Enums\BillStatus;
 use App\Models\BillingPeriod;
+use App\Services\WalkingRouteService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
@@ -96,7 +97,10 @@ final class BillingRun
             ->selectSub((clone $missed)->select('missed_readings.reason'), 'missed_reason')
             ->selectSub((clone $missed)->select('missed_readings.notes'), 'missed_notes')
             ->leftJoin('zones', 'zones.name', '=', 'connections.zone')
-            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')->orderBy('connections.connection_number');
+            // Zone by zone, then the walk inside the zone (WalkingRouteService). The connection number used to
+            // decide that, and it is random: "walking order" sent the agent to houses in no order at all.
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')
+            ->tap(fn (Builder $query) => WalkingRouteService::walkingOrder($query));
     }
 
     /** @return array<int, int> every connection still missing its billing reading for the month */

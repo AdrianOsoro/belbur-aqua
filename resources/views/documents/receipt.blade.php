@@ -7,6 +7,10 @@
 
 @section('title', 'Payment receipt')
 
+@section('toolbar')
+    @include('documents.partials.receipt-sizes')
+@endsection
+
 @section('reference')
     <div class="num">{{ $payment->payment_number }}</div>
 @endsection
@@ -19,6 +23,11 @@
             This receipt is no longer valid.
         </div>
     @endif
+    <div class="headline">
+        <div class="primary"><div class="label">Amount received</div><div class="value">{{ $money((string) $payment->amount) }}</div></div>
+        <div><div class="label">Date paid</div><div class="value">{{ $payment->paid_at->timezone(config('app.business_timezone'))->format('j M Y') }}</div></div>
+        <div><div class="label">Receipt number</div><div class="value">{{ $payment->payment_number }}</div>@if ($payment->transaction_reference)<div class="muted">{{ \App\Models\Payment::methodLabel($payment->method) }} {{ $payment->transaction_reference }}</div>@endif</div>
+    </div>
     <div class="grid">
         <div>
             <div class="label">Received from</div>

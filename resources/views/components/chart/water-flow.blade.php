@@ -52,7 +52,7 @@
                 </div>
                 <ul class="flex flex-col gap-1 lg:w-full">
                     @foreach ($pipes[$i] as $leak)
-                        <li class="flex items-center gap-2 rounded-md bg-zinc-50 px-2 py-1 text-xs">
+                        <li class="flex items-center gap-2 rounded-md bg-surface-subtle px-2 py-1 text-xs">
                             <span class="size-2 shrink-0 rounded-sm" style="background: {{ $leak['color'] }}" aria-hidden="true"></span>
                             {{-- Name with its share underneath on the left, the volume on the right: side by side, the share
                                  overlapped a name that wrapped. --}}

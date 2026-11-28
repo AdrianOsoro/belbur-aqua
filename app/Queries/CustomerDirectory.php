@@ -305,13 +305,14 @@ final class CustomerDirectory
             ->addSelect('connection_stats.zones');
     }
 
-    /** Matches customer name, number or phone, or any of the customer's connection number, zone or address. */
+    /** Matches customer name, number (or the CUS- number it replaced) or phone, or any of the customer's connection number, zone or address. */
     private function search(Builder $customers, string $search): void
     {
         $like = '%'.addcslashes($search, '%_\\').'%';
         $customers->where(fn (Builder $query) => $query
             ->where('customers.name', 'ilike', $like)
             ->orWhere('customers.customer_number', 'ilike', $like)
+            ->orWhere('customers.previous_customer_number', 'ilike', $like)
             ->orWhere('customers.phone', 'ilike', $like)
             ->when(PhoneNumber::searchDigits($search), fn (Builder $query, string $digits) => $query
                 ->orWhereRaw("REGEXP_REPLACE(COALESCE(customers.phone, ''), '[^0-9]', '', 'g') LIKE ?", ['%'.$digits.'%']))

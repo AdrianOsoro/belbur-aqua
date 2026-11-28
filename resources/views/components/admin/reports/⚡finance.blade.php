@@ -73,7 +73,7 @@ new #[Title('Financial reports')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Financial reports" description="Who owes what and for how long, and how much of each month's billing is being collected." />
 
     @php($financeTabs = ['aged' => 'Aged debt', 'collections' => 'Billing and collections', 'cashup' => 'Cash-up'])
@@ -94,7 +94,7 @@ new #[Title('Financial reports')] class extends Component
 
     @if ($tab === 'aged')
         <flux:text>Unpaid charges by how long they have been overdue: water bills from their due date; fees and adjustments from the day they were charged. Credit a customer holds is shown in their account balance.</flux:text>
-        <div class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
             @foreach ($bands as $key => [$label])
                 <x-ui.stat :label="$label" :tone="$key === 'days_90_plus' && \App\Support\Decimal::compare((string) $totals[$key], '0') > 0 ? 'danger' : null"><x-ui.money :amount="$totals[$key]" /></x-ui.stat>
             @endforeach
@@ -116,7 +116,7 @@ new #[Title('Financial reports')] class extends Component
                     @forelse ($aged as $row)
                         <tr wire:key="aged-{{ $row->id }}">
                             <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
-                            <td data-label="Total owed" class="text-right font-semibold"><x-ui.money :amount="(string) $row->total" /></td>
+                            <td data-label="Total owed" class="ba-stack-key text-right font-semibold"><x-ui.money :amount="(string) $row->total" /></td>
                             @foreach ($bands as $band => [$label])
                                 @php($bandSign = \App\Support\Decimal::compare((string) ($row->{$band} ?? '0'), '0'))
                                 {{-- On a phone only the bands with money in them are listed. --}}
@@ -152,7 +152,7 @@ new #[Title('Financial reports')] class extends Component
                             <td data-label="Water bills issued" class="text-right"><x-ui.money :amount="(string) $row['water']" /></td>
                             <td data-label="Fees" class="text-right"><x-ui.money :amount="(string) $row['fees']" /></td>
                             <td data-label="Adjustments" class="text-right"><x-ui.money :amount="(string) $row['adjustments']" /></td>
-                            <td data-label="Total billed" class="text-right font-semibold"><x-ui.money :amount="(string) $row['billed']" /></td>
+                            <td data-label="Total billed" class="ba-stack-key text-right font-semibold"><x-ui.money :amount="(string) $row['billed']" /></td>
                             <td data-label="Collected" class="text-right text-green-700"><x-ui.money :amount="(string) $row['collected']" /></td>
                             <td data-label="Efficiency" @class(['text-right tabular-nums', 'text-amber-700' => $row['efficiency'] !== null && (float) $row['efficiency'] < 80])>{{ $row['efficiency'] !== null ? $row['efficiency'].'%' : ($row['partial'] ? 'month so far' : '—') }}</td>
                         </tr>

@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 /** The plant log, and what running the scheme costs per cubic metre. */
 class PlantLogService
 {
-    public function __construct(private WaterBalance $balance, private WorkOrderService $jobs) {}
+    public function __construct(private WaterBalance $balance, private WorkOrderService $jobs, private ExpenseService $expenses) {}
 
     public function record(CarbonInterface $date, string $measure, string $value, User $actor, ?int $sourceMeterId = null, ?string $notes = null): PlantLogEntry
     {
@@ -50,6 +50,8 @@ class PlantLogService
                 'logged_on' => $date->toDateString(), 'measure' => $measure, 'value' => $value,
                 'source_meter_id' => $sourceMeterId, 'notes' => filled($notes) ? mb_substr(trim((string) $notes), 0, 500) : null, 'recorded_by' => $actor->id,
             ]);
+            // A cost is also an expense (typed once here, counted once on the Money flow page).
+            $this->expenses->recordFromPlantLog($entry);
             // A failed water test needs action: raise an urgent job once per day and measure.
             if ($entry->outOfRange()) {
                 $definition = PlantLogEntry::definition($measure) ?? ['label' => $measure, 'unit' => '', 'group' => 'quality'];
@@ -74,19 +76,25 @@ class PlantLogService
     {
         $to = BusinessDate::today()->startOfMonth();
         $from = $to->subMonths($months - 1);
-        $costMeasures = array_keys(array_filter(PlantLogEntry::MEASURES, fn ($m) => $m['group'] === 'cost'));
         $rows = DB::table('plant_log_entries')->where('logged_on', '>=', $from->toDateString())
             ->groupByRaw("date_trunc('month', logged_on)::date")
             ->selectRaw("date_trunc('month', logged_on)::date AS month")
-            ->selectRaw('COALESCE(SUM(value) FILTER (WHERE measure IN ('.implode(',', array_fill(0, count($costMeasures), '?')).')), 0) AS cost', $costMeasures)
             ->selectRaw("COALESCE(SUM(value) FILTER (WHERE measure = 'PUMP_HOURS'), 0) AS pump_hours")
             ->selectRaw("COALESCE(SUM(value) FILTER (WHERE measure = 'POWER_KWH'), 0) AS kwh")
             ->get()->keyBy(fn ($row) => CarbonImmutable::parse($row->month)->toDateString());
+        // Running costs are the expenses in the plant log's categories (electricity, fuel, chemicals, repairs),
+        // whether logged here or recorded on the Expenses page; a cancelled expense no longer counts.
+        $costs = DB::table('expenses')->join('expense_categories', 'expense_categories.id', '=', 'expenses.expense_category_id')
+            ->whereNotNull('expense_categories.plant_measure')->whereNull('expenses.cancelled_at')
+            ->where('expenses.spent_on', '>=', $from->toDateString())
+            ->groupByRaw("date_trunc('month', expenses.spent_on)::date")
+            ->selectRaw("date_trunc('month', expenses.spent_on)::date AS month, SUM(expenses.amount) AS cost")
+            ->pluck('cost', 'month')->mapWithKeys(fn ($cost, $month) => [CarbonImmutable::parse($month)->toDateString() => $cost]);
 
         $result = [];
         foreach ($this->balance->months($from, $to) as $month) {
             $row = $rows[$month['period']->toDateString()] ?? null;
-            $cost = Decimal::normalize((string) ($row->cost ?? '0'));
+            $cost = Decimal::normalize((string) ($costs[$month['period']->toDateString()] ?? '0'));
             $per = fn (?string $m3): ?string => $m3 !== null && Decimal::compare($m3, '0', 4) > 0 && Decimal::compare($cost, '0') > 0 ? Decimal::normalize(bcdiv($cost, $m3, 2)) : null;
             $result[] = [
                 'period' => $month['period'], 'cost' => $cost, 'extracted' => $month['extracted'], 'billed' => $month['billed'],

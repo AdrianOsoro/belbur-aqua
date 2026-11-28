@@ -44,6 +44,7 @@ final class ConnectionSearch
                 ->orWhereHas('customer', fn (Builder $query) => $query
                     ->where('name', 'ilike', $like)
                     ->orWhere('customer_number', 'ilike', $like)
+                    ->orWhere('previous_customer_number', 'ilike', $like)
                     ->orWhere('phone', 'ilike', $like)
                     ->when(PhoneNumber::searchDigits($term), fn (Builder $query, string $digits) => $query
                         ->orWhereRaw("REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE ?", ['%'.$digits.'%'])))

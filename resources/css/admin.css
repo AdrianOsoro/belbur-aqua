@@ -136,7 +136,8 @@
 
     border-radius: 8px;
 
-    font-size: 13px;
+    /* 14px: the menu is read on small laptops and phones too. */
+    font-size: 14px;
 
     text-decoration: none;
 
@@ -465,7 +466,8 @@
 
     text-align: left;
 
-    font-size: 12px;
+    /* Row text at 14px (names, balances, dates); headers and small print stay smaller. */
+    font-size: 14px;
 }
 
 .ba-table th {
@@ -846,13 +848,18 @@
         display: inline-flex;
     }
 
+    /* Closed, the drawer is hidden as well as moved off-screen, so its links leave the keyboard's Tab order
+       (visibility switches after the slide, so closing still animates). */
     .ba-sidebar {
         transform: translateX(-100%);
-        transition: transform 0.2s ease;
+        visibility: hidden;
+        transition: transform 0.2s ease, visibility 0s linear 0.2s;
     }
 
     #ba-sidebar-toggle:checked ~ .ba-sidebar {
         transform: translateX(0);
+        visibility: visible;
+        transition: transform 0.2s ease, visibility 0s linear 0s;
     }
 
     .ba-sidebar-overlay {
@@ -943,7 +950,7 @@
     .ba-table th,
     .ba-table td {
         padding: 10px 12px;
-        font-size: 13px;
+        font-size: 14px;
     }
 
     
@@ -1301,7 +1308,15 @@
         width: 100%;
     }
 
+    /* A phone row reads as: the record's name and its key figure on one line, then the secondary details in a
+       compact wrapped line, then its action. (Every cell as its own labelled line made lists long and hard
+       to compare.) Mark the figure that matters with .ba-stack-key; the first cell is the name. */
     .ba-table-stack tr {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 14px;
+        row-gap: 2px;
         padding: 12px 16px;
         border-bottom: 1px solid var(--ba-line);
     }
@@ -1326,7 +1341,7 @@
         position: static;
         background: transparent;
         box-shadow: none;
-        font-size: 13px;
+        font-size: 14px;
     }
 
     .ba-table-stack td[data-label]::before {
@@ -1339,20 +1354,73 @@
         text-align: left;
     }
 
-    .ba-table-stack td[data-label="Customer"],
-    .ba-admin .ba-table-stack td.ba-stack-title {
-        display: block;
-        text-align: left;
-        font-size: 15px;
+    /* Secondary details: label and value side by side, flowing on one line where they fit. */
+    .ba-admin .ba-table-stack td {
+        order: 3;
+        flex: 1 1 100%;
     }
 
-    .ba-table-stack td[data-label="Customer"]::before {
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key) td:not(.ba-stack-key):not(.ba-table-actions):not(.ba-stack-title):not([data-label="Customer"]):not(:first-child),
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key):has(td.ba-stack-title, td[data-label="Customer"]) td:first-child:not(.ba-stack-title):not([data-label="Customer"]):not(.ba-stack-key) {
+        flex: 0 1 auto;
+        width: auto;
+        justify-content: flex-start;
+        gap: 6px;
+        text-align: left;
+        color: var(--ba-muted);
+    }
+
+    .ba-table-stack td[data-label="Customer"],
+    .ba-admin .ba-table-stack td.ba-stack-title,
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key):not(:has(td.ba-stack-title, td[data-label="Customer"])) td:first-child {
+        order: 1;
+        flex: 1 1 0;
+        width: auto;
+        display: block;
+        text-align: left;
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--ba-ink);
+    }
+
+    .ba-table-stack td[data-label="Customer"]::before,
+    .ba-table-stack tr:has(td.ba-stack-key):not(:has(td.ba-stack-title, td[data-label="Customer"])) td:first-child::before,
+    .ba-table-stack td.ba-stack-key::before {
         content: none;
     }
 
+    /* The figure that matters for this row (a balance, an amount, a status), level with the name. */
+    .ba-admin .ba-table-stack td.ba-stack-key {
+        order: 2;
+        flex: 0 0 auto;
+        width: auto;
+        display: block;
+        margin-left: auto;
+        font-size: 16px;
+        font-weight: 600;
+        text-align: right;
+    }
+
     .ba-table-stack td.ba-table-actions {
+        order: 5;
         justify-content: flex-end;
         padding-top: 8px;
+    }
+
+    /* A line break after the name and key figure, so the details always start on their own line. */
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key)::after {
+        content: "";
+        order: 3;
+        flex-basis: 100%;
+        height: 0;
+    }
+
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key) td:not(.ba-stack-key):not(.ba-stack-title):not([data-label="Customer"]):not(.ba-table-actions) {
+        order: 4;
+    }
+
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key) td.ba-stack-title::before {
+        content: none;
     }
 }
 
@@ -1727,5 +1795,39 @@
 
     .ba-section-tab {
         padding: 5px 9px;
+    }
+}
+
+/* The eye button in the header: hide or show money amounts (x-ui.money, app.css). */
+.ba-eye {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    background: var(--color-white);
+    color: var(--color-ink);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.ba-eye:hover { border-color: var(--color-accent-line); }
+.ba-eye:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.ba-amounts-hidden .ba-eye { background: var(--color-accent-soft); border-color: var(--color-accent-line); color: var(--color-accent-strong); }
+.ba-eye .ba-eye-hidden { display: none; }
+.ba-amounts-hidden .ba-eye .ba-eye-hidden { display: inline; }
+.ba-amounts-hidden .ba-eye .ba-eye-shown { display: none; }
+
+@media (max-width: 560px) {
+    .ba-eye { padding: 0 11px; }
+    .ba-eye-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+}
+
+/* A cell marked to hide on phones stays hidden in a stacked row (the stacked rows set display on every cell). */
+@media (max-width: 639px) {
+    .ba-admin .ba-table-stack td.max-sm\:hidden {
+        display: none;
     }
 }

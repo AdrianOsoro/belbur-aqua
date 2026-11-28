@@ -21,6 +21,9 @@ kept coming back. See ADR-0001.
 
 Colours, size and layout:
 
+- **Surfaces have one job each:** `bg-canvas` is the page, `bg-white` a panel or card, `bg-surface-subtle` an inset area inside a panel or a hover, `bg-surface-muted` a progress track or divider. No other greys as backgrounds (`bg-zinc-50`, `bg-zinc-100`…); the design rules test refuses them.
+- **Spacing:** a page's sections are 32px apart (`space-y-8` on the page root); inside a section, 12–16px (`space-y-3`/`space-y-4`). The gap between sections is always larger than the gaps inside one, so a summary, a warning and its breakdown read as separate things.
+- **Type scale:** row text in lists and tables is 14px; the name and the figure that matters in a row are larger or semibold. 12px (`text-xs`) is for secondary details only.
 - **Colours are tokens:** `text-accent`, `bg-accent-soft`, `ring-accent`, `text-ink`, `bg-canvas`, `border-line` and so on, defined once in `resources/css/app.css` (`@theme`). Never write a raw `teal-600`/`teal-700` or a hex value in a view. Red, amber and green are for meaning only: red means act now. (The meter register's red fraction rollers are the meter's own colour, not an alert.)
 - **Light only:** the app is forced light (`partials/force-light`), so don't write `dark:` classes.
 - **Contrast:** `text-zinc-500` is the faintest colour for text people must read; `zinc-400` is for icons and decoration. Text is never smaller than 12px (`text-xs`).

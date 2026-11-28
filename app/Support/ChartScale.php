@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Support\HtmlString;
+
 /**
  * Axis and label helpers for the server-rendered charts: clean round ticks starting at zero,
  * and one number style per unit (m³, KES, %). Chart geometry only; money totals are computed
@@ -50,6 +52,22 @@ final class ChartScale
             'm3' => self::number($value, $compact, $compact ? 0 : 1).' m³',
             default => self::number($value, $compact, 0),
         };
+    }
+
+    /**
+     * A value for display in a chart, as HTML. Shillings follow the eye button (Hide amounts) like x-ui.money:
+     * the figure with its masked twin, or for an axis tick a short "•••". Other units print as format() does.
+     */
+    public static function html(?float $value, string $unit, bool $tick = false): HtmlString
+    {
+        $text = $tick && $value !== null ? self::tick($value, $unit) : self::format($value, $unit);
+        if ($unit !== 'kes' || $value === null) {
+            return new HtmlString(e($text));
+        }
+
+        return new HtmlString('<span data-money-value>'.e($text).'</span>'.($tick
+            ? '<span data-money-alt aria-hidden="true">•••</span>'
+            : '<span data-money-mask="KES"></span>'));
     }
 
     /** Axis tick text: full below 10,000, compact (12K, 1.2M) above. */

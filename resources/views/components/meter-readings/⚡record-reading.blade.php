@@ -493,7 +493,7 @@ new class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
 
     <x-ui.page-header title="Record meter reading" description="Pick the next meter on the list below, or search for a customer, connection or meter." />
 
@@ -533,7 +533,7 @@ new class extends Component
                     <button
                         type="button"
                         wire:click="selectConnection({{ $connection->id }})"
-                        class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50"
+                        class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-subtle"
                     >
                         <span class="min-w-0">
                             <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $connection->customer->name }}</span>
@@ -574,7 +574,7 @@ new class extends Component
                     <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-amber-200 bg-white">
                         @foreach ($rereads as $job)
                             <li>
-                                <button type="button" wire:click="selectConnection({{ $job->connection_id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                                <button type="button" wire:click="selectConnection({{ $job->connection_id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-subtle">
                                     <span class="min-w-0">
                                         <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $job->customer?->name }}</span>
                                         @if ($address = \App\Models\Connection::usableAddress($job->connection?->address))<span class="block text-sm text-zinc-700 wrap-anywhere">{{ $address }}</span>@endif
@@ -601,11 +601,11 @@ new class extends Component
                         @foreach ($stillToRead as $stop)
                             @if ($stop->zone !== $lastZone)
                                 {{-- A heading each time the zone changes, so the agent sees where one area ends. --}}
-                                <li class="bg-zinc-50 px-4 py-1.5 text-xs font-semibold text-zinc-600" role="presentation">{{ $stop->zone ?: 'No zone' }}</li>
+                                <li class="bg-surface-subtle px-4 py-1.5 text-xs font-semibold text-zinc-600" role="presentation">{{ $stop->zone ?: 'No zone' }}</li>
                                 @php($lastZone = $stop->zone)
                             @endif
                             <li>
-                                <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50">
+                                <button type="button" wire:click="selectConnection({{ $stop->id }})" class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-subtle">
                                     <span class="min-w-0">
                                         <span class="block font-medium text-zinc-900 wrap-anywhere">{{ $stop->customer_name }}</span>
                                         @if ($address = \App\Models\Connection::usableAddress($stop->address))<span class="block text-sm text-zinc-700 wrap-anywhere">{{ $address }}</span>@endif
@@ -691,7 +691,8 @@ new class extends Component
                     </div>
                 </div>
 
-                <div>
+                {{-- Its own row: nine rollers do not fit half a phone's width and ran off the card. --}}
+                <div class="col-span-2">
                     <div class="text-sm text-zinc-500">
                         Previous billing reading
                     </div>
@@ -791,8 +792,7 @@ new class extends Component
         step="0.0001"
         min="0"
         label="Meter reading (m³)"
-        :description="$previousReading !== null ? 'Last billing reading: '.$previousReading : null"
-        placeholder="Number shown on the meter"
+        placeholder="Reading on the dial"
     />
     </div>
 
@@ -827,12 +827,12 @@ new class extends Component
         aria-live="polite"
         class="-mt-2 space-y-2 text-sm"
     >
-        <div class="flex justify-between rounded-lg bg-zinc-50 px-3 py-2">
+        <div class="flex justify-between rounded-lg bg-surface-subtle px-3 py-2">
             <span class="text-zinc-600">Water used since last bill</span>
             <strong class="tabular-nums text-zinc-900"><span x-text="used"></span> m³</strong>
         </div>
         <p x-show="used !== null && used < 0" class="rounded-lg bg-red-50 px-3 py-2 text-red-800">
-            This is lower than the last reading ({{ $previousReading ?? '—' }}). Check the number, or report a replaced or faulty meter.
+            This is lower than the last reading ({{ $previousReading !== null ? \App\Support\Decimal::quantity((string) $previousReading) : '—' }}). Check the number, or report a replaced or faulty meter.
         </p>
         {{-- The same rule as on saving (at least 5 m³ and three times usual), and not while saving has asked already. --}}
         @unless ($errors->has('confirmHighUse'))
@@ -847,12 +847,12 @@ new class extends Component
     {{-- Keyed by meter: the browser kept the last file name in the field on the next meter, though nothing was attached. --}}
     {{-- photoBusy (on the form) covers the shrinking too, which takes a few seconds on a cheap phone: saving then
          stored the reading without its photo, and the late upload landed on the next meter's form. --}}
-    <div class="space-y-2" x-data="{ failed: false }" wire:key="photo-{{ $selectedConnectionId }}">
+    <div class="space-y-2" x-data="{ failed: false }" x-ref="photoField" wire:key="photo-{{ $selectedConnectionId }}">
         <flux:input type="file" accept="image/*" capture="environment"
             :label="Gate::allows('manage') ? 'Photo of the meter (optional)' : 'Photo of the meter (recommended)'"
             :description="Gate::allows('manage') || ! config('sms.bill_review')
                 ? 'Shows the dial clearly; kept with the reading in case it is questioned.'
-                : 'Take one so the bill text goes straight to the customer. Without a photo the text waits for the office to check the reading.'"
+                : 'Take one so the bill text goes straight to the customer.'"
             x-on:change="
                 const file = $event.target.files[0];
                 if (! file) return;
@@ -863,10 +863,19 @@ new class extends Component
                 if ($wire.selectedConnectionId !== forMeter) { photoBusy = false; return; }
                 $wire.upload('photo', upload, () => { photoBusy = false }, () => { photoBusy = false; failed = true });
             " />
-        <p x-show="photoBusy" x-cloak class="text-sm text-zinc-500">Uploading photo…</p>
-        <p x-show="failed" x-cloak class="text-sm text-red-700">The photo did not upload. Check the signal and choose it again.</p>
+        {{-- Where the photo stands, said plainly: uploading, attached, or failed with a way to try again. --}}
+        <p x-show="photoBusy" x-cloak role="status" class="flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2 text-sm font-medium text-zinc-700"><flux:icon.loading class="size-4" /> Uploading the photo…</p>
+        <x-ui.notice variant="error" x-show="failed" x-cloak>
+            The photo did not upload. Check the signal, then try again.
+            <x-slot:actions>
+                <button type="button" class="ba-tap-button rounded-lg border border-red-300 bg-white px-3 font-medium text-red-800" x-on:click="$refs.photoField.querySelector('input[type=file]').click()">Try again</button>
+            </x-slot:actions>
+        </x-ui.notice>
         @if ($photo && method_exists($photo, 'isPreviewable') && $photo->isPreviewable())
-            <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
+            <div x-show="! photoBusy && ! failed" class="flex items-center gap-3">
+                <img src="{{ $photo->temporaryUrl() }}" alt="Meter photo to be saved" class="h-32 rounded-lg border object-cover" />
+                <p role="status" class="flex items-center gap-1.5 text-sm font-medium text-green-800"><flux:icon.check-circle variant="mini" class="size-5" /> Photo attached</p>
+            </div>
         @endif
     </div>
 
@@ -885,8 +894,8 @@ new class extends Component
     @else
         {{-- Folded away so Save sits right under the reading and photo; most meters need no note.
              Keyed by meter so it closes again on the next one; wire:ignore.self keeps it open across replies. --}}
-        <details wire:key="notes-{{ $selectedConnectionId }}" wire:ignore.self @if ($notes !== '' || $errors->has('notes')) open @endif>
-            <summary class="flex min-h-11 cursor-pointer items-center text-sm font-medium text-zinc-700">Add a note (optional)</summary>
+        <details class="group" wire:key="notes-{{ $selectedConnectionId }}" wire:ignore.self @if ($notes !== '' || $errors->has('notes')) open @endif>
+            <summary class="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-zinc-700 [&::-webkit-details-marker]:hidden">Add a note (optional) <flux:icon.chevron-down variant="mini" class="size-4 text-zinc-400 group-open:rotate-180" /></summary>
             <flux:textarea wire:model="notes" rows="2" label="Notes (optional)" />
         </details>
     @endif
@@ -909,6 +918,14 @@ new class extends Component
     @enderror
     @if (! $pendingConfirmation && $readingPurpose === 'BILLING')
         <flux:checkbox wire:model="nextAfterSave" label="Then open the next meter on the list" />
+    @endif
+
+    @if (! $pendingConfirmation && ! $photo && $readingPurpose === 'BILLING' && ! Gate::allows('manage') && config('sms.bill_review'))
+        {{-- Said again where the agent is about to save, not only under the photo field higher up. --}}
+        <p x-show="! photoBusy" class="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <flux:icon.camera variant="mini" class="mt-0.5 size-4 shrink-0" />
+            <span>No photo yet: the customer's bill text will wait for the office to check this reading.</span>
+        </p>
     @endif
 
     @if (! $pendingConfirmation)

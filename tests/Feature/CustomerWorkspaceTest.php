@@ -143,3 +143,43 @@ it('finds customers for the command palette and remembers the ones opened recent
     $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($agent)->getJson(route('admin.customers.lookup', ['q' => 'grace']))->assertForbidden();
 });
+
+it('goes straight from adding a customer to adding their water connection and meter', function () {
+    $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->actingAs($admin);
+
+    $list = Livewire::test('admin.customers.manage-customers')
+        ->call('createCustomer')->set('name', 'Kilaon Bass')->set('phone', '0712345678')->call('saveCustomer')->assertHasNoErrors();
+    $customer = Customer::query()->where('name', 'Kilaon Bass')->sole();
+    $list->assertRedirect(route('admin.billing.accounts.show', ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection', 'new' => 1]));
+
+    // The page opens on the Connections tab with the form open and a word on what comes next.
+    $this->get(route('admin.billing.accounts.show', ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection', 'new' => 1]))->assertOk();
+    Livewire::test('admin.customers.customer-connections', ['customerId' => $customer->id, 'openForm' => true, 'justAdded' => true])
+        ->assertSet('showConnectionForm', true)
+        ->assertSee('Kilaon Bass was added as '.$customer->customer_number.'. Now add their water connection and meter below')
+        ->set('meterNumber', 'KB-METER-1')->set('initialReading', '0')->call('saveConnection')->assertHasNoErrors()
+        ->assertSet('showConnectionForm', false)->assertDontSee('Now add their water connection');
+    expect($customer->connections()->sole()->meterInstallations()->sole()->meter->meter_number)->toBe('KB-METER-1');
+
+    // Until then, the customer page offers the same step from its "No water connection yet" warning.
+    $other = Customer::create(['customer_number' => 'CUS-NOCON', 'name' => 'No Connection Yet', 'status' => 'ACTIVE']);
+    $this->get(route('admin.billing.accounts.show', $other))->assertOk()
+        ->assertSee('No water connection yet.')->assertSee('Add connection and meter')
+        ->assertSee(route('admin.billing.accounts.show', ['customer' => $other->id, 'tab' => 'connections', 'add' => 'connection']));
+    Livewire::test('admin.customers.customer-connections', ['customerId' => $other->id])->assertSet('showConnectionForm', false);
+});
+
+it('reads the customer page top to bottom: who, where the account and water stand, and what to do', function () {
+    $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $customer = Customer::create(['customer_number' => 'CUS-HEAD', 'name' => 'Header Customer', 'status' => 'ACTIVE', 'phone' => '0712345678', 'email' => 'header@example.invalid']);
+    Connection::create(['connection_number' => 'CON-HEAD', 'customer_id' => $customer->id, 'status' => 'DISCONNECTED', 'connected_at' => '2026-01-01']);
+
+    $this->actingAs($admin)->get(route('admin.billing.accounts.show', $customer))->assertOk()
+        ->assertSeeInOrder(['Header Customer', 'CUS-HEAD', 'Water off: disconnected', 'More details', 'header@example.invalid', 'Account balance', 'Overdue', 'Last payment', 'Record payment'])
+        // On a phone four tabs stay in the row and the others sit under More.
+        ->assertSee('max-md:hidden', false)->assertSee('aria-haspopup="true"', false);
+
+    // The customer list folds its filters behind one button below laptop width.
+    $this->get(route('admin.customers.index'))->assertOk()->assertSee('Filters and sort')->assertSee('aria-controls="customer-filters"', false);
+});
