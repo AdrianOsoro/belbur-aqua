@@ -86,7 +86,7 @@ final class ReadingRound
     public static function notDoneMessage(CarbonInterface $month, string $action): string
     {
         return ucfirst($action).' '.self::month($month)->format('F Y').' is allowed from '.self::doneFrom($month)->format('j F')
-            .', when the reading round is done (reading day: Settings → Collections and billing). Until then, record readings or estimate single meters.';
+            .', when its reading round ends. Until then, record readings or estimate single meters. The reading day is set in Settings, under Collections and billing.';
     }
 
     private static function month(CarbonInterface $month): CarbonImmutable

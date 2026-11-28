@@ -162,10 +162,11 @@ it('holds bill texts for review, then sends them with the latest figures unless 
     $this->actingAs($this->admin);
 
     $page = Livewire::test('admin.billing.billing-run')->set('month', '2026-11')
-        ->assertSee('Bill texts to review · 2')->assertSee('Arrears KES 1,200.00');
+        ->assertSee('2 bill texts for November 2026 are waiting for approval.');
     $peterText = SmsMessage::query()->where('customer_id', $this->peter->id)->where('kind', 'bill_issued')->sole();
-    $page->call('editText', $peterText->id)->set('textBody', 'Dear Peter, your November bill is ready.')->call('saveText')
-        ->call('sendTexts')->assertDispatched('toast')->assertDontSee('Bill texts to review');
+    Livewire::test('admin.messages.bill-texts')->set('month', '2026-11')->assertSee('Arrears KES 1,200.00')
+        ->call('edit', $peterText->id)->set('editBody', 'Dear Peter, your November bill is ready.')->call('saveEdit')->assertHasNoErrors();
+    $page->call('sendTexts')->assertDispatched('toast')->assertDontSee('waiting for approval');
 
     $jane = SmsMessage::query()->where('customer_id', $this->jane->id)->where('kind', 'bill_issued')->sole();
     expect($jane->status)->toBe('LOGGED')
@@ -180,7 +181,8 @@ it('skips a held text when the admin says so', function () {
     $held = SmsMessage::query()->where('status', 'HELD')->sole();
     $this->actingAs($this->admin);
 
-    Livewire::test('admin.billing.billing-run')->set('month', '2026-11')->call('skipText', $held->id)->assertDontSee('Bill texts to review');
+    Livewire::test('admin.messages.bill-texts')->set('month', '2026-11')->call('skip', $held->id);
+    Livewire::test('admin.billing.billing-run')->set('month', '2026-11')->assertDontSee('waiting for approval');
 
     expect($held->fresh())->status->toBe('SKIPPED')->error->toContain('skipped by')
         ->and(app(Messenger::class)->release([$held->fresh()]))->toBe(0);

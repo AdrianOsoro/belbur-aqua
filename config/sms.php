@@ -39,7 +39,9 @@ return [
     'templates' => [
         // Every text opens "Belbur Aqua: {name}," so customers learn to trust that opening (fake M-Pesa payment
         // texts are common) and know at once who it is from (UX copy review, 16 Nov 2026).
-        'bill_issued' => 'Belbur Aqua: {name}, here is your {month} water bill{estimated}. Meter {meter} read {curr} (last {prev}), used {used} m3. '
+        // {reading}: "Meter 2310 read 1245 (last 1233), used 12 m3." or, for an estimate, "Meter 2310 was not read: estimated use 5.2 m3."
+        // (An estimated bill once said the meter "read 44.41" when nobody had read it.) With nothing to pay, the "Pay by" sentence goes.
+        'bill_issued' => 'Belbur Aqua: {name}, here is your {month} water bill{estimated}. {reading} '
             .'Bill KES {bill}{paid}. {balance}. Pay by {due} to M-Pesa {pay}. Queries: {phone}',
         // {balance_text}: "You now owe KES 1,250.00", "Your account is fully paid" or "You have KES 500.00 credit".
         // {ref}: how it was paid and its reference, "M-Pesa UKS7Q2B9XZ" or "cash" ("ref Cash" read oddly).

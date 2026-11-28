@@ -89,7 +89,7 @@ final class Settings
         'sms.send.interruption_notice' => ['group' => 'messages', 'label' => 'Text affected customers about supply interruptions', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.supply_restored' => ['group' => 'messages', 'label' => 'Text them again when supply is restored', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.templates.bill_issued' => ['group' => 'messages', 'label' => 'Bill text', 'type' => 'template', 'rules' => ['required', 'string', 'max:640'],
-            'placeholders' => ['{month}', '{estimated}', '{meter}', '{prev}', '{curr}', '{used}', '{charge}', '{standing}', '{bill}', '{paid}', '{balance}', '{arrears}', '{total}', '{due}']],
+            'placeholders' => ['{month}', '{estimated}', '{reading}', '{meter}', '{prev}', '{curr}', '{used}', '{charge}', '{standing}', '{bill}', '{paid}', '{balance}', '{arrears}', '{total}', '{due}']],
         'sms.templates.payment_received' => ['group' => 'messages', 'label' => 'Payment receipt text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],
             'placeholders' => ['{amount}', '{ref}', '{date}']],
         'sms.templates.overdue_reminder' => ['group' => 'messages', 'label' => 'Overdue reminder text', 'type' => 'template', 'rules' => ['required', 'string', 'max:480'],

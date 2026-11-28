@@ -1839,7 +1839,7 @@ it('refuses a fee typed as "1e3" on its field, without an error page', function 
         ->set('standardFee', $typed)->assertOk()->call('reviewServiceFee')->assertHasErrors('standardFee')->assertNotDispatched('modal-show');
 })->with(['1e3', ' 500']);
 
-it('reopens a re-edited text on the billing run with today\'s figures after a payment', function () {
+it('reopens a re-edited text on Bill texts with today\'s figures after a payment', function () {
     config(['sms.bill_review' => true]);
     $installation = ($this->installation)();
     $bill = ($this->billOn)($installation, '2026-10-01', '15', '2026-11-19');
@@ -1849,7 +1849,7 @@ it('reopens a re-edited text on the billing run with today\'s figures after a pa
     app(PaymentService::class)->recordAndAllocate($installation->connection->customer, null, '500.00', 'CASH', now(), $this->admin, 'R36-BR');
 
     $fresh = Messenger::plain(app(CustomerNotifications::class)->billBody($bill->fresh()));
-    Livewire::test('admin.billing.billing-run')->call('editText', $text->id)->assertSet('textBody', $fresh)->assertDispatched('toast', type: 'info');
+    Livewire::test('admin.messages.bill-texts')->call('edit', $text->id)->assertSet('editBody', $fresh)->assertDispatched('toast', type: 'info');
 });
 
 it('sends only the newest of several STOP and START confirmations held by a pause', function () {

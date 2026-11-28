@@ -33,12 +33,6 @@ new class extends Component
 
     public string $reason = '';
 
-    /** The held bill text being edited, and its new wording. */
-    #[\Livewire\Attributes\Locked]
-    public ?int $editingTextId = null;
-
-    public string $textBody = '';
-
     /** Zone to print or export bills for; empty means every zone. */
     public string $zone = '';
 
@@ -47,18 +41,26 @@ new class extends Component
 
     public function mount(): void
     {
+        // Texts whose bill's due date passed can no longer go: as on Bill texts, they leave the list.
+        \App\Sms\Messenger::skipPastDueHeld();
         if (! $this->validMonth($this->month)) {
             $this->month = $this->defaultMonth();
         }
     }
 
     /**
-     * Until this month's reading day, the month still being finished is last month (while it is open);
-     * after it, this month.
+     * The month readings are being taken for; but in the first week after last month's round ended, last month
+     * while it waits to be closed (on the reading day the page opened the new month, with no bills and every
+     * meter "missing", and last month was out of sight). Older months waiting are shown as a notice.
      */
     private function defaultMonth(): string
     {
-        return ReadingRound::openMonth()->format('Y-m');
+        $open = ReadingRound::openMonth();
+        $previous = $open->subMonthNoOverflow();
+        $waiting = collect(app(BillingRun::class)->readyToClose())->contains(fn (CarbonImmutable $month) => $month->format('Y-m') === $previous->format('Y-m'));
+        $recent = BusinessDate::today()->lessThan(ReadingRound::doneFrom($previous)->addDays(7));
+
+        return ($waiting && $recent ? $previous : $open)->format('Y-m');
     }
 
     public function updatedMonth(): void
@@ -80,51 +82,11 @@ new class extends Component
         $this->dispatch('toast', message: $this->period()->format('F Y').' is closed. Its bills can no longer change.', type: 'success');
     }
 
-    /** The text as the edit box loaded it. */
-    #[\Livewire\Attributes\Locked]
-    public string $textOriginal = '';
-
-    /** When the edit box loaded the figures: the edit is dated then, so a payment while it was open is noticed. */
-    #[\Livewire\Attributes\Locked]
-    public string $textOpenedAt = '';
-
-    public function editText(int $messageId, \App\Sms\HeldBillTexts $texts): void
-    {
-        $opened = $texts->open($this->heldTexts(), $messageId);
-        if ($opened === null) {
-            $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
-
-            return;
-        }
-        $opened['reset'] && $this->dispatch('toast', type: 'info', message: \App\Sms\HeldBillTexts::RESET_MESSAGE);
-        [$this->editingTextId, $this->textBody, $this->textOriginal, $this->textOpenedAt] = [$opened['id'], $opened['body'], $opened['body'], $opened['openedAt']];
-    }
-
-    public function saveText(\App\Sms\HeldBillTexts $texts): void
-    {
-        \App\Support\Staff::admin(Auth::user());
-        $this->validate(['textBody' => \App\Sms\HeldBillTexts::rules()]);
-        $result = $texts->save(Auth::user(), $this->heldTexts(), (int) $this->editingTextId, $this->textOriginal, $this->textOpenedAt, $this->textBody);
-        $this->reset('editingTextId', 'textBody', 'textOriginal', 'textOpenedAt');
-        if ($result !== \App\Sms\HeldBillTexts::SAVED) {
-            $this->dispatch('toast', type: 'warning', message: $result === \App\Sms\HeldBillTexts::CHANGED
-                ? \App\Sms\HeldBillTexts::CHANGED_MESSAGE : 'That text was already dealt with by someone else (sent or skipped).');
-        }
-    }
-
-    public function skipText(int $messageId, \App\Sms\HeldBillTexts $texts): void
-    {
-        if (! $texts->skip(Auth::user(), $this->heldTexts(), $messageId, 'reviewing bill texts')) {
-            $this->dispatch('toast', type: 'warning', message: 'That text was already dealt with by someone else (sent or skipped).');
-        }
-    }
-
     /** Up to the newest text the page showed: ones arriving while the dialog was open were sent too, unseen. */
     public function sendTexts(\App\Sms\Messenger $messenger, ?int $upTo = null): void
     {
         \App\Support\Staff::admin(Auth::user());
         $sent = $messenger->release($this->heldTexts()->when($upTo !== null, fn ($q) => $q->where('id', '<=', $upTo))->orderBy('id')->get());
-        $this->reset('editingTextId', 'textBody');
         Flux::modal('confirm-send-texts')->close();
         // What happened, as on Bill texts: approved is not always sent (paused, test week).
         $outcome = \App\Sms\HeldBillTexts::approvalOutcome();
@@ -258,7 +220,10 @@ new class extends Component
             'summary' => $summary,
             'missing' => $run->missingReadings($period, includeDisconnected: true),
             'estimatedBills' => $run->estimatedBills($period),
-            'heldTexts' => $this->heldTexts()->with('customer:id,name,customer_number')->orderBy('id')->paginate(25, pageName: 'textsPage'),
+            'heldCount' => $this->heldTexts()->count(),
+            'heldFirstDue' => DB::table('bills')->whereIn('id', $this->heldTexts()->select('subject_id'))->min('due_date'),
+            'heldElsewhere' => $run->heldTextsByMonth()->reject(fn ($row) => substr((string) $row->period, 0, 10) === $period->toDateString())->values(),
+            'readyToClose' => collect($run->readyToClose())->reject(fn (CarbonImmutable $month) => $month->format('Y-m') === $period->format('Y-m'))->values(),
             'zones' => DB::table('bills')->join('connections', 'connections.id', '=', 'bills.connection_id')
                 ->whereDate('bills.billing_period', $period->toDateString())->whereNotNull('connections.zone')
                 ->distinct()->orderBy('connections.zone')->pluck('connections.zone'),
@@ -296,11 +261,29 @@ new class extends Component
         </x-slot:actions>
     </x-ui.page-header>
 
+    @foreach ($readyToClose as $waitingMonth)
+        <x-ui.notice variant="warning">
+            <strong>{{ $waitingMonth->format('F Y') }} is ready to close.</strong> Its reading round is over: estimate any meters still unread, check its bill texts, then close it.
+            <x-slot:actions><flux:button size="sm" :href="route('admin.billing.run', ['month' => $waitingMonth->format('Y-m')])" wire:navigate>Open {{ $waitingMonth->format('F Y') }}</flux:button></x-slot:actions>
+        </x-ui.notice>
+    @endforeach
+    @if ($heldElsewhere->isNotEmpty())
+        <x-ui.notice variant="info">
+            Bill texts are also waiting for approval for {{ $heldElsewhere->map(fn ($row) => CarbonImmutable::parse(substr((string) $row->period, 0, 10))->format('F Y').' ('.$row->texts.', first due '.CarbonImmutable::parse($row->first_due)->format('j M').')')->join(', ', ' and ') }}.
+            <x-slot:actions><flux:button size="sm" :href="route('admin.messages.bills')" wire:navigate>Review texts</flux:button></x-slot:actions>
+        </x-ui.notice>
+    @endif
+
     <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <x-ui.stat label="Status"><x-ui.status-badge :status="$summary['status'] === 'CLOSED' ? 'CLOSED' : 'OPEN'" /></x-ui.stat>
         <x-ui.stat label="Bills issued">{{ number_format($summary['bills']) }}</x-ui.stat>
         <x-ui.stat label="Total billed" class="col-span-2 lg:col-span-1"><x-ui.money :amount="(string) ($summary['total_charges'])" /></x-ui.stat>
-        <x-ui.stat label="Connections missing a reading" :tone="$summary['missing_readings'] > 0 ? 'warning' : null">{{ number_format($summary['missing_readings']) }}</x-ui.stat>
+        {{-- While the round runs these are simply not read yet: orange on its first day (118 "missing") alarmed for nothing. --}}
+        @if ($summary['status'] !== 'CLOSED' && ! $roundDone)
+            <x-ui.stat label="Still to read" :hint="'Round ends '.\App\Support\ReadingRound::doneFrom($periodDate)->subDay()->format('j M')">{{ number_format($summary['missing_readings']) }}</x-ui.stat>
+        @else
+            <x-ui.stat label="Connections missing a reading" :tone="$summary['missing_readings'] > 0 ? 'warning' : null">{{ number_format($summary['missing_readings']) }}</x-ui.stat>
+        @endif
         <x-ui.stat label="Bills on estimated readings" :tone="$summary['estimated'] > 0 ? 'warning' : null" :highlight="$summary['estimated'] > 0">{{ number_format($summary['estimated']) }}</x-ui.stat>
     </div>
 
@@ -393,9 +376,10 @@ new class extends Component
             {{ $missing->links() }}
             @php($estimateConnection = $estimatingConnectionId ? \App\Models\Connection::query()->with('customer:id,name,customer_number')->find($estimatingConnectionId) : null)
             @php($estimatePreview = $estimateConnection ? app(\App\Services\EstimationService::class)->preview($estimateConnection, $periodDate) : null)
-            <x-ui.confirm name="confirm-estimate-one" title="Bill {{ $estimateConnection?->connection_number }} on an estimate?" action="confirmEstimate" confirmLabel="Issue estimated bill">
+            <x-ui.confirm name="confirm-estimate-one" title="Estimate {{ $estimateConnection?->customer?->name ?? 'this customer' }}'s {{ $periodLabel }} bill?" action="confirmEstimate" confirmLabel="Issue estimated bill">
                 <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                     <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $estimateConnection?->customer?->name }} · {{ $estimateConnection?->customer?->customer_number }}</dd>
+                    <dt class="text-zinc-500">Connection</dt><dd>{{ $estimateConnection?->connection_number }}</dd>
                     <dt class="text-zinc-500">Month</dt><dd>{{ $periodLabel }}</dd>
                     @if ($estimatePreview !== null && ! isset($estimatePreview['error']))
                         <dt class="text-zinc-500">Basis</dt><dd>{{ $estimatePreview['basis'] }}</dd>
@@ -410,56 +394,22 @@ new class extends Component
         @endif
     </section>
 
-    @if ($heldTexts->total() > 0)
-        <section class="space-y-3 rounded-xl border border-sky-300 p-5" aria-labelledby="bill-texts">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                    <flux:heading level="2" id="bill-texts" size="lg">Bill texts to review · {{ number_format($heldTexts->total()) }}</flux:heading>
-                    <flux:text class="mt-1">Check the wording, edit or skip any, then send. Texts you have not edited are refreshed with each account's latest balance when sent.
-                        <a class="font-medium text-accent underline" href="{{ route('admin.messages.bills', ['month' => $month]) }}" wire:navigate>Open the approval inbox</a>, which shows each reading next to the meter's usual use and marks the ones to check.</flux:text>
-                </div>
+    {{-- One line, not every text in full: 16 texts made the page 22,000px tall on a phone with Close month at
+         the bottom, and Bill texts shows them better (why each was held, the reading beside the meter's usual use). --}}
+    @if ($heldCount > 0)
+        <x-ui.notice variant="warning">
+            <strong>{{ number_format($heldCount) }} bill {{ Str::plural('text', $heldCount) }} for {{ $periodLabel }} {{ $heldCount === 1 ? 'is' : 'are' }} waiting for approval.</strong>
+            @if ($heldFirstDue) A text not sent by its bill's due date is dropped: the first is due {{ CarbonImmutable::parse($heldFirstDue)->format('j M Y') }}.@endif
+            <x-slot:actions>
+                <flux:button size="sm" :href="route('admin.messages.bills', ['month' => $month])" wire:navigate>Review texts</flux:button>
                 <flux:modal.trigger name="confirm-send-texts">
-                    <flux:button variant="primary" icon="paper-airplane">Send all {{ number_format($heldTexts->total()) }}</flux:button>
+                    <flux:button size="sm" variant="primary" icon="paper-airplane">Send all {{ number_format($heldCount) }}</flux:button>
                 </flux:modal.trigger>
-            </div>
-            <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldTexts->total()) }} bill {{ \Illuminate\Support\Str::plural('text', $heldTexts->total()) }}?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
-                <p>Every bill text for {{ $periodLabel }} still waiting is sent now. Texts cannot be recalled once sent.</p>
-            </x-ui.confirm>
-            <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
-                <table class="ba-table ba-table-stack w-full text-sm">
-                    <thead><tr><th scope="col">Customer</th><th scope="col">Message</th><th scope="col">Size</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-                    <tbody>
-                        @foreach ($heldTexts as $text)
-                            <tr class="align-top" wire:key="held-{{ $text->id }}">
-                                <td data-label="Customer" class="ba-stack-title">{{ $text->customer?->name }}<div class="text-xs text-zinc-500">{{ $text->phone }}</div></td>
-                                <td class="whitespace-normal sm:min-w-72 max-sm:!block max-sm:!text-left">
-                                    @if ($editingTextId === $text->id)
-                                        <form wire:submit="saveText" class="space-y-2">
-                                            <flux:textarea wire:model="textBody" rows="6" />
-                                            <div class="flex gap-2"><flux:button type="submit" size="sm" variant="primary">Save</flux:button><flux:button type="button" size="sm" variant="ghost" wire:click="$set('editingTextId', null)">Cancel</flux:button></div>
-                                        </form>
-                                    @else
-                                        <div class="whitespace-pre-line">{{ $text->body }}</div>
-                                        @if ($text->edited_at)<div class="text-xs text-zinc-500">Edited</div>
-                                            {{-- (As Bill texts flags it: the old wording above no longer matches the account.) --}}
-                                            @if ($text->customer_id && \App\Queries\BillTextInbox::accountChangedSince((int) $text->customer_id, $text->edited_at))<div class="text-xs font-medium text-amber-800">The account changed since this was edited: Edit to see today's figures.</div>@endif
-                                        @endif
-                                    @endif
-                                </td>
-                                <td data-label="Size" class="text-xs text-zinc-600">{{ mb_strlen($text->body) }} chars · {{ \App\Sms\MessageTemplate::parts($text->body) }} SMS</td>
-                                <td class="ba-table-actions text-right">
-                                    <div class="flex justify-end gap-2">
-                                        <flux:button size="sm" variant="ghost" wire:click="editText({{ $text->id }})">Edit</flux:button>
-                                        <flux:button size="sm" variant="ghost" wire:click="skipText({{ $text->id }})">Skip</flux:button>
-                                    </div>
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-            {{ $heldTexts->links() }}
-        </section>
+            </x-slot:actions>
+        </x-ui.notice>
+        <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldCount) }} bill {{ Str::plural('text', $heldCount) }}?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
+            <p>Every bill text for {{ $periodLabel }} still waiting is sent now, with each account's latest balance unless you edited it. Texts cannot be recalled once sent.</p>
+        </x-ui.confirm>
     @endif
 
     @if ($estimatedBills->total() > 0)
@@ -518,6 +468,9 @@ new class extends Component
                 </dl>
                 @if ($summary['missing_readings'] > 0)
                     <p class="font-medium text-amber-800">Those meters will get no bill for {{ $periodLabel }}.</p>
+                @endif
+                @if ($heldCount > 0)
+                    <x-ui.notice variant="warning">{{ number_format($heldCount) }} bill {{ Str::plural('text', $heldCount) }} for {{ $periodLabel }} {{ $heldCount === 1 ? 'has' : 'have' }} not been sent. Closing does not send {{ $heldCount === 1 ? 'it' : 'them' }}: approve or skip {{ $heldCount === 1 ? 'it' : 'them' }} on Bill texts before the due date.</x-ui.notice>
                 @endif
                 <p>Once closed, the month's bills are frozen. Later corrections go in as account adjustments.</p>
             </x-ui.confirm>
