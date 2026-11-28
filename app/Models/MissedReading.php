@@ -32,6 +32,14 @@ class MissedReading extends Model
     /** Reasons the customer can fix; they are texted asking for access. */
     public const ACCESS_PROBLEMS = ['GATE_LOCKED', 'METER_COVERED', 'DOG', 'CUSTOMER_REFUSED'];
 
+    /** What the "meter not reached" text asks of the customer, for each access problem (one SMS part in all). */
+    public const CUSTOMER_ASKS = [
+        'GATE_LOCKED' => 'The gate was locked: please let us in next time',
+        'METER_COVERED' => 'It was covered: please clear it for next time',
+        'DOG' => 'Please tie up your dog when we next visit',
+        'CUSTOMER_REFUSED' => 'Please let us in when we next visit',
+    ];
+
     protected $fillable = ['connection_id', 'meter_installation_id', 'billing_period', 'reason', 'notes', 'photo_path', 'reported_by'];
 
     protected function casts(): array

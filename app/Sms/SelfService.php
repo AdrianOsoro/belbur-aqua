@@ -127,7 +127,9 @@ final class SelfService
             default => 'your account is fully paid. Thank you.',
         };
 
-        return 'Belbur Aqua '.$customer->customer_number.': '.$state;
+        // The same opening as every other text ("Belbur Aqua: Mary,"), with the number, since one phone can
+        // ask for several accounts.
+        return 'Belbur Aqua: '.CustomerNotifications::firstName($customer).' ('.$customer->customer_number.'), '.$state;
     }
 
     /** @return Collection<int, Customer> active customers whose phone (or second phone) is this number (at most $limit) */

@@ -65,7 +65,7 @@ it('points out a disconnected customer who has paid up', function () {
 
 it('texts the customer when the agent could not reach the meter, but not for a broken meter', function () {
     app(MissedReadingService::class)->report($this->installation, Carbon::parse('2026-11-01'), 'GATE_LOCKED', $this->agent);
-    expect(SmsMessage::query()->where('kind', 'missed_reading')->first()->body)->toContain('gate locked');
+    expect(SmsMessage::query()->where('kind', 'missed_reading')->first()->body)->toContain('The gate was locked: please let us in next time')->not->toContain('nobody home');
 
     app(MissedReadingService::class)->report($this->installation, Carbon::parse('2026-11-01'), 'METER_BROKEN', $this->agent);
     expect(SmsMessage::query()->where('kind', 'missed_reading')->count())->toBe(1);

@@ -193,8 +193,10 @@ final class CustomerNotifications
     {
         return $this->render('payment_received', $payment->customer()->firstOrFail(), [
             '{amount}' => Decimal::format((string) $payment->amount),
-            // A cash payment has no reference: its 40-character payment number cost a second SMS part.
-            '{ref}' => $payment->transaction_reference ?? Payment::methodLabel($payment->method),
+            // How it was paid, and the M-Pesa or bank reference if any: "M-Pesa UKS7Q2B9XZ", "cash".
+            '{ref}' => $payment->transaction_reference !== null
+                ? Payment::methodLabel($payment->method).' '.$payment->transaction_reference
+                : strtolower(Payment::methodLabel($payment->method)),
             '{date}' => $payment->paid_at->timezone(BusinessDate::timezone())->format('j M Y'),
         ]);
     }
@@ -317,7 +319,7 @@ final class CustomerNotifications
     public function missedReading(Customer $customer, MissedReading $missed): void
     {
         $this->safely('missed_reading', function () use ($customer, $missed) {
-            $body = $this->render('missed_reading', $customer, ['{reason}' => strtolower(MissedReading::label($missed->reason))]);
+            $body = $this->render('missed_reading', $customer, ['{reason}' => MissedReading::CUSTOMER_ASKS[$missed->reason] ?? 'Please let us in when we next visit']);
             $this->messenger->queue($customer, 'missed_reading', $body, 'missed:'.$missed->meter_installation_id.':'.$missed->billing_period->format('Y-m'));
         });
     }
@@ -413,7 +415,7 @@ final class CustomerNotifications
     }
 
     /** The first word of the customer's name ("Mary" for "Mary Wanjiku Kamau"), as texts address them. */
-    private static function firstName(Customer $customer): string
+    public static function firstName(Customer $customer): string
     {
         $first = (string) strtok(trim((string) $customer->name), ' /,');
 

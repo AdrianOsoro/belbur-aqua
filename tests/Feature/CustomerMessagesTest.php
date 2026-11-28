@@ -5,13 +5,16 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MissedReading;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use App\Sms\AfricasTalkingGateway;
+use App\Sms\CustomerNotifications;
 use App\Sms\MessageTemplate;
+use App\Sms\Messenger;
 use App\Sms\PhoneNumber;
 use App\Sms\SmsGateway;
 use Carbon\Carbon;
@@ -62,7 +65,7 @@ it('texts the customer when a bill is issued, logging it while no provider is se
     $message = SmsMessage::query()->sole();
     expect($message->kind)->toBe('bill_issued')->and($message->subject)->toBe('bill:'.$bill->id)
         ->and($message->phone)->toBe('+254712345678')->and($message->status)->toBe('LOGGED')
-        ->and($message->body)->toBe('Belbur Aqua: Texted, your October 2026 water bill. Meter SMS-M-1 read 10 (last 0), used 10 m3. Bill KES 600.00. '
+        ->and($message->body)->toBe('Belbur Aqua: Texted, here is your October 2026 water bill. Meter SMS-M-1 read 10 (last 0), used 10 m3. Bill KES 600.00. '
             .'TOTAL DUE KES 600.00. Pay by 5 Nov 2026 to M-Pesa Paybill 522533, Account 8104670#SMS1. Queries: 0720000000')
         // Plain characters only, and 2 parts (owner, 15 Nov 2026), not the 3 the old wording took.
         ->and(MessageTemplate::parts($message->body))->toBe((int) ceil(mb_strlen($message->body) / 153))
@@ -86,7 +89,7 @@ it('thanks the customer for a payment once, even when the payment is retried', f
     $pay();
 
     expect(SmsMessage::query()->where('kind', 'payment_received')->sole()->body)
-        ->toBe('Belbur Aqua: Texted, we received your payment of KES 600.00 (ref QK12AB34CD, 20 Nov 2026). Your account is fully paid. Thank you.');
+        ->toBe('Belbur Aqua: Texted, we received your payment of KES 600.00 (M-Pesa QK12AB34CD, 20 Nov 2026). Your account is fully paid. Thank you.');
 });
 
 it('can switch a kind of message off', function () {
@@ -176,4 +179,20 @@ it('records what each text is about as columns, from its subject, and fills them
     (require database_path('migrations/2026_12_03_000000_add_subject_columns_to_sms_messages.php'))->backfill();
     expect([$plain->fresh()->subject_type, $plain->fresh()->subject_id])->toBe(['bill', 41])
         ->and([$corrected->fresh()->subject_type, $corrected->fresh()->subject_id])->toBe(['bill_correction', 41]);
+});
+
+it('keeps the leak alert and every meter-not-reached text to one SMS part, and never quotes the agent', function () {
+    $customer = Customer::create(['name' => 'Christopher Kiprotich', 'phone' => '0712345678', 'status' => 'ACTIVE']);
+    $notifications = app(CustomerNotifications::class);
+    $render = (new ReflectionClass($notifications))->getMethod('render');
+
+    $texts = [$render->invoke($notifications, 'leak_alert', $customer, ['{used}' => '164', '{month}' => 'September 2026', '{usual}' => '19'])];
+    foreach (MissedReading::ACCESS_PROBLEMS as $reason) {
+        $texts[] = $render->invoke($notifications, 'missed_reading', $customer, ['{reason}' => MissedReading::CUSTOMER_ASKS[$reason]]);
+    }
+
+    foreach ($texts as $text) {
+        expect(MessageTemplate::parts(Messenger::plain($text, false)))->toBe(1)
+            ->and($text)->not->toContain('refused')->not->toContain('dangerous');
+    }
 });
