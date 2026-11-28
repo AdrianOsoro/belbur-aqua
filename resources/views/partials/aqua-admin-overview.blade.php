@@ -29,7 +29,17 @@
             <span class="text-sm text-zinc-500">{{ $checklist === [] ? 'Nothing waiting' : count($checklist).' to do' }}</span>
         </div>
         @if ($checklist === [])
-            <p class="px-4 py-4 text-sm text-zinc-600">Nothing needs you right now. Readings, payments and texts are up to date.</p>
+            {{-- Unread meters reach the list only near the end of the round, so say the round is still going
+                 instead of calling readings up to date while the meters card below shows them unread. --}}
+            <p class="px-4 py-4 text-sm text-zinc-600">
+                @if ($readingsExpected > $readingsDone)
+                    Nothing urgent. The {{ $month->format('F') }} reading round is under way:
+                    {{ number_format($readingsExpected - $readingsDone) }} {{ $readingsExpected - $readingsDone === 1 ? 'meter' : 'meters' }}
+                    to read by {{ \App\Support\ReadingRound::doneFrom($month)->format('j M') }}.
+                @else
+                    Nothing urgent. Every meter is read for {{ $month->format('F') }}.
+                @endif
+            </p>
         @else
             <ul class="divide-y divide-zinc-100">
                 @foreach ($checklist as $item)

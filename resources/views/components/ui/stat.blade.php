@@ -43,7 +43,9 @@
     <div {{ $attributes->class($classes) }}>
 @endif
         <span class="block text-sm text-zinc-500">{{ $label }}</span>
-        <span @class(['block font-semibold', $figure, 'mt-2 text-2xl' => $large, 'mt-1 text-xl' => ! $large])>{{ $slot }}</span>
+        {{-- An amount may break after "KES" when the tile is narrow: on a phone, two tiles to a row, "KES 49,272.00"
+             ran past the tile's border. The figure itself never breaks. --}}
+        <span @class(['block font-semibold [&_.whitespace-nowrap]:whitespace-normal', $figure, 'mt-2 text-2xl' => $large, 'mt-1 text-xl' => ! $large])>{{ $slot }}</span>
         @if ($delta)
             {{-- Arrow for the direction, colour for whether that is good: never colour alone. --}}
             <span @class(['mt-1 flex items-center gap-1 text-xs font-medium', 'text-green-700' => $deltaTone === 'good', 'text-red-700' => $deltaTone === 'bad', 'text-zinc-600' => ! in_array($deltaTone, ['good', 'bad'], true)])>

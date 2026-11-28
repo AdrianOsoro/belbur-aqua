@@ -181,7 +181,7 @@ it('moves on to the next meter on the walk list after saving a reading', functio
         ->assertSee('Saved 15 m³ (5.0 m³ used) for')
         ->assertDispatched('reading-form-opened')->assertDispatched('reading-saved')
         // Agents are told what a missing photo costs: the bill text waits for the office.
-        ->assertSee('Without a photo the text waits for the office');
+        ->assertSee("No photo yet: the customer's bill text will wait for the office to check this reading.", false);
 });
 
 it('moves on to the next job, the next reconnection and the next M-Pesa payment after dealing with one', function () {

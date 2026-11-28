@@ -691,7 +691,8 @@ new class extends Component
                     </div>
                 </div>
 
-                <div>
+                {{-- Its own row: nine rollers do not fit half a phone's width and ran off the card. --}}
+                <div class="col-span-2">
                     <div class="text-sm text-zinc-500">
                         Previous billing reading
                     </div>
@@ -791,8 +792,7 @@ new class extends Component
         step="0.0001"
         min="0"
         label="Meter reading (m³)"
-        :description="$previousReading !== null ? 'Last billing reading: '.$previousReading : null"
-        placeholder="Number shown on the meter"
+        placeholder="Reading on the dial"
     />
     </div>
 
@@ -832,7 +832,7 @@ new class extends Component
             <strong class="tabular-nums text-zinc-900"><span x-text="used"></span> m³</strong>
         </div>
         <p x-show="used !== null && used < 0" class="rounded-lg bg-red-50 px-3 py-2 text-red-800">
-            This is lower than the last reading ({{ $previousReading ?? '—' }}). Check the number, or report a replaced or faulty meter.
+            This is lower than the last reading ({{ $previousReading !== null ? \App\Support\Decimal::quantity((string) $previousReading) : '—' }}). Check the number, or report a replaced or faulty meter.
         </p>
         {{-- The same rule as on saving (at least 5 m³ and three times usual), and not while saving has asked already. --}}
         @unless ($errors->has('confirmHighUse'))
@@ -852,7 +852,7 @@ new class extends Component
             :label="Gate::allows('manage') ? 'Photo of the meter (optional)' : 'Photo of the meter (recommended)'"
             :description="Gate::allows('manage') || ! config('sms.bill_review')
                 ? 'Shows the dial clearly; kept with the reading in case it is questioned.'
-                : 'Take one so the bill text goes straight to the customer. Without a photo the text waits for the office to check the reading.'"
+                : 'Take one so the bill text goes straight to the customer.'"
             x-on:change="
                 const file = $event.target.files[0];
                 if (! file) return;
@@ -894,8 +894,8 @@ new class extends Component
     @else
         {{-- Folded away so Save sits right under the reading and photo; most meters need no note.
              Keyed by meter so it closes again on the next one; wire:ignore.self keeps it open across replies. --}}
-        <details wire:key="notes-{{ $selectedConnectionId }}" wire:ignore.self @if ($notes !== '' || $errors->has('notes')) open @endif>
-            <summary class="flex min-h-11 cursor-pointer items-center text-sm font-medium text-zinc-700">Add a note (optional)</summary>
+        <details class="group" wire:key="notes-{{ $selectedConnectionId }}" wire:ignore.self @if ($notes !== '' || $errors->has('notes')) open @endif>
+            <summary class="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-zinc-700 [&::-webkit-details-marker]:hidden">Add a note (optional) <flux:icon.chevron-down variant="mini" class="size-4 text-zinc-400 group-open:rotate-180" /></summary>
             <flux:textarea wire:model="notes" rows="2" label="Notes (optional)" />
         </details>
     @endif
