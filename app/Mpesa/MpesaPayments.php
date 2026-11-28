@@ -435,9 +435,12 @@ final class MpesaPayments
      */
     public function suggestions(MpesaTransaction $transaction, int $limit = 3): Collection
     {
+        // A mistyped customer number first: the check digit shows it is a slip, and the near numbers are few.
+        $nearMisses = $this->matcher->nearMisses($transaction->account_reference, $limit);
+        $byNumber = $nearMisses === [] ? collect() : Customer::query()->whereIn('id', $nearMisses)->orderBy('customer_number')->get();
         $payer = trim((string) $transaction->payer);
         if ($payer === '') {
-            return collect();
+            return $byNumber;
         }
         // Whoever this payer (phone and name) paid for before, most often first: a landlord paying for two tenants
         // gets both offered.
@@ -451,7 +454,7 @@ final class MpesaPayments
             ->whereRaw('word_similarity(LOWER(name), LOWER(?)) >= 0.5', [$words])
             ->orderByRaw('word_similarity(LOWER(name), LOWER(?)) DESC', [$words])->limit($limit)->get();
 
-        return $byHistory->concat($byPhone)->concat($byName)->unique('id')->take($limit)->values();
+        return $byNumber->concat($byHistory)->concat($byPhone)->concat($byName)->unique('id')->take($limit)->values();
     }
 
     /** The one active customer every live M-Pesa payment from this payer (phone and name) was recorded for, if any. */
@@ -533,16 +536,19 @@ final class MpesaPayments
         // paying with the old customer number); the row waits for review instead.
         $inactiveAccount = $accountCustomer !== null && Customer::query()->whereKey($accountCustomer)->value('status') !== 'ACTIVE';
         $customerId = $recorded === null && ! $inactiveAccount ? $accountCustomer : null;
+        // One payment for several accounts ("10184 10723"): split by hand. Matched by the payer's phone instead,
+        // all of it went to the first customer.
+        $several = $recorded === null && $accountCustomer === null ? $this->matcher->customersIn($account) : [];
         $byPhone = false;
         // (Not for a closed account's number: guessed by phone, it was recorded while the note asked for a choice.)
-        if ($recorded === null && $customerId === null && ! $inactiveAccount && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
+        if ($recorded === null && $customerId === null && ! $inactiveAccount && count($several) < 2 && ($phoneMatch = $this->customerByPhone($payer)) !== null) {
             [$customerId, $byPhone] = [$phoneMatch, true];
         }
         // A payer seen before (same phone and name) whose every live M-Pesa payment went to one customer: paid to
         // the shared account again, it is theirs. Two customers ever (a landlord paying for tenants) and it is not.
         $payerKey = AccountMatcher::payerKey($payer);
         $byHistory = false;
-        if ($recorded === null && $customerId === null && ! $inactiveAccount && $payerKey !== null && ($known = $this->customerByPayerHistory($payerKey)) !== null) {
+        if ($recorded === null && $customerId === null && ! $inactiveAccount && count($several) < 2 && $payerKey !== null && ($known = $this->customerByPayerHistory($payerKey)) !== null) {
             [$customerId, $byHistory] = [$known, true];
         }
 
@@ -565,10 +571,12 @@ final class MpesaPayments
                     .', but the account number "'.$account.'" is another customer\'s. Check who paid: move the payment if it is wrong, or keep it as recorded.',
                 $mismatch => 'This receipt is recorded in the app as KES '.Decimal::format($recordedTotal).', but the statement says KES '.Decimal::format($amount).'. Check which is right and correct the payment.',
                 $recorded !== null => 'This receipt was already recorded as a payment.',
+                count($several) >= 2 => 'The account typed names '.count($several).' customers ('.implode(', ', Customer::query()->whereIn('id', $several)->orderBy('customer_number')->pluck('customer_number')->all())
+                    .'): split the payment between them.',
                 $byPhone => 'Matched by the payer\'s phone number.',
                 $byHistory => 'Matched by the payer: every earlier payment from this phone and name was for '.Customer::query()->whereKey($customerId)->value('customer_number').'.',
                 $customerId === null => filled($account) && AccountMatcher::key($account) !== AccountMatcher::key((string) config('billing.business.mpesa_account', ''))
-                    ? 'No customer has the account number "'.$account.'".'
+                    ? 'No customer has the account number "'.$account.'".'.($this->matcher->nearMisses($account, 1) !== [] ? ' It is not a valid customer number, so a digit was probably mistyped.' : '')
                     : 'Paid to the shared account, so the customer must be chosen.',
                 default => null,
             },

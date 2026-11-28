@@ -3,6 +3,7 @@
 namespace App\Mpesa;
 
 use App\Models\Customer;
+use App\Support\CustomerNumber;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -58,6 +59,57 @@ final class AccountMatcher
         $id = $this->index[$key] ?? null;
 
         return is_int($id) ? $id : null;
+    }
+
+    /**
+     * Every customer named in an account reference that, as a whole, names nobody: "10184 10723" (one payment
+     * for two meters) gives both. Recorded by the payer's phone instead, all of it went to the first.
+     *
+     * @return list<int>
+     */
+    public function customersIn(?string $reference): array
+    {
+        if ($reference !== null && str_contains($reference, '#')) {
+            $reference = substr($reference, strrpos($reference, '#') + 1);
+        }
+        $ids = [];
+        foreach (preg_split('/[^A-Za-z0-9-]+|(?<=\d)-(?=\d)/', (string) $reference) ?: [] as $part) {
+            if (($id = $this->customerId($part)) !== null) {
+                $ids[] = $id;
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Customers whose number is one mistyped digit, or two swapped neighbours, away from a typed number that is
+     * not a valid customer number (its check digit fails, so it is certainly a slip).
+     *
+     * @return list<int>
+     */
+    public function nearMisses(?string $reference, int $limit = 3): array
+    {
+        if ($reference !== null && str_contains($reference, '#')) {
+            $reference = substr($reference, strrpos($reference, '#') + 1);
+        }
+        $typed = self::key($reference);
+        if (preg_match('/\A\d{5,7}\z/', $typed) !== 1 || CustomerNumber::isValid($typed)) {
+            return [];
+        }
+        $candidates = [];
+        for ($i = 0; $i < strlen($typed); $i++) {
+            for ($digit = 0; $digit <= 9; $digit++) {
+                $candidates[] = substr_replace($typed, (string) $digit, $i, 1);
+            }
+            if ($i + 1 < strlen($typed)) {
+                $candidates[] = substr($typed, 0, $i).$typed[$i + 1].$typed[$i].substr($typed, $i + 2);
+            }
+        }
+        $candidates = array_values(array_filter(array_unique($candidates), fn (string $number) => $number !== $typed && CustomerNumber::isValid($number)));
+
+        return $candidates === [] ? [] : array_values(array_map('intval', Customer::query()->where('status', 'ACTIVE')->whereIn('customer_number', $candidates)
+            ->orderBy('customer_number')->limit($limit)->pluck('id')->all()));
     }
 
     public function customer(?string $reference): ?Customer
