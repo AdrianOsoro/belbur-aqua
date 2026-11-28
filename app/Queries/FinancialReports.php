@@ -119,12 +119,12 @@ final class FinancialReports
     /**
      * Per month: what was billed (water bills by the month they were issued, fees, debit adjustments less
      * billing corrections; opening balances excluded as they are not new billing), what was collected
-     * (payments by Nairobi date), and collection efficiency. Bills are counted when issued, like money when
-     * received: by billing month, a June bill issued in July set July's money against June's bills, and the
-     * column read 0% for June and 6,994% for a fresh month. The current month is partial (no percentage),
-     * and months before the first bill are left out.
+     * (payments by Nairobi date), and how much of the month's water bills has been paid so far (billsPaid,
+     * WaterBalance::billing). Money received was once divided by the bills issued in the same month, but bills
+     * go out on the 26th–28th and are paid the next month: November read 11.8% and December 106%. The current
+     * month is partial, and months before the first bill are left out.
      *
-     * @return array<int, array{month: CarbonImmutable, water: string, fees: string, adjustments: string, billed: string, collected: string, efficiency: string|null, partial: bool}>
+     * @return array<int, array{month: CarbonImmutable, water: string, fees: string, adjustments: string, billed: string, collected: string, billsPaid: string|null, billsDue: bool, partial: bool}>
      */
     public function billingAndCollections(int $months = 12): array
     {
@@ -167,7 +167,8 @@ final class FinancialReports
             ->selectRaw('s.month, COALESCE(water.amount, 0) AS water, COALESCE(reconnection.amount, 0) + COALESCE(service.amount, 0) AS fees, COALESCE(adjustment.amount, 0) AS adjustments, COALESCE(paid.amount, 0) AS collected')
             ->get();
 
-        $mapped = $rows->map(function ($row) use ($end): array {
+        $bills = collect(app(WaterBalance::class)->billing($start, $end))->keyBy(fn (array $month): string => $month['period']->format('Y-m'));
+        $mapped = $rows->map(function ($row) use ($end, $bills): array {
             $collected = Decimal::normalize((string) $row->collected);
             $billed = Decimal::add(Decimal::add((string) $row->water, (string) $row->fees), (string) $row->adjustments);
             $month = CarbonImmutable::parse($row->month);
@@ -180,7 +181,10 @@ final class FinancialReports
                 'adjustments' => Decimal::normalize((string) $row->adjustments),
                 'billed' => $billed,
                 'collected' => $collected,
-                'efficiency' => ! $partial && Decimal::compare($billed, '0') > 0 ? Decimal::normalize(bcdiv(bcmul($collected, '100', 4), $billed, 4), 1) : null,
+                // Of that month's water bills, the share paid so far; billsDue once every one is past its due date.
+                'billsPaid' => ($b = $bills->get($month->format('Y-m'))) !== null && Decimal::compare($b['billed'], '0') > 0
+                    ? Decimal::normalize(bcdiv(Decimal::multiply($b['paid'], '100', 4), Decimal::normalize($b['billed'], 4), 4), 1) : null,
+                'billsDue' => (bool) ($b['due'] ?? false),
                 'partial' => $partial,
             ];
         })->values();

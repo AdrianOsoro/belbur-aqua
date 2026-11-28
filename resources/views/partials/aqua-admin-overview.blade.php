@@ -83,10 +83,9 @@
          opens the page with the full figures. --}}
     @php
         $historyLabels = array_map(fn ($row) => $row['month']->format('M'), $history);
-        $partialIndex = collect($history)->search(fn ($row) => $row['partial']);
-        $currentRow = end($history);
-        $rateDelta = $collectionRate !== null && $previousRate !== null ? round($collectionRate - $previousRate) : null;
-        $previousMonthName = ($calendarMonth ?? $month)->subMonth()->format('F');
+        // The latest bill month whose bills are not all past due yet is still being paid: marked "so far".
+        $partialIndex = collect($history)->search(fn ($row) => Decimal::compare($row['billed'], '0') > 0 && ! $row['due']);
+        $latestShare = $latestBills['share'] ?? null;
         $recentOverdue = $overdueCount - $overdueLong;
         $cutoffDays = (int) config('billing.collections.disconnect_after_days', 30);
         $card = 'group block min-w-0 rounded-xl border border-line bg-white p-5 shadow-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
@@ -96,41 +95,44 @@
         {{-- Collections: the ring and the two amounts behind it. --}}
         <a href="{{ route('admin.reports.finance', ['tab' => 'collections']) }}" wire:navigate class="{{ $card }} lg:col-span-5">
             <span class="flex items-center justify-between gap-2">
-                <span class="text-sm font-medium text-zinc-600">Collections this month</span>
+                <span class="text-sm font-medium text-zinc-600">Collections</span>
                 <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
             </span>
             <span class="mt-4 flex flex-wrap items-center gap-6">
-                <x-chart.ring :percent="$collectionRate" :caption="$collectionRate === null ? 'nothing billed' : 'collected'"
-                    :summary="$collectionRate === null ? 'No bills issued yet this month' : number_format($collectionRate, 0).'% of this month\'s billing collected'" />
+                {{-- The latest bills and how much of them is paid: bills go out at the end of a month and are paid in
+                     the next, so money received this month is shown beside them, not divided by them. --}}
+                <x-chart.ring :percent="$latestShare" :caption="$latestBills === null ? 'no bills yet' : 'paid'"
+                    :summary="$latestBills === null ? 'No bills issued yet' : number_format($latestShare ?? 0.0, 0).'% of '.$latestBills['month']->format('F').'\'s bills paid'.($latestBills['due'] ? '' : ' so far')" />
                 <span class="min-w-0 flex-1 space-y-3">
+                    @if ($latestBills)
+                        <span class="block">
+                            <span class="flex items-center gap-2 text-xs text-zinc-500"><span class="size-2 rounded-full bg-accent-soft ring-1 ring-accent-line" aria-hidden="true"></span>{{ $latestBills['month']->format('F') }} bills</span>
+                            <x-ui.money :amount="$latestBills['billed']" whole class="mt-0.5 block text-xl font-semibold text-ink" />
+                        </span>
+                    @endif
                     <span class="block">
-                        <span class="flex items-center gap-2 text-xs text-zinc-500"><span class="size-2 rounded-full bg-accent" aria-hidden="true"></span>Collected</span>
+                        <span class="flex items-center gap-2 text-xs text-zinc-500"><span class="size-2 rounded-full bg-accent" aria-hidden="true"></span>Collected in {{ ($calendarMonth ?? $month)->format('F') }}</span>
                         <x-ui.money :amount="$collected" whole class="mt-0.5 block text-xl font-semibold text-ink" />
-                    </span>
-                    <span class="block">
-                        <span class="flex items-center gap-2 text-xs text-zinc-500"><span class="size-2 rounded-full bg-accent-soft ring-1 ring-accent-line" aria-hidden="true"></span>Billed in {{ ($calendarMonth ?? $month)->format('F') }}</span>
-                        <x-ui.money :amount="$currentRow['billed']" whole class="mt-0.5 block text-xl font-semibold text-ink" />
                     </span>
                 </span>
             </span>
-            @if ($rateDelta !== null)
-                <span @class(['mt-4 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium', 'bg-green-50 text-green-800' => $rateDelta > 0, 'bg-red-50 text-red-800' => $rateDelta < 0, 'bg-surface-muted text-zinc-700' => $rateDelta == 0])>
-                    @if ($rateDelta > 0)<flux:icon.arrow-up-right variant="micro" class="size-3.5" aria-hidden="true" />@elseif ($rateDelta < 0)<flux:icon.arrow-down-right variant="micro" class="size-3.5" aria-hidden="true" />@endif
-                    {{ $rateDelta == 0 ? 'Level with '.$previousMonthName.' at this date' : abs($rateDelta).' '.Str::plural('point', (int) abs($rateDelta)).' '.($rateDelta > 0 ? 'ahead of' : 'behind').' '.$previousMonthName.' at this date' }}
+            @if ($previousBills && $previousBills['share'] !== null)
+                <span class="mt-4 inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-1 text-xs font-medium text-zinc-700">
+                    {{ $previousBills['month']->format('F') }} bills: {{ number_format($previousBills['share'], 0) }}% paid{{ $previousBills['due'] ? '' : ' so far' }}
                 </span>
             @endif
         </a>
 
-        {{-- Six months of billing against collections, with the share collected over each month. --}}
+        {{-- Six bill months: what was billed and how much of it is paid so far. --}}
         <a href="{{ route('admin.reports.finance', ['tab' => 'collections']) }}" wire:navigate class="{{ $card }} lg:col-span-7">
             <span class="flex items-center justify-between gap-2">
-                <span class="text-sm font-medium text-zinc-600">Billed and collected, last 6 months</span>
+                <span class="text-sm font-medium text-zinc-600">Bills and how much is paid, last 6 months</span>
                 <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
             </span>
-            <x-chart.mini-columns class="mt-4" :labels="$historyLabels" :first="array_map(fn ($row) => (float) $row['billed'], $history)" :second="array_map(fn ($row) => (float) $row['collected'], $history)"
-                :partial="$partialIndex === false ? null : $partialIndex" first-name="Billed" second-name="Collected (% of that month's billing)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
-                :notes="array_map(fn ($row) => $row['efficiency'] !== null ? Decimal::format($row['efficiency'], 0).'%' : ($row['partial'] && $collectionRate !== null ? number_format($collectionRate, 0).'%' : null), $history)"
-                :summary="'Share of billing collected: '.collect($history)->map(fn ($row) => $row['month']->format('F').' '.($row['efficiency'] !== null ? Decimal::format($row['efficiency'], 0).'%' : ($row['partial'] ? 'month so far' : 'nothing billed')))->implode(', ')" />
+            <x-chart.mini-columns class="mt-4" :labels="$historyLabels" :first="array_map(fn ($row) => (float) $row['billed'], $history)" :second="array_map(fn ($row) => (float) $row['paid'], $history)"
+                :partial="$partialIndex === false ? null : $partialIndex" first-name="Billed" second-name="Paid so far (% of that month's bills)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
+                :notes="array_map(fn ($row) => $row['share'] !== null ? number_format($row['share'], 0).'%' : null, $history)"
+                :summary="'Share of each month\'s bills paid: '.collect($history)->map(fn ($row) => $row['month']->format('F').' '.($row['share'] !== null ? number_format($row['share'], 0).'%'.($row['due'] ? '' : ' so far') : 'no bills'))->implode(', ')" />
         </a>
 
         {{-- Overdue customers: how many, and how many are past the disconnection point. Counts, not money. --}}
@@ -151,7 +153,7 @@
                 <span class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-zinc-600">
                     <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-amber-400" aria-hidden="true"></span>{{ number_format($recentOverdue) }} under {{ $cutoffDays }} days</span>
                     <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-red-600" aria-hidden="true"></span>{{ number_format($overdueLong) }} for {{ $cutoffDays }}+ days</span>
-                    <span>Owed <x-ui.money :amount="$overdueTotal" whole class="font-semibold text-ink" /></span>
+                    <span title="Water bills and balances past their due date; fees are on Financial reports, Aged debt">Overdue water <x-ui.money :amount="$overdueTotal" whole class="font-semibold text-ink" /></span>
                 </span>
             @else
                 <span class="mt-4 flex items-center gap-2 text-sm text-green-800"><flux:icon name="check-circle" variant="mini" class="size-5" aria-hidden="true" />No water bills are overdue.</span>
