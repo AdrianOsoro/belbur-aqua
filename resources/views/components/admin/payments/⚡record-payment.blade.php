@@ -383,6 +383,15 @@ new class extends Component
                 ->whereIn('target_type', ['reconnection_request_id', 'account_adjustment_id', 'service_fee_id'])
                 ->limit(50)->get()
                 ->each(fn ($charge) => $charge->outstanding = Decimal::subtract((string) $charge->charge_amount, (string) $charge->allocated_amount));
+            // Opening balances (an imported water debt) and debit adjustments are water owed, as the reconnection
+            // rule counts them: the tiles once showed a KES 49,272 opening balance as "fees", with water bills at 0.
+            $adjustmentTypes = \App\Models\AccountAdjustment::query()
+                ->whereIn('id', $otherCharges->where('target_type', 'account_adjustment_id')->pluck('id'))->pluck('type', 'id');
+            $otherCharges->each(fn ($charge) => $charge->label = match ($charge->target_type) {
+                'reconnection_request_id' => 'Reconnection fee',
+                'service_fee_id' => 'New service fee',
+                default => ($adjustmentTypes[$charge->id] ?? null) === \App\Enums\AdjustmentType::OpeningBalance->value ? 'Opening balance (water)' : 'Debit adjustment',
+            });
             $summary = $accounts->summary($customer);
         }
 
@@ -396,7 +405,8 @@ new class extends Component
             'outstandingBills' => $bills,
             'otherCharges' => $otherCharges,
             'summary' => $summary,
-            'otherChargesTotal' => $otherCharges->reduce(fn (string $sum, $charge) => Decimal::add($sum, $charge->outstanding), '0.00'),
+            'waterAdjustmentsTotal' => $otherCharges->where('target_type', 'account_adjustment_id')->reduce(fn (string $sum, $charge) => Decimal::add($sum, $charge->outstanding), '0.00'),
+            'feesTotal' => $otherCharges->where('target_type', '!=', 'account_adjustment_id')->reduce(fn (string $sum, $charge) => Decimal::add($sum, $charge->outstanding), '0.00'),
             'balanceAfter' => $amountParsed !== null ? Decimal::subtract($balance, $amountParsed) : null,
             'amountParsed' => $amountParsed,
             // Far more than is owed (and over KES 10,000): most likely a typo or the wrong customer. A warning, not a refusal.
@@ -445,7 +455,6 @@ new class extends Component
 ?>
 
 @php
-    $chargeLabels = ['reconnection_request_id' => 'Reconnection fee', 'service_fee_id' => 'New service fee', 'account_adjustment_id' => 'Opening balance / debit'];
     $methodLabels = \App\Models\Payment::METHOD_LABELS;
     $targeted = $selectedBillId || $selectedReconnectionRequestId || $selectedAdjustmentId || $selectedServiceFeeId;
 @endphp
@@ -536,8 +545,8 @@ new class extends Component
             </div>
             <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <x-ui.stat label="Account balance"><x-ui.money :amount="$summary['account_balance']" balance /></x-ui.stat>
-                <x-ui.stat label="Water bills due"><x-ui.money :amount="$summary['total_outstanding']" /></x-ui.stat>
-                <x-ui.stat label="Fees and other charges due"><x-ui.money :amount="$otherChargesTotal" /></x-ui.stat>
+                <x-ui.stat label="Water due" :hint="Decimal::compare($waterAdjustmentsTotal, '0') > 0 ? 'Includes KES '.Decimal::format($waterAdjustmentsTotal).' opening balance or adjustments' : null"><x-ui.money :amount="Decimal::add((string) $summary['total_outstanding'], $waterAdjustmentsTotal)" /></x-ui.stat>
+                <x-ui.stat label="Reconnection and service fees due"><x-ui.money :amount="$feesTotal" /></x-ui.stat>
                 <x-ui.stat label="Credit available"><x-ui.money :amount="$summary['unallocated_credit']" /></x-ui.stat>
             </div>
         </section>
@@ -624,7 +633,7 @@ new class extends Component
                                 <button type="button" wire:click="selectCharge('{{ $charge->target_type }}', {{ $charge->id }})" aria-pressed="{{ $chargeSelected ? 'true' : 'false' }}"
                                     @class(['flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left', 'border-accent bg-accent-soft ring-1 ring-accent' => $chargeSelected, 'border-zinc-200 hover:bg-surface-subtle' => ! $chargeSelected])>
                                     <span>
-                                        <span class="block font-medium text-zinc-900">{{ $chargeLabels[$charge->target_type] }}</span>
+                                        <span class="block font-medium text-zinc-900">{{ $charge->label }}</span>
                                         <span class="block text-sm text-zinc-500">#{{ $charge->id }} · {{ \Illuminate\Support\Carbon::parse($charge->charge_date)->format('j M Y') }}</span>
                                     </span>
                                     <x-ui.money :amount="$charge->outstanding" class="font-semibold text-zinc-900" />

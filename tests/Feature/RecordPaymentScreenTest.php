@@ -32,11 +32,20 @@ it('shows the balance, amounts due and the balance after the payment before anyt
         ->set('search', 'Wanjiru')
         ->assertSee('KES 1,500.00')->assertSee('owed')
         ->call('selectCustomer', $this->customer->id)
-        ->assertSee('Account balance')->assertSee('Fees and other charges due')->assertSee('Credit available')
+        ->assertSee('Account balance')->assertSee('Reconnection and service fees due')->assertSee('Credit available')
         ->set('amount', '400')
         ->assertSee('Balance after this payment')->assertSee('KES 1,100.00');
 
     expect(Payment::count())->toBe(0);
+});
+
+it('counts an imported opening balance as water owed, not as a fee', function () {
+    Livewire::test('admin.payments.record-payment')->set('method', 'CASH')
+        ->call('selectCustomer', $this->customer->id)
+        ->assertViewHas('waterAdjustmentsTotal', '1500.00')
+        ->assertViewHas('feesTotal', '0.00')
+        ->assertSee('Includes KES 1,500.00 opening balance or adjustments')
+        ->assertSee('Opening balance (water)');
 });
 
 it('validates, then asks for confirmation before recording', function () {
