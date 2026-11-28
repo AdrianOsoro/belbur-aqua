@@ -287,7 +287,7 @@ new class extends Component
                 @else
                     <flux:input wire:model="zone" label="Zone" placeholder="e.g. Zone A" />
                 @endif
-                <flux:input wire:model="address" label="Premises / address" />
+                <flux:input wire:model="address" label="Directions or landmark" description="Shown to the meter agent, e.g. blue gate opposite the church." />
             </div>
 
             <div class="border-t pt-5">

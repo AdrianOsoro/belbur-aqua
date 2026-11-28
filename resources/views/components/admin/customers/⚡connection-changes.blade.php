@@ -159,7 +159,7 @@ new class extends Component
                     @else
                         <flux:input wire:model="zone" label="Zone" />
                     @endif
-                    <flux:input wire:model="address" label="Premises / address" />
+                    <flux:input wire:model="address" label="Directions or landmark" description="Shown to the meter agent, e.g. blue gate opposite the church." />
                     <flux:select wire:model="tariffCategory" label="Tariff">
                         @foreach (\App\Models\TariffSchedule::CATEGORIES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
                     </flux:select>

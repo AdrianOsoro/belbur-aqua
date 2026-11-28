@@ -1,12 +1,15 @@
 <?php
 
 use App\Models\Zone;
+use App\Models\Connection;
+use App\Services\WalkingRouteService;
 use App\Services\ZoneService;
 use App\Sms\MessageTemplate;
 use App\Support\Settings;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -28,6 +31,14 @@ new #[Title('Settings')] class extends Component
     public ?int $mergingId = null;
 
     public string $mergeInto = '';
+
+    /** The zone whose walking order is open below the zones table. */
+    #[Url(as: 'route')]
+    public ?int $routeZoneId = null;
+
+    /** The month whose reading order the confirm dialog offers to copy, as Y-m-d. */
+    #[Locked]
+    public ?string $learnMonth = null;
 
     public function boot(): void
     {
@@ -228,6 +239,40 @@ new #[Title('Settings')] class extends Component
         $zones->reorder(array_values($ids), Auth::user());
     }
 
+    public function moveStop(int $connectionId, int $direction, WalkingRouteService $route): void
+    {
+        $connection = Connection::query()->find($connectionId);
+        if ($connection === null) {
+            return;
+        }
+        $route->move($connection, $direction, Auth::user());
+    }
+
+    /** Offer to copy the order of the latest month with meters read in the field. */
+    public function askLearnRoute(): void
+    {
+        $month = DB::table('meter_readings')->where('reading_purpose', 'BILLING')->where('is_estimated', false)->max('billing_period');
+        if ($month === null) {
+            $this->dispatch('toast', message: 'No meters have been read yet. Set the order after the first reading round.', type: 'error');
+
+            return;
+        }
+        $this->learnMonth = \Carbon\CarbonImmutable::parse($month)->toDateString();
+        \Flux\Flux::modal('confirm-learn-route')->show();
+    }
+
+    public function learnRoute(WalkingRouteService $route): void
+    {
+        if ($this->learnMonth === null) {
+            return;
+        }
+        $month = \Carbon\CarbonImmutable::parse($this->learnMonth);
+        $placed = $route->learnFromReadings($month, Auth::user());
+        \Flux\Flux::modal('confirm-learn-route')->close();
+        $this->learnMonth = null;
+        $this->dispatch('toast', message: 'Walking order set from '.$month->format('F').': '.$placed.' '.($placed === 1 ? 'meter' : 'meters').' placed.', type: 'success');
+    }
+
     /** @return array<string, mixed> */
     public function with(): array
     {
@@ -236,6 +281,7 @@ new #[Title('Settings')] class extends Component
         return [
             'groups' => ['business' => 'Business details', 'collections' => 'Collections and billing', 'automation' => 'Automation', 'messages' => 'Text messages', 'zones' => 'Zones'],
             'saved' => $saved,
+            'routeZone' => $this->tab === 'zones' && $this->routeZoneId !== null ? Zone::query()->find($this->routeZoneId) : null,
             'zones' => $this->tab === 'zones'
                 ? Zone::query()->orderBy('sort_order')->orderBy('name')->get()->each(function (Zone $zone) {
                     $zone->setAttribute('connection_count', DB::table('connections')->where('zone', $zone->name)->count());
@@ -362,6 +408,7 @@ new #[Title('Settings')] class extends Component
                                     <flux:dropdown align="end">
                                         <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $zone->name }}" />
                                         <flux:menu>
+                                            <flux:menu.item icon="map" wire:click="$set('routeZoneId', {{ $zone->id }})">Walking order</flux:menu.item>
                                             <flux:menu.item icon="pencil" wire:click="startRename({{ $zone->id }})">Rename</flux:menu.item>
                                             <flux:menu.item icon="arrows-pointing-in" wire:click="startMerge({{ $zone->id }})">Merge into another zone</flux:menu.item>
                                             @if ($zone->connection_count === 0 && ! $zone->has_jobs)
@@ -377,6 +424,45 @@ new #[Title('Settings')] class extends Component
                     </tbody>
                 </table>
             </div>
+
+            {{-- The meter agent's walk inside each zone. Set it once from the order a month's meters were read,
+                 then move single meters. Directions are each connection's address. --}}
+            <section class="space-y-3 pt-4" aria-labelledby="walking-order-heading">
+                <div class="flex flex-wrap items-end justify-between gap-3">
+                    <div>
+                        <flux:heading level="2" size="lg" id="walking-order-heading">Walking order</flux:heading>
+                        <flux:text class="mt-1">The order the meter agent's list follows inside each zone. Meters not placed yet come last, by name.</flux:text>
+                    </div>
+                    <flux:button icon="arrow-path" wire:click="askLearnRoute">Use the last reading round's order</flux:button>
+                </div>
+                @if ($routeZone)
+                    @php($stops = app(WalkingRouteService::class)->inZone($routeZone->name))
+                    @php($anyPlaced = $stops->contains(fn ($stop) => $stop->route_position !== null))
+                    <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                        <div class="flex items-center justify-between gap-3 border-b border-zinc-100 px-4 py-3">
+                            <span class="font-medium text-ink">{{ $routeZone->name }} · {{ $stops->count() }} {{ Str::plural('connection', $stops->count()) }}</span>
+                            <flux:button size="sm" variant="ghost" wire:click="$set('routeZoneId', null)">Close</flux:button>
+                        </div>
+                        <ol class="divide-y divide-zinc-100 text-sm">
+                            @forelse ($stops as $stop)
+                                <li wire:key="stop-{{ $stop->id }}" class="flex items-center gap-3 px-4 py-2">
+                                    <span class="w-8 shrink-0 text-right tabular-nums text-zinc-500">{{ $loop->iteration }}</span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block font-medium text-ink">{{ $stop->customer_name }}</span>
+                                        <span class="block text-xs text-zinc-600">{{ \App\Models\Connection::usableAddress($stop->address) ?? 'No directions yet' }}@if ($anyPlaced && $stop->route_position === null) · not placed yet @endif</span>
+                                    </span>
+                                    <flux:button size="sm" variant="ghost" icon="chevron-up" wire:click="moveStop({{ $stop->id }}, -1)" aria-label="Move {{ $stop->customer_name }} earlier" :disabled="$loop->first" />
+                                    <flux:button size="sm" variant="ghost" icon="chevron-down" wire:click="moveStop({{ $stop->id }}, 1)" aria-label="Move {{ $stop->customer_name }} later" :disabled="$loop->last" />
+                                </li>
+                            @empty
+                                <li><x-ui.empty title="No connections in this zone.">Connections join a zone on the customer's page.</x-ui.empty></li>
+                            @endforelse
+                        </ol>
+                    </div>
+                @else
+                    <flux:text>Choose <strong>Walking order</strong> in a zone's menu above to see and change its order.</flux:text>
+                @endif
+            </section>
         </div>
     @endif
     </div>
@@ -384,6 +470,12 @@ new #[Title('Settings')] class extends Component
     <x-ui.confirm name="confirm-reset-setting" title="Return this setting to its default?" action="resetConfirmed" confirmLabel="Use default">
         @if ($resetting !== [])
             <p><strong>{{ $resetting['label'] }}</strong> goes back to <strong>{{ $resetting['default'] === '' ? 'empty' : $resetting['default'] }}</strong>. It applies straight away and is kept in the activity log.</p>
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-learn-route" title="Set the walking order from the readings?" action="learnRoute" confirmLabel="Set walking order">
+        @if ($learnMonth)
+            <p>Every zone's order is replaced by the order its meters were read for <strong>{{ \Carbon\CarbonImmutable::parse($learnMonth)->format('F Y') }}</strong>. Meters not read that month keep their place after those that were.</p>
         @endif
     </x-ui.confirm>
 
