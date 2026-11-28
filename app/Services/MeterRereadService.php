@@ -21,6 +21,9 @@ class MeterRereadService
     /** Reasons a bill is held that a second look at the dial can settle (an estimate has no reading to check). */
     public const REASONS = ['high', 'first_high', 'zero', 'low', 'no_photo'];
 
+    /** How a check that confirms the billed reading is worded in its job's outcome (Bill texts groups on it). */
+    public const CONFIRMS = 'matches the billed reading';
+
     /** A check this many m³ or less from the billed reading confirms it (the meter moves on between the visits). */
     public const MATCH_TOLERANCE = '2';
 
@@ -78,7 +81,7 @@ class MeterRereadService
         $verdict = match (true) {
             Decimal::compare($difference, '-0.5', 4) < 0 => 'lower than the billed reading, so the bill reading looks too high: correct it before sending',
             Decimal::compare($difference, self::MATCH_TOLERANCE, 4) > 0 => 'well above the billed reading, so the bill reading may be too low: check it before sending',
-            default => 'matches the billed reading',
+            default => self::CONFIRMS,
         };
         $outcome = 'Read again on '.$check->reading_date->format('j M Y').': '.Decimal::quantity($seen).' m³ (billed '.Decimal::quantity($billed).' m³), '.$verdict.'.';
         // Only this job: other meter checks on the connection (one added by hand) stay open.

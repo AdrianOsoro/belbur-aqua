@@ -32,9 +32,9 @@ new #[Title('Bill texts to approve')] class extends Component
     #[Url]
     public string $search = '';
 
-    /** Only the readings that look wrong. */
+    /** One group of BillTextInbox::GROUPS (fix, ready, waiting, check), or every text. */
     #[Url]
-    public bool $flagged = false;
+    public string $show = '';
 
     /** @var list<string> ticked text ids */
     public array $selected = [];
@@ -71,7 +71,7 @@ new #[Title('Bill texts to approve')] class extends Component
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['month', 'zone', 'search', 'flagged'], true)) {
+        if (in_array($property, ['month', 'zone', 'search', 'show'], true)) {
             $this->resetPage('inboxPage');
             $this->selected = [];
         }
@@ -112,7 +112,7 @@ new #[Title('Bill texts to approve')] class extends Component
         });
     }
 
-    /** @var array{id: int, name: string, phone: ?string, body: string, warning: ?string}|array{} the one text the open dialog is about */
+    /** @var array{id: int, name: string, phone: ?string, body: string, warning: ?string, reread: ?string}|array{} the one text the open dialog is about */
     #[\Livewire\Attributes\Locked]
     public array $confirming = [];
 
@@ -151,7 +151,9 @@ new #[Title('Bill texts to approve')] class extends Component
 
             return;
         }
-        $this->confirming = ['id' => (int) $row->id, 'name' => (string) $row->customer_name, 'phone' => $row->phone, 'body' => (string) $row->body, 'warning' => $inbox->warning($row)];
+        // The text as it would go out (an unedited one is rebuilt with today's balance), and the second reading's result.
+        $this->confirming = ['id' => (int) $row->id, 'name' => (string) $row->customer_name, 'phone' => $row->phone, 'body' => $inbox->bodyAsSent($row),
+            'warning' => $row->reread_state === 'confirmed' ? null : $inbox->warning($row), 'reread' => $row->reread];
         Flux::modal($modal)->show();
     }
 
@@ -221,16 +223,18 @@ new #[Title('Bill texts to approve')] class extends Component
 
             return;
         }
-        $this->sending = in_array($what, ['selected', 'normal', 'all'], true) ? $what : 'selected';
+        $what = $what === 'normal' ? 'ready' : $what;
+        $this->sending = in_array($what, ['selected', 'ready', 'all'], true) ? $what : 'selected';
         // The texts the dialog counts, fixed now: ones arriving while it is open (an agent's new readings) were
         // sent too, unseen.
         $inbox = app(BillTextInbox::class);
         $this->sendIds = match ($this->sending) {
-            'normal' => $inbox->normalIds($this->month, $this->zone, $this->search),
+            'ready' => $inbox->readyIds($this->month, $this->zone, $this->search),
             'all' => $inbox->ids($this->month, $this->zone, $this->search),
             default => array_map('intval', $this->selected),
         };
-        $this->sendSample = (string) $this->held()->whereIn('id', $this->sendIds)->orderBy('id')->value('body');
+        $first = $this->sendIds === [] ? null : $inbox->query()->where('m.id', min($this->sendIds))->first();
+        $this->sendSample = $first === null ? '' : $inbox->bodyAsSent($first);
         Flux::modal('confirm-send-bill-texts')->show();
     }
 
@@ -305,13 +309,17 @@ new #[Title('Bill texts to approve')] class extends Component
         if ($this->month !== '' && (preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $this->month) !== 1)) {
             $this->month = '';
         }
-        $texts = \App\Support\Paging::within($this, fn () => $inbox->paginate($this->month, $this->zone, $this->search, $this->flagged), 'inboxPage');
+        $show = in_array($this->show, BillTextInbox::GROUPS, true) ? $this->show : '';
+        $texts = \App\Support\Paging::within($this, fn () => $inbox->paginate($this->month, $this->zone, $this->search, group: $show), 'inboxPage');
 
         return [
             'texts' => $texts,
             'total' => $this->held()->count(),
             'inView' => count($inbox->ids($this->month, $this->zone, $this->search)),
-            'normal' => count($inbox->normalIds($this->month, $this->zone, $this->search)),
+            'groups' => $groups = $inbox->groupCounts($this->month, $this->zone, $this->search),
+            'normal' => $groups['ready'],
+            // Texts not sent by their bill's due date are dropped: the first deadline in view.
+            'firstDue' => DB::query()->fromSub($inbox->query($this->month, $this->zone, $this->search), 'inbox')->min('due_date'),
             'loggedWaiting' => Messenger::isLive() ? $this->logged()->count() : 0,
             'months' => SmsMessage::query()->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', SmsMessage::HELD)
                 // (Corrected-bill texts too: one for an older month was never offered.)
@@ -325,7 +333,8 @@ new #[Title('Bill texts to approve')] class extends Component
 
 @php
     use App\Support\Decimal;
-    $countFor = ['selected' => count($selected), 'normal' => $normal, 'all' => $inView];
+    $countFor = ['selected' => count($selected), 'ready' => $normal, 'all' => $inView];
+    $groupLabels = ['fix' => 'Correct first', 'ready' => 'Ready to send', 'waiting' => 'Waiting for the agent', 'check' => 'To check'];
     // Owner's policy (15 Nov 2026): normal bill texts go out on issue and only ones that look wrong wait here,
     // so "send all" sends exactly the suspected misreads: not the main button then.
     $flaggedOnlyHeld = (bool) config('sms.bill_review_flagged_only');
@@ -337,12 +346,20 @@ new #[Title('Bill texts to approve')] class extends Component
         @if ($inView > 0)
             <x-slot:actions>
                 @if ($normal > 0)
-                    <flux:button wire:click="confirmSend('normal')" icon="check">Send {{ number_format($normal) }} that look right</flux:button>
+                    <flux:button variant="primary" wire:click="confirmSend('ready')" icon="check">Send {{ number_format($normal) }} ready</flux:button>
                 @endif
-                <flux:button :variant="$flaggedOnlyHeld ? 'ghost' : 'primary'" wire:click="confirmSend('all')" icon="paper-airplane">Send all {{ number_format($inView) }}</flux:button>
+                <flux:button :variant="$flaggedOnlyHeld || $normal > 0 ? 'ghost' : 'primary'" wire:click="confirmSend('all')" icon="paper-airplane">Send all {{ number_format($inView) }}</flux:button>
             </x-slot:actions>
         @endif
     </x-ui.page-header>
+
+    @if ($firstDue && $inView > 0)
+        @php($daysLeft = \App\Support\BusinessDate::today()->diffInDays(\Carbon\CarbonImmutable::parse($firstDue), false))
+        {{-- (A text not sent by its bill's due date is dropped, and nothing here said when that was.) --}}
+        <x-ui.notice :variant="$daysLeft <= 3 ? 'warning' : 'info'">
+            Send or skip these by their bill's due date, or they are dropped unsent: the first is due <strong>{{ \Carbon\CarbonImmutable::parse($firstDue)->format('j M Y') }}</strong>{{ $daysLeft >= 0 ? ', in '.(int) $daysLeft.' '.Str::plural('day', (int) $daysLeft) : '' }}.
+        </x-ui.notice>
+    @endif
 
     @if ($loggedWaiting > 0)
         {{-- Approved in test week, so only logged: they never reached the customers. --}}
@@ -375,9 +392,15 @@ new #[Title('Bill texts to approve')] class extends Component
                 @foreach ($zones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
             </flux:select>
         @endif
-        <div class="flex gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
-            <button type="button" wire:click="$set('flagged', false)" aria-pressed="{{ ! $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => ! $flagged, 'text-zinc-600 hover:bg-surface-muted' => $flagged])>All <span class="opacity-75">{{ $inView }}</span></button>
-            <button type="button" wire:click="$set('flagged', true)" aria-pressed="{{ $flagged ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $flagged, 'text-zinc-600 hover:bg-surface-muted' => ! $flagged])>Check these first <span class="opacity-75">{{ $inView - $normal }}</span></button>
+        {{-- Worked in groups: what a second reading says decides what to do next. ("Check these first" was every
+             text once only flagged ones were held.) --}}
+        <div class="flex flex-wrap gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
+            <button type="button" wire:click="$set('show', '')" aria-pressed="{{ $show === '' ? 'true' : 'false' }}" @class(['ba-tap rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === '', 'text-zinc-600 hover:bg-surface-muted' => $show !== ''])>All <span class="opacity-75">{{ $inView }}</span></button>
+            @foreach ($groupLabels as $key => $label)
+                @if ($groups[$key] > 0 || $show === $key)
+                    <button type="button" wire:click="$set('show', '{{ $key }}')" aria-pressed="{{ $show === $key ? 'true' : 'false' }}" @class(['ba-tap rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === $key, 'text-zinc-600 hover:bg-surface-muted' => $show !== $key])>{{ $label }} <span class="opacity-75">{{ $groups[$key] }}</span></button>
+                @endif
+            @endforeach
         </div>
     </div>
 
@@ -409,45 +432,60 @@ new #[Title('Bill texts to approve')] class extends Component
                 </thead>
                 <tbody>
                     @forelse ($texts as $text)
-                        <tr wire:key="bill-text-{{ $text->id }}" @class(['bg-amber-50/60' => $text->warning])>
+                        @php($confirmed = $text->reread_state === 'confirmed')
+                        @php($differs = $text->reread_state === 'differs')
+                        <tr wire:key="bill-text-{{ $text->id }}" @class(['bg-amber-50/60' => $text->warning && ! $confirmed])>
                             {{-- The label pads the 16px box to a thumb-sized hit area. --}}
                             <td><label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-4 rounded border-zinc-300" wire:model.live="selected" value="{{ $text->id }}" aria-label="Tick {{ $text->customer_name }}"></label></td>
                             {{-- (Customer and reading wrap too: with them on one line each, Send and the menu were off-screen at 1440px.) --}}
-                            <td data-label="Customer" class="min-w-44 !whitespace-normal">
+                            {{-- Each cell's lines are one block: on a phone the stacked card set them side by side in narrow columns. --}}
+                            <td data-label="Customer" class="min-w-40 !whitespace-normal"><div>
                                 <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $text->customer_id) }}" wire:navigate>{{ $text->customer_name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $text->customer_number }} · {{ $text->connection_number }}@if ($text->zone) · {{ $text->zone }}@endif</span>
-                            </td>
-                            <td data-label="Reading" class="min-w-40 !whitespace-normal">
+                            </div></td>
+                            <td data-label="Reading" class="min-w-36 !whitespace-normal"><div>
                                 {{ Decimal::format((string) $text->previous_reading, 2) }} → <strong>{{ Decimal::format((string) $text->current_reading, 2) }}</strong>
                                 <span class="block text-xs text-zinc-500">Meter {{ $text->meter_number }} · {{ \Carbon\Carbon::parse($text->reading_date)->format('j M') }}@if ($text->read_by) · {{ $text->read_by }}@endif</span>
                                 @if ($text->photo_path)<a class="ba-tap text-xs text-accent underline" href="{{ route('readings.photo', $text->reading_id) }}" target="_blank">Photo</a>@endif
-                            </td>
-                            <td data-label="Used" class="whitespace-nowrap text-right">
+                            </div></td>
+                            <td data-label="Used" class="whitespace-nowrap text-right"><div>
                                 <strong>{{ Decimal::format((string) $text->consumption, 1) }} m³</strong>
                                 <span class="block text-xs text-zinc-500">{{ $text->usual !== null ? 'usually '.Decimal::format((string) $text->usual, 1) : 'no history' }}</span>
-                            </td>
-                            <td data-label="Bill" class="whitespace-nowrap text-right"><x-ui.money :amount="(string) $text->total_charges" /><span class="block text-xs text-zinc-500">{{ \Carbon\Carbon::parse($text->billing_period)->format('M Y') }}</span></td>
+                            </div></td>
+                            <td data-label="Bill" class="whitespace-nowrap text-right"><div><x-ui.money :amount="(string) $text->total_charges" /><span class="block text-xs text-zinc-500">{{ \Carbon\Carbon::parse($text->billing_period)->format('M Y') }}</span></div></td>
                             {{-- (Wraps: one long check kept the row's Send and menu off-screen at desktop width.) --}}
-                            <td data-label="Check" class="min-w-56 max-w-80 !whitespace-normal">
-                                @if ($text->warning)
-                                    <span class="text-xs font-medium text-amber-800">{{ $text->warning }}</span>
+                            <td data-label="Check" class="min-w-48 max-w-72 !whitespace-normal"><div>
+                                @if ($confirmed)
+                                    <span class="block text-xs font-medium text-green-700">Confirmed by a second reading.</span>
+                                    <span class="mt-1 block text-xs text-zinc-600">{{ $text->reread }}</span>
+                                @elseif ($differs)
+                                    <span class="block text-xs font-medium text-red-700">The second reading does not match: correct the reading before sending.</span>
+                                    <span class="mt-1 block text-xs text-zinc-700">{{ $text->reread }}</span>
+                                @elseif ($text->warning)
+                                    <span class="block text-xs font-medium text-amber-800">{{ $text->warning }}</span>
                                     @if ($text->reread)<span class="mt-1 block text-xs text-zinc-700">{{ $text->reread }}</span>@endif
                                 @else
-                                    <span class="text-xs text-green-700">Looks right</span>
+                                    <span class="block text-xs text-green-700">Looks right</span>
                                 @endif
                                 <details class="mt-1 text-xs">
-                                    <summary class="ba-tap cursor-pointer text-accent">Text{{ $text->edited_at ? ' (edited)' : '' }}</summary>
+                                    <summary class="ba-tap cursor-pointer text-accent">Text{{ $text->edited_at ? ' (edited)' : ' as it will be sent' }}</summary>
                                     @if ($text->error)<p class="mt-1 text-xs font-medium text-amber-800">{{ $text->error }}</p>@endif
-                                    <p class="mt-1 max-w-md whitespace-pre-line rounded bg-surface-subtle p-2 text-zinc-700">{{ $text->body }}</p>
+                                    <p class="mt-1 max-w-md whitespace-pre-line rounded bg-surface-subtle p-2 text-zinc-700">{{ $text->body_now }}</p>
                                 </details>
-                            </td>
+                            </div></td>
                             <td class="ba-table-actions whitespace-nowrap text-right">
-                                {{-- A text that looks right goes on one click; one marked to check opens a dialog that says why first. --}}
-                                <flux:button size="sm" variant="primary" wire:click="{{ $text->warning ? 'confirmSendOne' : 'sendOne' }}({{ $text->id }})">Send</flux:button>
+                                {{-- Ready (looks right, or confirmed by a second reading) goes on one click; one to check opens a
+                                     dialog that says why; one a second reading contradicts leads with the correction. --}}
+                                @if ($differs)
+                                    <flux:button size="sm" variant="primary" :href="route('admin.readings.corrections', ['reading' => $text->reading_id, 'from' => 'bill-texts'])" wire:navigate>Correct</flux:button>
+                                @else
+                                    <flux:button size="sm" variant="primary" wire:click="{{ $text->warning && ! $confirmed ? 'confirmSendOne' : 'sendOne' }}({{ $text->id }})">Send</flux:button>
+                                @endif
                                 <flux:dropdown align="end">
                                     <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="More for {{ $text->customer_name }}" />
                                     <flux:menu>
-                                        <flux:menu.item icon="pencil-square" :href="route('admin.readings.corrections', ['search' => '#'.$text->reading_id])" wire:navigate>Correct the reading</flux:menu.item>
+                                        <flux:menu.item icon="pencil-square" :href="route('admin.readings.corrections', ['reading' => $text->reading_id, 'from' => 'bill-texts'])" wire:navigate>Correct the reading</flux:menu.item>
+                                        @if ($differs)<flux:menu.item icon="paper-airplane" wire:click="confirmSendOne({{ $text->id }})">Send anyway</flux:menu.item>@endif
                                         <flux:menu.item icon="chat-bubble-left-ellipsis" wire:click="edit({{ $text->id }})">Edit the text</flux:menu.item>
                                         <flux:menu.item icon="x-mark" wire:click="confirmSkip({{ $text->id }})">Don't send</flux:menu.item>
                                     </flux:menu>
@@ -455,7 +493,7 @@ new #[Title('Bill texts to approve')] class extends Component
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="7" class="p-0"><x-ui.empty :title="$flagged ? 'Nothing here looks wrong.' : 'No texts match.'">{{ $flagged ? 'Show all to see the texts that look right.' : 'Try another search, month or zone.' }}</x-ui.empty></td></tr>
+                        <tr><td colspan="7" class="p-0"><x-ui.empty :title="$show !== '' ? 'No texts in this group.' : 'No texts match.'">{{ $show !== '' ? 'Show all to see the others.' : 'Try another search, month or zone.' }}</x-ui.empty></td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -465,10 +503,10 @@ new #[Title('Bill texts to approve')] class extends Component
 
     <x-ui.confirm name="confirm-send-bill-texts" title="Send {{ number_format(count($sendIds)) }} bill {{ Str::plural('text', count($sendIds)) }}?" action="send" confirmLabel="Send to {{ number_format(count($sendIds)) }} {{ Str::plural('customer', count($sendIds)) }}">
         <p>
-            @if ($sending === 'normal')
-                Only the texts whose reading looks normal. Those marked to check stay here.
+            @if ($sending === 'ready')
+                Only the texts ready to send: the reading looks normal, or a second reading confirmed it. The others stay here.
             @elseif ($sending === 'all')
-                Every text in this list, including {{ $inView - $normal }} marked to check because the reading looks wrong. Check those first: a misread sent now has to be corrected with a second text.
+                Every text in this list, including {{ $inView - $normal }} not confirmed yet{{ $groups['fix'] > 0 ? ' ('.$groups['fix'].' where a second reading says the bill\'s reading is wrong)' : '' }}. Check those first: a misread sent now has to be corrected with a second text.
             @else
                 The texts you ticked.
             @endif
@@ -483,9 +521,11 @@ new #[Title('Bill texts to approve')] class extends Component
     <x-ui.confirm name="confirm-send-bill-text" title="Send this bill text?" action="sendConfirmed" confirmLabel="Send to {{ $confirming['name'] ?? 'the customer' }}">
         @if ($confirming !== [])
             <p><strong>{{ $confirming['name'] }}</strong>@if ($confirming['phone']) ({{ $confirming['phone'] }})@endif gets this text. 1 customer.</p>
-            @if ($confirming['warning'])<p class="font-medium text-amber-800">Marked to check. {{ $confirming['warning'] }}</p>
-            @if ($confirming['warning'])<p>A misread sent now has to be corrected with a second text.</p>@endif@endif
-            <p class="text-xs font-medium text-zinc-500">The text:</p>
+            @if ($confirming['warning'])<p class="font-medium text-amber-800">Marked to check. {{ $confirming['warning'] }}</p>@endif
+            {{-- (The second reading's result was only on the row: the dialog asked to send a bill it had shown to be wrong.) --}}
+            @if ($confirming['reread'] ?? null)<p @class(['font-medium', 'text-red-700' => ! str_contains($confirming['reread'], \App\Services\MeterRereadService::CONFIRMS), 'text-zinc-700' => str_contains($confirming['reread'], \App\Services\MeterRereadService::CONFIRMS)])>{{ $confirming['reread'] }}</p>@endif
+            @if ($confirming['warning'])<p>A misread sent now has to be corrected with a second text.</p>@endif
+            <p class="text-xs font-medium text-zinc-500">The text, with the account as it stands now:</p>
             <p class="whitespace-pre-line rounded-lg bg-surface-subtle p-3">{{ $confirming['body'] }}</p>
         @endif
     </x-ui.confirm>

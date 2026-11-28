@@ -59,6 +59,22 @@ new class extends Component
 
     public ?int $readingId = null;
 
+    /** Opened from Bill texts on one reading: go back there once it is corrected. */
+    #[\Livewire\Attributes\Locked]
+    public bool $fromBillTexts = false;
+
+    public function mount(): void
+    {
+        // ?reading=227 opens that reading's correction straight away (Bill texts' "Correct the reading" landed on a
+        // filtered list that needed a second click).
+        $reading = request()->query('reading');
+        if (is_string($reading) && ctype_digit($reading) && MeterReading::query()->whereKey((int) $reading)->exists()) {
+            $this->search = '#'.$reading;
+            $this->selectReading((int) $reading);
+            $this->fromBillTexts = request()->query('from') === 'bill-texts';
+        }
+    }
+
     public string $correctedValue = '';
 
     public string $reason = '';
@@ -264,7 +280,11 @@ new class extends Component
 
 
     @if ($successMessage)
-        <x-ui.notice>{{ $successMessage }}</x-ui.notice>
+        <x-ui.notice variant="success">{{ $successMessage }}
+            @if ($fromBillTexts)
+                <x-slot:actions><flux:button size="sm" :href="route('admin.messages.bills')" wire:navigate>Back to Bill texts</flux:button></x-slot:actions>
+            @endif
+        </x-ui.notice>
     @endif
 
 

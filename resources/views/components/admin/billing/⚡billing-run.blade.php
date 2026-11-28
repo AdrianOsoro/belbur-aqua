@@ -394,7 +394,7 @@ new class extends Component
         @endif
     </section>
 
-    {{-- One line, not every text in full: 16 texts made the page 22,000px tall on a phone with Close month at
+    {{-- One line, not every text in full: 16 texts made the page over 7,000px tall on a phone with Close month at
          the bottom, and Bill texts shows them better (why each was held, the reading beside the meter's usual use). --}}
     @if ($heldCount > 0)
         <x-ui.notice variant="warning">
