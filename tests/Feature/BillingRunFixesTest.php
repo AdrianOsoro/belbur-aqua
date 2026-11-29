@@ -67,10 +67,19 @@ it('opens last month in the week after its round ends, and points to it from the
 
     Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-10')->assertDontSee('October 2026 is ready to close.');
     Livewire::test('admin.billing.billing-run')->set('month', '2026-11')
-        ->assertSee('October 2026 is ready to close.')->assertSee('Still to read')->assertDontSee('Connections missing a reading');
+        ->assertSee('2 months are ready to close: September and October 2026.')->assertSee('Still to read')->assertDontSee('Connections missing a reading');
 
     $this->travelTo(Carbon::parse('2026-12-03 09:00:00', 'Africa/Nairobi'));
-    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-11')->assertSee('October 2026 is ready to close.');
+    Livewire::test('admin.billing.billing-run')->assertSet('month', '2026-11')->assertSee('2 months are ready to close: September and October 2026.');
+});
+
+it('puts every month waiting to be closed in one notice, with a button to open each', function () {
+    $this->travelTo(Carbon::parse('2026-11-30 09:00:00', 'Africa/Nairobi')); // September's and October's rounds are both over
+
+    Livewire::test('admin.billing.billing-run')->set('month', '2026-11')
+        ->assertSee('2 months are ready to close: September and October 2026.')
+        ->assertSeeInOrder(['Open September', 'Open October'])
+        ->assertDontSee('September 2026 is ready to close.')->assertDontSee('October 2026 is ready to close.');
 });
 
 it('sums up the waiting bill texts instead of listing them, and says so before the month is closed', function () {
