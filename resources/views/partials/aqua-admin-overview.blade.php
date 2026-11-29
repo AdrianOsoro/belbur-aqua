@@ -83,8 +83,9 @@
          opens the page with the full figures. --}}
     @php
         $historyLabels = array_map(fn ($row) => $row['month']->format('M'), $history);
-        // The latest bill month whose bills are not all past due yet is still being paid: marked "so far".
-        $partialIndex = collect($history)->search(fn ($row) => Decimal::compare($row['billed'], '0') > 0 && ! $row['due']);
+        // Every bill month whose bills are not all past due yet is still being paid: each is marked "so far".
+        // (search() found only the first, so with several months not yet due the oldest was marked, not the latest.)
+        $partialIndexes = collect($history)->filter(fn ($row) => Decimal::compare($row['billed'], '0') > 0 && ! $row['due'])->keys()->all();
         $latestShare = $latestBills['share'] ?? null;
         $recentOverdue = $overdueCount - $overdueLong;
         $cutoffDays = (int) config('billing.collections.disconnect_after_days', 30);
@@ -130,7 +131,7 @@
                 <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
             </span>
             <x-chart.mini-columns class="mt-4" :labels="$historyLabels" :first="array_map(fn ($row) => (float) $row['billed'], $history)" :second="array_map(fn ($row) => (float) $row['paid'], $history)"
-                :partial="$partialIndex === false ? null : $partialIndex" first-name="Billed" second-name="Paid so far (% of that month's bills)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
+                :partial="$partialIndexes" first-name="Billed" second-name="Paid so far (% of that month's bills)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
                 :notes="array_map(fn ($row) => $row['share'] !== null ? number_format($row['share'], 0).'%' : null, $history)"
                 :summary="'Share of each month\'s bills paid: '.collect($history)->map(fn ($row) => $row['month']->format('F').' '.($row['share'] !== null ? number_format($row['share'], 0).'%'.($row['due'] ? '' : ' so far') : 'no bills'))->implode(', ')" />
         </a>
