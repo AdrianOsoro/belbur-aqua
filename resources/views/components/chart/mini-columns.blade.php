@@ -6,13 +6,16 @@
     running is lighter and its label says "so far". notes (optional) prints a short figure over each pair, such
     as the share collected ("93%"), which is not money. Screen readers get the summary.
 
-    labels: short month labels; first/second: list<float> of the same length; partial: index of a month so far
+    labels: short month labels; first/second: list<float> of the same length; partial: index, or list of indexes,
+    of months still running ("so far"); several can be, such as bill months not yet due
 --}}
 @props(['labels', 'first', 'second', 'summary', 'partial' => null, 'notes' => null, 'firstName' => null, 'secondName' => null, 'firstColor' => 'var(--color-line-strong)', 'secondColor' => 'var(--color-accent)'])
 
 @php
     $max = max(1.0, (float) max([0, ...$first, ...$second]));
     $height = fn ($v) => round(max(0.0, (float) $v) / $max * 100, 2);
+    $partials = is_array($partial) ? array_values($partial) : ($partial === null ? [] : [$partial]);
+    $isPartial = fn (int $i) => in_array($i, $partials, true);
 @endphp
 
 <figure {{ $attributes->class('block') }} role="img" aria-label="{{ $summary }}">
@@ -25,11 +28,11 @@
             @foreach ($labels as $i => $label)
                 <div class="flex h-full flex-1 flex-col items-center justify-end">
                     @if ($notes && ($notes[$i] ?? null) !== null)
-                        <span @class(['mb-1 text-xs tabular-nums', 'font-semibold text-accent-strong' => $partial === $i, 'text-zinc-500' => $partial !== $i])>{{ $notes[$i] }}</span>
+                        <span @class(['mb-1 text-xs tabular-nums', 'font-semibold text-accent-strong' => $isPartial($i), 'text-zinc-500' => ! $isPartial($i)])>{{ $notes[$i] }}</span>
                     @endif
                     <div class="flex w-full items-end justify-center gap-1" style="height: calc(100% - {{ $notes ? '1.25rem' : '0px' }})">
-                        <span @class(['w-3 rounded-t-[5px] sm:w-3.5', 'opacity-55' => $partial === $i]) style="height: {{ $height($first[$i] ?? 0) }}%; background-color: {{ $firstColor }}"></span>
-                        <span @class(['w-3 rounded-t-[5px] sm:w-3.5', 'opacity-55' => $partial === $i]) style="height: {{ $height($second[$i] ?? 0) }}%; background-color: {{ $secondColor }}"></span>
+                        <span @class(['w-3 rounded-t-[5px] sm:w-3.5', 'opacity-55' => $isPartial($i)]) style="height: {{ $height($first[$i] ?? 0) }}%; background-color: {{ $firstColor }}"></span>
+                        <span @class(['w-3 rounded-t-[5px] sm:w-3.5', 'opacity-55' => $isPartial($i)]) style="height: {{ $height($second[$i] ?? 0) }}%; background-color: {{ $secondColor }}"></span>
                     </div>
                 </div>
             @endforeach
@@ -37,7 +40,7 @@
     </div>
     <div class="mt-2 flex gap-1 text-xs" aria-hidden="true">
         @foreach ($labels as $i => $label)
-            <span @class(['flex-1 text-center', 'font-semibold text-ink' => $partial === $i, 'text-zinc-500' => $partial !== $i])>{{ $label }}@if ($partial === $i)<span class="block font-normal text-zinc-500">so far</span>@endif</span>
+            <span @class(['flex-1 text-center', 'font-semibold text-ink' => $isPartial($i), 'text-zinc-500' => ! $isPartial($i)])>{{ $label }}@if ($isPartial($i))<span class="block font-normal text-zinc-500">so far</span>@endif</span>
         @endforeach
     </div>
     @if ($firstName && $secondName)

@@ -48,3 +48,6 @@ yarn-error.log
 
 # SES SMTP credentials written by deploy/ses-setup.sh: copy to the server .env, then delete.
 ses-smtp.env
+
+# Local PHP version pin written by Lerd
+/.php-version

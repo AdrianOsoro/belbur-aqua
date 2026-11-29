@@ -261,12 +261,30 @@ new class extends Component
         </x-slot:actions>
     </x-ui.page-header>
 
-    @foreach ($readyToClose as $waitingMonth)
+    {{-- One notice for every month waiting to be closed (oldest first): one notice per month stacked up and pushed the page down. --}}
+    @if ($readyToClose->count() === 1)
+        @php
+            $waitingMonth = $readyToClose->first();
+        @endphp
         <x-ui.notice variant="warning">
             <strong>{{ $waitingMonth->format('F Y') }} is ready to close.</strong> Its reading round is over: estimate any meters still unread, check its bill texts, then close it.
             <x-slot:actions><flux:button size="sm" :href="route('admin.billing.run', ['month' => $waitingMonth->format('Y-m')])" wire:navigate>Open {{ $waitingMonth->format('F Y') }}</flux:button></x-slot:actions>
         </x-ui.notice>
-    @endforeach
+    @elseif ($readyToClose->isNotEmpty())
+        @php
+            // "July, August and September 2026" within one year; "November 2026 and January 2027" across years.
+            $oneYear = $readyToClose->map(fn (CarbonImmutable $m) => $m->year)->unique()->count() === 1;
+            $waitingNames = $readyToClose->map(fn (CarbonImmutable $m) => $m->format($oneYear ? 'F' : 'F Y'))->join(', ', ' and ').($oneYear ? ' '.$readyToClose->first()->format('Y') : '');
+        @endphp
+        <x-ui.notice variant="warning">
+            <strong>{{ $readyToClose->count() }} months are ready to close: {{ $waitingNames }}.</strong> Their reading rounds are over: for each, estimate any meters still unread, check its bill texts, then close it.
+            <x-slot:actions>
+                @foreach ($readyToClose as $waitingMonth)
+                    <flux:button size="sm" :href="route('admin.billing.run', ['month' => $waitingMonth->format('Y-m')])" wire:navigate>Open {{ $waitingMonth->format($oneYear ? 'F' : 'M Y') }}</flux:button>
+                @endforeach
+            </x-slot:actions>
+        </x-ui.notice>
+    @endif
     @if ($heldElsewhere->isNotEmpty())
         <x-ui.notice variant="info">
             Bill texts are also waiting for approval for {{ $heldElsewhere->map(fn ($row) => CarbonImmutable::parse(substr((string) $row->period, 0, 10))->format('F Y').' ('.$row->texts.', first due '.CarbonImmutable::parse($row->first_due)->format('j M').')')->join(', ', ' and ') }}.
