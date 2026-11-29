@@ -26,7 +26,19 @@ final class ConsumptionCheck
     /** A meter with no usual use yet (a first bill, or only zero bills): at most this many m³ a month. */
     public const NEW_METER_CEILING = 30;
 
-    public function __construct(private readonly MeterReadings $readings) {}
+    public function __construct(private readonly MeterReadings $readings, private readonly BillingService $billing) {}
+
+    /**
+     * Why a billing reading for $period needs checking before it is saved, or null: measured from the reading
+     * before $period, against the months the bill will cover (a reading after missed months covers them all).
+     */
+    public function billingReading(MeterInstallation $installation, string $reading, CarbonInterface $period): ?string
+    {
+        $period = $period->copy()->startOfMonth();
+
+        return $this->tooHigh($installation, $reading, $this->previousReading($installation, $period),
+            $this->billing->monthsCovered($installation->connection, $period));
+    }
 
     /**
      * The billing reading this one is measured from: the latest before $period (an estimate for $period itself

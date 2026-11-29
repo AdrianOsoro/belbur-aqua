@@ -9,6 +9,7 @@ use App\Models\WorkOrder;
 use App\Support\ActivityLog;
 use App\Support\Decimal;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -53,6 +54,18 @@ class MeterRereadService
     public function open(): Builder
     {
         return WorkOrder::query()->open()->where('type', 'METER_CHECK')->where('source', 'like', 'reread:bill:%');
+    }
+
+    /**
+     * Open re-read jobs in walking order (by zone), for the meter agent's list.
+     *
+     * @return Collection<int, WorkOrder>
+     */
+    public function openInWalkOrder(int $limit = 50): Collection
+    {
+        return $this->open()->with(['customer:id,name', 'connection:id,address'])
+            ->leftJoin('zones', 'zones.name', '=', 'work_orders.zone')->select('work_orders.*')
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('work_orders.id')->limit($limit)->get();
     }
 
     /** The open re-read job for a connection, if any. */

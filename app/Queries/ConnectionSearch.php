@@ -4,7 +4,9 @@ namespace App\Queries;
 
 use App\Models\Connection;
 use App\Models\Meter;
+use App\Models\User;
 use App\Sms\PhoneNumber;
+use App\Support\Staff;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -13,6 +15,22 @@ final class ConnectionSearch
 {
     /** Searches shorter than this return nothing when a term is required. */
     public const MIN_LENGTH = 2;
+
+    /**
+     * A connection this member of staff may open on the reading screen, or null. A meter agent opens only an
+     * active one: their search lists no others, and a link or crafted request for another is refused too (a
+     * link to a disconnected one used to open its form). An administrator opens any, to record a final bill.
+     * With $withActiveMeter, only a connection with a meter fitted now.
+     */
+    public function forReading(int $connectionId, ?User $user, bool $withActiveMeter = false): ?Connection
+    {
+        $connection = Connection::query()
+            ->when($withActiveMeter, fn (Builder $query) => $query->whereHas('meterInstallations', fn (Builder $installations) => $installations->whereNull('removed_at')))
+            ->when(! Staff::permits($user, 'manage'), fn (Builder $query) => $query->where('status', 'ACTIVE'))
+            ->find($connectionId);
+
+        return $connection instanceof Connection ? $connection : null;
+    }
 
     /**
      * @param  list<string>  $with

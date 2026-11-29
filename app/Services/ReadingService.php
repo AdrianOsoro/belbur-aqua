@@ -240,6 +240,27 @@ class ReadingService
     }
 
     /**
+     * The month a meter agent's billing reading is for. The agent cannot pick the month: it is the round's,
+     * except for a replacement meter fitted after the round's month while that month is still unbilled. Then
+     * its first reading is for the month it went on, which bills the months between. (Refused for the round's
+     * month, the agent was told to do what they had just done. A round's month already billed on the old meter
+     * stays as it is, and is refused as already billed.)
+     */
+    public function agentBillingMonth(MeterInstallation $installation, CarbonInterface $roundMonth): CarbonImmutable
+    {
+        $round = CarbonImmutable::parse($roundMonth->toDateString())->startOfMonth();
+        $fitted = CarbonImmutable::parse($installation->installed_at->toDateString())->startOfMonth();
+        if ($fitted->lessThanOrEqualTo($round)) {
+            return $round;
+        }
+        $replacement = MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists();
+        $roundBilled = Bill::query()->where('connection_id', $installation->connection_id)
+            ->whereDate('billing_period', $round->toDateString())->where('status', '<>', BillStatus::Void->value)->exists();
+
+        return $replacement && ! $roundBilled ? $fitted : $round;
+    }
+
+    /**
      * The months just before this one may have been billed on estimates. If the actual reading is lower
      * than an estimate, lower that estimate (earliest first) to the actual reading, so no month is
      * charged for more water than was really used. A higher actual reading needs nothing: this month's

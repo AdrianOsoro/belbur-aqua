@@ -13,6 +13,8 @@ use Livewire\WithFileUploads;
 use Livewire\WithPagination;
 use Illuminate\Support\Facades\Storage;
 use App\Services\ReadingService;
+use App\Services\ConsumptionCheck;
+use App\Services\MeterRereadService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -69,12 +71,8 @@ new class extends Component
         $connectionId = $query['connection'] ?? null;
         if (is_string($connectionId) && ctype_digit($connectionId)
             && filter_var($connectionId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false) {
-            // As selectConnection(): an agent opens only active connections (a link to a disconnected one
-            // opened its form); an administrator may open one to record a final bill.
-            $connection = Connection::query()
-                ->whereHas('meterInstallations', fn ($query) => $query->whereNull('removed_at'))
-                ->when(! \App\Support\Staff::permits(auth()->user(), 'manage'), fn ($query) => $query->where('status', 'ACTIVE'))
-                ->find((int) $connectionId);
+            // The same rule as selectConnection(), for a meter fitted now.
+            $connection = app(ConnectionSearch::class)->forReading((int) $connectionId, Auth::user(), withActiveMeter: true);
             $this->selectedConnectionId = $connection?->id;
             $this->selectedInstallationId = $connection?->meterInstallations()->whereNull('removed_at')->value('id');
         }
@@ -113,8 +111,7 @@ new class extends Component
     /** @return list<int> this month's meters still to read, in walk-list order */
     private function walkList(): array
     {
-        return array_values(array_map(fn ($row) => (int) $row->id,
-            app(BillingRun::class)->missingReadings(\App\Support\ReadingRound::openMonth(), 500, 'walkQueue')->items()));
+        return app(BillingRun::class)->walkListIds(\App\Support\ReadingRound::openMonth());
     }
 
     /**
@@ -162,9 +159,9 @@ new class extends Component
         $this->successMessage = null;
         $this->listMessage = null;
         $this->billNumber = null;
-        $connection = Connection::query()->findOrFail($connectionId);
-        // The agent's search only lists active connections; a crafted request for another is refused too.
-        abort_unless(Gate::allows('manage') || $connection->status === 'ACTIVE', 404);
+        // Agents open active connections only (ConnectionSearch::forReading): anything else is not found.
+        $connection = app(ConnectionSearch::class)->forReading($connectionId, Auth::user());
+        abort_if($connection === null, 404);
         $this->selectedConnectionId = $connectionId;
         $this->selectedInstallationId = $connection->meterInstallations()->whereNull('removed_at')->value('id');
         $this->currentReading = '';
@@ -285,28 +282,19 @@ new class extends Component
 
         // Far above this meter's usual use (or, on a new meter, above a ceiling per month): most likely a misread
         // or a typo. Saved only once someone has checked the dial and ticked the box (ConsumptionCheck).
-        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse) {
-            $check = app(\App\Services\ConsumptionCheck::class);
-            $period = \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth();
-            $months = app(\App\Services\BillingService::class)->monthsCovered($installation->connection, $period);
-            if (($why = $check->tooHigh($installation, $this->currentReading, $check->previousReading($installation, $period), $months)) !== null) {
-                $this->addError('confirmHighUse', $why);
+        if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse
+            && ($why = app(ConsumptionCheck::class)->billingReading($installation, $this->currentReading, Carbon::parse($this->billingPeriod))) !== null) {
+            $this->addError('confirmHighUse', $why);
 
-                return;
-            }
+            return;
         }
 
         $walk = $this->readingPurpose === 'BILLING' && $this->nextAfterSave ? $this->walkList() : [];
 
-        // A replacement meter fitted after the round's month: the agent (who cannot pick the month) takes its first
-        // reading for the month it went on, which bills the months between. (Refused for the round's month, the
-        // agent was told to do what they had just done.)
-        if ($this->readingPurpose === 'BILLING' && ! \App\Support\Staff::permits(Auth::user(), 'manage')
-            && $installation->installed_at->format('Y-m') > \Carbon\Carbon::parse($this->billingPeriod)->format('Y-m')
-            && \App\Models\MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists()
-            // (Only when the round's month is still unbilled: one billed on the old meter is refused as already billed.)
-            && ! \App\Models\Bill::query()->where('connection_id', $installation->connection_id)->whereDate('billing_period', \Carbon\Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString())->where('status', '<>', 'VOID')->exists()) {
-            $this->billingPeriod = $installation->installed_at->copy()->startOfMonth()->toDateString();
+        // The agent cannot pick the month: normally the round's, but a replacement meter's first reading may be
+        // for the month it went on (ReadingService::agentBillingMonth).
+        if ($this->readingPurpose === 'BILLING' && ! Gate::allows('manage')) {
+            $this->billingPeriod = $readingService->agentBillingMonth($installation, Carbon::parse($this->billingPeriod))->toDateString();
         }
 
         // Stored before saving so the reading row records it; removed again if the reading is refused.
@@ -434,7 +422,7 @@ new class extends Component
     }
 
     /** @return array<string, mixed> */
-    public function with(ConnectionSearch $search, MeterReadings $readings, BillingRun $billingRun): array
+    public function with(ConnectionSearch $search, MeterReadings $readings, BillingRun $billingRun, MeterRereadService $rereads): array
     {
         // Meter agents only see active service; administrators can also find non-active connections.
         $connections = $this->selectedConnectionId ? collect() : $search->find(
@@ -450,16 +438,10 @@ new class extends Component
             ? Connection::query()->with(['customer', 'meterInstallations.meter'])->find($this->selectedConnectionId)
             : null;
         $activeInstallation = $selectedConnection?->meterInstallations->firstWhere('id', $this->selectedInstallationId);
-        $lastBilling = $activeInstallation?->readings()->where('reading_purpose', 'BILLING')
-            ->orderByDesc('billing_period')->orderByDesc('id')->first(['billing_period', 'reading_value', 'is_estimated', 'estimate_basis']);
-        // For the live "used since last bill" check: the reading before this month. When this month was billed on an
-        // estimate the reading replaces it, so the estimate is not the one to compare with.
-        // (Usually the last billing reading itself: a second read only when that one is for this month.)
-        $thisMonth = $this->billingPeriod !== '' ? Carbon::parse($this->billingPeriod)->startOfMonth()->toDateString() : null;
-        $beforeThisMonth = $lastBilling === null || $thisMonth === null || $lastBilling->billing_period->toDateString() < $thisMonth
-            ? $lastBilling?->reading_value
-            : $activeInstallation->readings()->where('reading_purpose', 'BILLING')->where('billing_period', '<', $thisMonth)
-                ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value');
+        // For the live "used since last bill" check and the "last bill was estimated" notice (MeterReadings::billingBaseline).
+        $baseline = $activeInstallation
+            ? $readings->billingBaseline($activeInstallation, $this->billingPeriod !== '' ? Carbon::parse($this->billingPeriod) : null)
+            : null;
 
         return [
             'missedReport' => $activeInstallation && $this->billingPeriod !== ''
@@ -473,17 +455,14 @@ new class extends Component
                 : collect(),
             'selectedConnection' => $selectedConnection,
             'activeInstallation' => $activeInstallation,
-            // One query gives the baseline and whether that last bill was estimated.
-            'previousReading' => $activeInstallation ? (string) ($beforeThisMonth ?? $activeInstallation->initial_reading) : null,
-            'lastEstimate' => $lastBilling,
+            'previousReading' => $baseline['previous'] ?? null,
+            'lastEstimate' => $baseline['last'] ?? null,
             'recentReadings' => $activeInstallation ? $readings->recent($activeInstallation) : collect(),
             'typicalUse' => $activeInstallation ? $readings->typicalConsumption($activeInstallation) : null,
             // The walk list: this month's meters still to read, in zone and connection order.
             'routeMonth' => \App\Support\ReadingRound::openMonth(),
             'rereads' => $selectedConnection === null && strlen(trim($this->search)) < 2
-                ? app(\App\Services\MeterRereadService::class)->open()->with(['customer:id,name', 'connection:id,address'])
-                    ->leftJoin('zones', 'zones.name', '=', 'work_orders.zone')->select('work_orders.*')
-                    ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('work_orders.id')->limit(50)->get()
+                ? $rereads->openInWalkOrder(50)
                 : collect(),
             'stillToRead' => $selectedConnection === null && strlen(trim($this->search)) < 2
                 ? $billingRun->missingReadings(\App\Support\ReadingRound::openMonth(), 15, 'routePage')
