@@ -61,7 +61,7 @@ it('links credits made before the link columns from their reference, the earlies
     $second = $credit(AccountSettlementService::UNDO_PREFIX.$debit->id);
     $orphan = $credit(AccountSettlementService::UNDO_PREFIX.'999999');
 
-    (require database_path('migrations/2026_12_01_000000_link_undo_and_waive_credits_by_id.php'))->backfill();
+    (require database_path('migrations/2026_11_29_000002_link_undo_and_waive_credits_by_id.php'))->backfill();
 
     expect($first->fresh()->undoes_adjustment_id)->toBe($debit->id)
         ->and($second->fresh()->undoes_adjustment_id)->toBeNull()
