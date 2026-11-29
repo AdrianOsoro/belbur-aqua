@@ -16,6 +16,7 @@ If the queue worker or the scheduler is not running, nothing breaks loudly: impo
 
 ## 1. Instance
 
+- **Image: Ubuntu 24.04 LTS**, chosen explicitly. Newer images (26.04) are offered as the default, but PHP 8.4 comes from the `ondrej/php` PPA (§2), which had no packages for 26.04 in November 2026; 26.04's own PHP is 8.5, which CI does not test. Check the PPA lists your release before choosing another.
 - **Type:** `t3.small` (2 GB) is enough for a few thousand customers; use `t3.medium` beyond ~10,000 or if PostgreSQL runs on the same box with heavy reports.
 - **Storage:** 30 GB gp3 EBS, encrypted.
 - **Security group:** inbound 443 and 80 from anywhere; 22 only from your office IP. No database port open.
@@ -139,7 +140,9 @@ chmod -R ug+rwX storage bootstrap/cache && sudo chgrp -R www-data storage bootst
 chmod 640 .env bootstrap/cache/config.php   # both hold every secret
 ```
 
-Sign in as the administrator and add the rest of the staff under **Administration → Staff**. Remove `BELBUR_ADMIN_PASSWORD` from `.env` afterwards.
+Sign in as the administrator and add the rest of the staff under **Administration → Staff**. Remove `BELBUR_ADMIN_PASSWORD` from `.env` afterwards. Have an authenticator app ready on your phone first: in production the first sign-in goes straight to *Security settings*, asks for the password again, and allows no other page until two-factor sign-in or a passkey is set up (§15).
+
+**A demo or staging server** (fake data for someone to try the app) differs in three ways. The demo seeders make up names with Faker, which `--no-dev` leaves out, and they refuse `APP_ENV=production`: install with dev packages for the seeding, run each as `APP_ENV=staging php artisan db:seed --class=<Seeder> --force` in the order README.md gives, then `composer install --no-dev --optimize-autoloader` again and `php artisan optimize`. Keep SMS and M-Pesa on sandbox with no keys and `MAIL_MAILER=log`, so nothing reaches a real customer. Never load real customer data onto it.
 
 ## 5. nginx and HTTPS
 
@@ -315,7 +318,7 @@ Deploy outside 01:30–02:30 (backup and data health scan) and 08:30–09:45 (th
 
 - `sudo supervisorctl status belbur-queue` shows RUNNING.
 - `php artisan schedule:list` lists every task in the §7 table.
-- `curl -fsS https://<your site>/up` answers (the script checks this too).
+- `curl -fsS https://<your site>/up` answers (the script checks this too). On a **new server** it answers 500, "The scheduler has not run yet", until the cron line (§7) has run its first heartbeat, a few minutes after it is added: by design, so a server with no scheduler is never reported healthy.
 - **Reports → Data health → Re-run checks** finishes within a minute (proves the worker runs). System integrity should be all passed.
 - **Administration → Messages** shows messages as *Sent* once Africa's Talking is configured (or *Logged* if intentionally not).
 - `storage/logs/laravel-*.log` has no new errors.
