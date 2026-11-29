@@ -90,7 +90,15 @@ new #[Title('Money flow')] class extends Component
         @if ($in === [] && $out === [])
             <x-ui.empty class="mt-4" title="Nothing came in or went out in {{ $period->format('F Y') }}.">Payments appear as they are recorded; record money spent on the Expenses page.</x-ui.empty>
         @else
-            <x-chart.money-flow class="mt-4" :in="$in" :out="$out" :kept="$kept" />
+            {{-- With nothing spent the ribbons only said "100% came in, 100% kept": say that in words instead. --}}
+            @if ($out === [])
+                <x-ui.empty class="mt-4" title="No expenses recorded for {{ $period->format('F Y') }}, so all the money that came in was kept.">
+                    Record what was spent (electricity, chlorine, repairs) to see where the money went.
+                    <x-slot:actions><flux:button size="sm" icon="plus" :href="route('admin.expenses.index')" wire:navigate>Record expense</flux:button></x-slot:actions>
+                </x-ui.empty>
+            @else
+                <x-chart.money-flow class="mt-4" :in="$in" :out="$out" :kept="$kept" />
+            @endif
 
             <div class="mt-6 grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-2">
                 <table class="ba-table ba-table-stack w-full text-sm">

@@ -176,7 +176,7 @@ it('records what each text is about as columns, from its subject, and fills them
 
     // Texts from before the columns: the migration's SQL parses them the same way.
     SmsMessage::query()->whereKey([$plain->id, $corrected->id])->update(['subject_type' => null, 'subject_id' => null]);
-    (require database_path('migrations/2026_12_03_000000_add_subject_columns_to_sms_messages.php'))->backfill();
+    (require database_path('migrations/2026_11_29_000004_add_subject_columns_to_sms_messages.php'))->backfill();
     expect([$plain->fresh()->subject_type, $plain->fresh()->subject_id])->toBe(['bill', 41])
         ->and([$corrected->fresh()->subject_type, $corrected->fresh()->subject_id])->toBe(['bill_correction', 41]);
 });

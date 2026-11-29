@@ -2,7 +2,6 @@
 
 namespace App\Queries;
 
-use App\Models\BillingPeriod;
 use App\Models\MissedReading;
 use App\Models\MpesaTransaction;
 use App\Models\PaymentArrangement;
@@ -180,12 +179,18 @@ final class TodayChecklist
             fn () => $this->billingRun->firstMissingReadings($readingMonth, self::ROWS)
                 ->map(fn ($row) => ['label' => $row->customer_name, 'detail' => $row->connection_number.($row->zone ? ' · '.$row->zone : '').($row->missed_reason ? ' · not read: '.MissedReading::label($row->missed_reason) : ''), 'url' => route('readings.record', ['connection' => $row->id])])->all());
 
-        // The month before the one being read: its round is over. The calendar month before used to be asked
-        // for on the 3rd, while the agent was still reading it.
-        $last = $readingMonth->subMonth();
-        $lastOpen = BillingPeriod::query()->whereDate('period', $last->toDateString())->where('status', 'CLOSED')->doesntExist()
-            && DB::table('bills')->whereDate('billing_period', $last->toDateString())->exists();
-        $add('close', $lastOpen && ReadingRound::isDone($last), 'blue', 'lock-closed', $last->format('F').' is billed but not closed. Close it so its bills cannot change.', 'Billing run', route('admin.billing.run', ['month' => $last->format('Y-m')]));
+        // Every billed month whose reading round is over and that is still open: the same list Billing run shows
+        // (BillingRun::readyToClose), oldest first. Only the month before the one being read used to be named,
+        // so older months left open were missing here while Billing run listed them. A round still running is
+        // not asked for (the calendar month before used to be, on the 3rd, while the agent was still reading it).
+        $waiting = collect($this->billingRun->readyToClose());
+        $oldest = $waiting->first();
+        $add('close', $waiting->isNotEmpty(), 'blue', 'lock-closed',
+            $waiting->count() === 1
+                ? $oldest->format('F').' is billed but not closed. Close it so its bills cannot change.'
+                : $waiting->count().' months are billed but not closed: '.$waiting->map(fn (CarbonImmutable $m) => $m->format($waiting->first()->year === $waiting->last()->year ? 'F' : 'F Y'))->join(', ', ' and ').'. Close each so its bills cannot change.',
+            // Opens the oldest: Billing run then lists the others, each with a button to open it.
+            'Billing run', route('admin.billing.run', ['month' => $oldest?->format('Y-m')]));
 
         $cash = Decimal::subtract(Decimal::subtract(
             (string) DB::table('payments')->whereNull('reversed_at')->where('method', 'CASH')->sum('amount'),
