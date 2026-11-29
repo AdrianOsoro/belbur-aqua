@@ -144,6 +144,22 @@ it('sets money in by method against money out by category for a month', function
     $this->get(route('admin.money-flow.print', '2026-13'))->assertNotFound();
 });
 
+it('says all the money was kept, instead of drawing the flow, when nothing was spent', function () {
+    $customer = Customer::create(['customer_number' => 'CUS-FLOW2', 'name' => 'Kept Customer', 'status' => 'ACTIVE']);
+    app(PaymentService::class)->recordAndAllocate($customer, null, '3000.00', 'MPESA', now(), $this->admin, 'QFLOW00003');
+
+    $this->get(route('admin.money-flow', ['month' => '2026-11']))->assertOk()
+        ->assertSee('No expenses recorded for November 2026, so all the money that came in was kept.')
+        ->assertDontSee('Money in by how it was paid, flowing out to')
+        ->assertSeeInOrder(['Money in, by how it was paid', 'M-Pesa', 'KES 3,000.00']);
+
+    // With spending, the flow is drawn again.
+    $this->expenses->record(Carbon::parse('2026-11-18'), $this->electricity->id, '500', 'CASH', [], $this->admin);
+    $this->get(route('admin.money-flow', ['month' => '2026-11']))->assertOk()
+        ->assertSee('Money in by how it was paid, flowing out to')
+        ->assertDontSee('No expenses recorded for November 2026');
+});
+
 it('records and cancels expenses from the Expenses page, confirming each first', function () {
     Livewire::test('admin.money.expenses')
         ->set('categoryId', (string) $this->electricity->id)->set('amount', '4,500')->set('paidBy', 'CASH')->set('payee', 'KPLC')
