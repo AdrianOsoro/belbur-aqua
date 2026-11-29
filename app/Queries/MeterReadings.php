@@ -6,6 +6,7 @@ use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\MeterReading;
 use App\Support\Decimal;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -20,6 +21,29 @@ final class MeterReadings
         return (string) ($installation->readings()->where('reading_purpose', 'BILLING')
             ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value')
             ?? $installation->initial_reading);
+    }
+
+    /**
+     * For the reading form: the latest billing reading (with whether it was an estimate, and why), and the value a
+     * reading for $month is measured from. That is the latest billing reading before $month: when $month was
+     * billed on an estimate the new reading replaces it, so the estimate is not the one to compare with. The
+     * meter's opening reading before any. (The same baseline as ConsumptionCheck::previousReading, in one query
+     * unless the latest reading is for $month itself: the reading screen is opened for every meter on the walk.)
+     *
+     * @return array{last: MeterReading|null, previous: string}
+     */
+    public function billingBaseline(MeterInstallation $installation, ?CarbonInterface $month = null): array
+    {
+        $billing = fn () => $installation->readings()->where('reading_purpose', 'BILLING')->orderByDesc('billing_period')->orderByDesc('id');
+        $last = $billing()->first(['billing_period', 'reading_value', 'is_estimated', 'estimate_basis']);
+        $last = $last instanceof MeterReading ? $last : null;
+        $start = $month?->copy()->startOfMonth()->toDateString();
+
+        $previous = $last === null || $start === null || $last->billing_period->toDateString() < $start
+            ? $last?->reading_value
+            : $billing()->where('billing_period', '<', $start)->value('reading_value');
+
+        return ['last' => $last, 'previous' => (string) ($previous ?? $installation->initial_reading)];
     }
 
     /**

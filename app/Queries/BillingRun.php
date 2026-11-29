@@ -111,6 +111,16 @@ final class BillingRun
         return $this->missingReadingsRows($month)->limit($limit)->get();
     }
 
+    /**
+     * The connections still to read for $month, in walk-list order: where "save and open the next meter" goes.
+     *
+     * @return list<int>
+     */
+    public function walkListIds(CarbonInterface $month, int $limit = 500): array
+    {
+        return array_values($this->firstMissingReadings($month, $limit)->map(fn ($row) => (int) $row->id)->all());
+    }
+
     /** The unread meters with what the walk list shows for each, in walk-list order. */
     private function missingReadingsRows(CarbonInterface $month, bool $includeDisconnected = false): Builder
     {
