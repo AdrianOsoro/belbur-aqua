@@ -70,9 +70,10 @@ it('compares each month\'s billing with what was collected, by Nairobi date', fu
 
     $months = collect($this->reports->billingAndCollections(2))->keyBy(fn ($row) => $row['month']->format('Y-m'));
 
-    expect($months['2026-10'])->toMatchArray(['billed' => '1000.00', 'collected' => '250.00', 'efficiency' => '25.0', 'partial' => false])
-        // The current month is partial: no percentage until it is over.
-        ->and($months['2026-11'])->toMatchArray(['billed' => '0.00', 'collected' => '750.00', 'efficiency' => null, 'partial' => true]);
+    // Money is counted in the month it came in; the bill's own "paid" share counts only what was allocated to it
+    // (none here: the payments were entered directly, without allocations).
+    expect($months['2026-10'])->toMatchArray(['billed' => '1000.00', 'collected' => '250.00', 'billsPaid' => '0.0', 'billsDue' => true, 'partial' => false])
+        ->and($months['2026-11'])->toMatchArray(['billed' => '0.00', 'collected' => '750.00', 'billsPaid' => null, 'partial' => true]);
 });
 
 it('shows both reports to administrators with CSV exports', function () {
@@ -112,4 +113,19 @@ it('prints and exports a whole month of bills, optionally one zone', function ()
 
     Livewire::test('admin.billing.billing-run')->set('month', '2026-10')->assertSee('Print all bills')
         ->call('exportBills')->assertFileDownloaded('bills-2026-10.csv');
+});
+
+it('rates each month by how much of its own bills is paid, not by the money that came in that month', function () {
+    // Bills go out at the end of a month and are paid in the next: October's bill paid in full in November.
+    $meter = ($this->metered)('9');
+    $this->travelTo(Carbon::parse('2026-10-27 10:00', 'Africa/Nairobi'));
+    $bill = ($this->read)($meter, '2026-10-01', '10');
+    $this->travelTo(Carbon::parse('2026-11-25 10:00', 'Africa/Nairobi'));
+    app(PaymentService::class)->recordAndAllocate($meter->connection->customer, null, (string) Bill::query()->sole()->total_charges, 'CASH', now(), $this->admin);
+
+    $months = collect($this->reports->billingAndCollections(2))->keyBy(fn ($row) => $row['month']->format('Y-m'));
+
+    // October's money in was nothing, yet its bills are all paid; November's money in was all of it.
+    expect($months['2026-10']['collected'])->toBe('0.00')->and($months['2026-10']['billsPaid'])->toBe('100.0')
+        ->and($months['2026-11']['billsPaid'])->toBeNull();
 });

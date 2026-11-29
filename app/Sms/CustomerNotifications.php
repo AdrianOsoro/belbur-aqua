@@ -156,8 +156,14 @@ final class CustomerNotifications
             // A bill paid in full with money left over: say so (it read "TOTAL DUE 0.00" with no word of credit).
             .(Decimal::compare($balance, '0') < 0 ? '. Credit left KES '.Decimal::format(Decimal::subtract('0', $balance)) : '');
 
+        $meter = (string) ($bill->meterReading?->meterInstallation?->meter->meter_number ?? '');
+        $reading = $bill->meterReading?->is_estimated
+            ? 'Meter '.$meter.' was not read: estimated use '.self::reading((string) $bill->consumption).' m3.'
+            : 'Meter '.$meter.' read '.self::reading((string) $bill->current_reading).' (last '.self::reading((string) $bill->previous_reading).'), used '.self::reading((string) $bill->consumption).' m3.';
+
         return $this->render('bill_issued', $customer, [
             '{month}' => $bill->billing_period->format('F Y'),
+            '{reading}' => $reading,
             '{estimated}' => $bill->meterReading?->is_estimated ? ' (ESTIMATED)' : '',
             '{meter}' => (string) ($bill->meterReading?->meterInstallation?->meter->meter_number ?? ''),
             // Whole readings without ".00": the dial shows 1245, not 1,245.00.
@@ -172,7 +178,7 @@ final class CustomerNotifications
             '{arrears}' => Decimal::format($arrears),
             '{total}' => Decimal::format($total),
             '{due}' => $bill->due_date->format('j M Y'),
-        ]);
+        ], nothingToPay: Decimal::compare($total, '0') <= 0);
     }
 
     public function paymentReceived(Payment $payment): void
@@ -193,8 +199,10 @@ final class CustomerNotifications
     {
         return $this->render('payment_received', $payment->customer()->firstOrFail(), [
             '{amount}' => Decimal::format((string) $payment->amount),
-            // A cash payment has no reference: its 40-character payment number cost a second SMS part.
-            '{ref}' => $payment->transaction_reference ?? Payment::methodLabel($payment->method),
+            // How it was paid, and the M-Pesa or bank reference if any: "M-Pesa UKS7Q2B9XZ", "cash".
+            '{ref}' => $payment->transaction_reference !== null
+                ? Payment::methodLabel($payment->method).' '.$payment->transaction_reference
+                : strtolower(Payment::methodLabel($payment->method)),
             '{date}' => $payment->paid_at->timezone(BusinessDate::timezone())->format('j M Y'),
         ]);
     }
@@ -317,7 +325,7 @@ final class CustomerNotifications
     public function missedReading(Customer $customer, MissedReading $missed): void
     {
         $this->safely('missed_reading', function () use ($customer, $missed) {
-            $body = $this->render('missed_reading', $customer, ['{reason}' => strtolower(MissedReading::label($missed->reason))]);
+            $body = $this->render('missed_reading', $customer, ['{reason}' => MissedReading::CUSTOMER_ASKS[$missed->reason] ?? 'Please let us in when we next visit']);
             $this->messenger->queue($customer, 'missed_reading', $body, 'missed:'.$missed->meter_installation_id.':'.$missed->billing_period->format('Y-m'));
         });
     }
@@ -362,13 +370,15 @@ final class CustomerNotifications
      * {customer_number}, {balance}, {balance_text}, {pay} and {phone} (the business contact number).
      *
      * @param  array<string, string>  $values
+     * @param  bool  $nothingToPay  leave out the sentence saying how to pay
      */
-    private function render(string $kind, Customer $customer, array $values, ?string $name = null): string
+    private function render(string $kind, Customer $customer, array $values, ?string $name = null, bool $nothingToPay = false): string
     {
         $balance = $this->accounts->accountBalance($customer);
         $pay = PaymentInstructions::text($customer);
         $template = (string) config('sms.templates.'.$kind, '');
-        if ($pay === '') {
+        // Nothing to pay (credit covers it): no "Pay by … to M-Pesa" under "TOTAL DUE KES 0.00".
+        if ($pay === '' || $nothingToPay) {
             // No Paybill set: the sentence saying how to pay goes, not just the placeholder.
             // The sentence goes from just after the previous full stop, so the space before the next one stays
             // ("…still unpaid.Unpaid bills…" ran two sentences together).
@@ -413,7 +423,7 @@ final class CustomerNotifications
     }
 
     /** The first word of the customer's name ("Mary" for "Mary Wanjiku Kamau"), as texts address them. */
-    private static function firstName(Customer $customer): string
+    public static function firstName(Customer $customer): string
     {
         $first = (string) strtok(trim((string) $customer->name), ' /,');
 

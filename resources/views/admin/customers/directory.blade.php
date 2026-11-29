@@ -19,7 +19,7 @@
         <div class="flex min-w-0 flex-1 items-end gap-2">
             <div class="min-w-0 flex-1">
                 <flux:input wire:model.live.debounce.300ms="search" label="Search customers" icon="magnifying-glass"
-                    placeholder="Name, number, phone or zone" clearable />
+                    placeholder="Name, number, phone or meter" clearable />
             </div>
             <button type="button" class="ba-tap inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-sm font-medium text-zinc-700 lg:hidden"
                 x-on:click="filtersOpen = ! filtersOpen" x-bind:aria-expanded="filtersOpen" aria-controls="customer-filters">
@@ -131,7 +131,8 @@
                                 <div class="min-w-0">
                                     <a href="{{ $url }}" wire:navigate data-open class="font-semibold text-ink hover:text-accent hover:underline">{{ $customer->name }}</a>
                                     <small class="block text-zinc-500">{{ $customer->customer_number }}</small>
-                                    @if ($customer->phone)<small class="block text-zinc-500 md:hidden">{{ $customer->phone }}</small>@endif
+                                    {{-- (md:hidden! : admin.css's ".ba-table small { display: block }" beat md:hidden, so desktop showed the phone twice.) --}}
+                                    @if ($customer->phone)<small class="block text-zinc-500 md:hidden!">{{ $customer->phone }}</small>@endif
                                     {{-- The Water column is hidden on phones: show anything other than connected here. --}}
                                     @if ($water !== 'ACTIVE')
                                         <span class="mt-1 inline-block sm:hidden">@if ($water)<x-ui.status-badge :status="$water" />@else<small class="text-zinc-500">No connection</small>@endif</span>

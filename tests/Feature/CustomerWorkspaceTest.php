@@ -60,8 +60,8 @@ it('edits, deactivates and reactivates a customer from their page', function () 
         ->assertSee('Other Person')->assertSee('No phone number')
         ->call('editCustomer', $this->other->id)->assertSet('showForm', true)->assertSet('name', 'Other Person')
         ->set('phone', '0700 111 222')->set('smsOptOut', true)->call('saveCustomer')->assertHasNoErrors()
-        ->assertSet('showForm', false)->assertSee('0700 111 222');
-    expect($this->other->fresh())->phone->toBe('0700 111 222')->sms_opt_out->toBeTrue();
+        ->assertSet('showForm', false)->assertSee('0700111222');
+    expect($this->other->fresh())->phone->toBe('0700111222')->sms_opt_out->toBeTrue();
 
     $page->set('phone', 'call me')->call('editCustomer', $this->other->id)->set('phone', 'call me')->call('saveCustomer')->assertHasErrors('phone');
 

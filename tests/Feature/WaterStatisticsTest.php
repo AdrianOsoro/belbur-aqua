@@ -291,3 +291,37 @@ it('leads a chart section with its period, unit and one plain sentence', functio
 
     expect($html)->toContain('October 2026 · m³')->toContain('18% never billed in October.');
 });
+
+it('takes a meter\'s first reading as its starting point when it has no opening reading', function () {
+    // The live borehole: opening reading 0, no install date, first reading its lifetime count (June 2026).
+    foreach (['2026-06-01' => '14544', '2026-07-01' => '16514', '2026-08-01' => '18061'] as $period => $value) {
+        $this->sources->recordMonth(['EXTRACTION' => $value], Carbon::parse($period), Carbon::parse($period)->endOfMonth(), $this->agent);
+    }
+
+    [$june, $july, $august] = app(WaterBalance::class)->months(Carbon::parse('2026-06-01'), Carbon::parse('2026-08-01'));
+
+    expect($june['extracted'])->toBeNull()
+        ->and($june['warnings'])->toContain('This is the borehole meter\'s first reading, its starting point: its water is counted from next month.')
+        ->and($july['extracted'])->toBe('1970.0000')
+        ->and($august['extracted'])->toBe('1547.0000');
+});
+
+it('counts no water lost before the first month billed, though the first bills cover earlier months', function () {
+    SourceMeter::where('code', 'EXTRACTION')->first()->update(['opening_reading' => '0.0000', 'installed_on' => '2026-07-01']);
+    foreach (['2026-07-01' => '100', '2026-08-01' => '200', '2026-09-01' => '300', '2026-10-01' => '400'] as $period => $value) {
+        $this->sources->recordMonth(['EXTRACTION' => $value], Carbon::parse($period), Carbon::parse($period)->endOfMonth(), $this->agent);
+    }
+    // Go-live in September: the first bill covers July to September (from the opening reading).
+    ($this->bill)('1', 'North', '2026-09-01', '240');
+    Bill::query()->update(['months_covered' => 3]);
+    ($this->bill)('2', 'North', '2026-10-01', '80');
+
+    [$july, $august, $september, $october] = app(WaterBalance::class)->months(Carbon::parse('2026-07-01'), Carbon::parse('2026-10-01'));
+
+    expect($july['nrw'])->toBeNull()->and($august['nrw'])->toBeNull()
+        ->and($september['billed'])->toBe('240.0000')          // all of the first bill, not 80 of it
+        // September: 100 m³ pumped (300 - 200), all 240 m³ of the first bill set against it, so no loss is
+        // claimed from water the bill spread over months before go-live.
+        ->and($september['hasBills'])->toBeTrue()
+        ->and($october['nrw3'])->toBeNull();                    // July and August are not known months
+});

@@ -37,8 +37,8 @@ it('previews the changed bill and the next month\'s, exactly as the correction a
     $preview = app(MeterReadingCorrectionService::class)->previewBills($this->august, '18');
 
     expect($preview)->toBe([
-        ['bill_number' => $this->august->bill->bill_number, 'month' => 'August 2026', 'before' => '600.00', 'after' => '500.00'],
-        ['bill_number' => Bill::query()->whereDate('billing_period', '2026-09-01')->value('bill_number'), 'month' => 'September 2026', 'before' => '600.00', 'after' => '700.00'],
+        ['bill_id' => $this->august->bill->id, 'bill_number' => $this->august->bill->bill_number, 'month' => 'August 2026', 'before' => '600.00', 'after' => '500.00'],
+        ['bill_id' => (int) Bill::query()->whereDate('billing_period', '2026-09-01')->value('id'), 'bill_number' => Bill::query()->whereDate('billing_period', '2026-09-01')->value('bill_number'), 'month' => 'September 2026', 'before' => '600.00', 'after' => '700.00'],
     ]);
 
     app(MeterReadingCorrectionService::class)->correct($this->august, '18', $this->admin, 'Misread digit');

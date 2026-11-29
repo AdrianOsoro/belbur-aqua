@@ -128,7 +128,8 @@ class EstimationService
         if ($span * self::DAYS_PER_MONTH < self::MIN_DAYS) {
             return ['error' => 'Only '.(int) round($span * self::DAYS_PER_MONTH).' days of readings since the meter was fitted: too few to estimate from. The meter must be read.'];
         }
-        $average = Decimal::normalize(bcdiv($total, number_format($span, 8, '.', ''), 8), 4);
+        // To 0.01 m³, as meters are read: 9.725 m³ billed KES 1,707.38 while the basis and the text said 9.73 m³.
+        $average = Decimal::normalize(bcdiv($total, number_format($span, 8, '.', ''), 8), 2);
         // (Shown to one decimal when not whole: rounded, 2.56 months printed as no months at all.)
         $months = round($span, 1);
         $monthsShown = ((float) $months === (float) (int) $months) ? (int) $months : $months;

@@ -19,6 +19,38 @@ use Illuminate\Support\Facades\DB;
 final class BillingRun
 {
     /**
+     * Months with bills, not yet closed, whose reading round is over: they wait to be estimated and closed.
+     * The page used to open the new month on its reading day (no bills, every meter "missing") and say nothing
+     * of last month, ready to close.
+     *
+     * @return list<CarbonImmutable> oldest first
+     */
+    public function readyToClose(): array
+    {
+        return array_values(DB::table('bills')->where('bills.status', '!=', BillStatus::Void->value)
+            ->leftJoin('billing_periods', fn ($join) => $join->whereColumn('billing_periods.period', 'bills.billing_period'))
+            ->where(fn ($q) => $q->whereNull('billing_periods.status')->orWhere('billing_periods.status', '!=', 'CLOSED'))
+            ->where('bills.billing_period', '>=', BusinessDate::today()->startOfMonth()->subMonthsNoOverflow(12)->toDateString())
+            ->distinct()->orderBy('bills.billing_period')->pluck('bills.billing_period')
+            ->map(fn ($period) => CarbonImmutable::parse(substr((string) $period, 0, 10), BusinessDate::timezone())->startOfMonth())
+            ->filter(fn (CarbonImmutable $month) => ReadingRound::isDone($month))->all());
+    }
+
+    /**
+     * Bill texts waiting for approval, by bill month, with the earliest due date among them (a text not sent by
+     * its bill's due date is dropped).
+     *
+     * @return Collection<int, \stdClass> period, texts and first_due
+     */
+    public function heldTextsByMonth(): Collection
+    {
+        return DB::table('sms_messages')->join('bills', 'bills.id', '=', 'sms_messages.subject_id')
+            ->where('sms_messages.kind', 'bill_issued')->where('sms_messages.status', 'HELD')->where('sms_messages.subject_type', 'bill')
+            ->groupBy('bills.billing_period')->orderBy('bills.billing_period')
+            ->selectRaw('bills.billing_period AS period, COUNT(*) AS texts, MIN(bills.due_date) AS first_due')->get();
+    }
+
+    /**
      * @return array{period: string, status: string, bills: int, total_charges: string, billed_connections: int, missing_readings: int, estimated: int, billing_period: BillingPeriod|null}
      */
     public function summary(CarbonInterface $month, bool $includeDisconnected = true): array

@@ -115,11 +115,15 @@ final class WaterBalance
      */
     private function useByMonth(CarbonImmutable $from, CarbonImmutable $to): array
     {
+        // Nothing is shared back before the first month billed (go-live): the first bills cover the months since
+        // the opening readings, and spreading them made months before go-live look billed, with a few m³ set
+        // against all the water pumped ("Last 3 months: 49.6%" lost, when it was about 20%).
+        $firstBilled = (string) (DB::table('bills')->where('status', '<>', BillStatus::Void->value)->min('billing_period') ?? '1900-01-01');
         $shares = DB::table('bills as b')->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
             ->crossJoin(DB::raw("LATERAL generate_series(CAST(b.billing_period AS DATE) - make_interval(months => GREATEST(b.months_covered, 1) - 1), CAST(b.billing_period AS DATE), interval '1 month') AS gs(month)"))
             ->where('b.status', '<>', BillStatus::Void->value) // as on the finance reports
             ->whereBetween('b.billing_period', [$from->toDateString(), $to->addMonths(24)->toDateString()])
-            ->selectRaw('CAST(gs.month AS DATE) AS month, b.connection_id, r.is_estimated, b.months_covered > 1 AS shared, b.consumption / GREATEST(b.months_covered, 1) AS m3');
+            ->selectRaw('GREATEST(CAST(gs.month AS DATE), CAST(? AS DATE)) AS month, b.connection_id, r.is_estimated, b.months_covered > 1 AND CAST(gs.month AS DATE) > CAST(? AS DATE) AS shared, b.consumption / GREATEST(b.months_covered, 1) AS m3', [$firstBilled, $firstBilled]);
 
         return DB::query()->fromSub($shares, 's')
             ->whereBetween('s.month', [$from->toDateString(), $to->toDateString()])
@@ -319,8 +323,14 @@ final class WaterBalance
             // ever measured. For the borehole that put its lifetime total into one month (48,250 m³, "98% lost").
             $unknownStart = $meter->installed_on === null && Decimal::compare((string) $meter->opening_reading, '0', 4) === 0;
             foreach ($meter->readings as $reading) {
+                // ... so that first reading is the meter's starting point: water is counted from the month after
+                // it (the borehole's first reading, 14,544 in June 2026, showed as June's pumping).
                 if ($unknownStart && $previousPeriod === null) {
                     $this->startingPoints[$meter->code][$reading->period->toDateString()] = true;
+                    $previous = (string) $reading->reading_value;
+                    $previousPeriod = $reading->period->toDateString();
+
+                    continue;
                 }
                 $volumes[$meter->code][$reading->period->toDateString()] = Decimal::subtract((string) $reading->reading_value, $previous, 4);
                 // A month without a reading puts its pumping into the next reading's volume: say so.
@@ -352,7 +362,7 @@ final class WaterBalance
         $billed = $use['m3'] ?? '0.0000';
         foreach ([SourceMeter::EXTRACTION => 'borehole', SourceMeter::DOMESTIC => 'domestic homestead', SourceMeter::BULK_SUPPLY => 'bulk supply'] as $code => $label) {
             if (isset($this->startingPoints[$code][$period->toDateString()])) {
-                $warnings[] = 'The '.$label.' meter has no opening reading, so this first month counts everything it ever measured. Set its opening reading on Source readings.';
+                $warnings[] = 'This is the '.$label.' meter\'s first reading, its starting point: its water is counted from next month.';
             }
             if (($span = $this->gaps[$code][$period->toDateString()] ?? 1) > 1) {
                 $warnings[] = 'The '.$label.' meter\'s reading covers '.$span.' months of water (no reading for '.$period->subMonth()->format('F Y').' or since it was fitted), so no loss is worked out for this month.';

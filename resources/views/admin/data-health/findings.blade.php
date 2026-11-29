@@ -88,7 +88,17 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="5" class="p-0"><x-ui.empty title="Nothing to look at here.">Everything this check found has been marked as OK.</x-ui.empty></td></tr>
+                    <tr><td colspan="5" class="p-0">
+                        {{-- Only when something really was marked as OK: a run whose findings were not kept (the counts were)
+                             showed "85 urgent" above "Everything this check found has been marked as OK", with none marked. --}}
+                        @if ($c['count'] > 0 && $c['acknowledged'] === 0)
+                            <x-ui.empty title="The details of this check are not available.">It found {{ number_format($c['count']) }}, but the list from that run was not kept. Re-run the checks to see them.</x-ui.empty>
+                        @elseif ($c['count'] > 0)
+                            <x-ui.empty title="Nothing to look at here.">Everything this check found has been marked as OK.</x-ui.empty>
+                        @else
+                            <x-ui.empty title="Nothing found.">This check found no problems.</x-ui.empty>
+                        @endif
+                    </td></tr>
                 @endforelse
             </tbody>
         </table>

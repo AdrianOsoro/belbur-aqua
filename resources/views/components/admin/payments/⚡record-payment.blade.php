@@ -108,6 +108,8 @@ new class extends Component
         $this->automaticAllocation();
         $this->showAllocationHistory = false;
         $this->successMessage = null;
+        // Straight on to the amount: on a phone it was below the first screen, and focus stayed on the page.
+        $this->js("setTimeout(() => { const f = document.getElementById('payment-amount'); f?.focus({ preventScroll: true }); f?.scrollIntoView({ block: 'center' }) }, 50)");
     }
 
     public function selectBill(int $billId): void
@@ -424,7 +426,7 @@ new class extends Component
                     ->leftJoin('reconnection_requests as requests', 'requests.id', '=', 'allocations.reconnection_request_id')
                     ->leftJoin('account_adjustments as adjustments', 'adjustments.id', '=', 'allocations.account_adjustment_id')
                     ->where('payments.customer_id', $customer->id)->orderByDesc('operations.id')->limit(50)
-                    ->get(['operations.amount', 'operations.created_at', 'operations.allocation_mode', 'operations.reason',
+                    ->get(['operations.amount', 'operations.created_at', 'operations.allocation_mode', 'operations.reason', 'payments.payment_number', 'adjustments.type as adjustment_type',
                         'users.name as actor', 'bills.bill_number', 'requests.request_number', 'adjustments.reference as adjustment_reference', 'allocations.account_adjustment_id', 'allocations.service_fee_id'])
                 : collect(),
         ] + ($customer === null ? $this->today() : ['today' => collect(), 'todayTotals' => null, 'todayByMethod' => collect()]);
@@ -543,11 +545,19 @@ new class extends Component
                     <flux:button size="sm" wire:click="clearSelection">Change customer</flux:button>
                 </div>
             </div>
-            <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <x-ui.stat label="Account balance"><x-ui.money :amount="$summary['account_balance']" balance /></x-ui.stat>
-                <x-ui.stat label="Water due" :hint="Decimal::compare($waterAdjustmentsTotal, '0') > 0 ? 'Includes KES '.Decimal::format($waterAdjustmentsTotal).' opening balance or adjustments' : null"><x-ui.money :amount="Decimal::add((string) $summary['total_outstanding'], $waterAdjustmentsTotal)" /></x-ui.stat>
-                <x-ui.stat label="Reconnection and service fees due"><x-ui.money :amount="$feesTotal" /></x-ui.stat>
-                <x-ui.stat label="Credit available"><x-ui.money :amount="$summary['unallocated_credit']" /></x-ui.stat>
+            {{-- One figure: four tiles (balance, water, fees, credit) mostly repeated each other and pushed the amount
+                 below a phone's first screen. The parts are listed only when there is more than water bills. --}}
+            @php
+                $waterDue = Decimal::add((string) $summary['total_outstanding'], $waterAdjustmentsTotal);
+                $parts = array_filter([
+                    Decimal::compare($feesTotal, '0') > 0 ? 'water KES '.Decimal::format($waterDue) : null,
+                    Decimal::compare($waterAdjustmentsTotal, '0') > 0 ? 'includes KES '.Decimal::format($waterAdjustmentsTotal).' brought forward or adjusted' : null,
+                    Decimal::compare($feesTotal, '0') > 0 ? 'reconnection and service fees KES '.Decimal::format($feesTotal) : null,
+                    Decimal::compare((string) $summary['unallocated_credit'], '0') > 0 && Decimal::compare((string) $summary['account_balance'], '0') > 0 ? 'credit not yet used KES '.Decimal::format((string) $summary['unallocated_credit']) : null,
+                ]);
+            @endphp
+            <div class="mt-4 max-w-md">
+                <x-ui.stat label="Account balance" :hint="$parts === [] ? null : ucfirst(implode(' · ', $parts))"><x-ui.money :amount="$summary['account_balance']" balance /></x-ui.stat>
             </div>
         </section>
 
@@ -556,7 +566,7 @@ new class extends Component
             {{-- First in the page as well as on screen, so the keyboard meets it in the order it is shown. --}}
             <form wire:submit="review" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2" aria-labelledby="payment-details">
                 <flux:heading level="2" id="payment-details" size="lg">Payment details</flux:heading>
-                <flux:input wire:model.live.debounce.400ms="amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
+                <flux:input wire:model.live.debounce.400ms="amount" id="payment-amount" label="Amount received (KES)" inputmode="decimal" placeholder="0.00" />
                 <x-admin.billing.repeat-check label="This is another payment" />
                 <flux:select wire:model="method" label="Method">
                     @foreach ($methodLabels as $value => $label)
@@ -661,8 +671,11 @@ new class extends Component
                             @forelse ($allocationHistory as $operation)
                                 <li class="flex flex-wrap justify-between gap-2 py-2">
                                     <span>
-                                        <span class="font-medium">{{ $operation->bill_number ?? $operation->request_number ?? $operation->adjustment_reference ?? ($operation->service_fee_id ? 'New service fee SF-'.$operation->service_fee_id : 'Adjustment #'.$operation->account_adjustment_id) }}</span>
-                                        <span class="text-zinc-500">· {{ $operation->allocation_mode === 'ADMIN_TARGET' ? 'Chosen by '.($operation->actor ?? 'admin') : 'Automatic' }} · {{ \Illuminate\Support\Carbon::parse($operation->created_at, 'UTC')->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}</span>
+                                        <span class="font-medium">{{ $operation->bill_number ?? $operation->request_number
+                                            ?? ($operation->adjustment_type === 'OPENING_BALANCE' ? \App\Queries\BillingDocuments::customerLabel('OPENING_BALANCE') : null)
+                                            ?? \App\Queries\BillingDocuments::customerReference($operation->adjustment_reference)
+                                            ?? ($operation->service_fee_id ? 'New service fee SF-'.$operation->service_fee_id : 'Adjustment #'.$operation->account_adjustment_id) }}</span>
+                                        <span class="text-zinc-500">· from {{ $operation->payment_number }} · {{ $operation->allocation_mode === 'ADMIN_TARGET' ? 'Chosen by '.($operation->actor ?? 'admin') : 'Automatic' }} · {{ \Illuminate\Support\Carbon::parse($operation->created_at, 'UTC')->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') }}</span>
                                         @if ($operation->reason)<span class="block text-zinc-500">{{ $operation->reason }}</span>@endif
                                     </span>
                                     <x-ui.money :amount="$operation->amount" />
@@ -683,7 +696,7 @@ new class extends Component
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                 <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $selectedCustomer->name }} · {{ $selectedCustomer->customer_number }}</dd>
                 <dt class="text-zinc-500">Amount</dt><dd class="font-semibold text-zinc-900">@if ($amountParsed !== null)<x-ui.money :amount="$amountParsed" />@else — @endif</dd>
-                <dt class="text-zinc-500">Method</dt><dd>{{ $methodLabels[$method] ?? $method }}@if ($transactionReference) · {{ $transactionReference }}@endif</dd>
+                <dt class="text-zinc-500">Method</dt><dd>{{ $methodLabels[$method] ?? $method }}@if ($transactionReference) · {{ strtoupper((string) preg_replace('/\s+/', '', $transactionReference)) }}@endif</dd>
                 <dt class="text-zinc-500">Received</dt><dd>{{ $paidAt ? rescue(fn () => \Carbon\CarbonImmutable::parse($paidAt)->format('j M Y, H:i'), $paidAt, false) : '—' }}
                     {{-- (Said here: the review showed the receipt's date and a different one was saved.) --}}
                     @if ($method === 'MPESA' && $paidAt && rescue(fn () => app(\App\Services\BillingPeriodService::class)->isClosed(\Carbon\CarbonImmutable::parse($paidAt)), false, false))

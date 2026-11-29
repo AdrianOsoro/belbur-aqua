@@ -235,8 +235,8 @@ it('renders both affected bills and their revisions when selecting a corrected r
         // (Amounts formatted, as everywhere else: "1121178.04" was shown raw.)
         ->assertSee('KES 4,100.00 → '.Decimal::format($currentTotal))
         ->assertSee('KES 1,750.00 → '.Decimal::format($nextTotal))
-        ->assertSee('Consumption: 20.0000 → '.$currentConsumption.' m³')
-        ->assertSee('Consumption: 10.0000 → '.$nextConsumption.' m³')
+        ->assertSee('Water used: 20 → '.Decimal::quantity((string) $currentConsumption).' m³')
+        ->assertSee('Water used: 10 → '.Decimal::quantity((string) $nextConsumption).' m³')
         ->assertDontSee('No bill revisions recorded');
 
     $history = $component->viewData('selectedReading')->corrections->sole();

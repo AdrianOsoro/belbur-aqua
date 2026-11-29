@@ -48,9 +48,9 @@ new #[Title('Financial reports')] class extends Component
     public function exportCollections(FinancialReports $reports): StreamedResponse
     {
         return \App\Support\Csv::download('billing-and-collections-'.BusinessDate::today()->format('Y-m').'.csv', function ($out) use ($reports): void {
-            \App\Support\Csv::row($out, ['month', 'water_bills_issued', 'fees', 'adjustments', 'total_billed', 'collected', 'collection_efficiency_percent', 'partial_month'], ',', '"', '');
+            \App\Support\Csv::row($out, ['month', 'water_bills_issued', 'fees', 'adjustments', 'total_billed', 'collected', 'water_bills_paid_percent', 'water_bills_all_due', 'partial_month'], ',', '"', '');
             foreach ($reports->billingAndCollections($this->months) as $row) {
-                \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['efficiency'], $row['partial'] ? 'yes' : 'no'], ',', '"', '');
+                \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['billsPaid'], $row['billsDue'] ? 'yes' : 'no', $row['partial'] ? 'yes' : 'no'], ',', '"', '');
             }
         });
     }
@@ -140,11 +140,11 @@ new #[Title('Financial reports')] class extends Component
             </flux:select>
             <flux:button icon="arrow-down-tray" wire:click="exportCollections">Export CSV</flux:button>
         </div>
-        <flux:text>Billed: water bills by the month they were issued (a September bill issued in October counts in October), plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month, less payments reversed in it. Efficiency above 100% means arrears were paid off.</flux:text>
+        <flux:text>Billed: water bills by the month they were issued (a September bill issued in October counts in October), plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month, less payments reversed in it. Bills paid: of that month's water bills, the share paid so far (bills go out at the end of the month, so most are paid in the next one); "so far" until all of them are past their due date.</flux:text>
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Billing and collections by month</caption>
-                <thead><tr><th scope="col">Month</th><th scope="col" class="text-right">Water bills issued</th><th scope="col" class="text-right">Fees</th><th scope="col" class="text-right">Adjustments</th><th scope="col" class="text-right">Total billed</th><th scope="col" class="text-right">Collected</th><th scope="col" class="text-right">Efficiency</th></tr></thead>
+                <thead><tr><th scope="col">Month</th><th scope="col" class="text-right">Water bills issued</th><th scope="col" class="text-right">Fees</th><th scope="col" class="text-right">Adjustments</th><th scope="col" class="text-right">Total billed</th><th scope="col" class="text-right">Collected</th><th scope="col" class="text-right">Bills paid</th></tr></thead>
                 <tbody>
                     @foreach ($collections as $row)
                         <tr wire:key="month-{{ $row['month']->format('Y-m') }}">
@@ -154,7 +154,7 @@ new #[Title('Financial reports')] class extends Component
                             <td data-label="Adjustments" class="text-right"><x-ui.money :amount="(string) $row['adjustments']" /></td>
                             <td data-label="Total billed" class="ba-stack-key text-right font-semibold"><x-ui.money :amount="(string) $row['billed']" /></td>
                             <td data-label="Collected" class="text-right text-green-700"><x-ui.money :amount="(string) $row['collected']" /></td>
-                            <td data-label="Efficiency" @class(['text-right tabular-nums', 'text-amber-700' => $row['efficiency'] !== null && (float) $row['efficiency'] < 80])>{{ $row['efficiency'] !== null ? $row['efficiency'].'%' : ($row['partial'] ? 'month so far' : '—') }}</td>
+                            <td data-label="Bills paid" @class(['text-right tabular-nums', 'text-amber-700' => $row['billsDue'] && $row['billsPaid'] !== null && (float) $row['billsPaid'] < 80])>{{ $row['billsPaid'] !== null ? $row['billsPaid'].'%'.($row['billsDue'] ? '' : ' so far') : '—' }}</td>
                         </tr>
                     @endforeach
                 </tbody>

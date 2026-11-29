@@ -30,7 +30,7 @@ class SourceReading extends Model
 
     protected $fillable = [
         'source_meter_id', 'period', 'reading_value', 'read_on', 'recorded_by', 'notes',
-        'original_value', 'corrected_by', 'corrected_at', 'correction_reason',
+        'original_value', 'corrected_by', 'corrected_at', 'correction_reason', 'photo_path',
     ];
 
     protected function casts(): array

@@ -35,7 +35,7 @@ it('says "credit" in a receipt instead of a negative balance, and names a cash p
     app(PaymentService::class)->recordAndAllocate($this->customer, null, '600.00', 'CASH', now(), $this->admin);
 
     $body = SmsMessage::query()->where('kind', 'payment_received')->value('body');
-    expect($body)->toContain('You have KES 600.00 credit')->not->toContain('KES 0.00')->toContain('(ref Cash,')->not->toContain('PAY-');
+    expect($body)->toContain('You have KES 600.00 credit')->not->toContain('KES 0.00')->toContain('(cash,')->not->toContain('PAY-');
 });
 
 it('keeps texts in the cheap SMS alphabet and counts the two-place characters', function () {

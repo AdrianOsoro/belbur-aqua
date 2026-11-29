@@ -118,6 +118,7 @@ new class extends Component
             <thead>
                 <tr>
                     <th scope="col">Received</th>
+                    <th scope="col">Receipt</th>
                     <th scope="col">Method</th>
                     <th scope="col">Reference</th>
                     <th scope="col">Connection</th>
@@ -129,11 +130,12 @@ new class extends Component
                 @forelse ($payments as $payment)
                     <tr @class(['text-zinc-500' => $payment->reversed_at])>
                         <td data-label="Received">
-                            {{ $payment->paid_at->timezone($tz)->format('d M Y H:i') }}
+                            {{ $payment->paid_at->timezone($tz)->format('j M Y H:i') }}
                             @if ($payment->transferredFrom)
                                 <span class="block text-xs text-zinc-500">Moved from {{ $payment->transferredFrom->customer->customer_number }}</span>
                             @endif
                         </td>
+                        <td data-label="Receipt" class="tabular-nums">{{ $payment->payment_number }}</td>
                         <td data-label="Method">{{ $methodLabels[$payment->method] ?? $payment->method }}</td>
                         <td data-label="Reference">{{ $payment->transaction_reference ?? '—' }}
                             {{-- (Recorded today out of a closed month: the customer paid then.) --}}
@@ -164,7 +166,7 @@ new class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="6" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="No payments yet">Payments recorded for this customer, by hand or from M-Pesa, are listed here.</x-ui.empty></td></tr>
+                    <tr><td colspan="7" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="No payments yet">Payments recorded for this customer, by hand or from M-Pesa, are listed here.</x-ui.empty></td></tr>
                 @endforelse
             </tbody>
         </table>

@@ -7,6 +7,7 @@ use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\PrintableDocumentController;
 use App\Http\Controllers\ReadingPhotoController;
 use App\Http\Controllers\SmsDeliveryReportController;
+use App\Http\Controllers\SourceReadingPhotoController;
 use App\Queries\AdminOverview;
 use App\Support\Staff;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -74,6 +75,9 @@ Route::middleware([
         '/readings/source',
         'meter-readings.source-readings'
     )->name('readings.source');
+
+    // The photo kept with a source meter reading.
+    Route::get('/readings/source/{sourceReading}/photo', SourceReadingPhotoController::class)->name('readings.source.photo');
 });
 
 /*

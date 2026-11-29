@@ -174,7 +174,14 @@ new class extends Component
     <form wire:submit="review" class="space-y-4">
         <flux:select wire:model="type" label="Adjustment type">
             {{-- "Debit" and "credit" said which way the balance moves only in the confirm dialog. --}}
+            {{-- One opening balance per customer: offered only while there is none (saving refused a second one,
+                 after the form had offered it). --}}
+            @php
+                $hasOpening = \App\Models\AccountAdjustment::query()->where('customer_id', $customerId)->where('type', \App\Enums\AdjustmentType::OpeningBalance->value)->exists()
+                    || \App\Models\CutoverEvent::query()->where('customer_id', $customerId)->where('type', \App\Models\CutoverEvent::OPENING_BALANCE)->exists();
+            @endphp
             @foreach (\App\Enums\AdjustmentType::cases() as $adjustmentType)
+                @continue($hasOpening && $adjustmentType === \App\Enums\AdjustmentType::OpeningBalance)
                 <flux:select.option :value="$adjustmentType->value">{{ $adjustmentType->label() }}</flux:select.option>
             @endforeach
         </flux:select>

@@ -22,12 +22,90 @@ use InvalidArgumentException;
 final class SourceReadingService
 {
     /**
-     * Record one month's readings for several meters together: all are saved or none are.
+     * More than three times a meter's usual month (and at least this many m³ more) asks for a second look: a
+     * borehole reading with one digit too many (238,821 for 23,882) saved "216,714 m³ used", and the next
+     * month's true reading was then refused as lower.
+     */
+    public const UNUSUAL_FACTOR = 3;
+
+    public const UNUSUAL_MIN_EXTRA = 10;
+
+    /**
+     * Run every check recordMonth() makes, without saving: the screen asks before it opens its confirmation,
+     * so a reading lower than last month's is refused there, not after "Save readings".
+     *
+     * @param  array<string, string|null>  $values
+     */
+    public function check(array $values, CarbonInterface $period, CarbonInterface $readOn): void
+    {
+        $period = CarbonImmutable::parse($period->toDateString())->startOfMonth();
+        foreach (SourceMeter::query()->whereIn('code', array_keys(array_filter($values, fn ($v) => $v !== null && trim($v) !== '')))->get() as $meter) {
+            $field = "values.{$meter->code}";
+            $value = $this->value((string) $values[$meter->code], $field);
+            $this->assertInstalled($meter, $period, $field, $readOn);
+            if ($meter->readings()->whereDate('period', $period->toDateString())->exists()) {
+                throw ValidationException::withMessages([$field => "{$meter->name} already has a reading for {$period->format('F Y')}. An administrator can correct it."]);
+            }
+            $this->assertInSequence($meter, $period, $value, null, $field, $readOn);
+        }
+    }
+
+    /**
+     * The meters whose water this month would be unusually high: meter code => the sentence to show.
+     *
+     * @param  array<string, string|null>  $values
+     * @return array<string, string>
+     */
+    public function unusual(array $values, CarbonInterface $period): array
+    {
+        $period = CarbonImmutable::parse($period->toDateString())->startOfMonth();
+        $found = [];
+        foreach (SourceMeter::query()->whereIn('code', array_keys(array_filter($values, fn ($v) => $v !== null && is_numeric(trim($v)))))->orderBy('sort_order')->get() as $meter) {
+            $usual = $this->usualVolume($meter, $period);
+            $before = $meter->readings()->whereDate('period', '<', $period->toDateString())->orderByDesc('period')->value('reading_value') ?? $meter->opening_reading;
+            $used = Decimal::subtract(Decimal::normalize(trim((string) $values[$meter->code]), 4), (string) $before, 4);
+            if ($usual !== null && Decimal::compare($usual, '0', 4) > 0
+                && Decimal::compare($used, Decimal::multiply($usual, (string) self::UNUSUAL_FACTOR, 4), 4) > 0
+                && Decimal::compare(Decimal::subtract($used, $usual, 4), (string) self::UNUSUAL_MIN_EXTRA, 4) >= 0) {
+                $found[$meter->code] = "{$meter->name}: ".Decimal::quantity($used).' m³ this month is more than three times its usual '.Decimal::format($usual, 0).' m³.';
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * A meter's usual month: the average of its last three monthly volumes before $period, each between
+     * readings a month apart. Not the first reading of a meter with no opening reading (its lifetime count).
+     */
+    public function usualVolume(SourceMeter $meter, CarbonInterface $period): ?string
+    {
+        $readings = $meter->readings()->whereDate('period', '<', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())->orderBy('period')->get();
+        $volumes = [];
+        $previous = null;
+        foreach ($readings as $reading) {
+            if ($previous !== null && (int) round(CarbonImmutable::parse($previous->period->toDateString())->diffInMonths($reading->period->toDateString())) === 1) {
+                $volumes[] = Decimal::subtract((string) $reading->reading_value, (string) $previous->reading_value, 4);
+            }
+            $previous = $reading;
+        }
+        $last = array_slice($volumes, -3);
+        if ($last === []) {
+            return null;
+        }
+
+        return Decimal::normalize(bcdiv(array_reduce($last, fn (string $sum, string $v) => Decimal::add($sum, $v, 4), '0'), (string) count($last), 4), 4);
+    }
+
+    /**
+     * Record one month's readings for several meters together: all are saved or none are. A reading far above
+     * its meter's usual month is refused unless $checkedUnusual (see unusual()).
      *
      * @param  array<string, string|null>  $values  meter code => reading; blank meters are skipped
+     * @param  array<string, string>  $photos  meter code => photo path on the reading-photos disk
      * @return Collection<int, SourceReading>
      */
-    public function recordMonth(array $values, CarbonInterface $period, CarbonInterface $readOn, User $recordedBy, ?string $notes = null): Collection
+    public function recordMonth(array $values, CarbonInterface $period, CarbonInterface $readOn, User $recordedBy, ?string $notes = null, array $photos = [], bool $checkedUnusual = false): Collection
     {
         $period = CarbonImmutable::parse($period->toDateString())->startOfMonth();
         // Calendar months as text: the month parsed at UTC midnight is "after" Nairobi's 1st (21:00 UTC the day
@@ -50,7 +128,11 @@ final class SourceReadingService
             throw ValidationException::withMessages(['values' => 'Enter at least one meter reading.']);
         }
 
-        return DB::transaction(function () use ($values, $period, $readOn, $recordedBy, $notes) {
+        if (! $checkedUnusual && ($unusual = $this->unusual($values, $period)) !== []) {
+            throw ValidationException::withMessages(['checkedUnusual' => implode(' ', $unusual).' Check the number; if it is right, tick "I have checked the readings".']);
+        }
+
+        return DB::transaction(function () use ($values, $period, $readOn, $recordedBy, $notes, $photos) {
             $recordedBy = Staff::readingRecorder($recordedBy);
             // Lock the meters in a fixed order so concurrent saves for the same month serialise.
             $meters = SourceMeter::query()->whereIn('code', array_keys($values))->orderBy('id')->lockForUpdate()->get()->keyBy('code');
@@ -74,6 +156,7 @@ final class SourceReadingService
                     'read_on' => $readOn->toDateString(),
                     'recorded_by' => $recordedBy->id,
                     'notes' => $notes,
+                    'photo_path' => $photos[$code] ?? null,
                 ]));
             }
 
@@ -180,10 +263,10 @@ final class SourceReadingService
         $floor = $before === null ? $meter->opening_reading : $before->reading_value;
         if (Decimal::compare($value, (string) $floor, 4) < 0) {
             $where = $before ? "the {$before->period->format('F Y')} reading" : 'the opening reading';
-            throw ValidationException::withMessages([$field => "{$meter->name}: this is lower than {$where} (".Decimal::format((string) $floor, 4).'). Meter readings only go up; check the number.']);
+            throw ValidationException::withMessages([$field => "{$meter->name}: this is lower than {$where} (".Decimal::quantity((string) $floor).'). Meter readings only go up; check the number.']);
         }
         if ($after !== null && Decimal::compare($value, (string) $after->reading_value, 4) > 0) {
-            throw ValidationException::withMessages([$field => "{$meter->name}: this is higher than the {$after->period->format('F Y')} reading (".Decimal::format((string) $after->reading_value, 4).').']);
+            throw ValidationException::withMessages([$field => "{$meter->name}: this is higher than the {$after->period->format('F Y')} reading (".Decimal::quantity((string) $after->reading_value).').']);
         }
     }
 }

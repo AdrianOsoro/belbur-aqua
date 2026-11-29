@@ -84,6 +84,8 @@ new class extends CustomerEditingComponent
             $this->flag = $group;
         }
         $this->resetPage('customersPage');
+        // On a phone the cards sit below the list: bring the filtered list into view.
+        $this->js("window.matchMedia('(max-width: 767px)').matches && document.getElementById('customer-list-heading')?.closest('section')?.scrollIntoView({ block: 'start' })");
     }
 
     public function clearFilters(): void
@@ -220,7 +222,11 @@ new class extends CustomerEditingComponent
         <x-ui.notice variant="error">{{ $actionError }}</x-ui.notice>
     @endif
 
-    @include('admin.customers.overview-summary')
-    @include('admin.customers.directory')
+    {{-- On a phone the list comes first: finding a customer is the job there, and the five summary cards filled
+         the first screen with search two screens down. (The cards still filter the list from below it.) --}}
+    <div class="flex flex-col gap-8">
+        <div class="max-md:order-last">@include('admin.customers.overview-summary')</div>
+        @include('admin.customers.directory')
+    </div>
     @include('admin.customers.customer-form')
 </div>

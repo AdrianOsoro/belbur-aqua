@@ -20,6 +20,7 @@ use App\Mpesa\MpesaPayments;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Idempotency;
+use App\Support\ReceiptNumber;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -82,6 +83,10 @@ class PaymentService
                 'reconnection_requests' => $query->selectRaw("CASE WHEN reconnection_requests.status IN ('APPROVED', 'CONFIRMED') AND (SELECT ra.allow_unpaid_fee FROM reconnection_approvals ra WHERE ra.reconnection_request_id = reconnection_requests.id ORDER BY ra.id DESC LIMIT 1) THEN 2 ELSE 0 END AS not_yet_due"),
                 default => $query->selectRaw('0 AS not_yet_due'),
             };
+            // A balance brought forward at go-live is the oldest debt, whatever its date: dated the cutover day
+            // (19 Nov), it sorted after November's bill (dated 1 Nov), so payments cleared the new bill and left
+            // the old arrears open.
+            $query->selectRaw($table === 'account_adjustments' ? "CASE WHEN account_adjustments.type = 'OPENING_BALANCE' THEN 1 ELSE 0 END AS brought_forward" : '0 AS brought_forward');
             $query->selectSub($allocated, 'allocated_amount')->where($amount, '>', $allocated);
             if ($table === 'bills') {
                 $query->whereIn('connection_id', Connection::query()->where('customer_id', $customer->id)->select('id'));
@@ -102,7 +107,7 @@ class PaymentService
             $union->unionAll(DB::table('service_fees')
                 ->join('connections', 'connections.id', '=', 'service_fees.connection_id')
                 ->where('connections.customer_id', $customer->id)
-                ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount, 0 AS not_yet_due")
+                ->selectRaw("service_fees.id, 'service_fee_id' AS target_type, service_fees.assessed_at AS charge_date, service_fees.standard_fee + service_fees.piping_fee AS charge_amount, 0 AS not_yet_due, 0 AS brought_forward")
                 ->selectSub($allocated, 'allocated_amount')
                 ->where($charge, '>', $allocated)
                 // Not a waived fee: it took payments meant for water bills, which then stayed overdue.
@@ -110,7 +115,7 @@ class PaymentService
                     ->whereRaw('waived.waives_service_fee_id = service_fees.id')));
         }
 
-        return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
+        return DB::query()->fromSub($union, 'eligible_charges')->orderBy('not_yet_due')->orderByDesc('brought_forward')->orderBy('charge_date')->orderBy('target_type')->orderBy('id');
     }
 
     /**
@@ -642,7 +647,7 @@ class PaymentService
                     $paidAt = now()->utc()->startOfSecond();
                 }
                 $payment = Payment::create([
-                    'payment_number' => 'PAY-'.Str::uuid(),
+                    'payment_number' => ReceiptNumber::next(),
                     'customer_id' => $customer->id, 'connection_id' => $connectionId,
                     'amount' => $amount, 'method' => $method, 'paid_at' => $paidAt,
                     'transaction_reference' => $transactionReference, 'recorded_by' => $recordedBy->id,

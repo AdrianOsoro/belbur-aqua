@@ -218,11 +218,24 @@ new class extends Component
     @if (! $run)
         <x-ui.empty title="No checks have run yet.">They run every night at 02:00. Run them now to see today's results.</x-ui.empty>
     @else
+        {{-- Older than a day and a half, the nightly check has not run: the page said "runs again tonight" over
+             a scan nine days old. That is how a stopped scheduler shows itself. --}}
+        @php
+            $nightly = \App\Support\Automation::enabled('data-health:scan');
+            $stale = $run->finished_at !== null && $run->finished_at->lt(now()->subHours(36));
+        @endphp
         <flux:text>
             Last checked {{ $run->finished_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}
             · took {{ max(1, (int) round($run->finished_at?->diffInSeconds($run->started_at, true) ?? 0)) }} s
-            · runs again tonight at 02:00
+            @if ($nightly && ! $stale) · runs again tonight at 02:00 @elseif (! $nightly) · the nightly check is switched off in Settings, Automation @endif
         </flux:text>
+        @if ($nightly && $stale)
+            <x-ui.notice variant="warning">
+                <strong>The nightly check has not run since {{ $run->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M') }}.</strong>
+                These results are {{ (int) $run->finished_at->diffInDays(now()) }} days old, and the server's scheduled jobs (texts, reminders, backups) may have stopped too. Re-run the checks, and ask whoever looks after the server to check the scheduler.
+                <x-slot:actions><flux:button size="sm" wire:click="rescan" :disabled="$scan !== null">Re-run the checks</flux:button></x-slot:actions>
+            </x-ui.notice>
+        @endif
 
         @if ($summary['integrityFailures'] > 0)
             <x-ui.notice variant="error">

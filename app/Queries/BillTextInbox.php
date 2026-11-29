@@ -5,6 +5,9 @@ namespace App\Queries;
 use App\Models\Bill;
 use App\Models\SmsMessage;
 use App\Services\ConsumptionCheck;
+use App\Services\MeterRereadService;
+use App\Sms\CustomerNotifications;
+use App\Sms\Messenger;
 use App\Support\Decimal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
@@ -66,14 +69,18 @@ final class BillTextInbox
             ->join('customers as cu', 'cu.id', '=', 'c.customer_id')
             ->leftJoin('zones as z', 'z.name', '=', 'c.zone')
             ->where('m.kind', 'bill_issued')->where('m.status', SmsMessage::HELD)
-            ->select('m.id', 'm.body', 'm.phone', 'm.edited_at', 'm.error', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
-                'b.consumption', 'b.months_covered', 'b.total_charges', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
-                'c.connection_number', 'c.zone', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
+            ->select('m.id', 'm.body', 'm.subject', 'm.phone', 'm.edited_at', 'm.error', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
+                'b.consumption', 'b.months_covered', 'b.total_charges', 'b.due_date', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
+                'c.connection_number', 'c.zone', 'z.sort_order as zone_sort', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
             // The usual use for as many months as this bill covers: a catch-up bill was flagged as "unusually high".
             ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption) * GREATEST(b.months_covered, 1)'), 'usual')
             // The meter agent's second look, when the reading was sent back to read again.
             ->selectSub(DB::table('work_orders')->whereRaw("work_orders.source = CONCAT('reread:bill:', b.id)")->orderByDesc('work_orders.id')->limit(1)
                 ->selectRaw("CASE WHEN work_orders.status = 'DONE' THEN work_orders.outcome WHEN work_orders.status IN ('OPEN', 'IN_PROGRESS') THEN 'Sent back to the meter agent to read again.' END"), 'reread')
+            // Where that second look stands: waiting, confirmed (the dial matches the bill) or differs.
+            ->selectSub(DB::table('work_orders')->whereRaw("work_orders.source = CONCAT('reread:bill:', b.id)")->orderByDesc('work_orders.id')->limit(1)
+                ->selectRaw("CASE WHEN work_orders.status IN ('OPEN', 'IN_PROGRESS') THEN 'waiting' WHEN work_orders.status = 'DONE' AND work_orders.outcome LIKE ? THEN 'confirmed' WHEN work_orders.status = 'DONE' THEN 'differs' END",
+                    ['%'.MeterRereadService::CONFIRMS.'%']), 'reread_state')
             ->selectRaw('(SELECT name FROM users WHERE users.id = r.recorded_by) AS read_by')
             ->selectRaw('('.self::NO_PHOTO_SQL.') AS no_photo')
             ->when($month !== '', fn (Builder $q) => $q->whereDate('b.billing_period', $month.'-01'))
@@ -92,13 +99,79 @@ final class BillTextInbox
         return DB::query()->fromSub($query, 'inbox')->whereRaw(self::FLAG_SQL);
     }
 
-    /** @return LengthAwarePaginator<int, \stdClass> */
-    public function paginate(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false, int $perPage = 50): LengthAwarePaginator
+    /**
+     * The groups Bill texts is worked in: a second reading says the bill's reading is wrong (correct it first),
+     * ready to send (looks normal, or a second reading confirmed it), waiting for the meter agent to read again,
+     * and the rest to check by eye. "Check these first" was every text once only flagged ones were held.
+     */
+    public const GROUPS = ['fix', 'ready', 'waiting', 'check'];
+
+    /** @return literal-string */
+    private static function groupSql(string $group): string
     {
-        $page = $this->query($month, $zone, $search, $flaggedOnly)->paginate($perPage, pageName: 'inboxPage');
-        $page->getCollection()->each(fn (\stdClass $row) => $row->warning = $this->warning($row));
+        return match ($group) {
+            'fix' => "inbox.reread_state = 'differs'",
+            'ready' => "(inbox.reread_state = 'confirmed' OR (inbox.reread_state IS NULL AND NOT ".self::FLAG_SQL.'))',
+            'waiting' => "inbox.reread_state = 'waiting'",
+            default => '(inbox.reread_state IS NULL AND '.self::FLAG_SQL.')',
+        };
+    }
+
+    /** @return array<string, int> texts in each of GROUPS */
+    public function groupCounts(string $month = '', string $zone = '', string $search = ''): array
+    {
+        $row = DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->selectRaw(
+            'COUNT(*) FILTER (WHERE '.self::groupSql('fix').') AS fix, COUNT(*) FILTER (WHERE '.self::groupSql('ready').') AS ready, '
+            .'COUNT(*) FILTER (WHERE '.self::groupSql('waiting').') AS waiting, COUNT(*) FILTER (WHERE '.self::groupSql('check').') AS "check"')->first();
+
+        return array_map(fn (string $group) => (int) ($row->{$group} ?? 0), array_combine(self::GROUPS, self::GROUPS));
+    }
+
+    /** @return LengthAwarePaginator<int, \stdClass> */
+    public function paginate(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false, int $perPage = 50, string $group = ''): LengthAwarePaginator
+    {
+        $query = in_array($group, self::GROUPS, true)
+            ? DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->whereRaw(self::groupSql($group))
+                ->orderByRaw('inbox.zone_sort NULLS LAST')->orderBy('inbox.zone')->orderBy('inbox.connection_number')->orderBy('inbox.id')
+            : $this->query($month, $zone, $search, $flaggedOnly);
+        $page = $query->paginate($perPage, pageName: 'inboxPage');
+        $page->getCollection()->each(function (\stdClass $row) {
+            $row->warning = $this->warning($row);
+            $row->body_now = $this->bodyAsSent($row);
+        });
 
         return $page;
+    }
+
+    /**
+     * The text as it would go out now: an unedited text is rebuilt with the account as it stands when sent, so
+     * the stored one (from the day the bill was issued) showed arrears the customer had since paid.
+     */
+    public function bodyAsSent(\stdClass $row): string
+    {
+        if ($row->edited_at !== null) {
+            return (string) $row->body;
+        }
+        try {
+            $bill = Bill::query()->find((int) $row->bill_id);
+            if ($bill === null) {
+                return (string) $row->body;
+            }
+            $notifications = app(CustomerNotifications::class);
+
+            return Messenger::plain(str_contains((string) ($row->subject ?? ''), ':corrected:') ? $notifications->correctedBillBody($bill) : $notifications->billBody($bill));
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return (string) $row->body;
+        }
+    }
+
+    /** @return list<int> held text ids ready to send: normal, or confirmed by a second reading */
+    public function readyIds(string $month = '', string $zone = '', string $search = ''): array
+    {
+        return array_values(array_map('intval', DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')
+            ->whereRaw(self::groupSql('ready'))->pluck('id')->all()));
     }
 
     /** @return list<int> held text ids that look normal (no warning), for "send all that look right" */

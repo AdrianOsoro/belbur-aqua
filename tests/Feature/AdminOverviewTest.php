@@ -49,10 +49,10 @@ it('shows this month\'s progress and the work still to do', function () {
     $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()
         ->assertSee('Business overview')->assertSee('November 2026')
         ->assertSeeInOrder(['Meters read for November', '1', 'of 3', '2 still to read'])
-        // Bills issued in November (September's late one too, since the test records it today): 1,700; 250 paid.
-        ->assertSeeInOrder(['Collections this month', '15%', 'collected', 'Collected', 'KES 250', 'Billed in November', 'KES 1,700'])
-        ->assertSeeInOrder(['Billed and collected, last 6 months', 'Nov', 'so far'])
-        ->assertSeeInOrder(['Customers overdue', '1', 'customer', '0 under 30 days', '1 for 30+ days', 'Owed', 'KES 600'])
+        // November's bills (1,100) and how much of them is paid (the 250 went to it): 23%; September's beside it.
+        ->assertSeeInOrder(['Collections', '23%', 'paid', 'November bills', 'KES 1,100', 'Collected in November', 'KES 250', 'September bills: 0% paid'])
+        ->assertSeeInOrder(['Bills and how much is paid, last 6 months', 'Nov', 'so far'])
+        ->assertSeeInOrder(['Customers overdue', '1', 'customer', '0 under 30 days', '1 for 30+ days', 'Overdue water', 'KES 600'])
         ->assertSeeInOrder(['Meters still to read', 'Still To Read', 'CON-OV2'])
         ->assertSeeInOrder(['Overdue accounts', 'Late Payer', '56 days overdue', 'KES 600']);
 });

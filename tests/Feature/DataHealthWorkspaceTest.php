@@ -223,3 +223,24 @@ it('queues again a scan whose job was lost, but not one still waiting in the que
     Queue::assertPushed(RunDataHealthScan::class, fn ($job) => $job->runId === $lost->id);
     Queue::assertPushed(RunDataHealthScan::class, 1);
 });
+
+it('warns when the nightly check has not run for more than a day and a half', function () {
+    $run = ($this->scan)();
+    $this->actingAs($this->admin);
+    Livewire::test('admin.reports.data-health')->assertSee('runs again tonight at 02:00')->assertDontSee('The nightly check has not run');
+
+    $run->forceFill(['finished_at' => now()->subDays(9), 'started_at' => now()->subDays(9)])->save();
+    Livewire::test('admin.reports.data-health')
+        ->assertDontSee('runs again tonight')
+        ->assertSee('The nightly check has not run since')->assertSee('9 days old');
+});
+
+it('says a check\'s list was not kept, instead of claiming everything was marked as OK', function () {
+    $run = ($this->scan)();
+    DataHealthFinding::query()->where('run_id', $run->id)->where('check_key', 'active_connection_without_meter')->delete();
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.reports.data-health')->call('selectCheck', 'active_connection_without_meter')
+        ->assertSee('The details of this check are not available.')
+        ->assertDontSee('Everything this check found has been marked as OK');
+});

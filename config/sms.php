@@ -39,17 +39,23 @@ return [
     'templates' => [
         // Every text opens "Belbur Aqua: {name}," so customers learn to trust that opening (fake M-Pesa payment
         // texts are common) and know at once who it is from (UX copy review, 16 Nov 2026).
-        'bill_issued' => 'Belbur Aqua: {name}, your {month} water bill{estimated}. Meter {meter} read {curr} (last {prev}), used {used} m3. '
+        // {reading}: "Meter 2310 read 1245 (last 1233), used 12 m3." or, for an estimate, "Meter 2310 was not read: estimated use 5.2 m3."
+        // (An estimated bill once said the meter "read 44.41" when nobody had read it.) With nothing to pay, the "Pay by" sentence goes.
+        'bill_issued' => 'Belbur Aqua: {name}, here is your {month} water bill{estimated}. {reading} '
             .'Bill KES {bill}{paid}. {balance}. Pay by {due} to M-Pesa {pay}. Queries: {phone}',
         // {balance_text}: "You now owe KES 1,250.00", "Your account is fully paid" or "You have KES 500.00 credit".
-        'payment_received' => 'Belbur Aqua: {name}, we received your payment of KES {amount} (ref {ref}, {date}). {balance_text}. Thank you.',
+        // {ref}: how it was paid and its reference, "M-Pesa UKS7Q2B9XZ" or "cash" ("ref Cash" read oddly).
+        'payment_received' => 'Belbur Aqua: {name}, we received your payment of KES {amount} ({ref}, {date}). {balance_text}. Thank you.',
         // The first reminder: disconnection comes only after 30 days and a separate warning, so it "can" happen.
         'overdue_reminder' => 'Belbur Aqua: {name}, KES {outstanding} of your {month} water bill was due on {due} and is still unpaid. Please pay to M-Pesa {pay}. Unpaid bills can lead to disconnection. Queries: {phone}',
         'arrangement_agreed' => 'Belbur Aqua: {name}, your payment plan is agreed: KES {total} in {count} instalments, the first KES {amount} due {first_due}. Keep paying new bills too. Pay to M-Pesa {pay}. Queries: {phone}',
         'instalment_reminder' => 'Belbur Aqua: {name}, your payment plan instalment of KES {amount} is due on {due}. Pay to M-Pesa {pay} to keep your plan. Queries: {phone}',
         // (A photo cannot be sent by SMS on ordinary plans: asking for one by text could not be done.)
-        'leak_alert' => 'Belbur Aqua: {name}, you used {used} m3 of water in {month}, far more than your usual {usual} m3. Please check taps, tanks, toilets and pipes for a leak. Queries: {phone}',
-        'missed_reading' => 'Belbur Aqua: {name}, we could not read your water meter ({reason}). Please let us in on our next visit, so your bill is not estimated. Queries: {phone}',
+        // (One SMS part: 160 characters with a long first name.)
+        'leak_alert' => 'Belbur Aqua: {name}, you used {used} m3 in {month}, far more than your usual {usual} m3. Please check taps, tanks and pipes for a leak. Queries: {phone}',
+        // {reason}: what we ask of the customer for that reason (MissedReading::CUSTOMER_ASKS), not the agent's own
+        // words: "(customer refused access)" went to that customer, and "dangerous dog" was answered "let us in".
+        'missed_reading' => 'Belbur Aqua: {name}, we could not read your meter. {reason} so your bill is not estimated. Queries: {phone}',
         'interruption_notice' => 'Belbur Aqua: {name}, water to {zones} will be off from {start}{until} for {cause}. Queries: {phone}',
         // Air in the pipes can keep taps dry for a while after a repair: say what to do then.
         'supply_restored' => 'Belbur Aqua: {name}, water to {zones} is back on. If your tap is still dry after 2 hours, tell us. Queries: {phone}',

@@ -9,11 +9,22 @@ use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 
 new class extends Component
 {
+    use WithFileUploads;
+
+    /** @var array<string, \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null> meter code => optional photo of its dial */
+    public array $photos = [];
+
+    /** Ticked after a second look at a reading far above the meter's usual month (SourceReadingService::unusual). */
+    public bool $checkedUnusual = false;
+
     public string $month = '';
 
     public string $readOn = '';
@@ -47,19 +58,44 @@ new class extends Component
         $this->values = SourceMeter::query()->pluck('code')->mapWithKeys(fn ($code) => [$code => ''])->all();
     }
 
+    /** A changed number needs its own second look. */
+    public function updatedValues(): void
+    {
+        $this->checkedUnusual = false;
+        $this->resetValidation('checkedUnusual');
+    }
+
     public function updatedMonth(): void
     {
         $this->resetValidation();
         $this->successMessage = null;
     }
 
-    /** Check the form, then ask for confirmation before anything is saved. */
-    public function review(): void
+    /**
+     * Check the form, then ask for confirmation before anything is saved. Every check saving makes runs here
+     * first: a reading lower than last month's was refused only after "Save readings", with "used -43 m³" in
+     * the dialog.
+     */
+    public function review(SourceReadingService $service): void
     {
         $this->successMessage = null;
         $this->validateForm();
         if (collect($this->values)->every(fn ($v) => trim((string) $v) === '')) {
             $this->addError('values', 'Enter at least one meter reading.');
+
+            return;
+        }
+        try {
+            $service->check($this->values, $this->period(), CarbonImmutable::parse($this->readOn));
+        } catch (ValidationException $e) {
+            foreach ($e->errors() as $field => $messages) {
+                $this->addError($field, $messages[0]);
+            }
+
+            return;
+        }
+        if (! $this->checkedUnusual && ($unusual = $service->unusual($this->values, $this->period())) !== []) {
+            $this->addError('checkedUnusual', implode(' ', $unusual).' Check the number; if it is right, tick "I have checked the readings".');
 
             return;
         }
@@ -70,7 +106,22 @@ new class extends Component
     {
         $this->validateForm();
         $period = $this->period();
-        $saved = $service->recordMonth($this->values, $period, CarbonImmutable::parse($this->readOn), Auth::user(), trim($this->notes) ?: null);
+        // Photos only for meters being saved now.
+        $paths = [];
+        foreach ($this->photos as $code => $photo) {
+            if (trim((string) ($this->values[$code] ?? '')) !== '' && $photo !== null) {
+                $paths[$code] = \App\Support\Photos::store($photo, 'source/'.$period->format('Y/m'), "photos.{$code}");
+            }
+        }
+        try {
+            $saved = $service->recordMonth($this->values, $period, CarbonImmutable::parse($this->readOn), Auth::user(), trim($this->notes) ?: null, $paths, $this->checkedUnusual);
+        } catch (\Throwable $e) {
+            Storage::disk('reading-photos')->delete(array_values($paths));
+
+            throw $e;
+        }
+        $this->photos = [];
+        $this->checkedUnusual = false;
 
         $this->successMessage = $saved->count().' source '.str('reading')->plural($saved->count()).' saved for '.$period->format('F Y').'.';
         $this->values = array_map(fn () => '', $this->values);
@@ -141,6 +192,17 @@ new class extends Component
             'values.*.numeric' => 'Enter the reading as a number of cubic metres.',
             'values.*.min' => 'A meter reading cannot be negative.',
         ]);
+        // Each photo on its own: in a list, Livewire's rules saw the upload as text and refused every photo.
+        foreach ($this->photos as $code => $photo) {
+            if ($photo === null) {
+                continue;
+            }
+            $check = \Illuminate\Support\Facades\Validator::make(['photo' => $photo], ['photo' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:8192']],
+                ['photo.max' => 'The photo must be smaller than 8 MB.', 'photo.image' => 'The photo must be a picture (JPG, PNG or WebP).', 'photo.mimes' => 'The photo must be a picture (JPG, PNG or WebP).']);
+            if ($check->fails()) {
+                throw ValidationException::withMessages(["photos.{$code}" => $check->errors()->first('photo')]);
+            }
+        }
     }
 
     private function period(): CarbonImmutable
@@ -159,13 +221,19 @@ new class extends Component
 
         // Per meter: the reading before the chosen month (the baseline for "used this month"),
         // whether the month is already recorded, and the last 12 months with their volumes.
-        $rows = $meters->map(function (SourceMeter $meter) use ($period, $from) {
+        $service = app(SourceReadingService::class);
+        $rows = $meters->map(function (SourceMeter $meter) use ($period, $from, $service) {
             $previous = (string) $meter->opening_reading;
+            // No opening reading set: the first reading is the meter's starting point, not a month's water
+            // (the borehole's 14,544 showed as June's use). As on Water statistics.
+            $unknownStart = $meter->installed_on === null && Decimal::compare((string) $meter->opening_reading, '0', 4) === 0;
+            $first = true;
             $history = [];
             $before = null;
             $existing = null;
             foreach ($meter->readings as $reading) {
-                $volume = Decimal::subtract((string) $reading->reading_value, $previous, 4);
+                $volume = $unknownStart && $first ? null : Decimal::subtract((string) $reading->reading_value, $previous, 4);
+                $first = false;
                 if ($reading->period->toDateString() < $period->toDateString()) {
                     $before = $reading;
                 }
@@ -185,6 +253,7 @@ new class extends Component
                 'existing' => $existing,
                 'history' => $history,
                 'notYetInstalled' => $meter->installed_on !== null && $period->toDateString() < $meter->installed_on->copy()->startOfMonth()->toDateString(),
+                'usual' => $service->usualVolume($meter, $period),
             ];
         });
 
@@ -225,7 +294,9 @@ new class extends Component
             @foreach ($rows as $row)
                 @php $meter = $row['meter']; $code = $meter->code; @endphp
                 <div wire:key="meter-{{ $code }}" class="space-y-2 rounded-lg border border-zinc-200 p-4"
-                     x-data="{ value: @js($values[$code] ?? ''), base: {{ (float) $row['baseline'] }} }">
+                     x-data="{ value: @js($values[$code] ?? ''), base: {{ (float) $row['baseline'] }}, usual: {{ $row['usual'] !== null ? (float) $row['usual'] : 'null' }},
+                        get used() { const v = parseFloat(this.value); return isNaN(v) ? null : Math.round((v - this.base) * 10000) / 10000 },
+                        get unusual() { return this.used !== null && this.usual !== null && this.usual > 0 && this.used > this.usual * {{ \App\Services\SourceReadingService::UNUSUAL_FACTOR }} && this.used - this.usual >= {{ \App\Services\SourceReadingService::UNUSUAL_MIN_EXTRA }} } }">
                     <div>
                         <div class="font-semibold text-zinc-900">{{ $meter->name }}</div>
                         <div class="text-xs text-zinc-500">{{ $meter->description }}</div>
@@ -248,15 +319,50 @@ new class extends Component
                             <span class="text-xs font-medium text-zinc-900">This reading</span>
                             <x-ui.meter-register size="sm" live="value" :live-align-with="\Illuminate\Support\Js::from((string) $row['baseline'])" />
                         </div>
-                        <div x-show="value !== '' && !isNaN(parseFloat(value))" x-cloak aria-live="polite" class="text-sm">
-                            <span x-show="parseFloat(value) >= base" class="text-zinc-700">Used this month: <strong class="tabular-nums" x-text="(Math.round((parseFloat(value) - base) * 10000) / 10000).toLocaleString() + ' m³'"></strong></span>
-                            <x-ui.notice variant="error" x-show="parseFloat(value) < base">Lower than the last reading. Meter readings only go up; check the number.</x-ui.notice>
+                        <div x-show="used !== null" x-cloak aria-live="polite" class="space-y-2 text-sm">
+                            <span x-show="used >= 0" class="block text-zinc-700">Used this month: <strong class="tabular-nums" x-text="used.toLocaleString() + ' m³'"></strong></span>
+                            {{-- Advice while typing; "Review readings" then checks the same things on the server. (Not beside a
+                                 server message for this meter: the same warning showed twice.) --}}
+                            @unless ($errors->has("values.{$code}"))
+                                <x-ui.notice variant="error" x-show="used < 0">Lower than the last reading. Meter readings only go up; check the number.</x-ui.notice>
+                            @endunless
+                            <x-ui.notice variant="warning" x-show="unusual">More than three times this meter's usual <span x-text="Math.round(usual).toLocaleString()"></span> m³ a month. Check the number against the dial.</x-ui.notice>
+                        </div>
+                        {{-- An optional photo of the dial, so an administrator can check a doubtful reading without a trip to
+                             the borehole. Shrunk in the browser first (resources/js/app.js), as on the reading form. --}}
+                        <div class="space-y-2" x-data="{ busy: false, failed: false }">
+                            <flux:input type="file" accept="image/*" capture="environment" label="Photo of the meter (optional)"
+                                x-on:change="
+                                    const file = $event.target.files[0];
+                                    if (! file) return;
+                                    busy = true; failed = false;
+                                    let upload = file;
+                                    try { upload = await window.belburShrinkPhoto(file); } catch (e) { upload = file; }
+                                    $wire.upload('photos.{{ $code }}', upload, () => { busy = false }, () => { busy = false; failed = true });
+                                " />
+                            <flux:error name="photos.{{ $code }}" />
+                            <p x-show="busy" x-cloak role="status" class="flex items-center gap-2 rounded-lg bg-surface-muted px-3 py-2 text-sm font-medium text-zinc-700"><flux:icon.loading class="size-4" /> Uploading the photo…</p>
+                            <x-ui.notice variant="error" x-show="failed" x-cloak>The photo did not upload. Check the signal, then choose it again.</x-ui.notice>
+                            @if (($photos[$code] ?? null) && method_exists($photos[$code], 'isPreviewable') && $photos[$code]->isPreviewable())
+                                <div x-show="! busy && ! failed" class="flex items-center gap-3">
+                                    <img src="{{ $photos[$code]->temporaryUrl() }}" alt="{{ $meter->name }} photo to be saved" class="h-20 rounded-lg border object-cover" />
+                                    <p role="status" class="flex items-center gap-1.5 text-sm font-medium text-green-800"><flux:icon.check-circle variant="mini" class="size-5" /> Photo attached</p>
+                                </div>
+                            @endif
                         </div>
                     @endif
                 </div>
             @endforeach
         </div>
-        <flux:error name="values" />
+        {{-- Only the form's own message ("Enter at least one meter reading"): <flux:error name="values"> also
+             printed each meter's error, so a lower reading showed twice. --}}
+        @error('values')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
+        @error('checkedUnusual')
+            <div class="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+                {{-- (The checkbox shows the message under itself.) --}}
+                <flux:checkbox wire:model="checkedUnusual" label="I have checked the readings" />
+            </div>
+        @enderror
 
         <flux:textarea wire:model="notes" label="Notes (optional)" rows="2" />
         <flux:button type="submit" variant="primary" class="ba-tap-button max-sm:w-full">Review readings</flux:button>
@@ -268,7 +374,11 @@ new class extends Component
                 @if (trim((string) ($values[$row['meter']->code] ?? '')) !== '' && is_numeric($values[$row['meter']->code]))
                     <dt class="text-zinc-500">{{ $row['meter']->name }}</dt>
                     <dd class="tabular-nums">{{ Decimal::quantity((string) $values[$row['meter']->code]) }}
-                        <span class="text-zinc-500">· used {{ Decimal::quantity(Decimal::subtract(Decimal::normalize((string) $values[$row['meter']->code], 4), Decimal::normalize((string) $row['baseline'], 4), 4)) }} m³</span></dd>
+                        <span class="text-zinc-500">· used {{ Decimal::quantity(Decimal::subtract(Decimal::normalize((string) $values[$row['meter']->code], 4), Decimal::normalize((string) $row['baseline'], 4), 4)) }} m³@if ($photos[$row['meter']->code] ?? null) · photo @endif</span></dd>
+                @elseif (! $row['existing'] && ! $row['notYetInstalled'])
+                    {{-- A meter left blank is said, so it is a choice: it was skipped without a word. --}}
+                    <dt class="text-zinc-500">{{ $row['meter']->name }}</dt>
+                    <dd class="font-medium text-amber-800">Not read. It can be added later, before next month's reading.</dd>
                 @endif
             @endforeach
         </dl>
@@ -299,8 +409,11 @@ new class extends Component
                                 <dt class="text-zinc-600">{{ $row['meter']->name }}</dt>
                                 <dd class="text-right">
                                     @if ($cell)
-                                        <span class="block font-medium tabular-nums text-zinc-900">{{ Decimal::format($cell['volume'], 1) }} m³</span>
-                                        <span class="block text-xs tabular-nums text-zinc-500">reads {{ Decimal::format((string) $cell['reading']->reading_value, 1) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
+                                        <span class="block font-medium tabular-nums text-zinc-900">{{ $cell['volume'] !== null ? Decimal::quantity($cell['volume']).' m³' : 'Starting point' }}</span>
+                                        <span class="block text-xs tabular-nums text-zinc-500">reads {{ Decimal::quantity((string) $cell['reading']->reading_value) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
+                                        @if ($cell['reading']->photo_path)
+                                            <a href="{{ route('readings.source.photo', $cell['reading']) }}" target="_blank" rel="noopener" class="ba-tap-button text-xs font-medium text-accent underline">Photo</a>
+                                        @endif
                                         @if ($canManage)
                                             <button type="button" class="ba-tap-button text-xs font-medium text-accent underline" wire:click="startCorrection({{ $cell['reading']->id }})" aria-label="Correct {{ $row['meter']->name }} reading for {{ $m->format('F Y') }}">Correct</button>
                                         @endif
@@ -333,8 +446,11 @@ new class extends Component
                                 @php $cell = $row['history'][$m->format('Y-m')] ?? null; @endphp
                                 <td class="text-right align-top">
                                     @if ($cell)
-                                        <span class="block whitespace-nowrap font-medium tabular-nums text-zinc-900">{{ Decimal::format($cell['volume'], 1) }} m³</span>
-                                        <span class="block whitespace-nowrap text-xs tabular-nums text-zinc-500">reads {{ Decimal::format((string) $cell['reading']->reading_value, 1) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
+                                        <span class="block whitespace-nowrap font-medium tabular-nums text-zinc-900">{{ $cell['volume'] !== null ? Decimal::quantity($cell['volume']).' m³' : 'Starting point' }}</span>
+                                        <span class="block whitespace-nowrap text-xs tabular-nums text-zinc-500">reads {{ Decimal::quantity((string) $cell['reading']->reading_value) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
+                                        @if ($cell['reading']->photo_path)
+                                            <a href="{{ route('readings.source.photo', $cell['reading']) }}" target="_blank" rel="noopener" class="ba-tap-button text-xs font-medium text-accent underline">Photo</a>
+                                        @endif
                                         @if ($canManage)
                                             <button type="button" class="ba-tap-button text-xs font-medium text-accent underline" wire:click="startCorrection({{ $cell['reading']->id }})" aria-label="Correct {{ $row['meter']->name }} reading for {{ $m->format('F Y') }}">Correct</button>
                                         @endif

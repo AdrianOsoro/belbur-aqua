@@ -305,7 +305,7 @@ final class CustomerDirectory
             ->addSelect('connection_stats.zones');
     }
 
-    /** Matches customer name, number (or the CUS- number it replaced) or phone, or any of the customer's connection number, zone or address. */
+    /** Matches customer name, number (or the CUS- number it replaced), phone or meter number, or any of the customer's connection number, zone or address. */
     private function search(Builder $customers, string $search): void
     {
         $like = '%'.addcslashes($search, '%_\\').'%';
@@ -321,6 +321,13 @@ final class CustomerDirectory
                 ->where(fn (Builder $query) => $query
                     ->where('connections.connection_number', 'ilike', $like)
                     ->orWhere('connections.zone', 'ilike', $like)
-                    ->orWhere('connections.address', 'ilike', $like))));
+                    ->orWhere('connections.address', 'ilike', $like)))
+            // Any meter ever fitted to one of the customer's connections: staff often have only the number on the
+            // meter (from the agent, a photo or a complaint), and searching it found nobody.
+            ->orWhereExists(fn (Builder $query) => $query->selectRaw('1')->from('meter_installations')
+                ->join('connections', 'connections.id', '=', 'meter_installations.connection_id')
+                ->join('meters', 'meters.id', '=', 'meter_installations.meter_id')
+                ->whereColumn('connections.customer_id', 'customers.id')
+                ->where('meters.meter_number', 'ilike', $like)));
     }
 }

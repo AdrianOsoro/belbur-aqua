@@ -106,7 +106,7 @@ final class CustomerTimeline
     /**
      * Water billed per month for the last twelve months, oldest first, months without a bill as zero.
      *
-     * @return list<array{month: CarbonImmutable, consumption: float, estimated: bool}>
+     * @return list<array{month: CarbonImmutable, consumption: float, estimated: bool, billed: bool}>
      */
     public function monthlyUse(Customer $customer, int $months = 12): array
     {
@@ -122,7 +122,8 @@ final class CustomerTimeline
             $month = $start->addMonths($offset);
             $row = $rows->get($month->format('Y-m'));
 
-            return ['month' => $month, 'consumption' => (float) ($row->consumption ?? 0), 'estimated' => (bool) ($row->estimated ?? false)];
+            // billed: whether there is a bill for the month at all (a month before the first bill is not "0 m³ used").
+            return ['month' => $month, 'consumption' => (float) ($row->consumption ?? 0), 'estimated' => (bool) ($row->estimated ?? false), 'billed' => $row !== null];
         })->all());
     }
 

@@ -81,6 +81,8 @@ final class MeterReadings
                     ->where('name', 'ilike', $like)->orWhere('customer_number', 'ilike', $like))
                     ->orWhereHas('meterInstallation.connection', fn (Builder $query) => $query->where('connection_number', 'ilike', $like))
                     ->orWhereHas('meterInstallation.meter', fn (Builder $query) => $query->where('meter_number', 'ilike', $like)->orWhere('meter_number', 'ilike', $meterLike));
+                // The bill number, as printed on the bill and quoted by customers.
+                $query->orWhereHas('bill', fn (Builder $query) => $query->where('bill_number', 'ilike', $like));
                 if ($isReadingId) {
                     $query->orWhereKey((int) $id);
                 }

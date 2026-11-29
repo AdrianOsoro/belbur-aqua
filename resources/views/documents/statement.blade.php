@@ -38,8 +38,8 @@
             @forelse ($ledger as $entry)
                 <tr>
                     <td style="white-space: nowrap; font-weight: 600">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('j M Y') }}</td>
-                    <td class="pair">{{ BillingDocuments::ENTRY_LABELS[$entry['type']] ?? $entry['type'] }}@if ($entry['connection'])<div class="muted" style="font-size: 12px">{{ $entry['connection'] }}</div>@endif</td>
-                    <td class="wide" data-label="Reference" style="word-break: break-word">{{ $entry['reference'] ?? '—' }}</td>
+                    <td class="pair">{{ BillingDocuments::customerLabel($entry['type']) }}@if ($entry['connection'])<div class="muted" style="font-size: 12px">{{ $entry['connection'] }}</div>@endif</td>
+                    <td class="wide" data-label="Reference" style="word-break: break-word">{{ BillingDocuments::customerReference($entry['reference'] ?? null) ?? '—' }}</td>
                     <td class="num" data-label="Charged">{{ Decimal::compare($entry['debit'], '0') > 0 ? $money($entry['debit']) : '—' }}</td>
                     <td class="num" data-label="Paid">{{ Decimal::compare($entry['credit'], '0') > 0 ? $money($entry['credit']) : '—' }}</td>
                     <td class="num" data-label="Balance">{{ Decimal::compare($entry['balance'], '0') < 0 ? $money(ltrim($entry['balance'], '-')).' credit' : $money($entry['balance']) }}</td>
