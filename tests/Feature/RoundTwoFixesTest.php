@@ -181,6 +181,18 @@ it('asks to close a month only after its reading round, not on the 3rd of the ne
     expect(collect(app(TodayChecklist::class)->items())->pluck('key'))->toContain('close');
 });
 
+it('names every month waiting to be closed, as Billing run does, and opens the oldest', function () {
+    $installation = ($this->installation)();
+    ($this->billOn)($installation, '2026-09-01', '5', '2026-10-02');
+    ($this->billOn)($installation, '2026-10-01', '9', '2026-11-02');
+
+    $this->travelTo(Carbon::parse('2026-12-02 09:00:00', 'Africa/Nairobi'));
+    $close = collect(app(TodayChecklist::class)->items())->firstWhere('key', 'close');
+
+    expect($close['text'])->toBe('2 months are billed but not closed: September and October. Close each so its bills cannot change.')
+        ->and($close['url'])->toBe(route('admin.billing.run', ['month' => '2026-09']));
+});
+
 it('lets the agent\'s actual reading replace an estimate for the same month', function () {
     $installation = ($this->installation)();
     ($this->billOn)($installation, '2026-08-01', '5', '2026-09-02');
