@@ -113,3 +113,25 @@ it('refuses an empty group or message, and keeps the screens to administrators',
     $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($agent)->get(route('admin.messages.compose'))->assertForbidden();
 });
+
+it('says which characters make a message cost more, and what sending it costs once a price is set', function () {
+    ($this->customer)('MSG-C1');
+    ($this->customer)('MSG-C2');
+
+    // Curly quotes are made plain before sending: no warning for them. An emoji is not, and doubles the cost.
+    Livewire::test('admin.messages.compose')
+        ->set('body', 'Water is back on ’today’ 😀 | thanks')
+        ->assertSee('😀 is not in the SMS alphabet')
+        ->assertDontSee('’ is not in the SMS alphabet')
+        ->assertSee('| takes two places each in an SMS.')
+        ->assertDontSee('Costs about');
+
+    config(['sms.price_per_part' => '0.80']);
+    Livewire::test('admin.messages.compose')
+        ->set('body', 'Water is back on today. Thank you.')
+        ->assertDontSee('not in the SMS alphabet')
+        ->assertSee('Costs about')
+        ->assertSee('1 part × 2 customers');
+
+    expect(MessageTemplate::costlyCharacters('Hi 😀 {name} €5'))->toBe(['wide' => ['😀'], 'double' => ['{', '}', '€']]);
+});

@@ -142,7 +142,10 @@ new #[Title('New message')] class extends Component
             'zones' => collect(\App\Models\Zone::names()),
             'count' => $count,
             'countError' => $error,
-            'parts' => MessageTemplate::parts($sample === '' ? '' : MessageTemplate::longest($sample)),
+            'parts' => MessageTemplate::parts($longest = ($sample === '' ? '' : MessageTemplate::longest($sample))),
+            // What makes it cost more, as it will be sent (curly quotes and accents are already made plain by then).
+            'costly' => MessageTemplate::costlyCharacters($longest),
+            'pricePerPart' => is_numeric(config('sms.price_per_part')) ? (string) config('sms.price_per_part') : null,
             'label' => $audiences->label($this->audience, $this->options()),
             'campaigns' => SmsCampaign::query()->with('author:id,name')->latest('id')->limit(10)->get(),
         ];
@@ -201,6 +204,15 @@ new #[Title('New message')] class extends Component
         @php $length = mb_strlen(trim($body)); $max = \App\Sms\Messenger::MAX_LENGTH; @endphp
         <flux:text class="text-xs">Placeholders filled in for each customer: {{ implode(', ', \App\Sms\MessageTemplate::PLACEHOLDERS) }}.
             <span @class(['font-medium text-red-700' => $length > $max])>{{ number_format($length) }} of {{ number_format($max) }} characters</span>@if ($length > 0), about {{ $parts }} SMS {{ \Illuminate\Support\Str::plural('part', $parts) }} per customer @endif.</flux:text>
+        @if ($length > 0 && $costly['wide'] !== [])
+            <flux:text class="text-xs text-amber-800">{{ implode(' ', $costly['wide']) }} {{ count($costly['wide']) === 1 ? 'is' : 'are' }} not in the SMS alphabet: every part then holds 70 characters instead of 160, so the message costs about twice as much. Leave {{ count($costly['wide']) === 1 ? 'it' : 'them' }} out to send it at the normal rate.</flux:text>
+        @endif
+        @if ($length > 0 && $costly['double'] !== [])
+            <flux:text class="text-xs text-zinc-600">{{ implode(' ', $costly['double']) }} {{ count($costly['double']) === 1 ? 'takes' : 'take' }} two places each in an SMS.</flux:text>
+        @endif
+        @if ($length > 0 && $pricePerPart !== null && $count && $count['recipients'] > 0)
+            <flux:text class="text-xs">Costs about <x-ui.money :amount="\App\Support\Decimal::multiply(\App\Support\Decimal::multiply($pricePerPart, (string) $parts), (string) $count['recipients'])" /> to send ({{ $parts }} {{ \Illuminate\Support\Str::plural('part', $parts) }} × {{ number_format($count['recipients']) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients']) }} × <x-ui.money :amount="$pricePerPart" />).</flux:text>
+        @endif
         @if ($length > $max)
             <flux:text class="text-xs text-red-700" role="alert">Too long by {{ number_format($length - $max) }} {{ \Illuminate\Support\Str::plural('character', $length - $max) }}: shorten the message before sending.</flux:text>
         @endif
