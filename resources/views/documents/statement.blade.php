@@ -1,9 +1,8 @@
 @extends('documents.layout')
 
 @php
-    use App\Queries\BillingDocuments;
-    use App\Support\Decimal;
-    $money = fn (string $amount): string => 'KES '.Decimal::format($amount);
+    // The same words as the PDF (StatementsPdf): worked out once, in StatementPrintout.
+    $p = \App\Support\StatementPrintout::of($customer, $ledger, $accountBalance);
 @endphp
 
 @section('title', 'Account statement')
@@ -16,16 +15,13 @@
     <div class="grid">
         <div>
             <div class="label">Customer</div>
-            <div><strong>{{ $customer->name }}</strong></div>
-            @if ($customer->phone)<div class="muted">{{ $customer->phone }}</div>@endif
+            <div><strong>{{ $p['customer_name'] }}</strong></div>
+            @if ($p['phone'])<div class="muted">{{ $p['phone'] }}</div>@endif
         </div>
         <div>
             <div class="label">Account balance today</div>
             <div>
-                @if (Decimal::compare($accountBalance, '0') > 0) <strong>{{ $money($accountBalance) }}</strong> owed
-                @elseif (Decimal::compare($accountBalance, '0') < 0) <strong>{{ $money(ltrim($accountBalance, '-')) }}</strong> credit
-                @else Settled
-                @endif
+                @if ($p['balance_word'] !== '') <strong>{{ $p['balance'] }}</strong> {{ $p['balance_word'] }} @else {{ $p['balance'] }} @endif
             </div>
         </div>
     </div>
@@ -35,14 +31,14 @@
             <tr><th>Date</th><th>Entry</th><th>Reference</th><th class="num">Charged</th><th class="num">Paid</th><th class="num">Balance</th></tr>
         </thead>
         <tbody>
-            @forelse ($ledger as $entry)
+            @forelse ($p['entries'] as $entry)
                 <tr>
-                    <td style="white-space: nowrap; font-weight: 600">{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('j M Y') }}</td>
-                    <td class="pair">{{ BillingDocuments::customerLabel($entry['type']) }}@if ($entry['connection'])<div class="muted" style="font-size: 12px">{{ $entry['connection'] }}</div>@endif</td>
-                    <td class="wide" data-label="Reference" style="word-break: break-word">{{ BillingDocuments::customerReference($entry['reference'] ?? null) ?? '—' }}</td>
-                    <td class="num" data-label="Charged">{{ Decimal::compare($entry['debit'], '0') > 0 ? $money($entry['debit']) : '—' }}</td>
-                    <td class="num" data-label="Paid">{{ Decimal::compare($entry['credit'], '0') > 0 ? $money($entry['credit']) : '—' }}</td>
-                    <td class="num" data-label="Balance">{{ Decimal::compare($entry['balance'], '0') < 0 ? $money(ltrim($entry['balance'], '-')).' credit' : $money($entry['balance']) }}</td>
+                    <td style="white-space: nowrap; font-weight: 600">{{ $entry['date'] }}</td>
+                    <td class="pair">{{ $entry['entry'] }}@if ($entry['connection'])<div class="muted" style="font-size: 12px">{{ $entry['connection'] }}</div>@endif</td>
+                    <td class="wide" data-label="Reference" style="word-break: break-word">{{ $entry['reference'] ?? '—' }}</td>
+                    <td class="num" data-label="Charged">{{ $entry['charged'] ?? '—' }}</td>
+                    <td class="num" data-label="Paid">{{ $entry['paid'] ?? '—' }}</td>
+                    <td class="num" data-label="Balance">{{ $entry['balance'] }}</td>
                 </tr>
             @empty
                 <tr><td colspan="6" class="muted wide">No account activity yet.</td></tr>

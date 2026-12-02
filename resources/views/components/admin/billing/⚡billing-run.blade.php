@@ -313,6 +313,10 @@ new class extends Component
             </flux:select>
             <flux:button icon="printer" :href="route('admin.billing.run.bills.print', ['month' => $month] + ($zone !== '' ? ['zone' => $zone] : []))" target="_blank">Print all bills</flux:button>
             <flux:button icon="arrow-down-tray" wire:click="exportBills">Export bills (CSV)</flux:button>
+            @if (\App\Support\Typst::installed())
+                {{-- Each billed customer's full statement, in delivery order, to go out with the bills. --}}
+                <flux:button icon="document-text" :href="route('admin.billing.run.statements.pdf', ['month' => $month] + ($zone !== '' ? ['zone' => $zone] : []))">Statements (PDF)</flux:button>
+            @endif
             <flux:text class="text-xs">One bill per page, in zone and connection order; save as one PDF from the print dialog.</flux:text>
         </section>
     @endif
