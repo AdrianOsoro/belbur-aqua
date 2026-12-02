@@ -25,6 +25,9 @@ new class extends Component
     #[\Livewire\Attributes\Url(as: 'due')]
     public string $dueFilter = 'all';
 
+    /** amount: largest overdue first (the rule's order); priority: who to call first, with the reasons. */
+    public string $dueOrder = 'amount';
+
     /** The review window is open. */
     public bool $showDetail = false;
 
@@ -393,7 +396,8 @@ new class extends Component
         return [
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
-            'due' => $worklist->paginate(10, notSentOnly: $this->dueFilter === 'unsent'),
+            'due' => $worklist->paginate(10, notSentOnly: $this->dueFilter === 'unsent', whoToCallFirst: $this->dueOrder === 'priority' && $worklist->hasPriorities()),
+            'hasPriorities' => $worklist->hasPriorities(),
             'dueUnsent' => $worklist->unsentCount(),
             'protected' => $worklist->protectedCustomers(),
             'ordered' => \App\Models\WorkOrder::query()->open()->where('type', 'DISCONNECTION')->pluck('connection_id')->map(fn ($id) => (int) $id)->all(),
@@ -437,6 +441,18 @@ new class extends Component
                     <button type="button" wire:click="$set('dueFilter', 'unsent')" aria-pressed="{{ $dueFilter === 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-accent text-white' => $dueFilter === 'unsent', 'text-zinc-600 hover:bg-surface-muted' => $dueFilter !== 'unsent'])>Not on field list yet <span class="opacity-75">{{ $dueUnsent }}</span></button>
                 </div>
             </div>
+            @if ($hasPriorities)
+                <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                    <span class="text-zinc-600">Order:</span>
+                    <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Order the list">
+                        <button type="button" wire:click="$set('dueOrder', 'amount')" aria-pressed="{{ $dueOrder !== 'priority' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 font-medium', 'bg-accent text-white' => $dueOrder !== 'priority', 'text-zinc-600 hover:bg-surface-muted' => $dueOrder === 'priority'])>Largest amount first</button>
+                        <button type="button" wire:click="$set('dueOrder', 'priority')" aria-pressed="{{ $dueOrder === 'priority' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 font-medium', 'bg-accent text-white' => $dueOrder === 'priority', 'text-zinc-600 hover:bg-surface-muted' => $dueOrder !== 'priority'])>Who to call first</button>
+                    </div>
+                    @if ($dueOrder === 'priority')
+                        <span class="text-zinc-600">From how each customer has paid this year, with the reasons. The same people as by amount.</span>
+                    @endif
+                </div>
+            @endif
             <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" /> or more. Each is sent a warning text first; record the disconnection here only once water is actually turned off.</flux:text>
         </div>
         @if ($bulkResult)
@@ -475,7 +491,11 @@ new class extends Component
                     <tbody>
                         @foreach ($due as $row)
                             <tr wire:key="due-{{ $row->id }}">
-                                <td data-label="Customer"><a class="ba-tap font-semibold text-ink underline hover:text-accent" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span></td>
+                                <td data-label="Customer"><a class="ba-tap font-semibold text-ink underline hover:text-accent" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span>
+                                    @if ($dueOrder === 'priority' && isset($row->priority_reasons))
+                                        <ul class="mt-1 space-y-0.5 text-xs text-zinc-600">@foreach (json_decode((string) $row->priority_reasons, true) ?: [] as $reason)<li>{{ $reason }}</li>@endforeach</ul>
+                                    @endif
+                                </td>
                                 <td data-label="Tick to disconnect">@if ($row->connection_id)<label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}"></label>@endif</td>
                                 <td data-label="Overdue" class="ba-stack-key"><x-ui.money :amount="(string) $row->overdue" /></td>
                                 <td data-label="Since" class="whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
