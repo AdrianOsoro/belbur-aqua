@@ -20,6 +20,11 @@ final class MeterPatterns extends Check
         return $findings->orderByRaw('water_at_stake DESC NULLS LAST')->orderBy('record_id');
     }
 
+    public function ranked(): bool
+    {
+        return true;
+    }
+
     public function key(): string
     {
         return 'meter_patterns';

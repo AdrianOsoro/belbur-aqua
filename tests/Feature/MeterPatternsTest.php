@@ -1,12 +1,15 @@
 <?php
 
 use App\Health\DataHealth;
+use App\Health\DataHealthScanner;
 use App\Models\Connection;
 use App\Models\Customer;
+use App\Models\DataHealthRun;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Queries\DataHealthReport;
 use App\Queries\MeterHistoryExport;
 use App\Services\DataHealthService;
 use App\Services\MeterPatternService;
@@ -160,4 +163,38 @@ it('finds a meter that fell behind its zone, from three bills (with the real met
     expect($found->map(fn ($f) => [$f->meter_installation_id, $f->kind])->all())->toBe([[$fell->id, 'fell_behind_zone']])
         ->and($found[0]->detail)->toStartWith('Use fell from about 12 to about 5 m³ a month in February 2026 while the meters in Zone A as a whole used')
         ->and((float) $found[0]->water_at_stake)->toBeGreaterThan(5.0);
+});
+
+it('lists the saved data health report most water first, across scans (not newest first)', function () {
+    $big = ($this->meter)(['1015', '1030']);
+    $small = ($this->meter)(['1015', '1030']);
+    $finding = fn (MeterInstallation $meter, float $water) => [
+        'installation_id' => $meter->id, 'connection_id' => $meter->connection_id, 'reference' => 'x', 'kind' => 'fell_behind_zone',
+        'period' => '2026-02-01', 'detail' => 'Fell.', 'water_at_stake' => $water, 'evidence' => [],
+    ];
+    $scan = function () {
+        $scanner = app(DataHealthScanner::class);
+        $scanner->run($scanner->request());
+    };
+    $listed = fn () => app(DataHealthReport::class)
+        ->findings(DataHealthRun::query()->latest('id')->firstOrFail(), 'meter_patterns')->pluck('record_id')->all();
+
+    app(MeterPatternService::class)->keep([$finding($big, 9.5)]);
+    $scan();
+    // Next night a smaller one is new: it comes after the bigger one, which was seen first.
+    $this->travel(1)->day();
+    app(MeterPatternService::class)->keep([$finding($big, 9.5), $finding($small, 1.2)]);
+    $scan();
+
+    expect($listed())->toBe([$big->id.':fell_behind_zone', $small->id.':fell_behind_zone']);
+});
+
+it('reads bill histories for many meters in a few queries', function () {
+    for ($i = 0; $i < 12; $i++) {
+        ($this->meter)(['1010', '1020']);
+    }
+    DB::enableQueryLog();
+    $count = app(MeterHistoryExport::class)->write(fopen('php://memory', 'w+b'));
+
+    expect($count)->toBe(12)->and(count(DB::getQueryLog()))->toBeLessThanOrEqual(3);
 });

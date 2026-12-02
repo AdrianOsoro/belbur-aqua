@@ -64,18 +64,21 @@ final class DataHealthReport
     }
 
     /**
-     * Stored findings of one check, new first, with any "marked as OK" decision.
+     * Stored findings of one check, new first (a ranked check: in its rank, as the scan saved them, most important
+     * first), with any "marked as OK" decision.
      *
      * @return LengthAwarePaginator<int, object>
      */
     public function findings(DataHealthRun $run, string $key, bool $withAcknowledged = false, int $perPage = 25, string $pageName = 'findingsPage'): LengthAwarePaginator
     {
+        $check = $this->health->get($key);
         $query = DataHealthFinding::query()->from('data_health_findings as f')
             ->leftJoin('data_health_acknowledgements as a', fn (JoinClause $join) => $join->on('a.check_key', '=', 'f.check_key')->on('a.record_id', '=', 'f.record_id'))
             ->leftJoin('users as u', 'u.id', '=', 'a.acknowledged_by')
-            ->where('f.run_id', $run->id)->where('f.check_key', $this->health->get($key)->key())
+            ->where('f.run_id', $run->id)->where('f.check_key', $check->key())
             ->select('f.*', 'a.reason as acknowledged_reason', 'a.created_at as acknowledged_at', 'u.name as acknowledged_by_name')
-            ->orderByDesc('f.first_seen_at')->orderBy('f.id');
+            // (The scanner saves findings in the check's order, so f.id is the rank.)
+            ->when(! $check->ranked(), fn ($query) => $query->orderByDesc('f.first_seen_at'))->orderBy('f.id');
         if (! $withAcknowledged) {
             $query->whereNull('a.id');
         }

@@ -28,19 +28,42 @@ final class MeterHistoryExport
             ->whereNull('i.removed_at')->where('c.status', 'ACTIVE')
             ->select('i.id', 'i.connection_id', 'c.connection_number', 'c.zone', 'm.meter_number');
 
+        // Bills for 200 meters at a time: one query per 200, not one per meter.
+        $batch = [];
         foreach ($installations->lazyById(200, 'i.id', 'id') as $installation) {
-            $bills = DB::table('bills as b')
-                ->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
-                ->where('r.meter_installation_id', $installation->id)->where('b.status', '<>', 'VOID')
-                ->orderBy('b.billing_period')->orderBy('b.id')
-                ->get(['b.billing_period', 'b.previous_reading', 'b.current_reading', 'b.months_covered', 'r.is_estimated']);
+            /** @var \stdClass $installation */
+            $batch[] = $installation;
+            if (count($batch) === 200) {
+                yield from $this->withBills($batch);
+                $batch = [];
+            }
+        }
+        if ($batch !== []) {
+            yield from $this->withBills($batch);
+        }
+    }
 
+    /**
+     * @param  list<\stdClass>  $installations
+     * @return Generator<int, array<string, mixed>>
+     */
+    private function withBills(array $installations): Generator
+    {
+        $bills = DB::table('bills as b')
+            ->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
+            ->whereIn('r.meter_installation_id', array_map(fn (\stdClass $installation): int => (int) $installation->id, $installations))
+            ->where('b.status', '<>', 'VOID')
+            ->orderBy('b.billing_period')->orderBy('b.id')
+            ->get(['r.meter_installation_id', 'b.billing_period', 'b.previous_reading', 'b.current_reading', 'b.months_covered', 'r.is_estimated'])
+            ->groupBy('meter_installation_id');
+
+        foreach ($installations as $installation) {
             yield [
                 'installation_id' => (int) $installation->id,
                 'connection_id' => (int) $installation->connection_id,
                 'reference' => $installation->connection_number.' / meter '.$installation->meter_number,
                 'zone' => filled($installation->zone) ? (string) $installation->zone : null,
-                'bills' => $bills->map(fn (object $bill): array => [
+                'bills' => $bills->get($installation->id, collect())->map(fn (\stdClass $bill): array => [
                     'period' => substr((string) $bill->billing_period, 0, 10),
                     'previous' => (string) $bill->previous_reading,
                     'reading' => (string) $bill->current_reading,

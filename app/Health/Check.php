@@ -79,6 +79,15 @@ abstract class Check
     }
 
     /**
+     * Whether order() ranks the findings (most important first), so a saved scan is listed in the order it was
+     * saved, not newest first.
+     */
+    public function ranked(): bool
+    {
+        return false;
+    }
+
+    /**
      * Select the uniform finding columns. Every argument is a trusted SQL expression from the check itself.
      *
      * @param  literal-string  $id
