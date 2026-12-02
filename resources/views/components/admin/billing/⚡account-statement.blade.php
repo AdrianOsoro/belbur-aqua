@@ -140,7 +140,12 @@ new class extends Component
             <flux:heading level="2" size="lg">Account statement</flux:heading>
             <flux:text class="mt-1">Every charge and payment in date order: water bills, reconnection and new service fees, payments and adjustments.</flux:text>
         </div>
-        <flux:button size="sm" icon="printer" :href="route('admin.customers.statement.print', $customer)" target="_blank">Print statement</flux:button>
+        <div class="flex flex-wrap gap-2">
+            <flux:button size="sm" icon="printer" :href="route('admin.customers.statement.print', $customer)" target="_blank">Print statement</flux:button>
+            @if (\App\Support\Typst::installed())
+                <flux:button size="sm" icon="arrow-down-tray" :href="route('admin.customers.statement.pdf', $customer)">Download PDF</flux:button>
+            @endif
+        </div>
     </div>
 
     <div class="mt-3 overflow-x-auto rounded-xl border border-zinc-200 bg-white">

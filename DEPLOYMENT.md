@@ -332,7 +332,7 @@ Deploy outside 01:30–02:30 (backup and data health scan) and 08:30–09:45 (th
 - Meter photos and import files are private and served only through the app to signed-in staff.
 - `fail2ban` protects SSH; Laravel rate-limits sign-in attempts.
 
-**Bills as one PDF (optional).** A month's bills print from the browser in parts of 150, because a whole month was too much for a phone or an old computer. With Typst installed (a typesetter written in Rust; public, about 50 MB), the printable bills page also offers *Download all as one PDF*: every bill of the month (or one zone) in one file, the same words as the printout, made on the server in seconds. 1,000 bills take about 3 seconds and 600 MB of memory; for far bigger months, download one zone at a time. Install it with:
+**Bills and statements as PDF (optional).** A month's bills print from the browser in parts of 150, because a whole month was too much for a phone or an old computer. With Typst installed (a typesetter written in Rust; public, about 50 MB), the printable bills page also offers *Download all as one PDF*: every bill of the month (or one zone) in one file, the same words as the printout, made on the server in seconds. 1,000 bills take about 3 seconds and 600 MB of memory; for far bigger months, download one zone at a time. The same install adds account statements as PDF: *Download PDF* on a customer's statement (to send by WhatsApp or email), and *Statements (PDF)* on the billing run, every billed customer's statement in delivery order, for a zone or the whole month (500 statements take about 5 seconds). Install it with:
 
 ```sh
 deploy/fetch-typst.sh      # pinned version and checksum; installs bin/typst

@@ -281,6 +281,9 @@ new class extends CustomerEditingComponent
             <flux:button icon="ellipsis-horizontal" icon:trailing="chevron-down">More</flux:button>
             <flux:menu>
                 <flux:menu.item icon="printer" :href="route('admin.customers.statement.print', $customer)" target="_blank">Print statement</flux:menu.item>
+                @if (\App\Support\Typst::installed())
+                    <flux:menu.item icon="arrow-down-tray" :href="route('admin.customers.statement.pdf', $customer)">Statement as PDF</flux:menu.item>
+                @endif
                 <flux:menu.item icon="wrench" :href="route('admin.jobs.index', ['new' => 1, 'customer' => $customer->id])" wire:navigate>Log a job or complaint</flux:menu.item>
                 @if (\App\Support\Decimal::compare($balance, '0') < 0)
                     <flux:menu.item icon="arrow-uturn-left" x-on:click="$dispatch('open-settlement', { mode: 'refund' })">Refund credit</flux:menu.item>

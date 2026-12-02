@@ -128,6 +128,28 @@ final class BillingDocuments
     }
 
     /**
+     * The customers billed in a month (optionally one zone), each once, in the order their bills are delivered
+     * (as billsForMonth): for their statements to go out with the bills.
+     *
+     * @return list<int>
+     */
+    public function customersForMonth(CarbonInterface $month, ?string $zone = null): array
+    {
+        $ids = $this->monthQuery($month, $zone)
+            ->leftJoin('zones', 'zones.name', '=', 'connections.zone')
+            ->join('customers', 'customers.id', '=', 'connections.customer_id')
+            ->orderByRaw('zones.sort_order NULLS LAST')->orderBy('connections.zone')
+            ->tap(fn ($query) => WalkingRouteService::walkingOrder($query->getQuery()))->orderBy('bills.id')
+            ->pluck('connections.customer_id');
+        $order = [];
+        foreach ($ids as $id) {
+            $order[(int) $id] = true;
+        }
+
+        return array_keys($order);
+    }
+
+    /**
      * @return array{payment: Payment, lines: array<int, array{label: string, amount: string}>, unallocated: string, accountBalance: string}
      */
     public function receipt(Payment $payment): array

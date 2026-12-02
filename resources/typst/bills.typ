@@ -1,30 +1,7 @@
 // A month's water bills as one PDF, one bill per A4 page (App\Services\BillsPdf runs Typst on this).
 // The words come from App\Support\BillPrintout, the same as the browser printout: this file only lays them out.
-#let data = json(sys.inputs.data)
-#let business = data.business
-
-#set document(title: data.title)
-#set page(paper: "a4", margin: (x: 1.6cm, y: 1.4cm))
-#set text(size: 10pt, font: ("Libertinus Serif", "New Computer Modern"))
-
-#let muted(body) = text(fill: luma(90), size: 9pt, body)
-#let label(body) = text(fill: luma(90), size: 8pt, upper(body))
-
-#let letterhead(bill) = grid(
-  columns: (1fr, auto),
-  gutter: 1em,
-  [
-    #if data.logo != none { image(data.logo, height: 1.4cm) } else { text(size: 16pt, weight: "bold", business.name) }
-    #if business.slogan != none { linebreak(); muted(emph(business.slogan)) }
-    #for line in business.lines { linebreak(); muted(line) }
-  ],
-  align(right)[
-    #text(size: 16pt, weight: "bold")[Water bill] \
-    #bill.bill_number \
-    #muted(bill.month)
-    #if bill.estimated { linebreak(); strong[ESTIMATED BILL] }
-  ],
-)
+#import "common.typ": *
+#show: setup
 
 #let box-cell(title, value, note: none) = block(
   stroke: 0.5pt + luma(180), radius: 3pt, inset: 8pt, width: 100%,
@@ -42,7 +19,7 @@
 
 #for (i, bill) in data.bills.enumerate() {
   if i > 0 { pagebreak() }
-  letterhead(bill)
+  letterhead([Water bill], (bill.bill_number, muted(bill.month), ..if bill.estimated { (strong[ESTIMATED BILL],) } else { () }))
   v(0.6em)
   line(length: 100%, stroke: 0.6pt)
   v(0.4em)
