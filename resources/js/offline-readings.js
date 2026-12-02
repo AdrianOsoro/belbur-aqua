@@ -15,12 +15,6 @@
 const DB_NAME = 'belbur-offline';
 const ROUND_MAX_AGE_MS = 20 * 60 * 1000;
 const KEEP_ANSWERED_MS = 24 * 60 * 60 * 1000;
-// The same rule as App\Services\ConsumptionCheck: more than 3× usual use a month (and at least 5 m³), or more
-// than 30 m³ a month on a meter with no usual use yet.
-const FACTOR = 3;
-const MINIMUM = 5;
-const NEW_METER_CEILING = 30;
-
 let dbPromise = null;
 function db() {
     dbPromise ??= new Promise((resolve, reject) => {
@@ -67,35 +61,22 @@ export function localIsoNow(date = new Date()) {
         + `${offset >= 0 ? '+' : '-'}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)}`;
 }
 
-const READING = /^\d{1,8}(\.\d{1,4})?$/;
-
 /**
  * What stops a reading being kept, or why it needs "I have checked the reading" first, for one meter of the
- * kept round. Same wording as the server, so the agent sees the same thing with or without signal.
+ * kept round. Asked of the shared rules (resources/js/rules.js, WebAssembly): the server's own rule and words.
+ * Without them, { unchecked: true }: the reading is kept and the server holds it for the office if it is high.
  */
-export function checkReading(meter, value) {
-    const text = String(value ?? '').trim();
-    if (!READING.test(text)) {
-        return { error: 'Type the reading as a number, with at most four decimals.' };
+export async function checkReading(meter, value) {
+    const rules = await (window.belburRulesReady ?? Promise.resolve(null));
+    if (!rules) {
+        return { unchecked: true };
     }
-    const used = Number(text) - Number(meter.previous_reading);
-    if (used < 0) {
-        return { error: `That is lower than the previous reading (${Number(meter.previous_reading)}). Check the dial.` };
-    }
-    const months = Math.max(1, Number(meter.months) || 1);
-    const typical = Number(meter.usual_use ?? 0);
-    const limit = typical > 0 ? FACTOR * typical * months : NEW_METER_CEILING * months;
-    if (used < MINIMUM || used <= limit) {
-        return {};
-    }
-    const fmt = (n, d) => n.toLocaleString('en-KE', { minimumFractionDigits: d, maximumFractionDigits: d });
-    const expected = typical > 0
-        ? `more than three times the usual ${fmt(typical * months, 2)} m³${months > 1 ? ` for ${months} months` : ''}`
-        : `more than the ${fmt(limit, 0)} m³ expected of a meter with no usual use yet`;
-    return {
-        highUse: `That is ${fmt(used, 2)} m³ since the previous reading (${fmt(Number(meter.previous_reading), 2)}), ${expected}. `
-            + `Check the dial${typical > 0 ? '' : ' and the starting reading'}. If the number is right, tick "I have checked the reading" and save again.`,
-    };
+    return rules.checkReading({
+        reading: String(value ?? ''),
+        previous_reading: String(meter.previous_reading),
+        usual_use: meter.usual_use ?? null,
+        months: Math.max(1, Number(meter.months) || 1),
+    });
 }
 
 /** The Alpine component behind the reading screen's "No signal" panel. */
@@ -222,9 +203,9 @@ window.belburOfflineReadings = (config) => ({
 
     async keep() {
         if (!this.meter || this.photoBusy) return;
-        const check = checkReading(this.meter, this.reading);
+        const check = await checkReading(this.meter, this.reading);
         this.problem = check.error ?? null;
-        this.highUse = check.highUse ?? null;
+        this.highUse = check.high_use ?? null;
         if (this.problem || (this.highUse && !this.checked)) return;
 
         const item = {
@@ -246,7 +227,8 @@ window.belburOfflineReadings = (config) => ({
         };
         await idb.put('queue', item);
         this.queue.push(item);
-        this.savedNote = `Kept ${item.reading} m³ for ${item.customer_name} on this phone. It is sent when there is signal.`;
+        this.savedNote = `Kept ${item.reading} m³ for ${item.customer_name} on this phone. It is sent when there is signal.`
+            + (check.unchecked ? ' The phone could not check it, so the office checks it if it looks high.' : '');
         window.baToast?.(this.savedNote, 'success');
         // Straight on to the next meter, as on the screen with signal.
         const next = this.stillToRead[0];
