@@ -31,6 +31,7 @@ final class AdminNavigation
                 self::hub('Payments', 'banknotes', [
                     ['admin.payments.record', 'Record payment'],
                     ['admin.payments.mpesa', 'M-Pesa payments'],
+                    ['admin.payments.reconcile', 'Check a statement'],
                 ]),
                 self::item('admin.jobs.index', 'Jobs', 'wrench', ['admin.jobs.*']),
                 self::item('admin.approvals.index', 'Approvals', 'shield-check'),

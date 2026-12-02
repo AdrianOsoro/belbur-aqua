@@ -1,0 +1,97 @@
+<?php
+
+use App\Mpesa\StatementReconciliation;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+use Livewire\WithFileUploads;
+
+/*
+ * A statement held against what is recorded, both ways (StatementReconciliation). Reading a statement on the
+ * M-Pesa page finds the money the statement shows; this also finds M-Pesa payments the statement never shows.
+ * Reads only: nothing is recorded or changed here.
+ */
+new #[Title('Check a statement')] class extends Component
+{
+    use WithFileUploads;
+
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
+    public $statement = null;
+
+    /** @var array<string, mixed>|null */
+    public ?array $report = null;
+
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+
+    public function check(StatementReconciliation $reconciliation): void
+    {
+        $this->validate(['statement' => ['required', 'file', 'max:5120']], ['statement.required' => 'Choose the statement (CSV) to check.']);
+        $this->report = $reconciliation->reconcile($this->statement, Auth::user());
+        $this->statement = null;
+    }
+};
+?>
+
+<div class="space-y-6">
+    <x-ui.page-header title="Check a statement" description="Hold a bank or M-Pesa statement against what is recorded, both ways: money the statement shows that was never recorded, and M-Pesa payments recorded that the statement never received. Nothing is changed here." />
+
+    <form wire:submit="check" class="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-4">
+        <flux:input type="file" wire:model="statement" label="Statement (CSV, as for M-Pesa payments)" accept=".csv,.txt" />
+        <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="statement,check">Check it</flux:button>
+        @error('statement') <p class="w-full text-sm text-red-700">{{ $message }}</p> @enderror
+    </form>
+
+    @if ($report)
+        @php
+            $ok = $report['not_on_statement'] === [] && $report['not_recorded'] === [] && $report['amounts_differ'] === [] && $report['reversed_but_recorded'] === [];
+        @endphp
+        <section aria-labelledby="totals-heading" class="space-y-3">
+            <h2 id="totals-heading" class="text-lg font-semibold">{{ \Carbon\Carbon::parse($report['from'])->format('j M Y') }} – {{ \Carbon\Carbon::parse($report['to'])->format('j M Y') }}</h2>
+            <div class="grid gap-4 sm:grid-cols-2">
+                <x-ui.stat label="Received, by the statement" :hint="$report['statement_count'].' receipts'"><x-ui.money :amount="$report['statement_total']" /></x-ui.stat>
+                <x-ui.stat label="Recorded as M-Pesa, those days" :hint="$report['recorded_count'].' payments'"><x-ui.money :amount="$report['recorded_total']" /></x-ui.stat>
+            </div>
+            @if ($ok)
+                <x-ui.notice>Everything matches: every receipt is recorded, and every M-Pesa payment recorded those days is on the statement.</x-ui.notice>
+            @endif
+        </section>
+
+        @foreach ([
+            'not_on_statement' => ['Recorded, but not on the statement', 'M-Pesa payments with a code this statement never received: a mistyped code, cash entered as M-Pesa, or a code made up. Open each payment and check the code against the customer\'s M-Pesa message.'],
+            'not_recorded' => ['On the statement, not recorded', 'Money received with no payment recorded for it. Read the statement on the M-Pesa payments page to record it, or set it aside there if it is not a customer\'s.'],
+            'amounts_differ' => ['Amounts differ', 'The payments recorded under the code add up to something else than the statement.'],
+            'reversed_but_recorded' => ['Reversed by M-Pesa, still recorded', 'M-Pesa took this money back, but the payment still counts. Reverse the payment.'],
+            'without_code' => ['M-Pesa payments without a code', 'Recorded as M-Pesa with no transaction code, so they cannot be checked against any statement. Add the code from the customer\'s message.'],
+        ] as $key => [$heading, $explain])
+            @if ($report[$key] !== [])
+                <section aria-labelledby="{{ $key }}-heading" class="space-y-2">
+                    <h2 id="{{ $key }}-heading" class="text-lg font-semibold">{{ $heading }} ({{ count($report[$key]) }})</h2>
+                    <p class="text-sm text-zinc-600">{{ $explain }}</p>
+                    <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm">
+                        @foreach ($report[$key] as $item)
+                            <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                                @if (isset($item['payment_id']))
+                                    <a class="font-medium underline" href="{{ route('admin.billing.accounts.show', $item['customer_id']) }}" wire:navigate>{{ $item['payment_number'] }}</a>
+                                    <span>{{ $item['reference'] ?? '' }} · {{ $item['paid_at'] }}</span>
+                                    <span class="tabular-nums"><x-ui.money :amount="$item['amount']" /></span>
+                                @elseif ($key === 'not_recorded')
+                                    <span class="font-medium">{{ $item['receipt'] }}</span>
+                                    <span>{{ $item['paid_at'] }}{{ $item['payer'] ? ' · '.$item['payer'] : '' }}{{ $item['account'] ? ' · account '.$item['account'] : '' }}</span>
+                                    <span class="tabular-nums"><x-ui.money :amount="$item['amount']" /></span>
+                                @else
+                                    <span class="font-medium">{{ $item['receipt'] }}</span>
+                                    <span>{{ count($item['payment_ids']) }} {{ Str::plural('payment', count($item['payment_ids'])) }} recorded</span>
+                                    <span class="tabular-nums">@if (isset($item['statement']))statement <x-ui.money :amount="$item['statement']" />, @endif recorded <x-ui.money :amount="$item['recorded']" /></span>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                </section>
+            @endif
+        @endforeach
+    @endif
+</div>

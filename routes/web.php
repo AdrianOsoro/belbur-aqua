@@ -113,6 +113,8 @@ Route::middleware([
     )->name('payments.record');
 
     Route::livewire('/payments/mpesa', 'admin.payments.mpesa')->name('payments.mpesa');
+    // A statement held against what is recorded, both ways (reads only).
+    Route::livewire('/payments/mpesa/check', 'admin.payments.reconcile')->name('payments.reconcile');
 
     Route::livewire(
         '/customers/cutover',
