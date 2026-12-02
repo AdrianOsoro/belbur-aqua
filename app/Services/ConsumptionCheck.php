@@ -60,12 +60,26 @@ final class ConsumptionCheck
      */
     public function tooHigh(MeterInstallation $installation, string $reading, string $previous, int $months, string $again = 'save again'): ?string
     {
+        return self::explain($reading, $previous, $this->readings->typicalConsumption($installation), $months, $again);
+    }
+
+    /**
+     * The rule itself, with nothing looked up: the same answer the meter agent's phone gives with no signal
+     * (belbur-rules in belbur-aqua-rust, compiled to WebAssembly; tested against this method's answers, written
+     * by tools/belbur-rules/export-consumption.php).
+     *
+     * @param  string|null  $typical  the meter's usual use a month (MeterReadings::typicalConsumption), null with none yet
+     * @param  int  $months  months the bill will cover (a reading after missed months covers them all)
+     * @param  string  $again  what to do once ticked ("save again", "review again")
+     */
+    public static function explain(string $reading, string $previous, ?string $typical, int $months, string $again = 'save again'): ?string
+    {
         if (! is_numeric($reading)) {
             return null;
         }
         $months = max(1, $months);
         $used = (float) $reading - (float) $previous;
-        $typical = (float) ($this->readings->typicalConsumption($installation) ?? 0);
+        $typical = (float) ($typical ?? 0);
         // (A usual use of 0, a vacant house, is no measure either: it got no question at all.)
         $limit = $typical > 0 ? self::FACTOR * $typical * $months : (float) (self::NEW_METER_CEILING * $months);
         if ($used < self::MINIMUM || $used <= $limit) {

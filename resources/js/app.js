@@ -1,3 +1,6 @@
+import './rules';
+import './offline-readings';
+
 /**
  * Shrink a meter photo in the browser before it is uploaded over mobile data: at most 1600 px on the
  * long side, JPEG at 80% (a 4–8 MB phone photo becomes about 300 KB and the dial stays readable).

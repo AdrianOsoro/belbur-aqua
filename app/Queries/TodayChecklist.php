@@ -4,6 +4,7 @@ namespace App\Queries;
 
 use App\Models\MissedReading;
 use App\Models\MpesaTransaction;
+use App\Models\OfflineReading;
 use App\Models\PaymentArrangement;
 use App\Models\ReconnectionRequest;
 use App\Models\ServiceInterruption;
@@ -22,6 +23,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Everything waiting on the administrator, most urgent first, each with a count and where to act.
@@ -125,6 +127,12 @@ final class TodayChecklist
 
         $paused = SmsMessage::query()->where('status', SmsMessage::PAUSED)->count();
         $add('sms-paused', $paused > 0, 'amber', 'pause-circle', $paused.' '.($paused > 1 ? 'texts are' : 'text is').' paused and not yet sent.', 'Messages', route('admin.messages.index', ['status' => SmsMessage::PAUSED]));
+
+        // Readings sent from phones after a walk with no signal, which could not be saved as they stood.
+        $heldReadings = OfflineReading::query()->where('status', OfflineReading::HELD)->count();
+        $add('offline-readings', $heldReadings > 0, 'amber', 'device-phone-mobile', $heldReadings.' '.($heldReadings > 1 ? 'readings' : 'reading').' sent from a phone '.($heldReadings > 1 ? 'wait' : 'waits').' for a check before '.($heldReadings > 1 ? 'they are' : 'it is').' billed.', 'Check them', route('admin.readings.offline'),
+            fn () => OfflineReading::query()->with(['connection:id,connection_number,customer_id', 'connection.customer:id,name'])->where('status', OfflineReading::HELD)->orderBy('read_at')->limit(self::ROWS)->get()
+                ->map(fn (OfflineReading $r) => ['label' => $r->connection->customer->name ?? $r->connection->connection_number, 'detail' => $r->connection->connection_number.' · '.Str::limit((string) $r->held_reason, 90), 'url' => route('admin.readings.offline')])->all());
 
         $mpesa = MpesaTransaction::query()->where('status', MpesaTransaction::NEEDS_REVIEW)->count();
         $add('mpesa', $mpesa > 0, 'amber', 'device-phone-mobile', $mpesa.' M-Pesa '.($mpesa > 1 ? 'payments' : 'payment').' could not be matched to a customer.', 'Work through them', route('admin.payments.mpesa', ['start' => 1]).'#queue-heading',

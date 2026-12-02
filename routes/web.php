@@ -4,14 +4,17 @@ use App\Http\Controllers\BackupReportController;
 use App\Http\Controllers\CustomerLookupController;
 use App\Http\Controllers\InboundSmsController;
 use App\Http\Controllers\MpesaCallbackController;
+use App\Http\Controllers\OfflineReadingController;
 use App\Http\Controllers\PrintableDocumentController;
 use App\Http\Controllers\ReadingPhotoController;
 use App\Http\Controllers\SmsDeliveryReportController;
 use App\Http\Controllers\SourceReadingPhotoController;
+use App\Models\OfflineReading;
 use App\Queries\AdminOverview;
 use App\Support\Staff;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 
 Route::redirect('/', '/dashboard')->name('home');
 
@@ -69,6 +72,11 @@ Route::middleware([
 
     // The meter photo kept with a reading (private storage; staff only).
     Route::get('/readings/{reading}/photo', ReadingPhotoController::class)->name('readings.photo');
+
+    // Readings taken with no signal (OfflineReadingService): the round's meters for the phone to keep, and each
+    // reading sent once the signal is back. A walk through a dead zone sends a few dozen at once.
+    Route::get('/readings/offline/round', [OfflineReadingController::class, 'round'])->name('readings.offline.round')->middleware('throttle:20,1');
+    Route::post('/readings/offline', [OfflineReadingController::class, 'store'])->name('readings.offline.store')->middleware('throttle:180,1');
 
     // The scheme's own borehole, domestic and bulk supply meters, read monthly.
     Route::livewire(
@@ -147,6 +155,23 @@ Route::middleware([
         '/readings/corrections',
         'admin.readings.correct-reading'
     )->name('readings.corrections');
+
+    // Readings taken with no signal that could not be saved as they stood, for the office to decide.
+    Route::livewire(
+        '/readings/offline',
+        'admin.readings.offline-readings'
+    )->name('readings.offline');
+
+    // The photo sent with such a reading (kept until it is saved; then the reading has it too).
+    Route::get('/readings/offline/{offlineReading}/photo', function (OfflineReading $offlineReading) {
+        $disk = Storage::disk('reading-photos');
+        abort_unless($offlineReading->photo_path !== null && $disk->exists($offlineReading->photo_path), 404);
+
+        return $disk->response($offlineReading->photo_path, 'offline-reading-'.$offlineReading->id.'.'.pathinfo($offlineReading->photo_path, PATHINFO_EXTENSION), [
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    })->name('readings.offline.photo');
 
     Route::livewire(
         '/service-management/new-service-fees',

@@ -122,6 +122,12 @@ select[data-flux-control]:not(:focus),
     background-color: #912018;
 }
 
+/* Reading on the phone with no signal (resources/js/offline-readings.js): the normal reading screen needs the
+   server for every tap, so it steps aside until the agent goes back to it. */
+.ba-offline-active [data-online-only] {
+    display: none !important;
+}
+
 /* Alpine: hide x-cloak elements until Alpine has started (e.g. the offline banner). */
 [x-cloak] {
     display: none !important;
