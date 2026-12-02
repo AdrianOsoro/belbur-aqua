@@ -7,9 +7,11 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Every fitted meter on an active connection with its billing history, for meter-patterns (belbur-aqua-rust,
- * crates/meter-patterns), which looks for swapped digits, sustained drops and steady climbs.
+ * crates/meter-patterns), which looks for swapped digits, drops (a meter's own, or against its zone), steady
+ * climbs and guessed readings.
  *
- * Format 1: {"format": 1, "installations": [{installation_id, connection_id, reference,
+ * Format 1: {"format": 1, "installations": [{installation_id, connection_id, reference, zone (or null; read by
+ *            meter-patterns 0.2 to compare a meter with its zone, ignored before),
  *            bills: [{period, previous, reading, months, estimated}]}]}, bills oldest first. Readings are the
  * stored decimal strings. No names or phone numbers: the reference is the connection and meter number.
  */
@@ -24,7 +26,7 @@ final class MeterHistoryExport
             ->join('connections as c', 'c.id', '=', 'i.connection_id')
             ->join('meters as m', 'm.id', '=', 'i.meter_id')
             ->whereNull('i.removed_at')->where('c.status', 'ACTIVE')
-            ->select('i.id', 'i.connection_id', 'c.connection_number', 'm.meter_number');
+            ->select('i.id', 'i.connection_id', 'c.connection_number', 'c.zone', 'm.meter_number');
 
         foreach ($installations->lazyById(200, 'i.id', 'id') as $installation) {
             $bills = DB::table('bills as b')
@@ -37,6 +39,7 @@ final class MeterHistoryExport
                 'installation_id' => (int) $installation->id,
                 'connection_id' => (int) $installation->connection_id,
                 'reference' => $installation->connection_number.' / meter '.$installation->meter_number,
+                'zone' => filled($installation->zone) ? (string) $installation->zone : null,
                 'bills' => $bills->map(fn (object $bill): array => [
                     'period' => substr((string) $bill->billing_period, 0, 10),
                     'previous' => (string) $bill->previous_reading,

@@ -72,6 +72,12 @@ abstract class Check
         ];
     }
 
+    /** The order findings are listed in (and kept in, when a check finds more than are kept). */
+    public function order(Builder $findings): Builder
+    {
+        return $findings->orderBy('record_id');
+    }
+
     /**
      * Select the uniform finding columns. Every argument is a trusted SQL expression from the check itself.
      *

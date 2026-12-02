@@ -34,7 +34,8 @@ class DataHealthService
     /** @return LengthAwarePaginator<int, \stdClass> */
     public function findings(string $check, int $perPage = 25): LengthAwarePaginator
     {
-        return DB::query()->fromSub($this->health->get($check)->query(), 'findings')
-            ->orderBy('record_id')->paginate(max(1, min(100, $perPage)));
+        $health = $this->health->get($check);
+
+        return $health->order(DB::query()->fromSub($health->query(), 'findings'))->paginate(max(1, min(100, $perPage)));
     }
 }

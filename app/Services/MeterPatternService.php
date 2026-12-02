@@ -10,14 +10,14 @@ use RuntimeException;
 
 /**
  * Looks through every active meter's billing history with meter-patterns (belbur-aqua-rust), for swapped
- * digits, sustained drops and steady climbs, and keeps what it found in meter_pattern_findings for the data
+ * digits, drops (its own, or against its zone), steady climbs and guessed readings, and keeps what it found in meter_pattern_findings for the data
  * health page (App\Health\Checks\Issues\MeterPatterns). Only reads the billing data.
  *
  * Optional: without the binary (config data-health.meter_patterns_binary) it does nothing and says so.
  */
 final class MeterPatternService
 {
-    private const KINDS = ['swapped_digits', 'sustained_drop', 'steady_climb'];
+    private const KINDS = ['swapped_digits', 'sustained_drop', 'steady_climb', 'fell_behind_zone', 'guessed_readings'];
 
     public function __construct(private readonly MeterHistoryExport $export) {}
 
@@ -75,7 +75,9 @@ final class MeterPatternService
                 if (! is_array($finding) || ! in_array($finding['kind'] ?? null, self::KINDS, true)
                     || ! is_int($finding['installation_id'] ?? null) || ! is_int($finding['connection_id'] ?? null)
                     || ! is_string($finding['period'] ?? null) || preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $finding['period']) !== 1
-                    || ! is_string($finding['detail'] ?? null)) {
+                    || ! is_string($finding['detail'] ?? null)
+                    // m³ a month it is about (0.2); none for guessed readings, or from 0.1.
+                    || ! (($finding['water_at_stake'] ?? null) === null || ((is_int($finding['water_at_stake']) || is_float($finding['water_at_stake'])) && $finding['water_at_stake'] >= 0))) {
                     throw new RuntimeException('meter-patterns gave a finding this app cannot read.');
                 }
                 $exists = DB::table('meter_installations')->where('id', $finding['installation_id'])->where('connection_id', $finding['connection_id'])->exists();
@@ -86,6 +88,7 @@ final class MeterPatternService
                     'meter_installation_id' => $finding['installation_id'], 'connection_id' => $finding['connection_id'],
                     'kind' => $finding['kind'], 'billing_period' => $finding['period'], 'detail' => mb_substr($finding['detail'], 0, 2000),
                     'evidence' => json_encode($finding['evidence'] ?? new \stdClass, JSON_THROW_ON_ERROR), 'found_at' => $now,
+                    'water_at_stake' => isset($finding['water_at_stake']) ? round((float) $finding['water_at_stake'], 1) : null,
                 ]);
                 $kept++;
             }
