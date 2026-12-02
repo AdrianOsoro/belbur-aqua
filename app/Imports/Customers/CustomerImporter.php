@@ -63,7 +63,7 @@ final class CustomerImporter
     public function __construct(
         private CustomerConnectionLifecycleService $lifecycle,
         private ConnectionStatusService $statuses,
-        private CustomerImportNormalizer $normalizer,
+        private NormalizesImportRows $normalizer,
     ) {}
 
     /** @return list<RowPlan> */
@@ -76,8 +76,11 @@ final class CustomerImporter
         // Re-validate the stored raw source with the current rules, so a plan never depends on
         // diagnostics frozen at upload time.
         $rows = [];
-        foreach ($batch->rows()->orderBy('source_row')->get() as $row) {
-            $result = $this->normalizer->normalize($row->source_values, $row->source_types);
+        $sourceRows = $batch->rows()->orderBy('source_row')->get();
+        // All rows checked in one go (one run of the Rust normalizer when it is switched on).
+        $results = $this->normalizer->normalizeAll(array_values($sourceRows->map(fn ($row): array => ['values' => $row->source_values, 'types' => $row->source_types])->all()));
+        foreach ($sourceRows->values() as $index => $row) {
+            $result = $results[$index];
             // The phone used to spot the same person twice: also a phone Excel stored as a number (left out of the
             // customer, but its last 9 digits still identify them; else every such row was "a new person").
             $result['normalized']['MatchPhone'] = $result['normalized']['Phone']

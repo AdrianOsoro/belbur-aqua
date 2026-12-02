@@ -6,6 +6,11 @@ use App\Events\BillIssued;
 use App\Events\PaymentRecorded;
 use App\Http\Middleware\EnsureUserCan;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Imports\Customers\ComparingImportNormalizer;
+use App\Imports\Customers\CustomerImportNormalizer;
+use App\Imports\Customers\NormalizesImportRows;
+use App\Imports\Customers\RustFirstImportNormalizer;
+use App\Imports\Customers\RustImportNormalizer;
 use App\Models\User;
 use App\Mpesa\ComparingStatementReader;
 use App\Mpesa\ReadsStatements;
@@ -53,6 +58,14 @@ class AppServiceProvider extends ServiceProvider
                 config('sms.africastalking.from') ?: null, (bool) config('sms.africastalking.sandbox'),
             )
             : new LogGateway);
+
+        // Import rows are checked in PHP unless the Rust port is switched on (config/customer-imports.php).
+        $this->app->bind(RustImportNormalizer::class, fn () => new RustImportNormalizer((string) config('customer-imports.rust_normalizer_binary')));
+        $this->app->bind(NormalizesImportRows::class, fn ($app) => match (config('customer-imports.normalizer')) {
+            'rust' => $app->make(RustFirstImportNormalizer::class),
+            'compare' => $app->make(ComparingImportNormalizer::class),
+            default => $app->make(CustomerImportNormalizer::class),
+        });
 
         // Statements are read in PHP unless the Rust port is switched on (config/mpesa.php).
         $this->app->bind(RustStatementReader::class, fn () => new RustStatementReader((string) config('mpesa.statement.rust_binary')));
