@@ -6,6 +6,8 @@ use App\Models\MeterInstallation;
 use App\Queries\MeterReadings;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Whether a billing reading being entered is so high it is probably a misread or a typo (42.0 for 4.20 became a
@@ -50,6 +52,29 @@ final class ConsumptionCheck
         return (string) ($installation->readings()->where('reading_purpose', 'BILLING')
             ->when($period !== null, fn ($q) => $q->where('billing_period', '<', $period->copy()->startOfMonth()->toDateString()))
             ->orderByDesc('billing_period')->orderByDesc('id')->value('reading_value') ?? $installation->initial_reading);
+    }
+
+    /**
+     * previousReading() for many installations at once, all measured from before the same $period: one query.
+     *
+     * @param  Collection<int, MeterInstallation>  $installations
+     * @return array<int, string> installation id => reading
+     */
+    public function previousReadings(Collection $installations, CarbonInterface $period): array
+    {
+        if ($installations->isEmpty()) {
+            return [];
+        }
+        $latest = DB::table('meter_readings')->whereIn('meter_installation_id', $installations->pluck('id'))
+            ->where('reading_purpose', 'BILLING')->where('billing_period', '<', $period->copy()->startOfMonth()->toDateString())
+            ->orderBy('meter_installation_id')->orderByDesc('billing_period')->orderByDesc('id')
+            ->selectRaw('DISTINCT ON (meter_installation_id) meter_installation_id, reading_value')->pluck('reading_value', 'meter_installation_id');
+        $readings = [];
+        foreach ($installations as $installation) {
+            $readings[$installation->id] = (string) ($latest[$installation->id] ?? $installation->initial_reading);
+        }
+
+        return $readings;
     }
 
     /**
