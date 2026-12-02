@@ -22,6 +22,7 @@ use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
 use App\Queries\MeterHistoryExport;
 use App\Queries\TodayChecklist;
+use App\Services\BillCheckService;
 use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
 use App\Services\EstimationService;
@@ -151,6 +152,24 @@ Artisan::command('meters:export-history {--output= : File to write (default: sta
 
     return 0;
 })->purpose('Export every active meter\'s billing history as JSON for meter-patterns');
+
+// Every bill worked out again by bill-checker from belbur-aqua-rust (months covered, due dates, tariffs and
+// charges), kept for the data health page. Runs before the nightly scan; optional (see config/billing.php).
+Artisan::command('billing:check', function (BillCheckService $checker) {
+    if (! $checker->installed()) {
+        $this->info('bill-checker is not installed at '.$checker->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('billing:check', function () use ($checker) {
+        $kept = $checker->run();
+        $this->info($summary = 'Bill check: '.$kept.' '.($kept === 1 ? 'finding' : 'findings').'.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Have bill-checker work every bill out again and keep what it finds for the data health page');
 
 Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     $run = $scanner->request();
@@ -637,6 +656,7 @@ Artisan::command('system:alert', function () {
 // Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
 // lasts a day and the next run of that task is skipped.
 Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
+Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).

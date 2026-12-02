@@ -1,13 +1,16 @@
 <?php
 
+use App\Health\DataHealth;
 use App\Models\Bill;
 use App\Models\Connection;
+use App\Models\ConnectionStatusEvent;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Queries\BillCheckExport;
+use App\Services\BillCheckService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -56,7 +59,20 @@ beforeEach(function () {
     $d = ($this->meter)('CUS-0004');
     ($this->read)($d, '2026-09', '1');
     ($this->read)($d, '2026-10', '15.0003');     // 14.0003 m³ × 150.00 = 2100.045: half a cent, rounded up to 2100.05
+    // Disconnected from 20 June to 10 September: July and August had no water, so September's bill covers one month.
+    $e = ($this->meter)('CUS-0005');
+    ($this->read)($e, '2026-06', '2');
+    ConnectionStatusEvent::create(['connection_id' => $e->connection_id, 'event_type' => 'DISCONNECTION', 'effective_date' => '2026-06-20', 'reason' => 'Arrears', 'created_by' => $this->admin->id]);
+    ConnectionStatusEvent::create(['connection_id' => $e->connection_id, 'event_type' => 'RECONNECTION', 'effective_date' => '2026-09-10', 'created_by' => $this->admin->id]);
+    ($this->read)($e, '2026-09', '4');
 });
+
+/** A bill by its connection and month (bill numbers carry database ids, which differ from test to test). */
+function billFor(string $connectionNumber, string $month): Bill
+{
+    return Bill::query()->whereHas('connection', fn ($q) => $q->where('connection_number', $connectionNumber))
+        ->whereDate('billing_period', $month.'-01')->firstOrFail();
+}
 
 function exportBills(?CarbonImmutable $period = null): string
 {
@@ -71,7 +87,8 @@ it('exports every bill and tariff exactly as stored, with no customer data', fun
     $json = exportBills();
     $export = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
 
-    expect($export['format'])->toBe(1)
+    expect($export['format'])->toBe(2)
+        ->and($export['reading_cutoff_day'])->toBe(25)
         ->and($export['period'])->toBeNull()
         ->and($export['bills'])->toHaveCount(Bill::count())
         ->and($export['tariffs'][0]['brackets'])->toHaveCount(2)
@@ -85,6 +102,12 @@ it('exports every bill and tariff exactly as stored, with no customer data', fun
         'total_charges' => (string) $bill->getRawOriginal('total_charges'),
         'months_covered' => $bill->months_covered,
     ]);
+    // Format 2: what months covered and due dates are checked from.
+    expect($export['bills'][0])->toMatchArray(['issued_on' => '2026-11-20', 'due_date' => '2026-12-05', 'revised' => false, 'previous_billing_period' => null])
+        ->and(collect($export['bills'])->firstWhere('id', billFor('CON-CUS-0002', '2026-10')->id)['previous_billing_period'])->toBe('2026-08-01')
+        ->and(collect($export['connections'])->pluck('id')->all())->toBe(Bill::query()->distinct()->orderBy('connection_id')->pluck('connection_id')->all())
+        ->and($export['connections'][0]['first_meter'])->toMatchArray(['installed_at' => '2026-01-01', 'initial_reading_on' => null]);
+
     // The scenario really covers a bill for more than one month.
     expect(collect($export['bills'])->max('months_covered'))->toBeGreaterThan(1);
 
@@ -125,11 +148,48 @@ describe('with the Rust bill checker', function () {
     });
 
     it('agrees with every bill the app made', function () {
+        // Including months covered across a disconnection, worked out by BillingService itself.
+        expect(billFor('CON-CUS-0005', '2026-09')->months_covered)->toBe(1);
         [$exit, $report] = ($this->check)();
 
         expect($report['findings'])->toBe([])
             ->and($exit)->toBe(0)
             ->and($report['bills_checked'])->toBe(Bill::count());
+    });
+
+    it('catches months covered and a due date that the rules would not give, but lets a correction move a due date later', function () {
+        $twoMonths = billFor('CON-CUS-0002', '2026-10');
+        $monthly = billFor('CON-CUS-0001', '2026-09');
+        DB::table('bills')->where('id', $twoMonths->id)->update(['months_covered' => 1]);
+        DB::table('bills')->where('id', $monthly->id)->update(['due_date' => '2026-12-01']);
+
+        [$exit, $report] = ($this->check)();
+        $found = collect($report['findings'])->map(fn ($f) => [$f['bill_number'], $f['check'], $f['expected'], $f['actual']])->all();
+        expect($exit)->toBe(1)
+            ->and($found)->toContain([$twoMonths->bill_number, 'months_covered', '2', '1'])
+            ->and($found)->toContain([$monthly->bill_number, 'due_date', '2026-12-05', '2026-12-01']);
+
+        // A corrected bill may be due later (a fresh date for new charges), never sooner.
+        DB::table('bills')->where('id', $twoMonths->id)->update(['months_covered' => 2]);
+        DB::table('bills')->where('id', $monthly->id)->update(['due_date' => '2026-12-20']);
+        $correction = DB::table('meter_reading_corrections')->insertGetId(['meter_reading_id' => $monthly->meter_reading_id, 'previous_value' => '24', 'corrected_value' => '25', 'reason' => 'test', 'corrected_by' => $this->admin->id, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('bill_revisions')->insert(['bill_id' => $monthly->id, 'meter_reading_correction_id' => $correction, 'before' => '{}', 'after' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+        [$exit, $report] = ($this->check)();
+        expect($report['findings'])->toBe([])->and($exit)->toBe(0);
+    });
+
+    it('runs nightly and shows what it found on the data health page', function () {
+        config(['billing.bill_checker_binary' => getenv('BILL_CHECKER_BINARY')]);
+        $bill = billFor('CON-CUS-0001', '2026-09');
+        DB::table('bills')->where('id', $bill->id)->update(['due_date' => '2026-12-01', 'total_charges' => DB::raw('total_charges + 0.01')]);
+
+        $this->artisan('billing:check')->expectsOutputToContain('Bill check: 2 findings.')->assertSuccessful();
+
+        // The charge is BillReadingMismatch's to show (it checks charges in SQL): only the due date is shown here.
+        $rows = app(DataHealth::class)->get('bill_checker')->query()->get();
+        expect($rows->pluck('record_id')->all())->toBe([$bill->id.':due_date'])
+            ->and($rows[0]->expected)->toBe('Due: 2026-12-05')
+            ->and($rows[0]->actual)->toBe('Due: 2026-12-01');
     });
 
     it('catches a bill changed behind the app', function () {
@@ -142,4 +202,11 @@ describe('with the Rust bill checker', function () {
             ->and($report['findings'])->toHaveCount(1)
             ->and($report['findings'][0])->toMatchArray(['bill_id' => $bill->id, 'check' => 'total_charges']);
     });
+});
+
+it('does nothing, and says so, while bill-checker is not installed', function () {
+    config(['billing.bill_checker_binary' => '/nonexistent/bill-checker']);
+
+    $this->artisan('billing:check')->expectsOutputToContain('bill-checker is not installed')->assertSuccessful();
+    expect(app(BillCheckService::class)->run())->toBeNull();
 });

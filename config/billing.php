@@ -79,4 +79,8 @@ return [
     // Bills per printed part when printing a whole month (billing run → Print all bills): each part is its own
     // document, so a phone or an old computer is never handed every bill at once.
     'print_part' => (int) env('BILLING_PRINT_PART', 150),
+
+    // bill-checker (belbur-aqua-rust): works every bill out again on its own, nightly (billing:check), for the
+    // data health page. Optional: without it, nothing is checked.
+    'bill_checker_binary' => env('BILL_CHECKER_BINARY', base_path('bin/bill-checker')),
 ];

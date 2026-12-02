@@ -74,7 +74,7 @@ it('provides metadata and zero integrity counts for a clean dataset', function (
     ($this->bill)();
     $checks = $this->health->checks();
     expect(array_keys(array_filter($checks, fn ($check) => $check['audience'] === 'integrity')))->toBe([
-        'billing_without_bill', 'monitoring_with_bill', 'bill_reading_mismatch', 'billing_baseline_mismatch',
+        'billing_without_bill', 'monitoring_with_bill', 'bill_reading_mismatch', 'bill_checker', 'billing_baseline_mismatch',
         'bill_overallocated', 'payment_overallocated', 'reconnection_overallocated', 'adjustment_overallocated',
         'service_fee_overallocated', 'allocation_customer_mismatch', 'bill_status_mismatch', 'credit_not_applied',
     ])->and(integrityCounts($this->health))->toBe(array_fill_keys(array_keys(integrityCounts($this->health)), 0));
