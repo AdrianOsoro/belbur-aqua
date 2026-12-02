@@ -9,3 +9,6 @@
 CHANGELOG.md export-ignore
 README.md export-ignore
 .github/workflows/browser-tests.yml export-ignore
+
+# Statement fixtures keep their exact bytes (CRLF, BOM): the readers are tested on them.
+tests/Fixtures/mpesa-statements/*.csv -text

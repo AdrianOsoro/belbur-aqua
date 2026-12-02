@@ -346,6 +346,22 @@ Then make a small test payment with the suffix. If KCB refuses it, set `BILLING_
 
 **Statement import (now):** Payments → M-Pesa payments takes the collection account statement saved as CSV (KCB's statement, or an M-Pesa portal export). It finds the M-Pesa code, payer phone and name in each line and matches the customer by, in order: an account reference such as `8104670#10427` (the customer number, or the `CUS-` number a customer had before five-digit numbers; if KCB passes it through), the payer's full phone number (exactly one customer), otherwise it waits under *Needs attention* with customers suggested by name. One M-Pesa payment can be **split** between several customers (someone paying for more than one meter). Nothing is recorded until an administrator confirms, and a receipt is never recorded twice for the same customer.
 
+**Rust statement reader (optional, off by default).** Statements can also be read by a Rust port of the reader, which lives in the private `belbur-aqua-rust` repo. The version this app uses is pinned in `deploy/statement-reader.version`. To try it, install the binary. On the server, `gh` has to be signed in (or `GH_TOKEN` set to a token that can read that repo):
+
+```sh
+deploy/fetch-statement-reader.sh       # downloads, checks SHA256SUMS, smoke-tests, installs bin/statement-reader
+```
+
+Or run the script on a machine where `gh` is signed in and copy `bin/statement-reader` to the same place on the server. Deploys leave it in place (it is ignored by git). Then pick the mode in `.env` and run `php artisan config:cache`:
+
+| `MPESA_STATEMENT_READER` | Effect |
+|---|---|
+| `php` (or unset) | Only the PHP reader, as before |
+| `compare` | Both readers run and PHP's answer is used. The log says `Statement readers agree.` or `Statement readers disagree.` (rows and fields only, no customer data). A missing or failing binary is logged and ignored. |
+| `rust` | Only the Rust reader. Switch to this only after `compare` has shown no disagreements over a few billing cycles. |
+
+To go back, set `php` and run `config:cache` again. To adopt a newer Rust release, change `deploy/statement-reader.version` in a pull request (CI checks it against the PHP reader when the `RUST_RELEASES_TOKEN` secret is set), deploy, and re-run the fetch script.
+
 **Automatic notifications (later):** with a bank Paybill, Safaricom's Daraja C2B notifications go to KCB, not to Belbur. Ask KCB about payment notifications (IPN/API) for collection account 8104670; they can feed the same matching and queue. With a Paybill of Belbur's own, the Daraja set-up below applies and customers can pay with their customer number as the account:
 
 ```dotenv
