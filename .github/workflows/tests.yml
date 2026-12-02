@@ -121,12 +121,18 @@ jobs:
       - name: Check PHP types in Livewire components
         run: php tools/phpstan/compile-components.php && vendor/bin/phpstan analyse -c phpstan-components.neon --memory-limit=512M
 
-      # The Rust port of the M-Pesa statement reader (cargo is preinstalled on the runner). Built before the
-      # PHP tests so StatementReaderParityTest compares it with the PHP reader instead of skipping.
-      - name: Test and build the Rust statement reader
+      # The pinned release of the Rust statement reader (belbur-aqua-rust, a private repo), so
+      # StatementReaderParityTest compares it with the PHP reader. Needs the RUST_RELEASES_TOKEN secret: a
+      # fine-grained token with read access to that repo's contents. Without it the parity test is skipped.
+      - name: Install the Rust statement reader
+        env:
+          GH_TOKEN: ${{ secrets.RUST_RELEASES_TOKEN }}
         run: |
-          cargo test --locked --manifest-path rust/statement-reader/Cargo.toml
-          cargo build --release --locked --manifest-path rust/statement-reader/Cargo.toml
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::RUST_RELEASES_TOKEN is not set: the Rust statement reader parity test will be skipped."
+            exit 0
+          fi
+          deploy/fetch-statement-reader.sh
 
       - name: Verify test database identity and normal refresh
         run: >-

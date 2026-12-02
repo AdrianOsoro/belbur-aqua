@@ -9,7 +9,7 @@ use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 /**
- * Reads a statement with the Rust port of StatementReader (rust/statement-reader), run as a separate
+ * Reads a statement with the Rust port of StatementReader (the belbur-aqua-rust repo), run as a separate
  * program. It answers in the same shape as StatementReader, so callers cannot tell them apart.
  *
  * Exit 0 is the statement as JSON, exit 2 is a message for the person who uploaded the file, and
@@ -22,7 +22,7 @@ final class RustStatementReader implements ReadsStatements
     public function read(string $path, int $maxRows): array
     {
         if (! is_file($this->binary) || ! is_executable($this->binary)) {
-            throw new RuntimeException("The Rust statement reader is not built at {$this->binary}: run `cargo build --release` in rust/statement-reader.");
+            throw new RuntimeException("The Rust statement reader is not installed at {$this->binary}: run deploy/fetch-statement-reader.sh.");
         }
         $zone = BusinessDate::timezone();
         $result = Process::timeout($this->timeoutSeconds)

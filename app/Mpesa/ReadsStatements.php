@@ -7,7 +7,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Reads an uploaded Paybill statement into the payments it shows. Which reader is used is chosen by
- * `mpesa.statement.reader`: the PHP one, the Rust one (rust/statement-reader), or both compared.
+ * `mpesa.statement.reader`: the PHP one, the Rust one (belbur-aqua-rust), or both compared.
  */
 interface ReadsStatements
 {

@@ -51,3 +51,6 @@ ses-smtp.env
 
 # Local PHP version pin written by Lerd
 /.php-version
+
+# The Rust statement reader, installed by deploy/fetch-statement-reader.sh (not built here).
+/bin/statement-reader

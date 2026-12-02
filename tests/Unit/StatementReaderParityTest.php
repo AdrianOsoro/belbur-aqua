@@ -8,20 +8,21 @@ use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /*
- * The Rust port (rust/statement-reader) must read every statement exactly as the PHP StatementReader does.
+ * The Rust port (belbur-aqua-rust) must read every statement exactly as the PHP StatementReader does.
  * Each file in tests/Fixtures/mpesa-statements is read by both, and their answers compared field by field.
  * Add a file here whenever a real statement surprises either reader.
  *
- * Skipped unless the Rust reader is built: cargo build --release --manifest-path rust/statement-reader/Cargo.toml
+ * Skipped unless the Rust reader is installed: deploy/fetch-statement-reader.sh. After adding a fixture, also run
+ * tools/statement-reader/export-expected.php so belbur-aqua-rust's own tests check it.
  */
 
 uses(TestCase::class);
 
 beforeEach(function () {
     config(['app.business_timezone' => 'Africa/Nairobi']);
-    $binary = base_path('rust/statement-reader/target/release/statement-reader');
+    $binary = (string) config('mpesa.statement.rust_binary');
     if (! is_executable($binary)) {
-        $this->markTestSkipped('The Rust statement reader is not built.');
+        $this->markTestSkipped('The Rust statement reader is not installed (deploy/fetch-statement-reader.sh).');
     }
     $this->rust = new RustStatementReader($binary);
 });
