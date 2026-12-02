@@ -346,13 +346,13 @@ Then make a small test payment with the suffix. If KCB refuses it, set `BILLING_
 
 **Statement import (now):** Payments → M-Pesa payments takes the collection account statement saved as CSV (KCB's statement, or an M-Pesa portal export). It finds the M-Pesa code, payer phone and name in each line and matches the customer by, in order: an account reference such as `8104670#10427` (the customer number, or the `CUS-` number a customer had before five-digit numbers; if KCB passes it through), the payer's full phone number (exactly one customer), otherwise it waits under *Needs attention* with customers suggested by name. One M-Pesa payment can be **split** between several customers (someone paying for more than one meter). Nothing is recorded until an administrator confirms, and a receipt is never recorded twice for the same customer.
 
-**Rust statement reader (optional, off by default).** Statements can also be read by a Rust port of the reader, which lives in the private `belbur-aqua-rust` repo. The version this app uses is pinned in `deploy/statement-reader.version`. To try it, install the binary. On the server, `gh` has to be signed in (or `GH_TOKEN` set to a token that can read that repo):
+**Rust statement reader (optional, off by default).** Statements can also be read by a Rust port of the reader, one of the optional Rust tools (see *Rust tools* below for installing them). To try it, install it:
 
 ```sh
-deploy/fetch-statement-reader.sh       # downloads, checks SHA256SUMS, smoke-tests, installs bin/statement-reader
+deploy/fetch-rust-tools.sh statement-reader
 ```
 
-Or run the script on a machine where `gh` is signed in and copy `bin/statement-reader` to the same place on the server. Deploys leave it in place (it is ignored by git). Then pick the mode in `.env` and run `php artisan config:cache`:
+Then pick the mode in `.env` and run `php artisan config:cache`:
 
 | `MPESA_STATEMENT_READER` | Effect |
 |---|---|
@@ -360,7 +360,7 @@ Or run the script on a machine where `gh` is signed in and copy `bin/statement-r
 | `compare` | Both readers run and PHP's answer is used. The log says `Statement readers agree.` or `Statement readers disagree.` (rows and fields only, no customer data). A missing or failing binary is logged and ignored. |
 | `rust` | Only the Rust reader. Switch to this only after `compare` has shown no disagreements over a few billing cycles. |
 
-To go back, set `php` and run `config:cache` again. To adopt a newer Rust release, change `deploy/statement-reader.version` in a pull request (CI checks it against the PHP reader when the `RUST_RELEASES_TOKEN` secret is set), deploy, and re-run the fetch script.
+To go back, set `php` and run `config:cache` again. To adopt a newer release, change its line in `deploy/rust-tools.versions` in a pull request (CI checks the statement reader against the PHP one when the `RUST_RELEASES_TOKEN` secret is set), deploy, and re-run the fetch script.
 
 **Automatic notifications (later):** with a bank Paybill, Safaricom's Daraja C2B notifications go to KCB, not to Belbur. Ask KCB about payment notifications (IPN/API) for collection account 8104670; they can feed the same matching and queue. With a Paybill of Belbur's own, the Daraja set-up below applies and customers can pay with their customer number as the account:
 
@@ -384,6 +384,14 @@ php artisan mpesa:system-user        # the account automatic payments are record
 ```
 
 Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer number.
+
+**Rust tools (optional).** Five helpers from the private `belbur-aqua-rust` repository, each off until installed and switched on, and the app works the same without them: the statement reader and the customer import normalizer (each with `php`, `compare` or `rust`: `MPESA_STATEMENT_READER`, `CUSTOMER_IMPORT_NORMALIZER`), and three that run on their own once installed: the nightly bill check, meter patterns, and the morning's who-to-call-first. The versions the app was tested with are in `deploy/rust-tools.versions`. Install or update them all (the GitHub CLI must be signed in on the server, or `GH_TOKEN` set to a token that can read that repository):
+
+```sh
+deploy/fetch-rust-tools.sh                 # all, at the pinned versions; or name some: deploy/fetch-rust-tools.sh bill-checker
+```
+
+Each is checksum-checked and tried before it replaces anything in `bin/` (ignored by git, so deploys leave it). **System health → Rust tools** shows each one installed or not, its version against the pinned one, its mode, its last run, and for the two with a compare mode how often they agreed with PHP in the last 30 days (*Ready to switch to rust* after ten or more agreements and none against).
 
 ## 13. Text messages
 
