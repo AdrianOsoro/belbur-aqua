@@ -21,12 +21,13 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Estimated billing for meters that could not be read. An administrator chooses to estimate; the
- * estimate is the meter's average use over its recent bills from actual readings, and the reading is
+ * estimate is the meter's average use over its recent bills from actual readings, adjusted by how the meters read
+ * in its zone this month compare with their usual use (ZoneAdjustment), and the reading is
  * marked estimated everywhere it appears. The next actual reading trues it up (ReadingService).
  */
 class EstimationService
 {
-    public function __construct(private ReadingService $readings, private BillingRun $run) {}
+    public function __construct(private ReadingService $readings, private BillingRun $run, private ZoneAdjustment $zones) {}
 
     /**
      * What an estimate for this connection and month would be, or why there cannot be one.
@@ -138,12 +139,21 @@ class EstimationService
         // This estimate's bill covers every month since the last billing reading (BillingService::monthsCovered):
         // one month's use for two months billed the band and both standing fees on half the water.
         $covered = app(BillingService::class)->monthsCovered($connection, $month);
+        $basis = 'Average of the last '.$bills.($monthsShown !== $usage->count() ? ' ('.$monthsShown.' '.($monthsShown === 1 ? 'month' : 'months').')' : '').': '.Decimal::normalize($average, 2).' m³'
+            .($monthsShown !== $usage->count() || $covered > 1 ? ' a month' : '');
+        // This month in the zone (ZoneAdjustment): the meters read there used more or less than usual.
+        $zone = $this->zones->for($connection->zone, $month);
+        if ($zone !== null) {
+            $percent = (int) round(($zone['factor'] - 1) * 100);
+            $average = Decimal::normalize(bcmul($average, number_format($zone['factor'], 2, '.', ''), 8), 2);
+            $basis .= ', '.($percent > 0 ? '+' : '−').abs($percent).'% as the '.$zone['meters'].' meters read in '.$connection->zone
+                .' this month used '.abs($percent).'% '.($percent > 0 ? 'more' : 'less').' than usual: '.$average.' m³'.($covered > 1 ? ' a month' : '');
+        }
 
         return [
             'installation' => $installation,
             'value' => Decimal::add($previous, Decimal::multiply($average, (string) $covered, 4), 4),
-            'basis' => 'Average of the last '.$bills.($monthsShown !== $usage->count() ? ' ('.$monthsShown.' '.($monthsShown === 1 ? 'month' : 'months').')' : '').': '.Decimal::normalize($average, 2).' m³'
-                .($monthsShown !== $usage->count() || $covered > 1 ? ' a month' : '').($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
+            'basis' => $basis.($covered > 1 ? ', for the '.$covered.' months this bill covers' : ''),
         ];
     }
 
