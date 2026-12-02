@@ -20,10 +20,12 @@ use App\Mpesa\DarajaClient;
 use App\Queries\BillCheckExport;
 use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
+use App\Queries\MeterHistoryExport;
 use App\Queries\TodayChecklist;
 use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
 use App\Services\EstimationService;
+use App\Services\MeterPatternService;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
 use App\Services\RecurringJobService;
@@ -112,6 +114,43 @@ Artisan::command('go-live:prepare {workbook : The live billing workbook (.xlsx)}
 
     return 0;
 })->purpose('Prepare the go-live customer import from the live billing workbook: latest readings, reconciled balances');
+
+// Patterns across meters' months (swapped digits, sustained drops, steady climbs) with meter-patterns from
+// belbur-aqua-rust, kept for the data health page. Runs before the nightly scan; optional (see config/data-health.php).
+Artisan::command('meters:find-patterns', function (MeterPatternService $patterns) {
+    if (! $patterns->installed()) {
+        $this->info('meter-patterns is not installed at '.$patterns->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('meters:find-patterns', function () use ($patterns) {
+        $kept = $patterns->run();
+        $this->info($summary = 'Meter patterns: '.$kept.' '.($kept === 1 ? 'finding' : 'findings').'.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Look through meters\' billing histories for swapped digits, sustained drops and steady climbs');
+
+// Bills and meter histories for belbur-aqua-rust's tools, from the command line.
+Artisan::command('meters:export-history {--output= : File to write (default: standard output)}', function (MeterHistoryExport $export) {
+    $path = $this->option('output');
+    $path = is_string($path) && $path !== '' ? $path : null;
+    $stream = $path === null ? STDOUT : @fopen($path, 'wb');
+    if ($stream === false) {
+        $this->error('Cannot write to '.$path.'.');
+
+        return 1;
+    }
+    $count = $export->write($stream);
+    if ($path !== null) {
+        fclose($stream);
+        $this->info('Wrote '.$count.' meters to '.$path.'. Look through them with: meter-patterns '.$path);
+    }
+
+    return 0;
+})->purpose('Export every active meter\'s billing history as JSON for meter-patterns');
 
 Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     $run = $scanner->request();
@@ -597,6 +636,7 @@ Artisan::command('system:alert', function () {
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 // Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
 // lasts a day and the next run of that task is skipped.
+Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
