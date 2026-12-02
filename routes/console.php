@@ -28,6 +28,7 @@ use App\Queries\TodayChecklist;
 use App\Services\BillCheckService;
 use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
+use App\Services\CollectionPriorityService;
 use App\Services\EstimationService;
 use App\Services\MeterPatternService;
 use App\Services\PaymentService;
@@ -225,6 +226,24 @@ Artisan::command('loadtest:prepare {--agents=20 : Meter agents to make} {--custo
 
     return 0;
 })->purpose('Make meter agents and customers for a load test (never in production)');
+
+// Who to call first among the customers due for disconnection, with the reasons (collection-priority from
+// belbur-aqua-rust), before the morning's collections work. Optional (see config/billing.php).
+Artisan::command('collections:prioritise', function (CollectionPriorityService $priorities) {
+    if (! $priorities->installed()) {
+        $this->info('collection-priority is not installed at '.$priorities->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('collections:prioritise', function () use ($priorities) {
+        $scored = $priorities->run();
+        $this->info($summary = 'Who to call first: '.$scored.' '.($scored === 1 ? 'customer' : 'customers').' ordered.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Order the customers due for disconnection by who to call first, with the reasons');
 
 Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     $run = $scanner->request();
@@ -715,6 +734,7 @@ Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::tim
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
+Schedule::command('collections:prioritise')->dailyAt('08:15')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('collections:review-plans')->dailyAt('08:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 Schedule::command('sms:retry-failed')->dailyAt('08:45')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 Schedule::command('sms:recover')->everyFifteenMinutes()->withoutOverlapping(10);

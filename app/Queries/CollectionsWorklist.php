@@ -195,11 +195,20 @@ final class CollectionsWorklist
      *
      * @return LengthAwarePaginator<int, object>
      */
-    public function paginate(int $perPage = 25, string $pageName = 'duePage', bool $notSentOnly = false): LengthAwarePaginator
+    public function paginate(int $perPage = 25, string $pageName = 'duePage', bool $notSentOnly = false, bool $whoToCallFirst = false): LengthAwarePaginator
     {
         return DB::query()->fromSub($this->dueForDisconnection(), 'due')
             ->when($notSentOnly, fn (Builder $q) => $this->whereNotSent($q))
-            ->orderByDesc('overdue')->orderBy('id')->paginate($perPage, pageName: $pageName);
+            // Who to call first (collection_priorities, each morning), with the reasons; the same people, in that order.
+            ->when($whoToCallFirst, fn (Builder $q) => $q->leftJoin('collection_priorities as cp', 'cp.customer_id', '=', 'due.id')
+                ->select('due.*', 'cp.score as priority_score', 'cp.reasons as priority_reasons')->orderByRaw('cp.score DESC NULLS LAST'))
+            ->orderByDesc('overdue')->orderBy('due.id')->paginate($perPage, pageName: $pageName);
+    }
+
+    /** Whether who-to-call-first has been worked out (collections:prioritise), so the page can offer it. */
+    public function hasPriorities(): bool
+    {
+        return DB::table('collection_priorities')->exists();
     }
 
     /**

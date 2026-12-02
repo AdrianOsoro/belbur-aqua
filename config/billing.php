@@ -83,4 +83,8 @@ return [
     // bill-checker (belbur-aqua-rust): works every bill out again on its own, nightly (billing:check), for the
     // data health page. Optional: without it, nothing is checked.
     'bill_checker_binary' => env('BILL_CHECKER_BINARY', base_path('bin/bill-checker')),
+
+    // collection-priority (belbur-aqua-rust): who to call first among the customers due for disconnection,
+    // with the reasons, each morning (collections:prioritise). Optional: without it, the list is by amount.
+    'collection_priority_binary' => env('COLLECTION_PRIORITY_BINARY', base_path('bin/collection-priority')),
 ];
