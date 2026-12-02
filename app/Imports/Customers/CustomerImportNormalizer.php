@@ -11,7 +11,7 @@ use App\Support\BusinessDate;
  * @phpstan-type ImportIssue array{code: string, field: string, message: string, severity: string}
  * @phpstan-type ParsedDecimal array{negative: bool, integer: string, fraction: string}
  */
-final class CustomerImportNormalizer
+final class CustomerImportNormalizer implements NormalizesImportRows
 {
     private const HEADERS = [
         'CustomerID', 'Name', 'MeterNo', 'Phone', 'Zone', 'Address', 'ConnectionDate',
@@ -58,6 +58,11 @@ final class CustomerImportNormalizer
         $this->validateChronology($normalized, $issues);
 
         return ['normalized' => $normalized, 'issues' => $issues];
+    }
+
+    public function normalizeAll(array $rows): array
+    {
+        return array_map(fn (array $row): array => $this->normalize($row['values'], $row['types']), $rows);
     }
 
     /** @param list<ImportIssue> $issues */

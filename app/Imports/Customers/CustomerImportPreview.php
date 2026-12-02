@@ -30,7 +30,7 @@ class CustomerImportPreview
 
     public function __construct(
         private readonly CustomerSourceReader $reader,
-        private readonly CustomerImportNormalizer $normalizer,
+        private readonly NormalizesImportRows $normalizer,
         private readonly GoLivePreparation $preparation,
     ) {}
 
@@ -86,9 +86,12 @@ class CustomerImportPreview
                 }
                 $sheet = $source['sheet'];
                 $header = $source['header_row'];
-                foreach ($source['rows'] as $row) {
+                // All rows checked in one go (one run of the Rust normalizer when it is switched on).
+                // The rows are a list, and results come back as one: paired by position.
+                $results = $this->normalizer->normalizeAll(array_map(fn (array $row): array => ['values' => $row['values'], 'types' => $row['types']], $source['rows']));
+                foreach ($source['rows'] as $index => $row) {
                     $budget->assertAvailable(1024 * 1024);
-                    $result = $this->normalizer->normalize($row['values'], $row['types']);
+                    $result = $results[$index];
                     $legacy = $result['normalized']['CustomerID'];
                     $plan[] = [
                         'source_row' => $row['row_number'],
