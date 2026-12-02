@@ -13,8 +13,11 @@ use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CustomerImportTask;
 use App\Models\DataHealthRun;
+use App\Models\Meter;
+use App\Models\MeterInstallation;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
+use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
 use App\Queries\BillCheckExport;
@@ -39,6 +42,7 @@ use App\Support\ActivityLog;
 use App\Support\Automation;
 use App\Support\BusinessDate;
 use App\Support\Csv;
+use App\Support\CustomerNumber;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
 use App\Support\Staff;
@@ -48,6 +52,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Str;
@@ -170,6 +175,56 @@ Artisan::command('billing:check', function (BillCheckService $checker) {
 
     return 0;
 })->purpose('Have bill-checker work every bill out again and keep what it finds for the data health page');
+
+// Data for a load test (belbur-aqua-rust, crates/load-test): meter agents with a known password and customers
+// LT-0001… with a fitted meter, on a throwaway copy of the app. Refuses to run in production.
+Artisan::command('loadtest:prepare {--agents=20 : Meter agents to make} {--customers=400 : Customers, each with a connection and a meter} {--password= : The agents\' password (12 characters or more)}', function () {
+    if (app()->environment('production')) {
+        $this->error('Not in production: a load test writes readings, bills and payments. Use a throwaway copy of the app.');
+
+        return 1;
+    }
+    $password = $this->option('password');
+    $agents = (int) $this->option('agents');
+    $customers = (int) $this->option('customers');
+    if (! is_string($password) || mb_strlen($password) < 12 || $agents < 1 || $agents > 99 || $customers < 1 || $customers > 9999) {
+        $this->error('Give --password (12 characters or more); --agents 1–99 and --customers 1–9999.');
+
+        return 1;
+    }
+    $admin = Staff::automatic();
+    DB::transaction(function () use ($password, $agents, $customers, $admin) {
+        for ($n = 1; $n <= $agents; $n++) {
+            User::query()->updateOrCreate(['email' => sprintf('loadtest-agent-%02d@belbur.invalid', $n)], [
+                'name' => sprintf('Load test agent %02d', $n), 'password' => Hash::make($password), 'role' => 'METER_AGENT', 'active' => true,
+            ]);
+        }
+        if (TariffSchedule::query()->where('category', 'DOMESTIC')->whereNull('effective_to')->doesntExist()) {
+            $tariff = TariffSchedule::query()->create(['name' => 'Load test', 'category' => 'DOMESTIC', 'effective_from' => '2020-01-01', 'standing_fee' => 100, 'due_days' => 15, 'created_by' => $admin->id]);
+            $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
+        }
+        for ($n = 1; $n <= $customers; $n++) {
+            // Payments name them LT-0001…: kept as their previous number, which M-Pesa matching still knows.
+            $old = sprintf('LT-%04d', $n);
+            if (Customer::query()->where('previous_customer_number', $old)->exists()) {
+                continue;
+            }
+            // (previous_customer_number is not mass-assignable: set on purpose.)
+            $customer = (new Customer)->forceFill(['customer_number' => CustomerNumber::next(), 'previous_customer_number' => $old,
+                'name' => 'Load test customer '.$n, 'status' => 'ACTIVE', 'phone' => '0700000000']);
+            $customer->save();
+            $connection = Connection::query()->create(['connection_number' => 'LT-CON-'.$n, 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2020-01-01']);
+            MeterInstallation::query()->create(['connection_id' => $connection->id,
+                'meter_id' => Meter::query()->create(['meter_number' => 'LT-M-'.$n, 'status' => 'INSTALLED'])->id,
+                'installed_at' => '2020-01-01', 'initial_reading' => '0.0000', 'created_by' => $admin->id]);
+        }
+    });
+    $this->info("Ready: {$agents} agents (loadtest-agent-01@belbur.invalid …) and {$customers} customers (LT-0001 …).");
+    $this->line('For payments, the app needs MPESA_C2B_ENABLED=true, MPESA_CALLBACK_TOKEN (32+ characters) and MPESA_ALLOWED_IPS empty or including the load tester.');
+    $this->line('Then: BELBUR_LOADTEST_PASSWORD=… BELBUR_MPESA_TOKEN=… load-test --host '.config('app.url').' --users '.($agents + 2).' --hatch-rate 4 --run-time 5m --report-file report.html');
+
+    return 0;
+})->purpose('Make meter agents and customers for a load test (never in production)');
 
 Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     $run = $scanner->request();
