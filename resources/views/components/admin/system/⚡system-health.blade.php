@@ -75,6 +75,7 @@ new #[Title('System health')] class extends Component
                     'failed_at' => \Carbon\CarbonImmutable::parse($job->failed_at, 'UTC')->setTimezone($tz),
                 ]),
             'alertPhones' => \App\Sms\PhoneNumber::list((string) config('monitoring.alert_phones', '')),
+            'rustTools' => \App\Support\RustTools::all(),
         ];
     }
 };
@@ -99,6 +100,55 @@ new #[Title('System health')] class extends Component
             <x-ui.stat :label="$label" :hint="$expected ? null : 'Not checked on this computer (only on the server).'">{{ $beats[$what] ? 'Last ran '.$beats[$what]->timezone($tz)->format('j M H:i') : 'Not seen yet' }}</x-ui.stat>
         @endforeach
     </div>
+
+    {{-- The Rust tools from belbur-aqua-rust (deploy/fetch-rust-tools.sh installs them; DEPLOYMENT.md, "Rust tools"). --}}
+    <section class="space-y-3" aria-labelledby="rust-heading">
+        <flux:heading level="2" id="rust-heading" size="lg">Rust tools</flux:heading>
+        <flux:text>Optional helpers written in Rust. Each is off until installed and switched on; the app works the same without them.</flux:text>
+        <div class="ba-tablewrap rounded-lg border">
+            <table class="ba-table ba-table-stack">
+                <caption class="sr-only">Rust tools, installed versions and how they are doing</caption>
+                <thead><tr><th scope="col">Tool</th><th scope="col">Installed</th><th scope="col">Mode</th><th scope="col">Last run or comparisons</th></tr></thead>
+                <tbody>
+                    @foreach ($rustTools as $tool)
+                        <tr wire:key="rust-{{ $tool['tool'] }}">
+                            <td data-label="Tool"><span class="font-medium">{{ $tool['tool'] }}</span><div class="text-xs text-zinc-600">{{ $tool['purpose'] }}</div></td>
+                            <td data-label="Installed">
+                                @if (! $tool['installed'])
+                                    <span class="text-zinc-600">Not installed</span>
+                                @else
+                                    {{ $tool['version'] ?? 'Version unknown' }}
+                                    @if ($tool['pinned'] !== null && $tool['version'] !== null && $tool['version'] !== $tool['pinned'])
+                                        <div class="text-xs text-amber-800">The app expects {{ $tool['pinned'] }}: run deploy/fetch-rust-tools.sh {{ $tool['tool'] }}.</div>
+                                    @endif
+                                @endif
+                            </td>
+                            <td data-label="Mode">{{ $tool['mode'] ?? 'Runs on its own' }}</td>
+                            <td data-label="Last run or comparisons" class="!whitespace-normal">
+                                @if ($tool['agreed'] !== null)
+                                    @if ($tool['agreed'] + $tool['disagreed'] === 0)
+                                        <span class="text-zinc-600">No comparisons in the last 30 days{{ $tool['mode'] === 'compare' ? '' : ' (set compare mode to see whether it agrees with PHP)' }}.</span>
+                                    @else
+                                        {{ $tool['agreed'] }} agreed, <span @class(['font-medium text-red-700' => $tool['disagreed'] > 0])>{{ $tool['disagreed'] }} disagreed</span> with PHP in the last 30 days.
+                                        @if ($tool['disagreed'] === 0 && $tool['agreed'] >= 10 && $tool['mode'] === 'compare')
+                                            <div class="text-xs text-green-800">Ready to switch to rust.</div>
+                                        @elseif ($tool['disagreed'] > 0)
+                                            <div class="text-xs text-zinc-600">The log says which rows and fields differed.</div>
+                                        @endif
+                                    @endif
+                                @elseif ($tool['last_run'])
+                                    @if ($tool['last_run']->failed)<span class="font-medium text-red-700">Failed</span>@endif
+                                    {{ $tool['last_run']->started_at->timezone($tz)->format('j M H:i') }}: {{ $tool['last_run']->summary }}
+                                @else
+                                    <span class="text-zinc-600">Not run yet.</span>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </section>
 
     <section class="space-y-3" aria-labelledby="errors-heading">
         <div class="flex flex-wrap items-center justify-between gap-2">

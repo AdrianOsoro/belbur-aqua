@@ -1,0 +1,8 @@
+# The Rust tools from AdrianOsoro/belbur-aqua-rust this app uses, at the versions it was tested with: "tool version".
+# deploy/fetch-rust-tools.sh installs them into bin/; System health shows what is installed. (load-test is not
+# here: it runs from another machine, against a throwaway copy.)
+statement-reader 0.1.0
+customer-import-normalizer 0.1.0
+bill-checker 0.2.0
+meter-patterns 0.1.0
+collection-priority 0.1.0
