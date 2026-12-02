@@ -152,22 +152,57 @@ class BillingService
      */
     public function monthsCovered(Connection $connection, CarbonInterface $billingPeriod): int
     {
+        return $this->monthsCoveredMany(collect([$connection]), $billingPeriod)[$connection->id];
+    }
+
+    /**
+     * monthsCovered() for many connections at once, in three queries whatever their number (the phone's round
+     * download asked one at a time: four queries a meter). monthsCovered() uses this too, so the rule is written
+     * once.
+     *
+     * @param  Collection<int, Connection>  $connections
+     * @return array<int, int> connection id => months
+     */
+    public function monthsCoveredMany(Collection $connections, CarbonInterface $billingPeriod): array
+    {
         $period = CarbonImmutable::parse($billingPeriod->toDateString())->startOfMonth();
-        $previous = MeterReading::query()->where('reading_purpose', 'BILLING')
-            ->whereIn('meter_installation_id', MeterInstallation::query()->where('connection_id', $connection->id)->select('id'))
-            ->where('billing_period', '<', $period->toDateString())->max('billing_period');
-        $from = $previous !== null ? CarbonImmutable::parse((string) $previous)->startOfMonth()->addMonth() : $this->firstBillableMonth($connection);
-        if ($from === null) {
-            return 1;
+        $ids = $connections->pluck('id')->all();
+        if ($ids === []) {
+            return [];
         }
+        // The previous billing reading's month, on any of each connection's meters.
+        $previous = MeterReading::query()->join('meter_installations', 'meter_installations.id', '=', 'meter_readings.meter_installation_id')
+            ->whereIn('meter_installations.connection_id', $ids)->where('meter_readings.reading_purpose', 'BILLING')
+            ->where('meter_readings.billing_period', '<', $period->toDateString())
+            ->groupBy('meter_installations.connection_id')->selectRaw('meter_installations.connection_id, MAX(meter_readings.billing_period) AS previous')
+            ->pluck('previous', 'connection_id');
+        // Each connection's first meter (by installation date), for a first bill (firstBillableMonth).
+        $firstMeters = MeterInstallation::query()->whereIn('connection_id', $ids)->orderBy('installed_at')->orderBy('id')
+            ->get(['connection_id', 'installed_at', 'created_at', 'initial_reading_on'])->unique('connection_id')->keyBy('connection_id');
         // The status history once, not once per month (a long gap ran a query for every month).
-        $events = $this->statusEvents($connection, $period);
-        $months = 0;
-        for ($month = $from; $month->lessThanOrEqualTo($period); $month = $month->addMonth()) {
-            $this->disconnectedAllMonth($connection, $month, $events) || $months++;
+        $events = DB::table('connection_status_events')->whereIn('connection_id', $ids)
+            ->whereIn('event_type', ['DISCONNECTION', 'RECONNECTION'])->whereDate('effective_date', '<=', $period->endOfMonth()->toDateString())
+            ->orderBy('effective_date')->orderBy('id')->get(['connection_id', 'event_type', 'effective_date'])->groupBy('connection_id');
+
+        $months = [];
+        foreach ($connections as $connection) {
+            $before = $previous[$connection->id] ?? null;
+            $from = $before !== null ? CarbonImmutable::parse((string) $before)->startOfMonth()->addMonth()
+                : $this->firstBillableMonthOf($connection, $firstMeters->get($connection->id));
+            if ($from === null) {
+                $months[$connection->id] = 1;
+
+                continue;
+            }
+            $history = $events->get($connection->id) ?? collect();
+            $count = 0;
+            for ($month = $from; $month->lessThanOrEqualTo($period); $month = $month->addMonth()) {
+                $this->disconnectedAllMonth($connection, $month, $history) || $count++;
+            }
+            $months[$connection->id] = max(1, $count);
         }
 
-        return max(1, $months);
+        return $months;
     }
 
     /**
@@ -178,7 +213,13 @@ class BillingService
      */
     public function firstBillableMonth(Connection $connection): ?CarbonImmutable
     {
-        $installation = MeterInstallation::query()->where('connection_id', $connection->id)->orderBy('installed_at')->orderBy('id')->first(['installed_at', 'created_at', 'initial_reading_on']);
+        return $this->firstBillableMonthOf($connection, MeterInstallation::query()->where('connection_id', $connection->id)
+            ->orderBy('installed_at')->orderBy('id')->first(['installed_at', 'created_at', 'initial_reading_on']));
+    }
+
+    /** firstBillableMonth() for a connection whose first meter is already loaded. */
+    private function firstBillableMonthOf(Connection $connection, ?MeterInstallation $installation): ?CarbonImmutable
+    {
         if ($installation === null) {
             return null;
         }

@@ -65,14 +65,35 @@ final class OfflineReadingService
             ->with('connection')->get()->keyBy('connection_id');
         $rereads = $this->rereads->open()->whereIn('connection_id', $rows->pluck('id'))->pluck('connection_id')->flip();
 
-        $meters = [];
-        foreach ($rows as $row) {
+        // What the high-use check needs, for every meter at once (it was four queries a meter: 1,600 for 400).
+        $fitted = $rows->filter(fn ($row) => $installations->get($row->id) instanceof MeterInstallation
+            && ($row->connection_status === 'ACTIVE' || Staff::permits($agent, 'manage')));
+        $periods = [];
+        foreach ($fitted as $row) {
             $installation = $installations->get($row->id);
-            // Agents read active connections with a meter fitted (ConnectionSearch::forReading).
-            if (! $installation instanceof MeterInstallation || ($row->connection_status !== 'ACTIVE' && ! Staff::permits($agent, 'manage'))) {
-                continue;
+            // The round's month, but a replacement meter's first reading may be for the month it went on.
+            $periods[$installation->id] = $installation->installed_at->startOfMonth()->lessThanOrEqualTo($round)
+                ? $round : $this->readings->agentBillingMonth($installation, $round);
+        }
+        // Meters read for the round's own month (almost all): looked up together.
+        $forRound = collect();
+        $connectionsForRound = collect();
+        foreach ($fitted as $row) {
+            $installation = $installations->get($row->id);
+            if ($installation instanceof MeterInstallation && $periods[$installation->id]->equalTo($round)) {
+                $forRound->push($installation);
+                $connectionsForRound->push($installation->connection);
             }
-            $period = $this->readings->agentBillingMonth($installation, $round);
+        }
+        $previous = $this->consumption->previousReadings($forRound, $round);
+        $usual = $this->meterReadings->typicalConsumptions(array_keys($periods));
+        $months = $this->billing->monthsCoveredMany($connectionsForRound, $round);
+
+        $meters = [];
+        foreach ($fitted as $row) {
+            $installation = $installations->get($row->id);
+            $period = $periods[$installation->id];
+            $sameRound = $period->equalTo($round);
             $meters[] = [
                 'connection_id' => (int) $row->id,
                 'installation_id' => $installation->id,
@@ -82,9 +103,9 @@ final class OfflineReadingService
                 'meter_number' => $row->meter_number === null ? null : (string) $row->meter_number,
                 'zone' => $row->zone === null ? null : (string) $row->zone,
                 'address' => $row->address === null ? null : (string) $row->address,
-                'previous_reading' => $this->consumption->previousReading($installation, $period),
-                'usual_use' => $this->meterReadings->typicalConsumption($installation),
-                'months' => $this->billing->monthsCovered($installation->connection, $period),
+                'previous_reading' => $sameRound ? $previous[$installation->id] : $this->consumption->previousReading($installation, $period),
+                'usual_use' => $usual[$installation->id],
+                'months' => $sameRound ? $months[$installation->connection_id] : $this->billing->monthsCovered($installation->connection, $period),
                 // Sent back to be read again: that is a check reading, which needs the office's screen (and signal).
                 'reread' => $rereads->has($row->id),
                 'missed_reason' => $row->missed_reason === null ? null : (string) $row->missed_reason,

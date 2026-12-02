@@ -67,6 +67,38 @@ final class MeterReadings
         return $average === null ? null : Decimal::normalize((string) $average, 4);
     }
 
+    /**
+     * typicalConsumption() for many installations at once: one query.
+     *
+     * @param  list<int>  $installationIds
+     * @param  int<1, max>  $bills
+     * @return array<int, string|null> installation id => usual use a month, null with no actual bills yet
+     */
+    public function typicalConsumptions(array $installationIds, int $bills = 3): array
+    {
+        if ($installationIds === []) {
+            return [];
+        }
+        $recent = DB::table('bills')
+            ->join('meter_readings', 'meter_readings.id', '=', 'bills.meter_reading_id')
+            ->whereIn('meter_readings.meter_installation_id', $installationIds)
+            // Actual readings only: an estimate (or the one being replaced) is not usual use.
+            ->where('meter_readings.is_estimated', false)
+            ->select('meter_readings.meter_installation_id')
+            // Per month: a bill covering two missed months counts as two months' use, not one big month.
+            ->selectRaw('bills.consumption / GREATEST(bills.months_covered, 1) AS consumption')
+            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY meter_readings.meter_installation_id ORDER BY bills.billing_period DESC) AS position');
+        $averages = DB::query()->fromSub($recent, 'recent')->where('position', '<=', $bills)
+            ->groupBy('meter_installation_id')->selectRaw('meter_installation_id, AVG(consumption) AS average')->pluck('average', 'meter_installation_id');
+
+        $usual = [];
+        foreach ($installationIds as $id) {
+            $usual[$id] = isset($averages[$id]) ? Decimal::normalize((string) $averages[$id], 4) : null;
+        }
+
+        return $usual;
+    }
+
     /** @return Collection<int, MeterReading> */
     public function recent(MeterInstallation $installation, int $limit = 20): Collection
     {
