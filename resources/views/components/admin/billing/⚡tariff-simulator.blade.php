@@ -1,0 +1,105 @@
+<?php
+
+use App\Models\TariffSchedule;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+/*
+ * Try a tariff change on the last months' real bills before making it. Nothing is saved here: the proposal is
+ * worked out in the browser (resources/js/tariff-simulator.js, belbur-rules' simulate_tariff), and a tariff is
+ * changed only on the Tariffs page.
+ */
+new #[Title('Try a tariff change')] class extends Component
+{
+    public function boot(): void
+    {
+        abort_unless(Gate::allows('manage'), 403);
+    }
+};
+?>
+
+<div class="space-y-6">
+    <x-ui.page-header title="Try a tariff change" description="Change the bands or the standing fee and see at once what the last {{ \App\Queries\TariffSimulation::MONTHS }} months' bills would have charged. Nothing is saved here: to change a tariff, use the Tariffs page.">
+        <x-slot:actions>
+            <flux:button href="{{ route('admin.billing.tariffs') }}" wire:navigate variant="ghost">Back to Tariffs</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
+
+    <div wire:ignore x-data="belburTariffSimulator(@js(['category' => 'DOMESTIC', 'categories' => TariffSchedule::CATEGORIES, 'dataUrl' => route('admin.billing.tariffs.try.data')]))" class="space-y-6">
+        <div class="grid gap-6 lg:grid-cols-2">
+            <section aria-labelledby="proposal-heading" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
+                <h2 id="proposal-heading" class="text-lg font-semibold">The proposal</h2>
+                <label class="block text-sm font-medium" for="sim-category">Customer category</label>
+                <select id="sim-category" x-model="category" x-on:change="load()" class="w-full rounded-lg border border-zinc-300 px-3 py-2">
+                    <template x-for="(label, key) in categories" :key="key"><option :value="key" x-text="label"></option></template>
+                </select>
+                <p class="text-sm text-zinc-600" x-show="tariffName" x-text="'Starting from the tariff in force: ' + tariffName"></p>
+                <p class="text-sm text-amber-800" x-show="!loading && !tariffName" x-cloak>No tariff in force for this category: start from a blank one.</p>
+
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <caption class="sr-only">Bands of the proposed tariff</caption>
+                    <thead><tr class="text-left text-zinc-600"><th class="py-1 font-medium">From m³</th><th class="py-1 font-medium">To m³ (blank: no end)</th><th class="py-1 font-medium">KES a m³</th><th><span class="sr-only">Remove</span></th></tr></thead>
+                    <tbody>
+                        <template x-for="(band, index) in bands" :key="index">
+                            <tr>
+                                <td data-label="From m³" class="py-1 pr-2"><input x-model="band.min" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' from'" class="w-full rounded border border-zinc-300 px-2 py-1 tabular-nums" /></td>
+                                <td data-label="To m³" class="py-1 pr-2"><input x-model="band.max" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' to'" class="w-full rounded border border-zinc-300 px-2 py-1 tabular-nums" /></td>
+                                <td data-label="KES a m³" class="py-1 pr-2"><input x-model="band.rate" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' rate'" class="w-full rounded border border-zinc-300 px-2 py-1 tabular-nums" /></td>
+                                <td data-label="" class="py-1"><button type="button" x-on:click="removeBand(index)" x-show="bands.length > 1" class="ba-tap-button rounded px-2 text-red-700" :aria-label="'Remove band ' + (index + 1)">×</button></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+                <button type="button" x-on:click="addBand()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 text-sm font-medium">Add a band</button>
+                <div>
+                    <label class="block text-sm font-medium" for="sim-fee">Standing fee a month (KES)</label>
+                    <input id="sim-fee" x-model="standingFee" inputmode="decimal" class="mt-1 w-40 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
+                </div>
+            </section>
+
+            <section aria-labelledby="effect-heading" aria-live="polite" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
+                <h2 id="effect-heading" class="text-lg font-semibold">Its effect on real bills</h2>
+                <p x-show="loading" class="text-sm text-zinc-600">Loading the bills…</p>
+                <p x-show="problem" x-cloak class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" x-text="problem"></p>
+                <template x-if="outcome && !loading">
+                    <div class="space-y-4">
+                        <p class="text-sm text-zinc-600" x-text="outcome.bills + ' bills from the last {{ \App\Queries\TariffSimulation::MONTHS }} months'"></p>
+                        <dl class="grid grid-cols-2 gap-3">
+                            <div><dt class="text-sm text-zinc-600">Charged</dt><dd class="text-lg font-semibold tabular-nums" x-text="money(outcome.charged)"></dd></div>
+                            <div><dt class="text-sm text-zinc-600">With the proposal</dt><dd class="text-lg font-semibold tabular-nums" x-text="money(outcome.proposed)"></dd></div>
+                            <div class="col-span-2"><dt class="text-sm text-zinc-600">Difference</dt>
+                                <dd class="text-2xl font-semibold tabular-nums" :class="Number(outcome.difference) > 0 ? 'text-green-800' : (Number(outcome.difference) < 0 ? 'text-red-800' : '')" x-text="(Number(outcome.difference) > 0 ? '+' : '') + money(outcome.difference)"></dd></div>
+                        </dl>
+                        <p class="text-sm" x-text="outcome.more + ' bills would cost more, ' + outcome.less + ' less, ' + outcome.same + ' the same.'"></p>
+                        <p x-show="outcome.uncovered" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" x-text="outcome.uncovered + ' bills fall in a gap between the bands: they are left out of the totals. Make each band start where the one before ends.'"></p>
+
+                        <table class="ba-table ba-table-stack w-full text-sm">
+                            <caption class="text-left font-medium">By month</caption>
+                            <thead><tr class="text-left text-zinc-600"><th class="font-medium">Month</th><th class="text-right font-medium">Charged</th><th class="text-right font-medium">Proposal</th></tr></thead>
+                            <tbody>
+                                <template x-for="m in outcome.by_month" :key="m.period">
+                                    <tr><td data-label="Month" x-text="month(m.period)"></td><td data-label="Charged" class="text-right tabular-nums" x-text="money(m.charged)"></td><td data-label="Proposal" class="text-right tabular-nums" x-text="money(m.proposed)"></td></tr>
+                                </template>
+                            </tbody>
+                        </table>
+
+                        <template x-for="[heading, list] in [['Largest increases', outcome.biggest_increases], ['Largest decreases', outcome.biggest_decreases]]" :key="heading">
+                            <div x-show="list.length">
+                                <h3 class="font-medium" x-text="heading"></h3>
+                                <ul class="divide-y divide-zinc-100 text-sm">
+                                    <template x-for="c in list" :key="c.index">
+                                        <li class="flex justify-between gap-3 py-1">
+                                            <span x-text="bill(c.index).customer + ' · ' + bill(c.index).connection + ' · ' + month(bill(c.index).period)"></span>
+                                            <span class="tabular-nums" x-text="money(c.charged) + ' → ' + money(c.proposed)"></span>
+                                        </li>
+                                    </template>
+                                </ul>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+            </section>
+        </div>
+    </div>
+</div>

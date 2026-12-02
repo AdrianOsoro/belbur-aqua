@@ -287,6 +287,7 @@ new class extends Component
 
     <x-ui.page-header title="Tariffs" description="Water rates, standing fees and payment terms for each customer category. Each bill uses the tariff in force on the first day of its month.">
         <x-slot:actions>
+            <flux:button href="{{ route('admin.billing.tariffs.try') }}" wire:navigate icon="beaker">Try a change</flux:button>
             <flux:modal.trigger name="tariff-form">
                 <flux:button variant="primary" icon="plus">New tariff</flux:button>
             </flux:modal.trigger>
