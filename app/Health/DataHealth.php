@@ -17,6 +17,7 @@ final class DataHealth
         Issues\MissingTariff::class,
         Issues\UnusualConsumption::class,
         Issues\ZeroConsumption::class,
+        Issues\MeterPatterns::class,
         Issues\EstimatedReading::class,
         Issues\MeterAccessProblem::class,
         Issues\MonthNotClosed::class,

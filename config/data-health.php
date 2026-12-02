@@ -27,4 +27,8 @@ return [
 
     // Finished scans kept for history.
     'keep_scans' => 60,
+
+    // meter-patterns (belbur-aqua-rust): swapped digits, sustained drops and steady climbs across a meter's
+    // months, run nightly before the scan (meters:find-patterns). Optional: without it, nothing is looked for.
+    'meter_patterns_binary' => env('METER_PATTERNS_BINARY', base_path('bin/meter-patterns')),
 ];
