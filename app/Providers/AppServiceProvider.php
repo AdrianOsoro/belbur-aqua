@@ -7,6 +7,10 @@ use App\Events\PaymentRecorded;
 use App\Http\Middleware\EnsureUserCan;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Models\User;
+use App\Mpesa\ComparingStatementReader;
+use App\Mpesa\ReadsStatements;
+use App\Mpesa\RustStatementReader;
+use App\Mpesa\StatementReader;
 use App\Reactions\CancelStaleDisconnectionJobs;
 use App\Reactions\MoveReconnectionOn;
 use App\Reactions\TextNewBill;
@@ -49,7 +53,14 @@ class AppServiceProvider extends ServiceProvider
                 config('sms.africastalking.from') ?: null, (bool) config('sms.africastalking.sandbox'),
             )
             : new LogGateway);
-        //
+
+        // Statements are read in PHP unless the Rust port is switched on (config/mpesa.php).
+        $this->app->bind(RustStatementReader::class, fn () => new RustStatementReader((string) config('mpesa.statement.rust_binary')));
+        $this->app->bind(ReadsStatements::class, fn ($app) => match (config('mpesa.statement.reader')) {
+            'rust' => $app->make(RustStatementReader::class),
+            'compare' => $app->make(ComparingStatementReader::class),
+            default => $app->make(StatementReader::class),
+        });
     }
 
     /**

@@ -17,7 +17,7 @@ use Throwable;
  *
  * Only completed money received is kept; withdrawals, charges and failed transactions are skipped.
  */
-final class StatementReader
+final class StatementReader implements ReadsStatements
 {
     /** Recognised column names, compared without case, spaces or punctuation. */
     public const COLUMNS = [

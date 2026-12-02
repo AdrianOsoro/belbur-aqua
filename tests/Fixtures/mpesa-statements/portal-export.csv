@@ -1,0 +1,11 @@
+Organization Name,Belbur Aqua Limited
+Organization Short Code,123456
+Time Period,01-11-2026 - 20-11-2026
+
+Receipt No.,Completion Time,Initiation Time,Details,Transaction Status,Paid In,Withdrawn,Balance,Balance Confirmed,Reason Type,Other Party Info,Linked Transaction ID,A/C No.
+QK00000001,01-11-2026 08:15:00,01-11-2026 08:15:00,Pay Bill Online,Completed,600.00,,600.00,true,Pay Bill Online,2547****678 - ALICE W,,cus 0001
+QK00000002,02-11-2026 09:00:00,02-11-2026 09:00:00,Pay Bill Online,Completed,"1,000.00",,1600.00,true,Pay Bill Online,2547****111 - BOB K,,CON-CUS-0002
+QK00000003,03-11-2026 10:00:00,03-11-2026 10:00:00,Pay Bill Online,Completed,250.00,,1850.00,true,Pay Bill Online,2547****222 - UNKNOWN,,9999
+QK00000004,04-11-2026 11:00:00,04-11-2026 11:00:00,Business Pay Bill Charge,Completed,,30.00,1820.00,true,Pay Bill Charge,,,
+QK00000005,05-11-2026 12:00:00,05-11-2026 12:00:00,Pay Bill Online,Failed,400.00,,1820.00,true,Pay Bill Online,2547****333 - FAILED,,CUS-0001
+QK00000009,06-11-2026 13:00:00,06-11-2026 13:00:00,Pay Bill Online,Completed,100.00,,1920.00,true,Pay Bill Online,2547****111 - BOB K,,CUS-0002

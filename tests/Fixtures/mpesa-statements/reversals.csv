@@ -1,0 +1,6 @@
+Receipt No.,Completion Time,Details,Transaction Status,Paid In,Withdrawn,Other Party Info,A/C No.,Linked Transaction ID
+QK00000007,19-11-2026 10:00:00,Pay Bill Online,Completed,700.00,,2547****678 - ALICE W,CUS-0001,
+QK00000020,19-11-2026 11:00:00,Reversal for QK00000007,Completed,,-700.00,,,
+QK00000021,19-11-2026 11:05:00,Pay Bill Reversal,Completed,,-300.00,,,QK00000011
+QK00000022,19-11-2026 11:10:00,Business Pay Bill Charge,Completed,,-5.00,,,QK00000011
+QK00000023,19-11-2026 11:15:00,Reversal,Completed,,0,,,

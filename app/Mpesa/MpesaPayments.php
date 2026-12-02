@@ -41,7 +41,7 @@ final class MpesaPayments
     ];
 
     public function __construct(
-        private StatementReader $reader,
+        private ReadsStatements $reader,
         private AccountMatcher $matcher,
         private PaymentService $payments,
     ) {}

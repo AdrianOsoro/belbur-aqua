@@ -1,0 +1,8 @@
+Receipt No.,Completion Time,Details,Transaction Status,Paid In,Withdrawn,Other Party Info,A/C No.
+QK00000001,5/11/2026 8:05,Pay Bill Online,Completed,"Ksh. 1,000",,2547****678 - ALICE W,CUS-0001
+QK00000002,13/11/2026 8:05:00,Pay Bill Online,Completed,KES. 500,,2547****678 - BOB K,CUS-0002
+QK00000003,31/02/2026 08:00:00,Pay Bill Online,Completed,100,,2547****678 - CAROL,CUS-0003
+QK00000004,11/13/2026 08:00,Pay Bill Online,Completed,100,,2547****678 - DAN,CUS-0004
+qk 0000 0005,20261105080500,Pay Bill Online,COMPLETED,  75.5 ,,2547****678 - EVE,CUS-0005
+QK00000006,05-11-2026 08:00:00,Pay Bill Online,Completed,12.345,,2547****678 - FAY,CUS-0006
+QK0000007,05-11-2026 08:00:00,Pay Bill Online,Completed,10,,2547****678 - GUS,CUS-0007

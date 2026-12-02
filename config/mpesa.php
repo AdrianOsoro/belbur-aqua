@@ -25,5 +25,9 @@ return [
     'statement' => [
         'max_file_kb' => 5120,
         'max_rows' => 10000,
+        // Which reader turns an uploaded statement into payments: php (the default), rust (the port in
+        // rust/statement-reader), or compare (both run, PHP's answer is used, disagreements are logged).
+        'reader' => env('MPESA_STATEMENT_READER', 'php'),
+        'rust_binary' => env('MPESA_STATEMENT_READER_BINARY', base_path('rust/statement-reader/target/release/statement-reader')),
     ],
 ];
