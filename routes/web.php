@@ -10,9 +10,12 @@ use App\Http\Controllers\ReadingPhotoController;
 use App\Http\Controllers\SmsDeliveryReportController;
 use App\Http\Controllers\SourceReadingPhotoController;
 use App\Models\OfflineReading;
+use App\Models\TariffSchedule;
 use App\Queries\AdminOverview;
+use App\Queries\TariffSimulation;
 use App\Support\Staff;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
@@ -204,6 +207,15 @@ Route::middleware([
         '/billing/tariffs',
         'admin.billing.tariffs'
     )->name('billing.tariffs');
+
+    // Try a tariff change on the last months' real bills before making it (worked out in the browser).
+    Route::livewire('/billing/tariffs/try', 'admin.billing.tariff-simulator')->name('billing.tariffs.try');
+    Route::get('/billing/tariffs/try/data', function (Request $request, TariffSimulation $simulation) {
+        $category = (string) $request->query('category', 'DOMESTIC');
+        abort_unless(array_key_exists($category, TariffSchedule::CATEGORIES), 404);
+
+        return response()->json(['tariff' => $simulation->inForce($category), 'bills' => $simulation->pastBills($category)], headers: ['Cache-Control' => 'no-store']);
+    })->name('billing.tariffs.try.data');
 
     Route::livewire('/settings', 'admin.settings.settings')->name('settings.index');
     Route::livewire('/jobs', 'admin.jobs.jobs')->name('jobs.index');

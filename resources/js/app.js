@@ -1,5 +1,6 @@
 import './rules';
 import './offline-readings';
+import './tariff-simulator';
 
 /**
  * Shrink a meter photo in the browser before it is uploaded over mobile data: at most 1600 px on the

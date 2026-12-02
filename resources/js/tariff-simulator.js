@@ -1,0 +1,89 @@
+/*
+ * Tariffs → Try a change: proposed bands and standing fee tried on a category's last months of real bills, in
+ * the browser, as they are typed. The arithmetic is belbur-rules' simulate_tariff (resources/js/rules.js,
+ * WebAssembly): the rules every bill is made by, so the totals are what those bills would have charged.
+ */
+window.belburTariffSimulator = (config) => ({
+    category: config.category,
+    categories: config.categories,
+    tariffName: null,
+    bands: [],
+    standingFee: '',
+    bills: [],
+    outcome: null,
+    problem: null,
+    loading: false,
+    timer: null,
+
+    async init() {
+        await this.load();
+        this.$watch('bands', () => this.later(), { deep: true });
+        this.$watch('standingFee', () => this.later());
+    },
+
+    async load() {
+        this.loading = true;
+        this.outcome = null;
+        try {
+            const response = await fetch(`${config.dataUrl}?category=${encodeURIComponent(this.category)}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+            const data = await response.json();
+            this.bills = data.bills;
+            this.tariffName = data.tariff?.name ?? null;
+            // Start from the tariff in force: the proposal is a change to it.
+            this.bands = (data.tariff?.brackets ?? [{ min: '0', max: null, rate: '' }]).map((b) => ({ min: trim(b.min), max: b.max === null ? '' : trim(b.max), rate: b.rate }));
+            this.standingFee = data.tariff?.standing_fee ?? '0';
+        } finally {
+            this.loading = false;
+        }
+        this.run();
+    },
+
+    later() {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.run(), 120);
+    },
+
+    async run() {
+        const rules = await (window.belburRulesReady ?? Promise.resolve(null));
+        if (!rules?.simulateTariff) {
+            this.problem = 'The tariff rules could not be loaded in this browser. Reload the page.';
+            return;
+        }
+        const result = rules.simulateTariff({
+            bills: this.bills.map(({ period, previous, current, months, charged }) => ({ period, previous, current, months, charged })),
+            brackets: this.bands.map((b) => ({ min: String(b.min).trim() || '0', max: String(b.max).trim() === '' ? null : String(b.max).trim(), rate: String(b.rate).trim() })),
+            standing_fee: String(this.standingFee).trim() || '0',
+        });
+        if (result.error) {
+            this.problem = result.error.replace(/^bad request: .*/, 'Check the numbers: each band needs a start, a rate and (except the last) an end.');
+            return;
+        }
+        this.problem = null;
+        this.outcome = result;
+    },
+
+    addBand() {
+        this.bands.push({ min: '', max: '', rate: '' });
+    },
+
+    removeBand(index) {
+        this.bands.splice(index, 1);
+    },
+
+    bill(index) {
+        return this.bills[index] ?? {};
+    },
+
+    money(amount) {
+        const n = Number(amount);
+        return 'KES ' + n.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    },
+
+    month(period) {
+        return new Date(period + 'T00:00:00').toLocaleDateString('en-KE', { month: 'short', year: 'numeric' });
+    },
+});
+
+function trim(decimal) {
+    return String(decimal).includes('.') ? String(decimal).replace(/0+$/, '').replace(/\.$/, '') : String(decimal);
+}

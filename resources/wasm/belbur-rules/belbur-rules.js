@@ -30,6 +30,8 @@ export function belburRules(exports) {
     return {
         /** { reading, previous_reading, usual_use|null, months } → { error? , high_use? } */
         checkReading: (request) => call('check_reading', request),
+        /** { bills: [{ period, previous, current, months, charged }], brackets: [{ min, max|null, rate }], standing_fee } → totals, counts, by month, biggest changes */
+        simulateTariff: (request) => call('simulate_tariff', request),
         /** For tests: the module's memory size, in 64 KiB pages. */
         _memoryPages: () => exports.memory.buffer.byteLength / 65536,
     };
