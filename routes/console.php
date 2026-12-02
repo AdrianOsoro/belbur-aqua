@@ -17,6 +17,7 @@ use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
+use App\Queries\BillCheckExport;
 use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
 use App\Queries\TodayChecklist;
@@ -128,6 +129,36 @@ Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
 
     return 0;
 })->purpose('Run every data health check and store the results for the report');
+
+// Bills and tariffs for the bill checker (belbur-aqua-rust, crates/bill-checker), which works every bill out again
+// on its own and lists any whose charges BillingService would not have made. Identifiers only: no customer data.
+Artisan::command('billing:export-for-check {period? : A billing month, such as 2026-11 (default: every bill)} {--output= : File to write (default: standard output)}', function (BillCheckExport $export) {
+    $month = $this->argument('period');
+    $period = null;
+    if ($month !== null) {
+        if (! is_string($month) || preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) !== 1) {
+            $this->error('The period is a month written as YYYY-MM, such as 2026-11.');
+
+            return 1;
+        }
+        $period = CarbonImmutable::createFromFormat('!Y-m', $month) ?: null;
+    }
+    $path = $this->option('output');
+    $path = is_string($path) && $path !== '' ? $path : null;
+    $stream = $path === null ? STDOUT : @fopen($path, 'wb');
+    if ($stream === false) {
+        $this->error('Cannot write to '.$path.'.');
+
+        return 1;
+    }
+    $count = $export->write($stream, $period);
+    if ($path !== null) {
+        fclose($stream);
+        $this->info('Wrote '.$count.' bills to '.$path.'. Check them with: bill-checker '.$path);
+    }
+
+    return 0;
+})->purpose('Export bills and tariffs as JSON for the Rust bill checker');
 
 // Settles unused payment credit against unpaid charges for accounts left unsettled by older
 // versions of the app (see the "Credit not applied" integrity check). Lists them unless --apply.
