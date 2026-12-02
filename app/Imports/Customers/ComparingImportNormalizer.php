@@ -2,6 +2,7 @@
 
 namespace App\Imports\Customers;
 
+use App\Support\RustTools;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -44,6 +45,7 @@ final class ComparingImportNormalizer implements NormalizesImportRows
         $differences === []
             ? Log::info('Import normalizers agree.', $context)
             : Log::warning('Import normalizers disagree.', $context + ['differences' => array_slice($differences, 0, 25), 'difference_count' => count($differences)]);
+        RustTools::recordComparison('customer-import-normalizer', $differences === []);
 
         return $answers;
     }

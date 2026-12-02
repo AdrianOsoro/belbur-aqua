@@ -84,6 +84,10 @@ return [
     // data health page. Optional: without it, nothing is checked.
     'bill_checker_binary' => env('BILL_CHECKER_BINARY', base_path('bin/bill-checker')),
 
+    // collection-priority (belbur-aqua-rust): who to call first among the customers due for disconnection,
+    // with the reasons, each morning (collections:prioritise). Optional: without it, the list is by amount.
+    'collection_priority_binary' => env('COLLECTION_PRIORITY_BINARY', base_path('bin/collection-priority')),
+
     // Typst (a typesetter written in Rust), for a month's bills as one PDF made on the server. Optional: without
     // it, bills are printed from the browser in parts, as before (deploy/fetch-typst.sh installs it).
     'typst_binary' => env('TYPST_BINARY', base_path('bin/typst')),

@@ -52,8 +52,5 @@ ses-smtp.env
 # Local PHP version pin written by Lerd
 /.php-version
 
-# The Rust statement reader, installed by deploy/fetch-statement-reader.sh (not built here).
-/bin/statement-reader
-
-# Typst, installed by deploy/fetch-typst.sh (for bills as one PDF).
-/bin/typst
+# The Rust tools, installed by deploy/fetch-rust-tools.sh and Typst by deploy/fetch-typst.sh (not built here).
+/bin/

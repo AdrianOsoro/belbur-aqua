@@ -2,6 +2,7 @@
 
 namespace App\Mpesa;
 
+use App\Support\RustTools;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -47,6 +48,7 @@ final class ComparingStatementReader implements ReadsStatements
             $differences === []
                 ? Log::info('Statement readers agree.', $context)
                 : Log::warning('Statement readers disagree.', $context + ['differences' => array_slice($differences, 0, 25), 'difference_count' => count($differences)]);
+            RustTools::recordComparison('statement-reader', $differences === []);
         }
 
         if ($statement instanceof ValidationException) {

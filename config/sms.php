@@ -70,6 +70,9 @@ return [
 
     // Warn on the dashboard when the Africa's Talking credit falls below this (KES).
     'low_balance' => env('SMS_LOW_BALANCE', '500'),
+    // What one SMS part costs (KES, as Africa's Talking charges it), for the cost shown before a message is sent.
+    // Unset: only the number of parts is shown.
+    'price_per_part' => env('SMS_PRICE_PER_PART'),
 
     // Which messages are sent automatically.
     'send' => [
