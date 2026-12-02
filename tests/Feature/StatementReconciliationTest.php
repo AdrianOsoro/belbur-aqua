@@ -1,0 +1,94 @@
+<?php
+
+use App\Models\Customer;
+use App\Models\MpesaTransaction;
+use App\Models\Payment;
+use App\Models\User;
+use App\Mpesa\StatementReconciliation;
+use App\Services\PaymentService;
+use Carbon\Carbon;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+
+// A statement held against what is recorded, both ways (StatementReconciliation, Payments → Check a statement).
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-11-20 09:00:00', 'Africa/Nairobi'));
+    config(['sms.send.payment_received' => false]);
+    $this->admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $this->customer = Customer::create(['customer_number' => 'REC-1', 'name' => 'Recon Customer', 'status' => 'ACTIVE', 'phone' => '0712345678']);
+    $this->pay = fn (string $amount, string $code, string $at, string $method = 'MPESA') => app(PaymentService::class)
+        ->recordAndAllocate($this->customer, null, $amount, $method, Carbon::parse($at, 'Africa/Nairobi'), $this->admin, $code);
+    $this->statement = function (array $rows): UploadedFile {
+        $csv = "Receipt No.,Completion Time,Details,Transaction Status,Paid In,Withdrawn,Other Party Info,A/C No.\n".implode("\n", $rows)."\n";
+
+        return UploadedFile::fake()->createWithContent('statement.csv', $csv);
+    };
+});
+
+it('finds what the statement shows but nobody recorded, and what was recorded but the statement never received', function () {
+    ($this->pay)('600.00', 'QK00000001', '2026-11-02 08:15');   // on the statement: fine
+    ($this->pay)('1000.00', 'QK00000002', '2026-11-03 09:00');  // statement says 900
+    ($this->pay)('250.00', 'QK0000000Z', '2026-11-04 10:00');   // a code the statement never received
+    ($this->pay)('300.00', 'QK00000005', '2026-11-05 11:00');   // M-Pesa reversed it
+    ($this->pay)('70.00', 'QK00000099', '2026-10-20 10:00');    // before the statement's days: not judged
+    ($this->pay)('40.00', 'CASH-1', '2026-11-04 12:00', 'CASH'); // cash: not on any M-Pesa statement
+    ($this->pay)('55.00', 'QK00000007', '2026-11-04 12:30');
+    DB::table('payments')->where('transaction_reference', 'QK00000007')->update(['transaction_reference' => null]); // older data
+    MpesaTransaction::query()->create(['trans_id' => 'QK00000004', 'source' => 'STATEMENT', 'amount' => '80.00', 'paid_at' => '2026-11-04 07:30:00+00', 'status' => MpesaTransaction::IGNORED]);
+
+    $report = app(StatementReconciliation::class)->reconcile(($this->statement)([
+        'QK00000001,02-11-2026 08:15:00,Pay Bill Online,Completed,600.00,,2547****678 - A,REC-1',
+        'QK00000002,03-11-2026 09:00:00,Pay Bill Online,Completed,900.00,,2547****678 - A,REC-1',
+        'QK00000003,04-11-2026 10:00:00,Pay Bill Online,Completed,250.00,,2547****111 - NOBODY,9999',
+        'QK00000004,04-11-2026 10:30:00,Pay Bill Online,Completed,80.00,,2547****222 - NOT OURS,',
+        'QK00000005,05-11-2026 11:00:00,Pay Bill Online,Completed,300.00,,2547****678 - A,REC-1',
+        'QK00000020,06-11-2026 12:00:00,Reversal for QK00000005,Completed,,-300.00,,',
+    ]), $this->admin);
+
+    expect($report)->toMatchArray(['from' => '2026-11-02', 'to' => '2026-11-05', 'statement_total' => '2130.00', 'statement_count' => 5])
+        ->and(collect($report['not_on_statement'])->pluck('reference')->all())->toBe(['QK0000000Z'])
+        ->and(collect($report['not_recorded'])->pluck('receipt')->all())->toBe(['QK00000003']) // QK00000004 was set aside
+        ->and($report['amounts_differ'])->toHaveCount(1)
+        ->and($report['amounts_differ'][0])->toMatchArray(['receipt' => 'QK00000002', 'statement' => '900.00', 'recorded' => '1000.00'])
+        ->and(collect($report['reversed_but_recorded'])->pluck('receipt')->all())->toBe(['QK00000005'])
+        ->and(collect($report['without_code'])->pluck('amount')->all())->toBe(['55.00'])
+        // M-Pesa payments recorded on those days: 600 + 1000 + 250 + 300 + 55 (not the cash, not October's).
+        ->and($report['recorded_total'])->toBe('2205.00');
+    expect(Payment::query()->count())->toBe(7); // nothing changed
+});
+
+it('says when everything matches, adding up a receipt split between payments', function () {
+    // One M-Pesa payment for two customers' meters, recorded as two payments.
+    ($this->pay)('400.00', 'QK00000001', '2026-11-02 08:15');
+    $neighbour = Customer::create(['customer_number' => 'REC-2', 'name' => 'Neighbour', 'status' => 'ACTIVE', 'phone' => '0712345679']);
+    app(PaymentService::class)->recordAndAllocate($neighbour, null, '200.00', 'MPESA', Carbon::parse('2026-11-02 08:15', 'Africa/Nairobi'), $this->admin, 'QK00000001', allowRepeatedReference: true);
+
+    $report = app(StatementReconciliation::class)->reconcile(($this->statement)([
+        'QK00000001,02-11-2026 08:15:00,Pay Bill Online,Completed,600.00,,2547****678 - A,REC-1',
+    ]), $this->admin);
+
+    expect([$report['not_on_statement'], $report['not_recorded'], $report['amounts_differ'], $report['reversed_but_recorded']])->toBe([[], [], [], []]);
+});
+
+it('refuses a file that is not a statement, and anyone but an administrator', function () {
+    expect(fn () => app(StatementReconciliation::class)->reconcile(UploadedFile::fake()->createWithContent('s.csv', "Name,Value\nA,1\n"), $this->admin))
+        ->toThrow(ValidationException::class);
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    expect(fn () => app(StatementReconciliation::class)->reconcile(($this->statement)(['QK00000001,02-11-2026 08:15:00,x,Completed,1,,,']), $agent))
+        ->toThrow(Exception::class);
+    $this->actingAs($agent)->get(route('admin.payments.reconcile'))->assertForbidden();
+});
+
+it('shows the check on its page', function () {
+    ($this->pay)('250.00', 'QK0000000Z', '2026-11-02 10:00');
+
+    Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
+        ->set('statement', ($this->statement)(['QK00000001,02-11-2026 08:15:00,Pay Bill Online,Completed,600.00,,2547****678 - A,REC-1']))
+        ->call('check')->assertHasNoErrors()
+        ->assertSee('Recorded, but not on the statement (1)')
+        ->assertSee('On the statement, not recorded (1)')
+        ->assertSee('QK00000001');
+});
