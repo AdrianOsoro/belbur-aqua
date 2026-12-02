@@ -56,6 +56,26 @@ final class MessageTemplate
         return preg_match('/\A[\x0A\x0D\x20-\x5F\x61-\x7E£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà€]*\z/u', $text) === 1;
     }
 
+    /**
+     * The characters that make a text cost more, as it will be sent: outside the SMS alphabet (every part then holds
+     * 70 characters, not 160) or taking two places in it (^ { } [ ] ~ \ | €). Each listed once, in order.
+     *
+     * @return array{wide: list<string>, double: list<string>}
+     */
+    public static function costlyCharacters(string $text): array
+    {
+        $wide = $double = [];
+        foreach (mb_str_split($text) as $character) {
+            if (! self::gsm($character)) {
+                $wide[$character] = true;
+            } elseif (preg_match('/\A[\^{}\\\[\]~|€]\z/u', $character) === 1) {
+                $double[$character] = true;
+            }
+        }
+
+        return ['wide' => array_map('strval', array_keys($wide)), 'double' => array_map('strval', array_keys($double))];
+    }
+
     public static function parts(string $text): int
     {
         $length = mb_strlen($text);
