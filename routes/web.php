@@ -193,6 +193,7 @@ Route::middleware([
 
     Route::get('/billing/bills/{bill}/print', [PrintableDocumentController::class, 'bill'])->name('billing.bills.print');
     Route::get('/billing/run/{month}/bills/print', [PrintableDocumentController::class, 'bills'])->name('billing.run.bills.print');
+    Route::get('/billing/run/{month}/bills/pdf', [PrintableDocumentController::class, 'billsPdf'])->name('billing.run.bills.pdf')->middleware('throttle:6,1');
     Route::get('/payments/{payment}/receipt', [PrintableDocumentController::class, 'receipt'])->name('payments.receipt');
     Route::get('/money-flow/{month}/print', [PrintableDocumentController::class, 'moneyFlow'])->name('money-flow.print');
     Route::get('/customers/lookup', CustomerLookupController::class)->name('customers.lookup');

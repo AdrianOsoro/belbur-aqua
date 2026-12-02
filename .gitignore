@@ -52,5 +52,5 @@ ses-smtp.env
 # Local PHP version pin written by Lerd
 /.php-version
 
-# The Rust tools, installed by deploy/fetch-rust-tools.sh (not built here).
+# The Rust tools, installed by deploy/fetch-rust-tools.sh and Typst by deploy/fetch-typst.sh (not built here).
 /bin/
