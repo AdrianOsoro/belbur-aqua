@@ -44,6 +44,7 @@ final class AdminNavigation
                 self::hub('Billing run', 'calendar-days', [
                     ['admin.billing.run', 'Billing run'],
                     ['admin.readings.corrections', 'Reading corrections'],
+                    ['admin.readings.offline', 'Readings from phones'],
                 ]),
                 self::item('admin.billing.tariffs', 'Tariffs', 'calculator'),
             ]],

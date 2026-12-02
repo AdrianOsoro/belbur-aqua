@@ -476,6 +476,119 @@ new class extends Component
 
     <x-ui.page-header title="Record meter reading" description="Pick the next meter on the list below, or search for a customer, connection or meter." />
 
+    {{-- No signal: carry on from the round kept on this phone, and send the readings when the signal is back
+         (resources/js/offline-readings.js, OfflineReadingService). wire:ignore: Livewire never redraws it. --}}
+    <div wire:ignore data-offline-panel
+        x-data="belburOfflineReadings(@js(['user' => Auth::id(), 'csrf' => csrf_token(), 'roundUrl' => route('readings.offline.round'), 'storeUrl' => route('readings.offline.store')]))"
+        class="space-y-4">
+
+        {{-- Always: what the phone keeps and what is waiting to be sent. --}}
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm">
+            <div class="min-w-0 space-y-0.5">
+                <p x-show="round" x-cloak class="text-zinc-700">
+                    <span class="font-medium">Kept on this phone:</span>
+                    <span x-text="(round?.meters.length ?? 0) + ' meters for ' + (round?.round_label ?? '') + ', at ' + roundSavedAt()"></span>
+                </p>
+                <p x-show="!round" class="text-zinc-600">The meter list is kept on this phone the first time it opens with signal.</p>
+                <p x-show="waiting.length" x-cloak class="font-medium text-amber-800" role="status">
+                    <span x-text="waiting.length + (waiting.length === 1 ? ' reading waits' : ' readings wait') + ' to be sent'"></span><span x-show="sending"> · sending…</span>
+                </p>
+                <p x-show="signInNeeded" x-cloak class="font-medium text-red-800" role="alert">Sign in again to send the readings kept on this phone. They stay on the phone until then.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <button type="button" x-show="waiting.length && online" x-cloak x-on:click="sync()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 font-medium">Send now</button>
+                <button type="button" x-show="queue.length" x-cloak x-on:click="showQueue = !showQueue" class="ba-tap-button rounded-lg border border-zinc-300 px-3 font-medium" x-text="showQueue ? 'Hide sent readings' : 'Readings from this phone'"></button>
+                <button type="button" x-show="!active && round" x-cloak x-on:click="start()" class="ba-tap-button rounded-lg border border-amber-300 bg-amber-50 px-3 font-medium text-amber-900">No signal? Read on this phone</button>
+                <button type="button" x-show="active" x-cloak x-on:click="stop()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 font-medium">Back to the normal screen</button>
+            </div>
+        </div>
+
+        {{-- The readings this phone sent, and what the server said: saved, or waiting for the office and why. --}}
+        <ul x-show="showQueue" x-cloak class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm">
+            <template x-for="item in queue" :key="item.uuid">
+                <li class="px-4 py-3">
+                    <div class="flex justify-between gap-3">
+                        <span class="font-medium" x-text="item.customer_name + ' · ' + item.connection_number"></span>
+                        <span class="tabular-nums" x-text="item.reading + ' m³'"></span>
+                    </div>
+                    <p class="text-zinc-600" x-text="{ waiting: 'Waiting to be sent', saved: 'Saved', held: item.message, refused: 'Not saved: ' + item.message }[item.status]"></p>
+                </li>
+            </template>
+        </ul>
+
+        {{-- Reading with no signal. --}}
+        <section x-show="active" x-cloak aria-labelledby="offline-heading" class="space-y-4">
+            <div class="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <h2 id="offline-heading" class="font-semibold">Reading on this phone</h2>
+                Each reading is kept here with the time it was taken and sent when there is signal. The office checks any that look wrong.
+            </div>
+
+            <template x-if="!meter">
+                <div class="space-y-3">
+                    <label class="block text-sm font-medium" for="offline-search">Search the kept list</label>
+                    <input id="offline-search" type="search" x-model="search" placeholder="Name, number or meter" class="w-full rounded-lg border border-zinc-300 px-3 py-2" />
+                    <p class="text-sm text-zinc-600" x-text="stillToRead.length + ' still to read, in walking order'"></p>
+                    <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                        <template x-for="m in stillToRead.slice(0, 40)" :key="m.connection_id">
+                            <li>
+                                <button type="button" x-on:click="choose(m)" class="flex min-h-14 w-full flex-col items-start px-4 py-3 text-left hover:bg-surface-subtle">
+                                    <span class="font-medium text-zinc-900" x-text="m.customer_name"></span>
+                                    <span class="text-sm text-zinc-700" x-show="m.address" x-text="m.address"></span>
+                                    <span class="text-sm text-zinc-500" x-text="(m.zone ? m.zone + ' · ' : '') + (m.meter_number ? 'Meter ' + m.meter_number : m.connection_number)"></span>
+                                </button>
+                            </li>
+                        </template>
+                    </ul>
+                </div>
+            </template>
+
+            <template x-if="meter">
+                <form x-on:submit.prevent="keep()" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <p class="text-lg font-semibold" x-text="meter.customer_name"></p>
+                            <p class="text-sm text-zinc-600" x-text="meter.connection_number + (meter.meter_number ? ' · Meter ' + meter.meter_number : '')"></p>
+                            <p class="text-sm text-zinc-700" x-show="meter.address" x-text="meter.address"></p>
+                            <p class="mt-1 text-sm">Previous billing reading: <span class="font-mono tabular-nums" x-text="Number(meter.previous_reading)"></span></p>
+                        </div>
+                        <button type="button" x-on:click="meter = null" class="ba-tap-button rounded-lg px-3 font-medium text-accent">Change</button>
+                    </div>
+
+                    <template x-if="meter.reread">
+                        <p class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">This meter was sent back to be read again. Read it when there is signal, on the normal screen.</p>
+                    </template>
+                    <template x-if="!meter.reread">
+                        <div class="space-y-4">
+                            <div>
+                                <label for="offline-reading" class="block text-sm font-medium">Meter reading (m³)</label>
+                                <input id="offline-reading" data-offline-reading x-model="reading" inputmode="decimal" autocomplete="off" class="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 font-mono text-lg tabular-nums" />
+                            </div>
+                            <div>
+                                <label for="offline-photo" class="block text-sm font-medium">Photo of the dial (optional)</label>
+                                <input id="offline-photo" type="file" accept="image/*" capture="environment" x-on:change="takePhoto($event)" class="mt-1 block w-full text-sm" />
+                                <p x-show="photoBusy" class="text-sm text-zinc-600" role="status">Getting the photo ready…</p>
+                                <p x-show="photo && !photoBusy" class="text-sm text-green-800">Photo kept with the reading.</p>
+                            </div>
+                            <div>
+                                <label for="offline-notes" class="block text-sm font-medium">Notes (optional)</label>
+                                <textarea id="offline-notes" x-model="notes" rows="2" maxlength="1000" class="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2"></textarea>
+                            </div>
+                            <p x-show="problem" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" role="alert" x-text="problem"></p>
+                            <div x-show="highUse" class="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
+                                <p x-text="highUse"></p>
+                                <label class="flex items-center gap-2 font-medium"><input type="checkbox" x-model="checked" /> I have checked the reading</label>
+                            </div>
+                            <button type="submit" x-bind:disabled="photoBusy" class="ba-tap-button w-full rounded-lg bg-accent px-4 font-semibold text-white disabled:opacity-60">Keep reading on this phone</button>
+                        </div>
+                    </template>
+                </form>
+            </template>
+        </section>
+    </div>
+
+    {{-- Hidden while reading on the phone (html.ba-offline-active): it needs the server for every tap. --}}
+    <div data-online-only class="space-y-8">
+
     @error('customer')
         <x-ui.notice variant="error">{{ $message }}</x-ui.notice>
     @enderror
@@ -689,7 +802,7 @@ new class extends Component
 
 @else
 
-<form wire:submit="recordReading" class="scroll-mt-4 space-y-5 pt-4"
+<form wire:submit="recordReading" class="scroll-mt-4 space-y-5 pt-4" data-offline-connection="{{ $selectedConnectionId }}"
     x-data="{ photoBusy: false }"
     x-on:reading-form-opened.window="$nextTick(() => {
         $el.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -990,5 +1103,7 @@ new class extends Component
         </div>
 
     @endif
+
+    </div>
 
 </div>
