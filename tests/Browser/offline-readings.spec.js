@@ -10,19 +10,32 @@ import { fileURLToPath } from 'node:url';
  * IndexedDB works. Each test gets a fresh browser context, so a fresh IndexedDB.
  */
 
-const moduleSource = readFileSync(fileURLToPath(new URL('../../resources/js/offline-readings.js', import.meta.url)), 'utf8');
+const source = (file) => readFileSync(fileURLToPath(new URL(`../../resources/${file}`, import.meta.url)));
+const moduleSource = source('js/offline-readings.js');
+// The shared rules exactly as the app ships them (resources/wasm/belbur-rules): the real WebAssembly.
+const rulesLoader = source('wasm/belbur-rules/belbur-rules.js');
+const rulesWasm = source('wasm/belbur-rules/belbur_rules.wasm');
 const origin = 'http://offline-harness.test';
 const meters = [
     { connection_id: 11, installation_id: 21, connection_number: 'CON-11', customer_name: 'Wanjiku', customer_number: '10011', meter_number: 'M-11', zone: 'A', address: null, previous_reading: '20.0000', usual_use: '10.0000', months: 1, reread: false, missed_reason: null },
     { connection_id: 12, installation_id: 22, connection_number: 'CON-12', customer_name: 'Otieno', customer_number: '10012', meter_number: 'M-12', zone: 'A', address: null, previous_reading: '5.0000', usual_use: null, months: 2, reread: false, missed_reason: null },
 ];
 
-async function harness(page, answers = []) {
+async function harness(page, answers = [], { rules = true } = {}) {
     const sent = [];
     await page.route(`${origin}/**`, async (route) => {
         const url = new URL(route.request().url());
         if (url.pathname === '/') {
-            return route.fulfill({ contentType: 'text/html', body: '<!doctype html><script>window.belburShrinkPhoto = async (f) => f;</script><script type="module" src="/offline-readings.js"></script>' });
+            const loadRules = rules
+                ? '<script type="module">import { loadBelburRules } from "/belbur-rules.js"; window.belburRulesReady = loadBelburRules("/belbur_rules.wasm");</script>'
+                : '<script>window.belburRulesReady = Promise.resolve(null);</script>';
+            return route.fulfill({ contentType: 'text/html', body: `<!doctype html><script>window.belburShrinkPhoto = async (f) => f;</script>${loadRules}<script type="module" src="/offline-readings.js"></script>` });
+        }
+        if (url.pathname === '/belbur-rules.js') {
+            return route.fulfill({ contentType: 'text/javascript', body: rulesLoader });
+        }
+        if (url.pathname === '/belbur_rules.wasm') {
+            return route.fulfill({ contentType: 'application/wasm', body: rulesWasm });
         }
         if (url.pathname === '/offline-readings.js') {
             return route.fulfill({ contentType: 'text/javascript', body: moduleSource });
@@ -58,7 +71,7 @@ const keep = (page, connectionId, reading, checked = false) => page.evaluate(asy
     return { problem: o.problem, highUse: o.highUse, queued: o.queue.length };
 }, [connectionId, reading, checked]);
 
-test('asks about a reading far above usual use with the server\'s own words, and refuses an impossible one', async ({ page }) => {
+test('asks about a reading far above usual use with the server\'s own words (the shared rules, as WebAssembly), and refuses an impossible one', async ({ page }) => {
     await harness(page);
     // 60 m³ on a meter that uses 10 a month: the same sentence ConsumptionCheck gives on the server.
     expect((await keep(page, 11, '80')).highUse).toBe('That is 60.00 m³ since the previous reading (20.00), more than three times the usual 10.00 m³. Check the dial. If the number is right, tick "I have checked the reading" and save again.');
@@ -148,4 +161,13 @@ test('keeps each user\'s readings apart on a shared phone', async ({ page }) => 
         return { queue: o.queue.length, round: o.round };
     });
     expect(other).toEqual({ queue: 0, round: null });
+});
+
+test('keeps a reading the phone could not check, saying the office checks it if it looks high', async ({ page }) => {
+    await harness(page, [], { rules: false });
+    await page.evaluate(() => { window.offline.sync = async () => {}; });
+    expect(await keep(page, 11, '80')).toEqual({ problem: null, highUse: null, queued: 1 });
+    expect(await page.evaluate(() => window.offline.savedNote)).toContain('The phone could not check it, so the office checks it if it looks high.');
+    // Not ticked: the server asks the question itself and holds a high reading for the office.
+    expect(await page.evaluate(() => window.offline.queue[0].confirmed_high_use)).toBe(false);
 });

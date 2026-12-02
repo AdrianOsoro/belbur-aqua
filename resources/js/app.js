@@ -1,3 +1,4 @@
+import './rules';
 import './offline-readings';
 
 /**
