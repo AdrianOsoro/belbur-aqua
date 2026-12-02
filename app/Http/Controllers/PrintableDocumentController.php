@@ -9,6 +9,7 @@ use App\Models\WorkOrder;
 use App\Queries\BillingDocuments;
 use App\Queries\MoneyFlow;
 use App\Services\BillsPdf;
+use App\Services\StatementsPdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -106,5 +107,26 @@ class PrintableDocumentController extends Controller
     public function statement(Customer $customer): View
     {
         return view('documents.statement', $this->documents->statement($customer));
+    }
+
+    /** One customer's statement as a PDF made on the server (StatementsPdf, Typst), to send by WhatsApp or email. */
+    public function statementPdf(Customer $customer, StatementsPdf $pdf): BinaryFileResponse
+    {
+        abort_unless($pdf->installed(), 404);
+
+        return response()->download($pdf->forCustomer($customer), 'statement-'.Str::slug((string) $customer->customer_number).'.pdf',
+            ['Content-Type' => 'application/pdf'])->deleteFileAfterSend();
+    }
+
+    /** The statement of every customer billed in a month (YYYY-MM), optionally one zone, as one PDF. */
+    public function statementsPdf(Request $request, string $month, StatementsPdf $pdf): BinaryFileResponse
+    {
+        abort_unless(preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) === 1, 404);
+        abort_unless($pdf->installed(), 404);
+        $period = CarbonImmutable::createFromFormat('!Y-m', $month);
+        $zone = filled($request->query('zone')) ? (string) $request->query('zone') : null;
+
+        return response()->download($pdf->forMonth($period, $zone), 'statements-'.$month.($zone !== null ? '-'.Str::slug($zone) : '').'.pdf',
+            ['Content-Type' => 'application/pdf'])->deleteFileAfterSend();
     }
 }
