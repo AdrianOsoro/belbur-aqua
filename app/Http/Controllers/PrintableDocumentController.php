@@ -8,11 +8,14 @@ use App\Models\Payment;
 use App\Models\WorkOrder;
 use App\Queries\BillingDocuments;
 use App\Queries\MoneyFlow;
+use App\Services\BillsPdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** Print-ready bills, receipts and statements (browser print or "Save as PDF"). */
@@ -37,6 +40,18 @@ class PrintableDocumentController extends Controller
 
         return view('documents.bills', ['month' => $period, 'zone' => $zone, 'part' => $part, 'parts' => $parts,
             'documents' => $this->documents->billsForMonth($period, $zone, $parts > 1 ? $part : null)]);
+    }
+
+    /** All of a month's bills (YYYY-MM), optionally one zone, as one PDF made on the server (BillsPdf, Typst). */
+    public function billsPdf(Request $request, string $month, BillsPdf $pdf): BinaryFileResponse
+    {
+        abort_unless(preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) === 1, 404);
+        abort_unless($pdf->installed(), 404);
+        $period = CarbonImmutable::createFromFormat('!Y-m', $month);
+        $zone = filled($request->query('zone')) ? (string) $request->query('zone') : null;
+        $name = 'water-bills-'.$month.($zone !== null ? '-'.Str::slug($zone) : '').'.pdf';
+
+        return response()->download($pdf->make($period, $zone), $name, ['Content-Type' => 'application/pdf'])->deleteFileAfterSend();
     }
 
     /** Receipt paper sizes: A4 for the office printer, small for an 80 mm receipt printer. */

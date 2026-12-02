@@ -1,45 +1,36 @@
 {{-- The body of one water bill. Needs $bill, $paid, $outstanding and $accountBalance. --}}
 @php
-    $customer = $bill->connection->customer;
-    $money = fn (string $amount): string => 'KES '.\App\Support\Decimal::format($amount);
-    $pay = \App\Support\PaymentInstructions::text($customer);
-    // The headline is everything owed, as the bill text's TOTAL DUE: with only this bill's amount there, a
-    // customer with an imported balance read "KES 1,517.50" on paper and "TOTAL DUE KES 50,789.50" by text.
-    $totalToPay = \App\Support\Decimal::compare($accountBalance, '0') > 0 ? $accountBalance : '0.00';
-    $earlier = \App\Support\Decimal::subtract($totalToPay, $outstanding);
-    $nothingToPay = \App\Support\Decimal::compare($totalToPay, '0') === 0;
+    // Worked out once for this printout and the month's PDF (App\Support\BillPrintout), so they always agree.
+    $p = \App\Support\BillPrintout::of(get_defined_vars());
 @endphp
     <div class="headline">
-        <div class="primary"><div class="label">Total to pay</div><div class="value">{{ $money($totalToPay) }}</div>
-            @if ($nothingToPay)
-                <div class="muted">{{ \App\Support\Decimal::compare($accountBalance, '0') < 0 ? 'Nothing to pay: covered by your credit' : 'Nothing to pay: paid in full' }}</div>
-            @elseif (\App\Support\Decimal::compare($earlier, '0') > 0)
-                <div class="muted">This bill {{ $money($outstanding) }} + earlier balance {{ $money($earlier) }}</div>
+        <div class="primary"><div class="label">Total to pay</div><div class="value">{{ $p['total_to_pay'] }}</div>
+            @if ($p['total_note'] !== null)
+                <div class="muted">{{ $p['total_note'] }}</div>
             @endif
         </div>
-        <div><div class="label">Pay by</div><div class="value">{{ $nothingToPay ? 'Nothing to pay' : ($bill->due_date?->format('j M Y') ?? '—') }}</div></div>
-        <div><div class="label">Customer number</div><div class="value">{{ $customer->customer_number }}</div><div class="muted">Bill {{ $bill->bill_number }}</div></div>
+        <div><div class="label">Pay by</div><div class="value">{{ $p['pay_by'] }}</div></div>
+        <div><div class="label">Customer number</div><div class="value">{{ $p['customer_number'] }}</div><div class="muted">Bill {{ $p['bill_number'] }}</div></div>
     </div>
     <div class="grid">
         <div>
             <div class="label">Customer</div>
-            <div><strong>{{ $customer->name }}</strong></div>
-            <div class="muted">{{ $customer->customer_number }}@if ($customer->phone) · {{ $customer->phone }}@endif</div>
+            <div><strong>{{ $p['customer_name'] }}</strong></div>
+            <div class="muted">{{ $p['customer_number'] }}@if ($p['phone']) · {{ $p['phone'] }}@endif</div>
         </div>
         <div>
             <div class="label">Connection</div>
-            <div>{{ $bill->connection->connection_number }}@if ($bill->connection->zone) · {{ $bill->connection->zone }}@endif</div>
-            {{-- An empty cell Excel saved as a number ("0", "0.0") is kept as imported, but not printed. --}}
-            @if (\App\Models\Connection::usableAddress($bill->connection->address))<div class="muted">{{ $bill->connection->address }}</div>@endif
-            <div class="muted">Meter {{ $bill->meterReading?->meterInstallation?->meter?->meter_number ?? '—' }}</div>
+            <div>{{ $p['connection_number'] }}@if ($p['zone']) · {{ $p['zone'] }}@endif</div>
+            @if ($p['address'])<div class="muted">{{ $p['address'] }}</div>@endif
+            <div class="muted">Meter {{ $p['meter_number'] }}</div>
         </div>
         <div>
             <div class="label">Issued</div>
-            <div>{{ $bill->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') ?? '—' }}</div>
+            <div>{{ $p['issued'] }}</div>
         </div>
         <div>
             <div class="label">Due date</div>
-            <div><strong>{{ $bill->due_date?->format('j M Y') ?? '—' }}</strong></div>
+            <div><strong>{{ $p['due_date'] }}</strong></div>
         </div>
     </div>
 
@@ -47,37 +38,32 @@
         <thead><tr><th>Meter reading</th><th class="num">Value (m³)</th></tr></thead>
         <tbody>
             <tr><td>Previous reading</td><td class="num"><x-ui.meter-register size="sm" :value="(string) $bill->previous_reading" :align-with="(string) $bill->current_reading" /></td></tr>
-            <tr><td>{{ $bill->meterReading?->is_estimated ? 'ESTIMATED reading' : 'Current reading' }}{{ $bill->meterReading?->reading_date ? ' ('.$bill->meterReading->reading_date->format('j M Y').')' : '' }}</td><td class="num"><x-ui.meter-register size="sm" :value="(string) $bill->current_reading" :align-with="(string) $bill->previous_reading" /></td></tr>
-            <tr><td><strong>Water used</strong></td><td class="num"><strong>{{ \App\Support\Decimal::quantity((string) $bill->consumption) }}</strong></td></tr>
+            <tr><td>{{ $p['current_label'] }}</td><td class="num"><x-ui.meter-register size="sm" :value="(string) $bill->current_reading" :align-with="(string) $bill->previous_reading" /></td></tr>
+            <tr><td><strong>Water used</strong></td><td class="num"><strong>{{ $p['water_used'] }}</strong></td></tr>
         </tbody>
     </table>
 
     <table>
         <thead><tr><th>Charges</th><th class="num">Amount</th></tr></thead>
         <tbody>
-            <tr><td>Water: {{ \App\Support\Decimal::quantity((string) $bill->consumption) }} m³ × {{ $money((string) $bill->rate_per_m3) }}/m³</td><td class="num">{{ $money((string) $bill->consumption_charge) }}</td></tr>
-            <tr><td>Standing fee{{ (int) $bill->months_covered > 1 ? ' ('.$bill->months_covered.' months: no reading for '.($bill->months_covered - 1).' '.\Illuminate\Support\Str::plural('month', $bill->months_covered - 1).')' : '' }}</td><td class="num">{{ $money((string) $bill->standing_fee) }}</td></tr>
-            <tr class="total"><td>Bill total</td><td class="num">{{ $money((string) $bill->total_charges) }}</td></tr>
-            <tr><td>Paid towards this bill</td><td class="num">{{ $money($paid) }}</td></tr>
-            @if (\App\Support\Decimal::compare($creditCovers ?? '0', '0') > 0)
-                <tr><td>Covered by credit on your account</td><td class="num">{{ $money($creditCovers) }}</td></tr>
+            <tr><td>{{ $p['water_line'] }}</td><td class="num">{{ $p['water_charge'] }}</td></tr>
+            <tr><td>{{ $p['standing_line'] }}</td><td class="num">{{ $p['standing_fee'] }}</td></tr>
+            <tr class="total"><td>Bill total</td><td class="num">{{ $p['bill_total'] }}</td></tr>
+            <tr><td>Paid towards this bill</td><td class="num">{{ $p['paid'] }}</td></tr>
+            @if ($p['credit_covers'] !== null)
+                <tr><td>Covered by credit on your account</td><td class="num">{{ $p['credit_covers'] }}</td></tr>
             @endif
-            <tr class="total"><td>Amount due on this bill</td><td class="num">{{ $money($outstanding) }}</td></tr>
+            <tr class="total"><td>Amount due on this bill</td><td class="num">{{ $p['amount_due'] }}</td></tr>
         </tbody>
     </table>
 
     <div class="note">
-        <div><strong>Account balance today:</strong>
-            @if (\App\Support\Decimal::compare($accountBalance, '0') > 0) {{ $money($accountBalance) }} owed
-            @elseif (\App\Support\Decimal::compare($accountBalance, '0') < 0) {{ $money(ltrim($accountBalance, '-')) }} credit
-            @else settled
-            @endif
-        </div>
+        <div><strong>Account balance today:</strong> {{ $p['balance'] }}</div>
         <div class="muted">The account balance includes all bills, fees, adjustments and payments, not just this bill.</div>
-        @if ($bill->meterReading?->is_estimated)
-            <div style="margin-top: 8px"><strong>This bill is estimated</strong> because your meter could not be read ({{ $bill->meterReading->estimate_basis }}). Your next actual meter reading will correct it: you will only ever pay for the water you really used.</div>
+        @if ($p['estimated'])
+            <div style="margin-top: 8px"><strong>This bill is estimated</strong> because your meter could not be read ({{ $p['estimate_basis'] }}). Your next actual meter reading will correct it: you will only ever pay for the water you really used.</div>
         @endif
-        @if ($pay !== '')
-            <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ \App\Support\PaymentInstructions::paybill() }}</strong>, Account <strong>{{ \App\Support\PaymentInstructions::account($customer) }}</strong>. Your customer number is <strong>{{ $customer->customer_number }}</strong>.</div>
+        @if ($p['paybill'] !== null)
+            <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ $p['paybill'] }}</strong>, Account <strong>{{ $p['account'] }}</strong>. Your customer number is <strong>{{ $p['customer_number'] }}</strong>.</div>
         @endif
     </div>

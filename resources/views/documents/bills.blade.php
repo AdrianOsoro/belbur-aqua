@@ -17,6 +17,10 @@
                 @else<a href="{{ route('admin.billing.run.bills.print', ['month' => $month->format('Y-m'), 'part' => $p] + ($zone !== null ? ['zone' => $zone] : [])) }}">Part {{ $p }}</a>@endif
             @endfor
         @endif
+        @if (app(\App\Services\BillsPdf::class)->installed())
+            {{-- Every bill of the month in one file, made on the server: no parts, any computer can print it. --}}
+            <a href="{{ route('admin.billing.run.bills.pdf', ['month' => $month->format('Y-m')] + ($zone !== null ? ['zone' => $zone] : [])) }}">Download all as one PDF</a>
+        @endif
         <button type="button" onclick="window.print()">{{ $parts > 1 ? 'Print this part / Save as PDF' : 'Print all / Save as PDF' }}</button>
     </div>
     @forelse ($documents as $document)

@@ -83,4 +83,8 @@ return [
     // bill-checker (belbur-aqua-rust): works every bill out again on its own, nightly (billing:check), for the
     // data health page. Optional: without it, nothing is checked.
     'bill_checker_binary' => env('BILL_CHECKER_BINARY', base_path('bin/bill-checker')),
+
+    // Typst (a typesetter written in Rust), for a month's bills as one PDF made on the server. Optional: without
+    // it, bills are printed from the browser in parts, as before (deploy/fetch-typst.sh installs it).
+    'typst_binary' => env('TYPST_BINARY', base_path('bin/typst')),
 ];
