@@ -107,6 +107,10 @@ window.belburOfflineReadings = (config) => ({
             return;
         }
         await this.load();
+        // Phase 2: keep the reading screen itself, so the app opens with no signal too (public/sw.js).
+        navigator.serviceWorker?.register('/sw.js', { scope: '/' }).catch(() => {});
+        // Opened with no signal (the kept copy of this page): straight to reading on the phone.
+        if (!navigator.onLine && this.round) this.start();
         window.addEventListener('online', () => { this.online = true; this.refreshRound(); this.sync(); });
         window.addEventListener('offline', () => { this.online = false; this.start(); });
         document.addEventListener('visibilitychange', () => { if (!document.hidden) this.sync(); });
@@ -285,3 +289,19 @@ window.belburOfflineReadings = (config) => ({
         }
     },
 });
+
+/*
+ * Signing out: the kept copy of the reading screen (with this agent's round) and the kept round are forgotten, so
+ * the next person on a shared phone does not see them. Readings not yet sent are kept: they are sent, as the agent
+ * who took them, once that agent signs in again.
+ */
+document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !/\/logout$/.test(new URL(form.action, location.href).pathname)) return;
+    navigator.serviceWorker?.controller?.postMessage({ type: 'forget' });
+    try {
+        request('rounds', 'readwrite', (store) => store.clear()).catch(() => {});
+    } catch {
+        // No IndexedDB here: nothing was kept.
+    }
+}, true);
