@@ -97,7 +97,7 @@ final class FuzzyMatchService
                 $score = is_array($candidate) ? ($candidate['score'] ?? null) : null;
                 if (! is_array($candidate) || ! is_int($candidate['customer_id'] ?? null) || isset($seen[$candidate['customer_id']])
                     || ! in_array($candidate['confidence'] ?? null, self::CONFIDENCES, true)
-                    // "Very likely" is said of the first customer only (fuzzy-match 0.1.0 promises it).
+                    // "Very likely" is said of the first customer only (fuzzy-match 0.1.1 promises it; 0.1.0 was released without that fix).
                     || ($candidate['confidence'] === 'very likely' && $rank !== 0)
                     || ! (is_int($score) || is_float($score)) || $score < 0 || $score > 1
                     || ! self::sentences($candidate['reasons'] ?? null)) {
