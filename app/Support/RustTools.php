@@ -20,6 +20,7 @@ final class RustTools
         'customer-import-normalizer' => ['purpose' => 'Checks customer import rows', 'binary' => 'customer-imports.rust_normalizer_binary', 'mode' => 'customer-imports.normalizer', 'automation' => null, 'compares' => true],
         'bill-checker' => ['purpose' => 'Works every bill out again, nightly', 'binary' => 'billing.bill_checker_binary', 'mode' => null, 'automation' => 'billing:check', 'compares' => false],
         'meter-patterns' => ['purpose' => 'Finds patterns in meter histories, nightly', 'binary' => 'data-health.meter_patterns_binary', 'mode' => null, 'automation' => 'meters:find-patterns', 'compares' => false],
+        'meter-health' => ['purpose' => 'Scores meters for replacement, nightly', 'binary' => 'data-health.meter_health_binary', 'mode' => null, 'automation' => 'meters:health', 'compares' => false],
         'collection-priority' => ['purpose' => 'Orders who to call first, each morning', 'binary' => 'billing.collection_priority_binary', 'mode' => null, 'automation' => 'collections:prioritise', 'compares' => false],
     ];
 

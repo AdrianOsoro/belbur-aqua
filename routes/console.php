@@ -23,6 +23,7 @@ use App\Mpesa\DarajaClient;
 use App\Queries\BillCheckExport;
 use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
+use App\Queries\MeterHealthExport;
 use App\Queries\MeterHistoryExport;
 use App\Queries\TodayChecklist;
 use App\Services\BillCheckService;
@@ -30,6 +31,7 @@ use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
 use App\Services\CollectionPriorityService;
 use App\Services\EstimationService;
+use App\Services\MeterHealthService;
 use App\Services\MeterPatternService;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
@@ -158,6 +160,42 @@ Artisan::command('meters:export-history {--output= : File to write (default: sta
 
     return 0;
 })->purpose('Export every active meter\'s billing history as JSON for meter-patterns');
+
+// A health score for every installed meter and the ones to replace first, with meter-health from belbur-aqua-rust,
+// for Water network → Meters to replace first. Nightly; optional (see config/data-health.php).
+Artisan::command('meters:health', function (MeterHealthService $health) {
+    if (! $health->installed()) {
+        $this->info('meter-health is not installed at '.$health->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('meters:health', function () use ($health) {
+        $kept = $health->run() ?? ['scored' => 0, 'replace_first' => 0];
+        $this->info($summary = 'Meter health: '.$kept['scored'].' '.Str::plural('meter', $kept['scored']).' scored, '.$kept['replace_first'].' to replace first.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Score every installed meter for replacement (meter-health), for Meters to replace first');
+
+Artisan::command('meters:export-health {--output= : File to write (default: standard output)}', function (MeterHealthExport $export) {
+    $path = $this->option('output');
+    $path = is_string($path) && $path !== '' ? $path : null;
+    $stream = $path === null ? STDOUT : @fopen($path, 'wb');
+    if ($stream === false) {
+        $this->error('Cannot write to '.$path.'.');
+
+        return 1;
+    }
+    $count = $export->write($stream);
+    if ($path !== null) {
+        fclose($stream);
+        $this->info('Wrote '.$count.' meters to '.$path.'. Score them with: meter-health '.$path);
+    }
+
+    return 0;
+})->purpose('Export what the app knows about each installed meter\'s health as JSON for meter-health');
 
 // Every bill worked out again by bill-checker from belbur-aqua-rust (months covered, due dates, tariffs and
 // charges), kept for the data health page. Runs before the nightly scan; optional (see config/billing.php).
@@ -729,6 +767,7 @@ Artisan::command('system:alert', function () {
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 // Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
 // lasts a day and the next run of that task is skipped.
+Schedule::command('meters:health')->dailyAt('01:35')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);

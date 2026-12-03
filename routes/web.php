@@ -224,6 +224,8 @@ Route::middleware([
     Route::livewire('/jobs', 'admin.jobs.jobs')->name('jobs.index');
     Route::livewire('/approvals', 'admin.approvals.approvals')->name('approvals.index');
     Route::livewire('/meters', 'admin.meters.meters')->name('meters.index');
+    // The meters to replace first (meter-health, nightly): scores, reasons and a count by zone.
+    Route::livewire('/meters/replace-first', 'admin.meters.meter-health')->name('meters.health');
     Route::livewire('/plant', 'admin.plant.plant-log')->name('plant.index');
     Route::livewire('/money-flow', 'admin.money.money-flow')->name('money-flow');
     Route::livewire('/expenses', 'admin.money.expenses')->name('expenses.index');

@@ -31,4 +31,8 @@ return [
     // meter-patterns (belbur-aqua-rust): swapped digits, sustained drops and steady climbs across a meter's
     // months, run nightly before the scan (meters:find-patterns). Optional: without it, nothing is looked for.
     'meter_patterns_binary' => env('METER_PATTERNS_BINARY', base_path('bin/meter-patterns')),
+
+    // meter-health (belbur-aqua-rust): a score for every installed meter and the ones to replace first, run
+    // nightly (meters:health) for Water network → Meters to replace first. Optional: without it, nothing is scored.
+    'meter_health_binary' => env('METER_HEALTH_BINARY', base_path('bin/meter-health')),
 ];

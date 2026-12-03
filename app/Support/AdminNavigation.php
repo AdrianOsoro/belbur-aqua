@@ -58,6 +58,8 @@ final class AdminNavigation
                 self::hub('Water network', 'map', [
                     ['admin.interruptions.index', 'Interruptions'],
                     ['admin.meters.index', 'Meters'],
+                    // Only with meter-health installed: without it there is nothing to show, and nothing changes.
+                    ...(self::meterHealthInstalled() ? [['admin.meters.health', 'Meters to replace first']] : []),
                     ['readings.source', 'Source meters'],
                     ['admin.plant.index', 'Plant log'],
                 ]),
@@ -225,6 +227,13 @@ final class AdminNavigation
         }
 
         return null;
+    }
+
+    private static function meterHealthInstalled(): bool
+    {
+        $binary = (string) config('data-health.meter_health_binary');
+
+        return is_file($binary) && is_executable($binary);
     }
 
     /**
