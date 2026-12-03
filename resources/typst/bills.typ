@@ -52,6 +52,7 @@
     ..bill.water_bands.map(b => (h(1.5em) + muted(b.line), muted(b.charge))),
     ([#bill.standing_line], bill.standing_fee),
     ..if bill.minimum_line != none { (([#bill.minimum_line], bill.minimum_top_up),) } else { () },
+    ..bill.levies.map(l => ([#l.line], l.amount)),
     ([*Bill total*], strong(bill.bill_total)),
     ([Paid towards this bill], bill.paid),
     ..if bill.credit_covers != none { (([Covered by credit on your account], bill.credit_covers),) } else { () },
@@ -63,6 +64,9 @@
     #muted[The account balance includes all bills, fees, adjustments and payments, not just this bill.]
     #if bill.estimated [
       #v(4pt) *This bill is estimated* because your meter could not be read (#bill.estimate_basis). Your next actual meter reading will correct it: you will only ever pay for the water you really used.
+    ]
+    #if bill.early_discount != none [
+      #v(4pt) *#bill.early_discount*
     ]
     #if bill.paybill != none [
       #v(4pt) Pay by M-Pesa: Paybill *#bill.paybill*, Account *#bill.account*. Your customer number is *#bill.customer_number*.

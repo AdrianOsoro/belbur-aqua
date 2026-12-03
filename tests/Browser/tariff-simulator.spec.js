@@ -94,3 +94,19 @@ test('tries a step-by-step tariff with a minimum charge, starting from whole-ban
     await page.evaluate(async () => { window.sim.bands[0].min = '1'; await window.sim.run(); });
     expect(await page.evaluate(() => window.sim.problem)).toBe("A step-by-step tariff's first band must start at 0 m³.");
 });
+
+test('tries levies on the water charge, starting from the tariff in force without any', async ({ page }) => {
+    await harness(page);
+    expect(await page.evaluate(() => window.sim.levies)).toEqual([]);
+    await page.evaluate(async () => {
+        window.sim.addLevy();
+        window.sim.levies[0].name = 'Sewerage levy';
+        window.sim.levies[0].percent = '10';
+        window.sim.addLevy(); // a row still being typed is left out
+        await window.sim.run();
+    });
+    // 10% of the water charges: 1,000 + 3,000 (20 m³ in the 150 band) + 400 = 4,400, so 440.00 more.
+    expect(await outcome(page)).toEqual({ charged: '4550.00', proposed: '4990.00', difference: '440.00', counts: [3, 0, 0], uncovered: 0 });
+    await page.evaluate(async () => { window.sim.levies[0].percent = '150'; await window.sim.run(); });
+    expect(await page.evaluate(() => window.sim.problem)).toContain('at most 100%');
+});

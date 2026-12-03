@@ -12,6 +12,8 @@ window.belburTariffSimulator = (config) => ({
     // The billing engine: how the bands charge (WHOLE or STEPPED) and a minimum charge a month ('' for none).
     bandMode: 'WHOLE',
     minimumCharge: '',
+    // Levies: [{ name, percent }], each a percentage of the water charge.
+    levies: [],
     bills: [],
     outcome: null,
     problem: null,
@@ -24,6 +26,7 @@ window.belburTariffSimulator = (config) => ({
         this.$watch('standingFee', () => this.later());
         this.$watch('bandMode', () => this.later());
         this.$watch('minimumCharge', () => this.later());
+        this.$watch('levies', () => this.later(), { deep: true });
     },
 
     async load() {
@@ -39,6 +42,7 @@ window.belburTariffSimulator = (config) => ({
             this.standingFee = data.tariff?.standing_fee ?? '0';
             this.bandMode = data.tariff?.band_mode ?? 'WHOLE';
             this.minimumCharge = data.tariff?.minimum_charge ?? '';
+            this.levies = (data.tariff?.levies ?? []).map((l) => ({ name: l.name, percent: trim(l.percent) }));
         } finally {
             this.loading = false;
         }
@@ -62,6 +66,8 @@ window.belburTariffSimulator = (config) => ({
             standing_fee: String(this.standingFee).trim() || '0',
             band_mode: this.bandMode,
             minimum_charge: String(this.minimumCharge ?? '').trim() || null,
+            // Rows still being typed (no percentage yet) are left out.
+            levies: this.levies.filter((l) => String(l.percent).trim() !== '').map((l) => ({ name: String(l.name).trim() || 'Levy', percent: String(l.percent).trim() })),
         });
         if (result.error) {
             this.problem = result.error.replace(/^bad request: .*/, 'Check the numbers: each band needs a start, a rate and (except the last) an end.');
@@ -77,6 +83,14 @@ window.belburTariffSimulator = (config) => ({
 
     removeBand(index) {
         this.bands.splice(index, 1);
+    },
+
+    addLevy() {
+        if (this.levies.length < 5) this.levies.push({ name: '', percent: '' });
+    },
+
+    removeLevy(index) {
+        this.levies.splice(index, 1);
     },
 
     bill(index) {

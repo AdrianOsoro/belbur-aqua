@@ -16,6 +16,8 @@ use Illuminate\Support\Carbon;
  * @property numeric-string $standing_fee
  * @property string $band_mode
  * @property numeric-string|null $minimum_charge
+ * @property numeric-string|null $early_discount_percent
+ * @property int|null $early_discount_days
  */
 class TariffSchedule extends Model
 {
@@ -32,6 +34,8 @@ class TariffSchedule extends Model
         'category',
         'band_mode',
         'minimum_charge',
+        'early_discount_percent',
+        'early_discount_days',
     ];
 
     /** How a tariff charges its bands (BillingService::calculateForTariff). */
@@ -69,6 +73,8 @@ class TariffSchedule extends Model
             'standing_fee' => 'decimal:2',
             'due_days' => 'integer',
             'minimum_charge' => 'decimal:2',
+            'early_discount_percent' => 'decimal:4',
+            'early_discount_days' => 'integer',
         ];
     }
 
@@ -76,5 +82,11 @@ class TariffSchedule extends Model
     public function brackets(): HasMany
     {
         return $this->hasMany(TariffBracket::class);
+    }
+
+    /** @return HasMany<TariffLevy, $this> its levies, in the order the bill prints them */
+    public function levies(): HasMany
+    {
+        return $this->hasMany(TariffLevy::class)->orderBy('position');
     }
 }

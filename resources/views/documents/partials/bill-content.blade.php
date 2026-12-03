@@ -54,6 +54,9 @@
             @if ($p['minimum_line'])
                 <tr><td>{{ $p['minimum_line'] }}</td><td class="num">{{ $p['minimum_top_up'] }}</td></tr>
             @endif
+            @foreach ($p['levies'] as $levy)
+                <tr><td>{{ $levy['line'] }}</td><td class="num">{{ $levy['amount'] }}</td></tr>
+            @endforeach
             <tr class="total"><td>Bill total</td><td class="num">{{ $p['bill_total'] }}</td></tr>
             <tr><td>Paid towards this bill</td><td class="num">{{ $p['paid'] }}</td></tr>
             @if ($p['credit_covers'] !== null)
@@ -68,6 +71,9 @@
         <div class="muted">The account balance includes all bills, fees, adjustments and payments, not just this bill.</div>
         @if ($p['estimated'])
             <div style="margin-top: 8px"><strong>This bill is estimated</strong> because your meter could not be read ({{ $p['estimate_basis'] }}). Your next actual meter reading will correct it: you will only ever pay for the water you really used.</div>
+        @endif
+        @if ($p['early_discount'] !== null)
+            <div style="margin-top: 8px"><strong>{{ $p['early_discount'] }}</strong></div>
         @endif
         @if ($p['paybill'] !== null)
             <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ $p['paybill'] }}</strong>, Account <strong>{{ $p['account'] }}</strong>. Your customer number is <strong>{{ $p['customer_number'] }}</strong>.</div>
