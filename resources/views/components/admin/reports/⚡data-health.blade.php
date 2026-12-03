@@ -1,6 +1,7 @@
 <?php
 
 use App\Health\Check;
+use App\Health\Checks\Issues\StaffPatterns;
 use App\Health\DataHealth;
 use App\Health\DataHealthScanner;
 use App\Jobs\RunDataHealthScan;
@@ -8,9 +9,11 @@ use App\Models\DataHealthAcknowledgement;
 use App\Models\DataHealthFinding;
 use App\Models\DataHealthRun;
 use App\Queries\DataHealthReport;
+use App\Services\ApprovalService;
 use App\Support\Staff;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -102,6 +105,11 @@ new class extends Component
         $check = $health->get($this->selectedKey($report) ?? '');
         abort_unless($check->audience() === Check::ISSUE && $this->acknowledging !== null, 403);
         $this->validate(['reason' => ['required', 'string', 'max:500']], ['reason.required' => 'Say why this is OK, for example "meter on order, due 20 Nov".']);
+        // A pattern in someone's own actions is for the other administrator to clear (as with approvals; with no
+        // other administrator, the one there is decides).
+        if ($check instanceof StaffPatterns && StaffPatterns::userOf($this->acknowledging) === $actor->id && ApprovalService::otherApprovers($actor)) {
+            throw ValidationException::withMessages(['reason' => 'This is about your own actions, so the other administrator decides whether it is OK.']);
+        }
 
         DataHealthAcknowledgement::query()->updateOrCreate(
             ['check_key' => $check->key(), 'record_id' => $this->acknowledging],

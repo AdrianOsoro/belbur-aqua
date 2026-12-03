@@ -25,7 +25,9 @@ use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
 use App\Queries\MeterHealthExport;
 use App\Queries\MeterHistoryExport;
+use App\Queries\StaffActionsExport;
 use App\Queries\TodayChecklist;
+use App\Services\AuditPatternService;
 use App\Services\BillCheckService;
 use App\Services\BillingPeriodService;
 use App\Services\BillReviewService;
@@ -146,6 +148,43 @@ Artisan::command('meters:find-patterns', function (MeterPatternService $patterns
     return 0;
 })->purpose('Look through meters\' billing histories for swapped digits, sustained drops and steady climbs');
 
+// Staff actions worth a look (readings lowered, credits, amounts under the approval limit, quick reversals, night
+// changes) with audit-patterns from belbur-aqua-rust, kept for the data health page (administrators only). Runs before
+// the nightly scan; optional (see config/data-health.php).
+Artisan::command('audit:find-patterns', function (AuditPatternService $patterns) {
+    if (! $patterns->installed()) {
+        $this->info('audit-patterns is not installed at '.$patterns->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('audit:find-patterns', function () use ($patterns) {
+        $kept = $patterns->run();
+        $this->info($summary = 'Staff actions: '.$kept.' worth a look.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Look across staff actions for patterns worth a look, for administrators');
+
+// What staff did in the app over the last 90 days (user ids and roles only), for audit-patterns.
+Artisan::command('audit:export-actions {--output= : File to write (default: standard output)}', function (StaffActionsExport $export) {
+    $path = $this->option('output');
+    $path = is_string($path) && $path !== '' ? $path : null;
+    $stream = $path === null ? STDOUT : @fopen($path, 'wb');
+    if ($stream === false) {
+        $this->error('Cannot write to '.$path.'.');
+
+        return 1;
+    }
+    $count = $export->write($stream);
+    if ($path !== null) {
+        fclose($stream);
+        $this->info('Wrote the actions of '.$count.' staff to '.$path.'. Look through them with: audit-patterns '.$path);
+    }
+
+    return 0;
+})->purpose('Export what staff did in the app over the last 90 days as JSON for audit-patterns');
 Artisan::command('ledger:seal', function (LedgerSealService $ledger) {
     if (! $ledger->installed()) {
         $this->info('ledger-seal is not installed at '.$ledger->binary().': nothing sealed.');
@@ -849,6 +888,7 @@ Artisan::command('system:alert', function () {
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 // Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
 // lasts a day and the next run of that task is skipped.
+Schedule::command('audit:find-patterns')->dailyAt('01:40')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 // The day's money records sealed late, after the day's payments; before the 02:00 data health scan shows findings.
 Schedule::command('ledger:seal')->dailyAt('23:30')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 

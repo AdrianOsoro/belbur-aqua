@@ -32,6 +32,10 @@ return [
     // months, run nightly before the scan (meters:find-patterns). Optional: without it, nothing is looked for.
     'meter_patterns_binary' => env('METER_PATTERNS_BINARY', base_path('bin/meter-patterns')),
 
+    // audit-patterns (belbur-aqua-rust): staff actions worth a look (readings lowered, credits, amounts under the
+    // approval limit, quick reversals, night changes), run nightly before the scan (audit:find-patterns).
+    // Optional: without it, nothing is looked for.
+    'audit_patterns_binary' => env('AUDIT_PATTERNS_BINARY', base_path('bin/audit-patterns')),
     // ledger-seal (belbur-aqua-rust): tamper-evident money records, nightly (ledger:seal); its fingerprint is
     // texted to the staff phones for system alerts. Optional: without it, nothing is sealed.
     'ledger_seal_binary' => env('LEDGER_SEAL_BINARY', base_path('bin/ledger-seal')),
