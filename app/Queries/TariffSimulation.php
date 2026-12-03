@@ -45,7 +45,7 @@ final class TariffSimulation
         return $bills;
     }
 
-    /** @return array{name: string, standing_fee: string, band_mode: string, minimum_charge: string|null, levies: list<array{name: string, percent: string}>, brackets: list<array{min: string, max: string|null, rate: string}>}|null */
+    /** @return array{name: string, standing_fee: string, band_mode: string, minimum_charge: string|null, early_discount_percent: string|null, early_discount_days: int|null, levies: list<array{name: string, percent: string}>, brackets: list<array{min: string, max: string|null, rate: string}>}|null */
     public function inForce(string $category): ?array
     {
         $today = ReadingRound::openMonth()->toDateString();
@@ -68,6 +68,9 @@ final class TariffSimulation
         return ['name' => (string) $tariff->name, 'standing_fee' => (string) $tariff->standing_fee,
             // The billing engine: how its bands charge and any minimum, so "Try a change" starts from them.
             'band_mode' => (string) $tariff->band_mode, 'minimum_charge' => $tariff->minimum_charge === null ? null : (string) $tariff->minimum_charge,
+            // (The bill calculator shows the discount on offer too.)
+            'early_discount_percent' => $tariff->early_discount_percent === null ? null : (string) $tariff->early_discount_percent,
+            'early_discount_days' => $tariff->early_discount_days,
             'levies' => array_values($tariff->levies->map(fn ($levy): array => ['name' => (string) $levy->name, 'percent' => (string) $levy->percent])->all()),
             'brackets' => $brackets];
     }
