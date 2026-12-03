@@ -38,6 +38,11 @@ new class extends Component
     /** A minimum charge a month in KES, or empty for none. */
     public string $minimumCharge = '';
 
+    /** An early payment discount: a percentage of the water charge, and the days after issue to pay in full ('' for none). */
+    public string $earlyDiscountPercent = '';
+
+    public string $earlyDiscountDays = '';
+
     /** @var list<array{name: string, percent: string}> levies, each a percentage of the water charge (at most five) */
     public array $levies = [];
 
@@ -184,6 +189,10 @@ new class extends Component
 
             'minimumCharge' => ['nullable', 'numeric', 'gt:0'],
 
+            'earlyDiscountPercent' => ['nullable', 'numeric', 'gt:0', 'max:100', 'required_with:earlyDiscountDays'],
+
+            'earlyDiscountDays' => ['nullable', 'integer', 'min:0', 'max:365', 'required_with:earlyDiscountPercent'],
+
             'levies' => ['array', 'max:5'],
 
             'levies.*.name' => ['nullable', 'string', 'max:60'],
@@ -216,6 +225,7 @@ new class extends Component
         ], [], [
             'effectiveFrom' => 'start date', 'dueDays' => 'days to pay', 'bandMode' => 'how the bands charge', 'minimumCharge' => 'minimum charge',
             'levies.*.name' => 'levy :position name', 'levies.*.percent' => 'levy :position percentage',
+            'earlyDiscountPercent' => 'early payment discount', 'earlyDiscountDays' => 'days to pay for the discount',
             'brackets.*.min_consumption' => 'band :position "From"',
             'brackets.*.max_consumption' => 'band :position "To"',
             'brackets.*.rate_per_m3' => 'band :position price',
@@ -253,9 +263,10 @@ new class extends Component
             Auth::user(),
         ];
         $minimum = $this->minimumCharge === '' ? null : $this->minimumCharge;
+        $discount = $this->earlyDiscountPercent === '' ? [null, null] : [$this->earlyDiscountPercent, (int) $this->earlyDiscountDays];
         $tariff = $this->supersedeId === ''
-            ? $service->create(...[...$arguments, $this->category, $this->bandMode, $minimum, $this->levies])
-            : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...[...$arguments, $this->bandMode, $minimum, $this->levies]);
+            ? $service->create(...[...$arguments, $this->category, $this->bandMode, $minimum, $this->levies, ...$discount])
+            : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...[...$arguments, $this->bandMode, $minimum, $this->levies, ...$discount]);
 
         $this->successMessage =
             "{$tariff->name} was created successfully.";
@@ -389,6 +400,7 @@ new class extends Component
                             <div class="mt-1 text-xs text-zinc-500">
                                 {{ $tariff->band_mode === 'STEPPED' ? 'Bands step by step' : 'Whole-band rates' }}@if ($tariff->minimum_charge !== null) · minimum <x-ui.money :amount="(string) $tariff->minimum_charge" /> a month @endif
                                 @foreach ($tariff->levies as $levy) · {{ $levy->name }} {{ \App\Support\Decimal::quantity((string) $levy->percent) }}% @endforeach
+                                @if ($tariff->early_discount_percent !== null) · {{ \App\Support\Decimal::quantity((string) $tariff->early_discount_percent) }}% off if paid within {{ $tariff->early_discount_days }} days @endif
                             </div>
 
                         </div>
@@ -519,6 +531,13 @@ new class extends Component
                         </flux:select>
                         <flux:input wire:model="minimumCharge" label="Minimum charge a month (KES, optional)" type="number" min="0" step="0.01"
                             description="A bill for less is topped up to this, shown as its own line." />
+                    </div>
+
+                    {{-- Early payment discount (billing engine, part 3): credited when a bill is paid in full in time. --}}
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <flux:input wire:model="earlyDiscountPercent" label="Early payment discount (% of the water charge, optional)" type="number" min="0" max="100" step="0.0001"
+                            description="Credited to the account when a bill is paid in full in time; taken back if that payment is reversed." />
+                        <flux:input wire:model="earlyDiscountDays" label="Days after the bill to pay in full" type="number" min="0" max="365" />
                     </div>
 
                     {{-- Levies (billing engine, part 2): each a percentage of the water charge, its own line on the bill. --}}
@@ -675,6 +694,7 @@ new class extends Component
                 <dt class="text-zinc-500">Standing fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standingFee) ? (string) $standingFee : '0')" /> a month</dd>
                 <dt class="text-zinc-500">Payment due</dt><dd>{{ $dueDays }} days after the bill</dd>
                 <dt class="text-zinc-500">Bands</dt><dd>{{ $bandMode === 'STEPPED' ? 'Step by step: each band charges only its own part' : 'All the water at the rate of the band it reaches' }}</dd>
+                <dt class="text-zinc-500">Early payment discount</dt><dd>@if (is_numeric($earlyDiscountPercent) && (float) $earlyDiscountPercent > 0){{ \App\Support\Decimal::quantity((string) $earlyDiscountPercent) }}% of the water charge if paid in full within {{ (int) $earlyDiscountDays }} days @else None @endif</dd>
                 <dt class="text-zinc-500">Levies</dt><dd>@php($named = array_filter($levies, fn ($l) => trim((string) ($l['name'] ?? '')) !== '')){{ $named === [] ? 'None' : implode(', ', array_map(fn ($l) => trim($l['name']).' '.(is_numeric($l['percent'] ?? null) ? \App\Support\Decimal::quantity((string) $l['percent']) : '?').'% of water', $named)) }}</dd>
                 <dt class="text-zinc-500">Minimum charge</dt><dd>@if (is_numeric($minimumCharge) && (float) $minimumCharge > 0)<x-ui.money :amount="\App\Support\Decimal::normalize((string) $minimumCharge)" /> a month @else None @endif</dd>
             </dl>

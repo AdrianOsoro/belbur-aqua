@@ -65,6 +65,9 @@
     #if bill.estimated [
       #v(4pt) *This bill is estimated* because your meter could not be read (#bill.estimate_basis). Your next actual meter reading will correct it: you will only ever pay for the water you really used.
     ]
+    #if bill.early_discount != none [
+      #v(4pt) *#bill.early_discount*
+    ]
     #if bill.paybill != none [
       #v(4pt) Pay by M-Pesa: Paybill *#bill.paybill*, Account *#bill.account*. Your customer number is *#bill.customer_number*.
     ]

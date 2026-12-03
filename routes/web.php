@@ -211,6 +211,9 @@ Route::middleware([
         'admin.billing.tariffs'
     )->name('billing.tariffs');
 
+    // What a bill would be for so much water, at the counter (worked out in the browser; nothing saved).
+    Route::livewire('/billing/calculator', 'admin.billing.bill-calculator')->name('billing.calculator');
+
     // Try a tariff change on the last months' real bills before making it (worked out in the browser).
     Route::livewire('/billing/tariffs/try', 'admin.billing.tariff-simulator')->name('billing.tariffs.try');
     Route::get('/billing/tariffs/try/data', function (Request $request, TariffSimulation $simulation) {

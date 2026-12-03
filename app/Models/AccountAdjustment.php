@@ -14,6 +14,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $operation_payload_hash
  * @property int|null $undoes_adjustment_id the hand-typed debit this credit undoes
  * @property int|null $waives_service_fee_id the new-service fee this credit waives
+ * @property int|null $bill_id the bill an early payment discount was earned on
+ * @property int|null $earned_by_payment_id the payment that completed that bill in time
  */
 class AccountAdjustment extends Model
 {
@@ -30,7 +32,14 @@ class AccountAdjustment extends Model
         'operation_payload_hash',
         'category',
         'refund_method',
+        'bill_id',
+        'earned_by_payment_id',
     ];
+
+    /** An early payment discount (credit), and its taking back (debit) when the payment that earned it is reversed. */
+    public const EARLY_DISCOUNT = 'EARLY_DISCOUNT';
+
+    public const EARLY_DISCOUNT_BACK = 'EARLY_DISCOUNT_BACK';
 
     protected function casts(): array
     {
