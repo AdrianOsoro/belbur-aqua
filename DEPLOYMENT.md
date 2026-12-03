@@ -397,6 +397,8 @@ Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer
 deploy/fetch-rust-tools.sh                 # all, at the pinned versions; or name some: deploy/fetch-rust-tools.sh bill-checker
 ```
 
+**Bill review** (`bill-review`, `BILL_REVIEW_BINARY`) also runs on its own once installed: each morning at 06:20 (after month-end's estimates), after *Estimate all*, and from *Check again* on the billing run, it ranks the open month's bills by the money at stake if they are wrong. The billing run lists them under *Bills worth checking first*, and *Bill texts to approve* marks their held texts and can show them riskiest first. It only orders and explains: nothing is held, sent or changed because of it. Without it both pages are as before.
+
 Each is checksum-checked and tried before it replaces anything in `bin/` (ignored by git, so deploys leave it). **System health → Rust tools** shows each one installed or not, its version against the pinned one, its mode, its last run, and for the two with a compare mode how often they agreed with PHP in the last 30 days (*Ready to switch to rust* after ten or more agreements and none against).
 
 ## 13. Text messages

@@ -27,6 +27,7 @@ use App\Queries\MeterHistoryExport;
 use App\Queries\TodayChecklist;
 use App\Services\BillCheckService;
 use App\Services\BillingPeriodService;
+use App\Services\BillReviewService;
 use App\Services\CollectionAgreementService;
 use App\Services\CollectionPriorityService;
 use App\Services\EstimationService;
@@ -244,6 +245,45 @@ Artisan::command('collections:prioritise', function (CollectionPriorityService $
 
     return 0;
 })->purpose('Order the customers due for disconnection by who to call first, with the reasons');
+
+// The month's bills ranked by what is at stake if they are wrong, with the reasons (bill-review from
+// belbur-aqua-rust), for the billing run and Bill texts to approve: the office checks the riskiest texts first.
+// Each morning, after month-end's estimates; also after Estimate all and from the billing run. Optional (see
+// config/billing.php): without the binary, nothing changes.
+Artisan::command('billing:review-bills {--month= : Billing month as YYYY-MM (default: the open month, and the one before while not closed)}', function (BillReviewService $reviews) {
+    $month = $this->option('month');
+    if (is_string($month) && $month !== '' && preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) !== 1) {
+        $this->error('--month must be a billing month such as 2026-10.');
+
+        return 1;
+    }
+    if (! $reviews->installed()) {
+        $this->info('bill-review is not installed at '.$reviews->binary().': nothing to do.');
+
+        return 0;
+    }
+    $months = is_string($month) && $month !== '' ? [CarbonImmutable::parse($month.'-01')] : $reviews->openMonths();
+    try {
+        Automation::run('billing:review-bills', function () use ($reviews, $months) {
+            $said = [];
+            foreach ($months as $period) {
+                $result = $reviews->run($period);
+                $said[] = $period->format('F Y').': '.($result['reviewed'] ?? 0).' bills reviewed, '.($result['flagged'] ?? 0).' worth checking first';
+            }
+            $this->info($summary = 'Bill review: '.($said === [] ? 'no open month.' : implode('; ', $said).'.'));
+
+            return $summary;
+        });
+    } catch (Throwable $failed) {
+        // (Logged as a failed run for System health; the month's last good review stays on the pages.)
+        report($failed);
+        $this->error($failed->getMessage());
+
+        return 1;
+    }
+
+    return 0;
+})->purpose('Rank the month\'s bills by what is at stake if they are wrong, so the riskiest are checked before their texts go out');
 
 Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     $run = $scanner->request();
@@ -742,6 +782,7 @@ Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::t
 Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 Schedule::command('billing:month-end')->dailyAt('06:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('billing:review-bills')->dailyAt('06:20')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('reconnections:advance')->everyTenMinutes()->withoutOverlapping(10);
 Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 

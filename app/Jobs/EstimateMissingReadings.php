@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\User;
+use App\Services\BillReviewService;
 use App\Services\EstimationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -30,6 +31,13 @@ class EstimateMissingReadings implements ShouldQueue
     public function handle(EstimationService $estimates): void
     {
         $result = $estimates->estimateMissing(CarbonImmutable::parse($this->month), User::query()->findOrFail($this->actorId));
+        // The bills just made are ranked now (bill-review, when installed), not at tomorrow morning's run: their texts
+        // may be approved today. Only an ordering: a failure is reported, and the estimates stand.
+        try {
+            app(BillReviewService::class)->runLogged(CarbonImmutable::parse($this->month));
+        } catch (Throwable $failed) {
+            report($failed);
+        }
         Cache::put(self::key($this->month), ['status' => 'finished', 'result' => $result, 'at' => now()->getTimestamp()], now()->addDay());
     }
 

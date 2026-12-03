@@ -21,6 +21,7 @@ final class RustTools
         'bill-checker' => ['purpose' => 'Works every bill out again, nightly', 'binary' => 'billing.bill_checker_binary', 'mode' => null, 'automation' => 'billing:check', 'compares' => false],
         'meter-patterns' => ['purpose' => 'Finds patterns in meter histories, nightly', 'binary' => 'data-health.meter_patterns_binary', 'mode' => null, 'automation' => 'meters:find-patterns', 'compares' => false],
         'collection-priority' => ['purpose' => 'Orders who to call first, each morning', 'binary' => 'billing.collection_priority_binary', 'mode' => null, 'automation' => 'collections:prioritise', 'compares' => false],
+        'bill-review' => ['purpose' => 'Ranks the month\'s bills to check before texts go out, each morning', 'binary' => 'billing.bill_review_binary', 'mode' => null, 'automation' => 'billing:review-bills', 'compares' => false],
     ];
 
     /** A comparison of a tool with its PHP original, for the agreement counts (kept 90 days). */
