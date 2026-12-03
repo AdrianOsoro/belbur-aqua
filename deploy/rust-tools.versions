@@ -10,3 +10,4 @@ statement-reconciler 0.2.0
 ledger-seal 0.1.0
 fuzzy-match 0.1.1
 report-xlsx 0.1.0
+receipt-verify 0.1.0

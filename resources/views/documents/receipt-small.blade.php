@@ -7,6 +7,8 @@
     $customer = $payment->customer;
     $money = fn (string $amount): string => 'KES '.\App\Support\Decimal::format($amount);
     $tz = config('app.business_timezone');
+    // Anyone can check the receipt with this (App\Support\ReceiptSignature); none without a signing key.
+    $qr = \App\Support\ReceiptSignature::qrSvg($payment);
 @endphp
 <!DOCTYPE html>
 <html lang="en">
@@ -89,6 +91,13 @@
         </div>
         <hr>
         <div class="row small"><span>Received by</span><span>{{ $payment->recordedBy?->name ?? '—' }}</span></div>
+        @if ($qr)
+            <hr>
+            <div class="c">
+                <div style="width:30mm;margin:0 auto">{!! $qr !!}</div>
+                <div class="small">Scan to check this receipt is genuine</div>
+            </div>
+        @endif
         <div class="c small" style="margin-top: 8px">Printed {{ now($tz)->format('j M Y, H:i') }}<br>Thank you</div>
     </main>
 </body>
