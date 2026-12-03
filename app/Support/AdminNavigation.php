@@ -72,6 +72,7 @@ final class AdminNavigation
                 ]),
                 self::item('admin.reports.finance', 'Financial reports', 'presentation-chart-line'),
                 self::item('admin.reports.water', 'Water statistics', 'chart-bar'),
+                self::item('admin.reports.wasreb', 'WASREB report', 'document-chart-bar'),
                 self::item('admin.reports.data-health', 'Data health', 'shield-check'),
             ]],
             ['label' => 'Administration', 'collapsible' => true, 'items' => [

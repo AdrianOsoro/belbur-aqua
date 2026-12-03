@@ -125,6 +125,9 @@ Route::middleware([
         'admin.reports.water-statistics'
     )->name('reports.water');
 
+    // WASREB's yearly performance indicators for a financial year, with the figures entered by hand.
+    Route::livewire('/reports/wasreb', 'admin.reports.wasreb')->name('reports.wasreb');
+
     Route::livewire(
         '/payments',
         'admin.payments.record-payment'
