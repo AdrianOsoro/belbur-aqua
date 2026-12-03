@@ -92,3 +92,34 @@ it('shows the check on its page', function () {
         ->assertSee('On the statement, not recorded (1)')
         ->assertSee('QK00000001');
 });
+
+it('uses the same report for every parser fixture in compare mode', function (string $path) {
+    $binary = getenv('MPESA_RECONCILER_BINARY');
+    if (! $binary || ! is_executable($binary)) {
+        $this->markTestSkipped('Set MPESA_RECONCILER_BINARY to the built statement-reconciler.');
+    }
+    config(['mpesa.statement.reconciler_binary' => $binary]);
+    $read = function (string $mode) use ($path) {
+        config(['mpesa.statement.reconciliation' => $mode]);
+        try {
+            return app(StatementReconciliation::class)->reconcile(new UploadedFile($path, 'statement.csv', test: true), $this->admin);
+        } catch (ValidationException $e) {
+            return $e->errors();
+        }
+    };
+    $php = $read('php');
+    expect($read('compare'))->toBe($php)->and($read('rust'))->toBe($php);
+    expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([true]);
+})->with(fn () => glob(__DIR__.'/../Fixtures/mpesa-statements/*.csv'));
+
+it('preserves the PHP report if the reconciler fails and records a comparison failure', function () {
+    config(['mpesa.statement.reconciler_binary' => '/no-such-directory/statement-reconciler']);
+    $file = ($this->statement)(['QK00000001,02-11-2026 08:15:00,x,Completed,0.05,,,']);
+    $service = app(StatementReconciliation::class);
+    $php = $service->reconcile($file, $this->admin);
+    foreach (['compare', 'rust'] as $mode) {
+        config(['mpesa.statement.reconciliation' => $mode]);
+        expect($service->reconcile($file, $this->admin))->toBe($php);
+    }
+    expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([false]);
+});

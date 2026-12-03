@@ -47,7 +47,7 @@ new #[Title('Check a statement')] class extends Component
 
     @if ($report)
         @php
-            $ok = $report['not_on_statement'] === [] && $report['not_recorded'] === [] && $report['amounts_differ'] === [] && $report['reversed_but_recorded'] === [];
+            $ok = $report['not_on_statement'] === [] && $report['not_recorded'] === [] && $report['amounts_differ'] === [] && $report['reversed_but_recorded'] === [] && $report['without_code'] === [];
         @endphp
         <section aria-labelledby="totals-heading" class="space-y-3">
             <h2 id="totals-heading" class="text-lg font-semibold">{{ \Carbon\Carbon::parse($report['from'])->format('j M Y') }} – {{ \Carbon\Carbon::parse($report['to'])->format('j M Y') }}</h2>
@@ -61,10 +61,10 @@ new #[Title('Check a statement')] class extends Component
         </section>
 
         @foreach ([
-            'not_on_statement' => ['Recorded, but not on the statement', 'M-Pesa payments with a code this statement never received: a mistyped code, cash entered as M-Pesa, or a code made up. Open each payment and check the code against the customer\'s M-Pesa message.'],
+            'not_on_statement' => ['Recorded, but not on the statement', 'These recorded payment codes do not appear on the uploaded statement. Open each payment and check the code against the customer\'s M-Pesa message.'],
             'not_recorded' => ['On the statement, not recorded', 'Money received with no payment recorded for it. Read the statement on the M-Pesa payments page to record it, or set it aside there if it is not a customer\'s.'],
             'amounts_differ' => ['Amounts differ', 'The payments recorded under the code add up to something else than the statement.'],
-            'reversed_but_recorded' => ['Reversed by M-Pesa, still recorded', 'M-Pesa took this money back, but the payment still counts. Reverse the payment.'],
+            'reversed_but_recorded' => ['Reversed by M-Pesa, still recorded', 'The statement shows a reversal for this code. Check the reversal and the recorded payment.'],
             'without_code' => ['M-Pesa payments without a code', 'Recorded as M-Pesa with no transaction code, so they cannot be checked against any statement. Add the code from the customer\'s message.'],
         ] as $key => [$heading, $explain])
             @if ($report[$key] !== [])

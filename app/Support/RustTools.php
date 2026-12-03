@@ -15,6 +15,7 @@ final class RustTools
 {
     /** @var array<string, array{purpose: string, binary: string, mode: string|null, automation: string|null, compares: bool}> */
     private const TOOLS = [
+        'statement-reconciler' => ['purpose' => 'Checks statements against recorded payments', 'binary' => 'mpesa.statement.reconciler_binary', 'mode' => 'mpesa.statement.reconciliation', 'automation' => null, 'compares' => true],
         'statement-reader' => ['purpose' => 'Reads M-Pesa and bank statements', 'binary' => 'mpesa.statement.rust_binary', 'mode' => 'mpesa.statement.reader', 'automation' => null, 'compares' => true],
         'customer-import-normalizer' => ['purpose' => 'Checks customer import rows', 'binary' => 'customer-imports.rust_normalizer_binary', 'mode' => 'customer-imports.normalizer', 'automation' => null, 'compares' => true],
         'bill-checker' => ['purpose' => 'Works every bill out again, nightly', 'binary' => 'billing.bill_checker_binary', 'mode' => null, 'automation' => 'billing:check', 'compares' => false],

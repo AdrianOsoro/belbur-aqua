@@ -25,6 +25,8 @@ return [
     'statement' => [
         'max_file_kb' => 5120,
         'max_rows' => 10000,
+        'reconciliation' => env('MPESA_RECONCILIATION', 'php'),
+        'reconciler_binary' => env('MPESA_RECONCILER_BINARY', base_path('bin/statement-reconciler')),
         // Which reader turns an uploaded statement into payments: php (the default), rust (the port in the
         // belbur-aqua-rust repo, installed by deploy/fetch-statement-reader.sh), or compare (both run,
         // PHP's answer is used, disagreements are logged). See DEPLOYMENT.md §12.

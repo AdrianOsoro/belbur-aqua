@@ -489,3 +489,9 @@ The other sections say how to do each step; this is the order, and what to do if
 | Many first bills are far too high | *Pause all texts* (Settings → Text messages) before anything is sent. Find the cause (usually opening readings), correct the readings: each bill and its waiting text are updated. Then send. |
 | A text went out with wrong figures | Correct the bill: the customer is texted the corrected figures once. |
 | The site or the queue stops | §14: System health says which; `sudo supervisorctl status belbur-queue`, `php artisan schedule:list`. |
+
+**M-Pesa statement reconciliation.** Set `MPESA_RECONCILIATION=compare` after installing the pinned
+`statement-reconciler`. PHP serves the report and System health counts agreements and disagreements.
+The log records differing field paths. After reviewing real comparisons, select `rust` to use its report.
+The default is `php`. If the tool fails in Rust mode, Laravel uses the PHP comparison. Both engines see
+the same ledger selection. Payer and account details are added in Laravel for display.

@@ -7,10 +7,13 @@ use App\Models\Payment;
 use App\Models\User;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\RustTools;
 use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -42,9 +45,17 @@ final class StatementReconciliation
         if (! in_array(strtolower($file->getClientOriginalExtension()), ['csv', 'txt'], true) || $file->getSize() > (int) config('mpesa.statement.max_file_kb', 5120) * 1024) {
             throw ValidationException::withMessages(['statement' => 'Upload the statement as a CSV file of at most 5 MB (in Excel: File → Save As → CSV).']);
         }
-        $statement = $this->reader->read((string) $file->getRealPath(), (int) config('mpesa.statement.max_rows', 10000));
+        $path = (string) $file->getRealPath();
+        try {
+            $statement = $this->reader->read($path, (int) config('mpesa.statement.max_rows', 10000));
 
-        return $this->compare($statement['rows'], $statement['reversals']);
+            return $this->compare($statement['rows'], $statement['reversals'], $path);
+        } catch (ValidationException $rejected) {
+            if (config('mpesa.statement.reconciliation') === 'compare') {
+                app(RustReconciliation::class)->compareRejection($path, $rejected);
+            }
+            throw $rejected;
+        }
     }
 
     /**
@@ -52,7 +63,7 @@ final class StatementReconciliation
      * @param  list<array{receipt: string, amount: string|null}>  $reversals
      * @return Reconciliation
      */
-    public function compare(array $rows, array $reversals): array
+    public function compare(array $rows, array $reversals, ?string $path = null): array
     {
         if ($rows === []) {
             throw ValidationException::withMessages(['statement' => 'The statement has no money received to check against.']);
@@ -85,6 +96,58 @@ final class StatementReconciliation
             ->whereIn(DB::raw("UPPER(REGEXP_REPLACE(transaction_reference, '\\s+', '', 'g'))"), $codes)->get();
         $payments = $inPeriod->concat($byCode)->unique('id');
 
+        // Receipts set aside on the M-Pesa page as not a customer's payment are not "missing".
+        $setAside = MpesaTransaction::query()->where('status', MpesaTransaction::IGNORED)
+            ->whereIn('trans_id', array_keys($received))->pluck('trans_id')->map(fn ($code) => self::code((string) $code))->flip();
+
+        $mode = config('mpesa.statement.reconciliation', 'php');
+        if ($path !== null && in_array($mode, ['compare', 'rust'], true)) {
+            $byId = $payments->keyBy('id');
+            $inPeriodIds = array_fill_keys($inPeriod->modelKeys(), true);
+            $known = $received + $reversed;
+            $aliases = [];
+            $ledger = [];
+            foreach ($payments as $payment) {
+                $code = self::code((string) $payment->transaction_reference);
+                // Free-form references can contain personal details. Only statement codes leave Laravel.
+                if ($code !== '' && ! array_key_exists($code, $known)) {
+                    $code = $aliases[$code] ??= '#'.count($aliases);
+                }
+                $ledger[] = ['id' => $payment->id, 'code' => $code, 'amount' => (string) $payment->amount, 'in_period' => isset($inPeriodIds[$payment->id])];
+            }
+            try {
+                $tool = app(RustReconciliation::class);
+                $rust = $tool->report($path, ['format' => 1, 'from' => $from, 'to' => $to, 'codes' => array_map('strval', $codes),
+                    'payments' => $ledger, 'ignored' => array_map('strval', $setAside->keys()->all())], $byId, $rows);
+                if ($mode === 'rust') {
+                    return $rust;
+                }
+            } catch (\Throwable $failure) {
+                Log::warning('Statement reconciliation used PHP.', ['reason' => $failure::class]);
+            }
+        }
+        $php = $this->phpReport($from, $to, $received, $reversed, $inPeriod, $payments, $setAside);
+        if ($path !== null && $mode === 'compare') {
+            $differences = isset($rust) ? ComparingStatementReader::differences($php, $rust) : ['tool unavailable or incompatible'];
+            RustTools::recordComparison('statement-reconciler', $differences === []);
+            if ($differences !== []) {
+                Log::warning('Statement reconciliations differ.', ['fields' => array_slice($differences, 0, 25)]);
+            }
+        }
+
+        return $php;
+    }
+
+    /**
+     * @param  array<string, array{amount:string,paid_at:CarbonImmutable,payer:?string,account:?string}>  $received
+     * @param  array<string, bool>  $reversed
+     * @param  Collection<int, Payment>  $inPeriod
+     * @param  Collection<int, Payment>  $payments
+     * @param  Collection<string, int|string>  $setAside
+     * @return Reconciliation
+     */
+    private function phpReport(string $from, string $to, array $received, array $reversed, Collection $inPeriod, Collection $payments, Collection $setAside): array
+    {
         $recordedByCode = [];
         $withoutCode = [];
         foreach ($payments as $payment) {
@@ -96,10 +159,6 @@ final class StatementReconciliation
             }
             $recordedByCode[$code][] = $payment;
         }
-        // Receipts set aside on the M-Pesa page as not a customer's payment are not "missing".
-        $setAside = MpesaTransaction::query()->where('status', MpesaTransaction::IGNORED)
-            ->whereIn('trans_id', array_keys($received))->pluck('trans_id')->map(fn ($code) => self::code((string) $code))->flip();
-
         $result = ['not_on_statement' => [], 'not_recorded' => [], 'amounts_differ' => [], 'reversed_but_recorded' => [], 'without_code' => []];
         foreach ($recordedByCode as $code => $list) {
             $total = array_reduce($list, fn (string $sum, Payment $p) => Decimal::add($sum, (string) $p->amount), '0.00');
@@ -131,13 +190,13 @@ final class StatementReconciliation
     }
 
     /** An M-Pesa code as written anywhere: "qk 1234 567x " → "QK1234567X". */
-    private static function code(string $reference): string
+    public static function code(string $reference): string
     {
         return strtoupper((string) preg_replace('/\s+/', '', $reference));
     }
 
     /** @return array{payment_id: int, payment_number: string, customer_id: int, amount: string, paid_at: string} */
-    private static function payment(Payment $payment): array
+    public static function payment(Payment $payment): array
     {
         return [
             'payment_id' => $payment->id, 'payment_number' => (string) $payment->payment_number, 'customer_id' => (int) $payment->customer_id,
