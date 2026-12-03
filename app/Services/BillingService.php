@@ -83,7 +83,7 @@ class BillingService
         return $bracket;
     }
 
-    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, water_bands: list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null, minimum_top_up: numeric-string, due_date: string} */
+    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, water_bands: list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null, minimum_top_up: numeric-string, levies: list<array{name: string, percent: numeric-string, amount: numeric-string}>|null, levies_total: numeric-string, due_date: string} */
     public function calculate(
         CarbonInterface $billingPeriod,
         string $previousReading,
@@ -107,7 +107,7 @@ class BillingService
      * not the top band for two months' water at once (about 40% more).
      *
      * @param  string|null  $standingFee  the standing fee per month (default: the tariff's)
-     * @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, water_bands: list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null, minimum_top_up: numeric-string}
+     * @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, water_bands: list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null, minimum_top_up: numeric-string, levies: list<array{name: string, percent: numeric-string, amount: numeric-string}>|null, levies_total: numeric-string}
      */
     public function calculateForTariff(
         TariffSchedule $tariff,
@@ -150,7 +150,16 @@ class BillingService
         $charged = Decimal::add($consumptionCharge, $standingFee);
         $minimum = $tariff->minimum_charge !== null ? Decimal::multiply((string) $tariff->minimum_charge, (string) $months) : '0.00';
         $topUp = Decimal::compare($minimum, $charged) > 0 ? Decimal::subtract($minimum, $charged) : '0.00';
-        $totalCharges = $this->nonNegativeDecimal(Decimal::add($charged, $topUp), 2);
+        // Levies (owner's choice, 3 Dec 2026): each a percentage of the water charge only (not the standing fee or a
+        // minimum top-up), to the cent, halves away from zero, as its own line.
+        $levies = [];
+        $leviesTotal = '0.00';
+        foreach ($tariff->levies as $levy) {
+            $amount = Decimal::normalize(bcdiv(bcmul($consumptionCharge, (string) $levy->percent, 6), '100', 8), 2);
+            $levies[] = ['name' => (string) $levy->name, 'percent' => Decimal::normalize((string) $levy->percent, 4), 'amount' => $amount];
+            $leviesTotal = Decimal::add($leviesTotal, $amount);
+        }
+        $totalCharges = $this->nonNegativeDecimal(Decimal::add(Decimal::add($charged, $topUp), $leviesTotal), 2);
 
         return [
             'tariff_schedule_id' => $tariff->id,
@@ -164,6 +173,8 @@ class BillingService
             'months_covered' => $months,
             'water_bands' => $bands,
             'minimum_top_up' => $this->nonNegativeDecimal($topUp, 2),
+            'levies' => $levies === [] ? null : $levies,
+            'levies_total' => $this->nonNegativeDecimal($leviesTotal, 2),
         ];
     }
 
@@ -390,6 +401,8 @@ class BillingService
                 'months_covered' => $result['months_covered'],
                 'water_bands' => $result['water_bands'],
                 'minimum_top_up' => $result['minimum_top_up'],
+                'levies' => $result['levies'],
+                'levies_total' => $result['levies_total'],
 
                 'due_date' => $result['due_date'],
                 'status' => Decimal::compare($result['total_charges'], '0.00') === 0 ? 'PAID' : BillStatus::Unpaid->value,

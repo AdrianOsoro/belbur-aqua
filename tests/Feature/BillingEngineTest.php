@@ -8,6 +8,7 @@ use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Queries\FinancialReports;
 use App\Queries\TariffSimulation;
 use App\Services\BillingService;
 use App\Services\MeterReadingCorrectionService;
@@ -33,8 +34,8 @@ beforeEach(function () {
         ['min_consumption' => '16', 'max_consumption' => '20.9999', 'rate_per_m3' => '195'],
         ['min_consumption' => '21', 'max_consumption' => null, 'rate_per_m3' => '225'],
     ];
-    $this->tariff = fn (string $mode = 'STEPPED', ?string $minimum = null, string $from = '2026-01-01') => app(TariffService::class)
-        ->create('Engine', Carbon::parse($from), null, '200', 15, $this->bands, $this->admin, 'DOMESTIC', $mode, $minimum);
+    $this->tariff = fn (string $mode = 'STEPPED', ?string $minimum = null, string $from = '2026-01-01', array $levies = []) => app(TariffService::class)
+        ->create('Engine', Carbon::parse($from), null, '200', 15, $this->bands, $this->admin, 'DOMESTIC', $mode, $minimum, $levies);
     $this->charge = fn (TariffSchedule $tariff, string $used, int $months = 1) => app(BillingService::class)
         ->calculateForTariff($tariff, '100', (string) (100 + (float) $used), null, $months);
 });
@@ -161,4 +162,78 @@ it('starts Try a change from the tariff in force, with its band mode and minimum
 
     expect(app(TariffSimulation::class)->inForce('DOMESTIC'))
         ->toMatchArray(['band_mode' => 'STEPPED', 'minimum_charge' => '300.00']);
+});
+
+// Part 2: levies, each a percentage of the water charge only, as its own line.
+
+it('charges each levy as a percentage of the water charge, to the cent, on its own line', function () {
+    $tariff = ($this->tariff)('STEPPED', null, '2026-01-01', [['name' => 'Sewerage levy', 'percent' => '10'], ['name' => 'Conservation levy', 'percent' => '2.5']]);
+    $bill = ($this->charge)($tariff, '15');
+
+    // Water 2,075.00: 10% = 207.50; 2.5% = 51.875, halves away from zero, 51.88. Not on the 200 standing fee.
+    expect($bill['levies'])->toBe([
+        ['name' => 'Sewerage levy', 'percent' => '10.0000', 'amount' => '207.50'],
+        ['name' => 'Conservation levy', 'percent' => '2.5000', 'amount' => '51.88'],
+    ])->and($bill['levies_total'])->toBe('259.38')->and($bill['total_charges'])->toBe('2534.38');
+});
+
+it('leaves levies off the standing fee and the minimum top-up', function () {
+    $tariff = ($this->tariff)('WHOLE', '300', '2026-01-01', [['name' => 'Sewerage levy', 'percent' => '10']]);
+    // 0.5 m³ × 95 = 47.50 + 200 = 247.50, topped up by 52.50 to 300; the levy is 10% of 47.50 only: 4.75.
+    $bill = ($this->charge)($tariff, '0.5');
+    expect($bill['minimum_top_up'])->toBe('52.50')->and($bill['levies_total'])->toBe('4.75')->and($bill['total_charges'])->toBe('304.75');
+});
+
+it('adds no levies on a tariff without them', function () {
+    $plain = ($this->charge)(($this->tariff)('WHOLE'), '15');
+
+    expect($plain['levies'])->toBeNull()->and($plain['levies_total'])->toBe('0.00')->and($plain['total_charges'])->toBe('2825.00');
+});
+
+it('refuses more than five levies, a levy named twice, and a levy of 0% or over 100%, and drops empty rows', function () {
+    $levy = fn (string $name, string $percent = '5') => ['name' => $name, 'percent' => $percent];
+    expect(fn () => ($this->tariff)('WHOLE', null, '2026-01-01', array_map($levy, ['A', 'B', 'C', 'D', 'E', 'F'])))->toThrow(ValidationException::class, 'at most five')
+        ->and(fn () => ($this->tariff)('WHOLE', null, '2026-01-01', [$levy('Sewerage'), $levy('sewerage')]))->toThrow(ValidationException::class, 'its own name')
+        ->and(fn () => ($this->tariff)('WHOLE', null, '2026-01-01', [$levy('Sewerage', '0')]))->toThrow(ValidationException::class, 'more than 0%')
+        ->and(fn () => ($this->tariff)('WHOLE', null, '2026-01-01', [$levy('Sewerage', '100.0001')]))->toThrow(ValidationException::class, 'at most 100%');
+    $tariff = ($this->tariff)('WHOLE', null, '2026-01-01', [['name' => '', 'percent' => ''], $levy('Sewerage', '7.5')]);
+    expect($tariff->levies->map->only(['name', 'percent', 'position'])->all())->toBe([['name' => 'Sewerage', 'percent' => '7.5000', 'position' => 1]]);
+});
+
+it('keeps, prints, checks and recalculates a real bill\'s levies, and reports them by month', function () {
+    ($this->tariff)('STEPPED', null, '2026-01-01', [['name' => 'Sewerage levy', 'percent' => '10']]);
+    $customer = Customer::create(['customer_number' => 'ENG-3', 'name' => 'Engine Three', 'status' => 'ACTIVE']);
+    $connection = Connection::create(['connection_number' => 'ENG-CON-3', 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+    $meter = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'ENG-M-3', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-01-01', 'initial_reading' => '100.0000', 'created_by' => $this->admin->id]);
+    // 8 m³: water 910.00, levy 91.00, + 200 standing.
+    $bill = app(ReadingService::class)->record($meter, Carbon::parse('2026-10-01'), Carbon::parse('2026-10-28'), '108', $this->admin);
+    expect($bill->levies_total)->toBe('91.00')->and($bill->total_charges)->toBe('1201.00');
+    expect(BillPrintout::of(['bill' => $bill, 'paid' => '0.00', 'outstanding' => '1201.00', 'accountBalance' => '1201.00'])['levies'])
+        ->toBe([['line' => 'Sewerage levy (10% of the water charge)', 'amount' => 'KES 91.00']]);
+
+    $check = app(DataHealth::class)->get('bill_reading_mismatch');
+    expect($check->query()->count())->toBe(0);
+    // A levy amount altered, or a levy dropped, is a fault.
+    $bill->update(['levies' => [['name' => 'Sewerage levy', 'percent' => '10.0000', 'amount' => '90.00']], 'levies_total' => '90.00', 'total_charges' => '1200.00']);
+    expect($check->query()->pluck('record_id')->all())->toBe([$bill->id]);
+    $bill->update(['levies' => null, 'levies_total' => '0.00', 'total_charges' => '1110.00']);
+    expect($check->query()->pluck('record_id')->all())->toBe([$bill->id]);
+
+    // A correction works the levy out again (and puts it back): 10 m³ = 380 + 375 + 465 = 1,220; levy 122.
+    app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '110', $this->admin, 'Misread dial');
+    $bill = Bill::query()->findOrFail($bill->id);
+    expect($bill->levies_total)->toBe('122.00')->and($bill->total_charges)->toBe('1542.00')->and($check->query()->count())->toBe(0);
+
+    // The finance report: the month's water bills, of which levies.
+    $month = collect(app(FinancialReports::class)->billingAndCollections(1))->last();
+    expect($month['levies'])->toBe('122.00')->and($month['water'])->toBe('1542.00');
+});
+
+it('adds levies on the Tariffs page', function () {
+    Livewire\Livewire::actingAs($this->admin)->test('admin.billing.tariffs')
+        ->set('name', 'Levied 2027')->set('effectiveFrom', '2027-01-01')
+        ->call('addLevy')->set('levies.0.name', 'Sewerage levy')->set('levies.0.percent', '10')
+        ->call('createTariff')->assertHasNoErrors()->assertSee('Sewerage levy 10%');
+    expect(TariffSchedule::query()->where('name', 'Levied 2027')->sole()->levies->pluck('name')->all())->toBe(['Sewerage levy']);
 });

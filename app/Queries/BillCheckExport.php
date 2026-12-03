@@ -16,16 +16,17 @@ use Illuminate\Support\Facades\DB;
  * Only what the calculation uses, and identifiers: no names, phone numbers or payments. Numbers are the
  * stored decimal strings ("12.0000", "150.00"), never floats, so nothing is rounded on the way out.
  *
- * Format 3 (format 2 had no band_mode, minimum_charge, water_bands or minimum_top_up: a step-by-step or
- * topped-up bill must not reach a checker that would call it wrong, so the format changed; format 1 had no
- * issued_on, due_date, revised, previous_billing_period, reading_cutoff_day or connections):
- *   {"format": 3, "exported_at", "period": "2026-11"|null, "reading_cutoff_day",
+ * Format 4 (format 3 had no levies; format 2 had no band_mode, minimum_charge, water_bands or minimum_top_up:
+ * a bill with something new must not reach a checker that would call it wrong, so the format changes each time;
+ * format 1 had no issued_on, due_date, revised, previous_billing_period, reading_cutoff_day or connections):
+ *   {"format": 4, "exported_at", "period": "2026-11"|null, "reading_cutoff_day",
  *    "tariffs": [{id, name, category, effective_from, effective_to, standing_fee, due_days, band_mode ("WHOLE" or
- *                 "STEPPED"), minimum_charge (null or a decimal a month),
+ *                 "STEPPED"), minimum_charge (null or a decimal a month), levies: [{name, percent}] in bill order,
  *                 brackets: [{min_consumption, max_consumption, rate_per_m3}]}],
  *    "bills": [{id, bill_number, connection_id, tariff_category, billing_period, tariff_schedule_id,
  *               previous_reading, current_reading, consumption, rate_per_m3, consumption_charge,
- *               standing_fee, minimum_top_up, water_bands ([{from, to, m3, rate, charge}] or null), total_charges,
+ *               standing_fee, minimum_top_up, water_bands ([{from, to, m3, rate, charge}] or null),
+ *               levies ([{name, percent, amount}] or null), levies_total, total_charges,
  *               months_covered, issued_on, due_date, revised, previous_billing_period}],
  *    "connections": [{id, connected_at, first_meter: {installed_at, initial_reading_on, created_on}|null,
  *                     status_events: [{kind, date}]}]}
@@ -38,7 +39,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class BillCheckExport
 {
-    public const FORMAT = 3;
+    public const FORMAT = 4;
 
     /** @return array{format: int, exported_at: string, period: string|null, tariffs: list<array<string, mixed>>} */
     public function header(?CarbonInterface $period): array
@@ -54,6 +55,11 @@ final class BillCheckExport
             ];
         }
 
+        $levies = [];
+        foreach (DB::table('tariff_levies')->orderBy('tariff_schedule_id')->orderBy('position')->get(['tariff_schedule_id', 'name', 'percent']) as $levy) {
+            $levies[(int) $levy->tariff_schedule_id][] = ['name' => (string) $levy->name, 'percent' => (string) $levy->percent];
+        }
+
         $tariffs = DB::table('tariff_schedules')->orderBy('id')
             ->get(['id', 'name', 'category', 'effective_from', 'effective_to', 'standing_fee', 'due_days', 'band_mode', 'minimum_charge'])
             ->map(fn (object $tariff): array => [
@@ -66,6 +72,7 @@ final class BillCheckExport
                 'due_days' => (int) $tariff->due_days,
                 'band_mode' => (string) $tariff->band_mode,
                 'minimum_charge' => $tariff->minimum_charge === null ? null : (string) $tariff->minimum_charge,
+                'levies' => $levies[(int) $tariff->id] ?? [],
                 'brackets' => $brackets[(int) $tariff->id] ?? [],
             ])->all();
 
@@ -91,7 +98,7 @@ final class BillCheckExport
                 'bills.id', 'bills.bill_number', 'bills.connection_id', 'connections.tariff_category', 'bills.billing_period',
                 'bills.tariff_schedule_id', 'bills.previous_reading', 'bills.current_reading', 'bills.consumption',
                 'bills.rate_per_m3', 'bills.consumption_charge', 'bills.standing_fee', 'bills.total_charges', 'bills.months_covered',
-                'bills.minimum_top_up', 'bills.water_bands',
+                'bills.minimum_top_up', 'bills.water_bands', 'bills.levies', 'bills.levies_total',
                 'bills.created_at', 'bills.due_date',
             ])
             ->selectRaw('EXISTS (SELECT 1 FROM bill_revisions v WHERE v.bill_id = bills.id) AS revised')
@@ -119,6 +126,8 @@ final class BillCheckExport
                 'minimum_top_up' => (string) $bill->minimum_top_up,
                 // The stored bands as they are (strings, as the app wrote them), for the checker to work out again.
                 'water_bands' => $bill->water_bands === null ? null : json_decode((string) $bill->water_bands, true, flags: JSON_THROW_ON_ERROR),
+                'levies' => $bill->levies === null ? null : json_decode((string) $bill->levies, true, flags: JSON_THROW_ON_ERROR),
+                'levies_total' => (string) $bill->levies_total,
                 'total_charges' => (string) $bill->total_charges,
                 'months_covered' => (int) $bill->months_covered,
                 // The business day it was made (created_at is UTC): its due date counts from then.

@@ -18,7 +18,10 @@ class TariffService
 {
     private const PERIOD_OVERLAP_MESSAGE = 'This tariff period overlaps an existing tariff schedule.';
 
-    /** @param array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}> $brackets */
+    /**
+     * @param  array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}>  $brackets
+     * @param  array<int, array{name?: string|null, percent?: string|int|float|null}>  $levies
+     */
     public function create(
         string $name,
         CarbonInterface $effectiveFrom,
@@ -30,6 +33,7 @@ class TariffService
         string $category = 'DOMESTIC',
         string $bandMode = TariffSchedule::WHOLE,
         ?string $minimumCharge = null,
+        array $levies = [],
     ): TariffSchedule {
         if (! array_key_exists($category, TariffSchedule::CATEGORIES)) {
             throw ValidationException::withMessages(['category' => 'Choose a customer category.']);
@@ -42,6 +46,7 @@ class TariffService
         if ($minimumCharge !== null && Decimal::compare($minimumCharge, '0') <= 0) {
             throw ValidationException::withMessages(['minimumCharge' => 'A minimum charge must be more than 0, or left empty for none.']);
         }
+        $levies = $this->levies($levies);
         try {
             return DB::transaction(function () use (
                 $category,
@@ -53,7 +58,8 @@ class TariffService
                 $brackets,
                 $createdBy,
                 $bandMode,
-                $minimumCharge
+                $minimumCharge,
+                $levies
             ) {
                 $createdBy = Staff::admin($createdBy);
                 $name = trim($name);
@@ -166,7 +172,11 @@ class TariffService
                     ]);
                 }
 
-                return $tariff->load('brackets');
+                foreach ($levies as $position => $levy) {
+                    $tariff->levies()->create(['name' => $levy['name'], 'percent' => $levy['percent'], 'position' => $position + 1]);
+                }
+
+                return $tariff->load(['brackets', 'levies']);
             });
         } catch (QueryException $exception) {
             // The transaction (or nested savepoint) has already been rolled back.
@@ -191,6 +201,7 @@ class TariffService
      * A repeated request is rejected after locking the now-closed predecessor.
      *
      * @param  array<int, array{min_consumption?: string|int|float, max_consumption?: string|int|float|null, rate_per_m3?: string|int|float}>  $brackets
+     * @param  array<int, array{name?: string|null, percent?: string|int|float|null}>  $levies
      */
     public function supersede(
         TariffSchedule $ongoing,
@@ -203,8 +214,9 @@ class TariffService
         User $createdBy,
         string $bandMode = TariffSchedule::WHOLE,
         ?string $minimumCharge = null,
+        array $levies = [],
     ): TariffSchedule {
-        return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy, $bandMode, $minimumCharge) {
+        return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy, $bandMode, $minimumCharge, $levies) {
             $actor = Staff::admin($createdBy);
 
             $previous = TariffSchedule::query()->whereKey($ongoing->id)->lockForUpdate()->firstOrFail();
@@ -234,8 +246,46 @@ class TariffService
 
             // All successor validation and overlap handling use the ordinary creation path.
             // Any failure rolls back both this end date and the nested creation savepoint.
-            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category, $bandMode, $minimumCharge);
+            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category, $bandMode, $minimumCharge, $levies);
         });
+    }
+
+    /**
+     * A tariff's levies (the billing engine, part 2): at most five, each named once, each more than 0% and at most
+     * 100% of the water charge, in the order given (the order the bill prints them). Rows left wholly empty are
+     * dropped.
+     *
+     * @param  array<int, array{name?: string|null, percent?: string|int|float|null}>  $levies
+     * @return list<array{name: string, percent: string}>
+     */
+    private function levies(array $levies): array
+    {
+        $clean = [];
+        $names = [];
+        foreach (array_values($levies) as $index => $levy) {
+            $name = trim((string) ($levy['name'] ?? ''));
+            $percent = trim((string) ($levy['percent'] ?? ''));
+            if ($name === '' && $percent === '') {
+                continue;
+            }
+            if ($name === '' || mb_strlen($name) > 60) {
+                throw ValidationException::withMessages(["levies.{$index}.name" => 'Give each levy a name of at most 60 characters, such as "Sewerage levy".']);
+            }
+            $percent = $this->decimal($percent, 4, "levies.{$index}.percent");
+            if (Decimal::compare($percent, '0', 4) <= 0 || Decimal::compare($percent, '100', 4) > 0) {
+                throw ValidationException::withMessages(["levies.{$index}.percent" => 'A levy is more than 0% and at most 100% of the water charge.']);
+            }
+            if (in_array(mb_strtolower($name), $names, true)) {
+                throw ValidationException::withMessages(["levies.{$index}.name" => 'Each levy needs its own name.']);
+            }
+            $names[] = mb_strtolower($name);
+            $clean[] = ['name' => $name, 'percent' => $percent];
+        }
+        if (count($clean) > 5) {
+            throw ValidationException::withMessages(['levies' => 'A tariff can have at most five levies.']);
+        }
+
+        return $clean;
     }
 
     /**
