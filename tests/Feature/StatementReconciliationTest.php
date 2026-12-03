@@ -92,3 +92,87 @@ it('shows the check on its page', function () {
         ->assertSee('On the statement, not recorded (1)')
         ->assertSee('QK00000001');
 });
+
+it('uses the same report for every parser fixture in compare mode', function (string $path) {
+    $binary = getenv('MPESA_RECONCILER_BINARY');
+    if (! $binary || ! is_executable($binary)) {
+        $this->markTestSkipped('Set MPESA_RECONCILER_BINARY to the built statement-reconciler.');
+    }
+    config(['mpesa.statement.reconciler_binary' => $binary]);
+    $read = function (string $mode) use ($path) {
+        config(['mpesa.statement.reconciliation' => $mode]);
+        try {
+            return app(StatementReconciliation::class)->reconcile(new UploadedFile($path, 'statement.csv', test: true), $this->admin);
+        } catch (ValidationException $e) {
+            return $e->errors();
+        }
+    };
+    $php = $read('php');
+    expect($read('compare'))->toBe($php)->and($read('rust'))->toBe($php);
+    expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([true]);
+})->with(fn () => glob(__DIR__.'/../Fixtures/mpesa-statements/*.csv'));
+
+it('preserves the PHP report if the reconciler fails and records a comparison failure', function () {
+    config(['mpesa.statement.reconciler_binary' => '/no-such-directory/statement-reconciler']);
+    $file = ($this->statement)(['QK00000001,02-11-2026 08:15:00,x,Completed,0.05,,,']);
+    $service = app(StatementReconciliation::class);
+    $php = $service->reconcile($file, $this->admin);
+    foreach (['compare', 'rust'] as $mode) {
+        config(['mpesa.statement.reconciliation' => $mode]);
+        expect($service->reconcile($file, $this->admin))->toBe($php);
+    }
+    expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([false]);
+});
+
+it('agrees across all three modes for a mixed ledger, including payments matched outside the period or method', function () {
+    $binary = getenv('MPESA_RECONCILER_BINARY');
+    if (! $binary || ! is_executable($binary)) {
+        $this->markTestSkipped('Set MPESA_RECONCILER_BINARY to the built statement-reconciler.');
+    }
+    config(['mpesa.statement.reconciler_binary' => $binary]);
+    ($this->pay)('500.00', 'QK00000001', '2026-11-02 09:00');
+    DB::table('payments')->where('transaction_reference', 'QK00000001')->update(['transaction_reference' => ' qk000 00001 ']);
+    ($this->pay)('210.00', 'QK00000002', '2026-10-25 09:00'); // Matches by code, outside the total.
+    ($this->pay)('88.00', 'QK00000003', '2026-11-02 10:00', 'BANK');
+    ($this->pay)('19.75', 'QK00000004', '2026-11-03 10:00');
+    ($this->pay)('51.00', 'QK00000005', '2026-11-03 11:00');
+    ($this->pay)('15.00', 'QK00000006', '2026-11-03 12:00');
+    DB::table('payments')->where('transaction_reference', 'QK00000006')->update(['transaction_reference' => 'manual note']);
+    ($this->pay)('9.00', 'QK00000007', '2026-11-03 13:00');
+    DB::table('payments')->where('transaction_reference', 'QK00000007')->update(['transaction_reference' => null]);
+    ($this->pay)('60.00', 'QK00000008', '2026-10-15 11:00'); // Neither in period nor named.
+    MpesaTransaction::query()->create(['trans_id' => 'QK00000009', 'source' => 'STATEMENT', 'amount' => '6.00', 'paid_at' => '2026-11-03 08:00:00+00', 'status' => MpesaTransaction::IGNORED]);
+    $file = ($this->statement)([
+        'QK00000001,02-11-2026 09:00:00,Pay Bill,Completed,500.00,,,',
+        'QK00000002,02-11-2026 10:00:00,Pay Bill,Completed,210.00,,,',
+        'QK00000003,02-11-2026 11:00:00,Pay Bill,Completed,88.00,,,',
+        'QK00000004,03-11-2026 10:00:00,Pay Bill,Completed,19.74,,,',
+        'QK00000005,03-11-2026 11:00:00,Pay Bill,Completed,51.00,,,',
+        'QK00000009,03-11-2026 12:00:00,Pay Bill,Completed,6.00,,,',
+        'QK0000000A,03-11-2026 13:00:00,Pay Bill,Completed,7.00,,,',
+        'QK00000020,04-11-2026 09:00:00,Reversal for QK00000005,Completed,,-51.00,,',
+    ]);
+    $service = app(StatementReconciliation::class);
+    config(['mpesa.statement.reconciliation' => 'php']);
+    $php = $service->reconcile($file, $this->admin);
+    expect($php['recorded_total'])->toBe('594.75')->and($php['recorded_count'])->toBe(5)
+        ->and(array_column($php['not_on_statement'], 'reference'))->toBe(['MANUALNOTE'])
+        ->and(array_column($php['not_recorded'], 'receipt'))->toBe(['QK0000000A'])
+        ->and(array_column($php['amounts_differ'], 'receipt'))->toBe(['QK00000004'])
+        ->and(array_column($php['reversed_but_recorded'], 'receipt'))->toBe(['QK00000005'])
+        ->and(array_column($php['without_code'], 'amount'))->toBe(['9.00']);
+    foreach (['compare', 'rust'] as $mode) {
+        config(['mpesa.statement.reconciliation' => $mode]);
+        expect($service->reconcile($file, $this->admin))->toBe($php);
+    }
+    expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([true]);
+});
+
+it('does not say everything matches when the only discrepancy is a payment without a code', function () {
+    ($this->pay)('5.00', 'QK00000001', '2026-11-02 10:00');
+    ($this->pay)('9.00', 'QK00000002', '2026-11-02 11:00');
+    DB::table('payments')->where('transaction_reference', 'QK00000002')->update(['transaction_reference' => null]);
+    Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
+        ->set('statement', ($this->statement)(['QK00000001,02-11-2026 10:00:00,Pay Bill,Completed,5.00,,,']))
+        ->call('check')->assertHasNoErrors()->assertSee('M-Pesa payments without a code (1)')->assertDontSee('Everything matches');
+});
