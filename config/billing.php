@@ -97,4 +97,8 @@ return [
     // Typst (a typesetter written in Rust), for a month's bills as one PDF made on the server. Optional: without
     // it, bills are printed from the browser in parts, as before (deploy/fetch-typst.sh installs it).
     'typst_binary' => env('TYPST_BINARY', base_path('bin/typst')),
+
+    // report-xlsx (belbur-aqua-rust): Excel workbooks of reports (Download Excel beside the CSV buttons).
+    // Optional: without it, the button is not shown and the CSV works as before.
+    'report_xlsx_binary' => env('REPORT_XLSX_BINARY', base_path('bin/report-xlsx')),
 ];

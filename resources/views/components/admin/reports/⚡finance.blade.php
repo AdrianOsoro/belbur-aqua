@@ -55,6 +55,27 @@ new #[Title('Financial reports')] class extends Component
         });
     }
 
+    public function exportAgedExcel(\App\Queries\ReportWorkbooks $workbooks): ?StreamedResponse
+    {
+        return $this->excel('aged-debt-'.BusinessDate::today()->toDateString().'.xlsx', $workbooks->agedDebt($this->search, $this->sort));
+    }
+
+    public function exportCollectionsExcel(\App\Queries\ReportWorkbooks $workbooks): ?StreamedResponse
+    {
+        return $this->excel('billing-and-collections-'.BusinessDate::today()->format('Y-m').'.xlsx', $workbooks->billingAndCollections(in_array($this->months, [6, 12, 24], true) ? $this->months : 12));
+    }
+
+    /** @param  array{title: string, period: string, about: list<string>, sheets: list<array<string, mixed>>}  $report */
+    private function excel(string $filename, array $report): ?StreamedResponse
+    {
+        $download = \App\Support\ReportXlsx::download($filename, $report, \Illuminate\Support\Facades\Auth::user());
+        if ($download === null) {
+            $this->dispatch('toast', type: 'error', message: 'The Excel file could not be made. The CSV export still works.');
+        }
+
+        return $download;
+    }
+
     /** @return array<string, mixed> */
     public function with(FinancialReports $reports): array
     {
@@ -107,6 +128,9 @@ new #[Title('Financial reports')] class extends Component
                 <flux:select.option value="oldest">Oldest debt first</flux:select.option>
             </flux:select>
             <flux:button icon="arrow-down-tray" wire:click="exportAged">Export CSV</flux:button>
+            @if (\App\Support\ReportXlsx::installed())
+                <flux:button icon="table-cells" wire:click="exportAgedExcel">Download Excel</flux:button>
+            @endif
         </div>
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
@@ -139,6 +163,9 @@ new #[Title('Financial reports')] class extends Component
                 <flux:select.option value="24">Last 24 months</flux:select.option>
             </flux:select>
             <flux:button icon="arrow-down-tray" wire:click="exportCollections">Export CSV</flux:button>
+            @if (\App\Support\ReportXlsx::installed())
+                <flux:button icon="table-cells" wire:click="exportCollectionsExcel">Download Excel</flux:button>
+            @endif
         </div>
         <flux:text>Billed: water bills by the month they were issued (a September bill issued in October counts in October), plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month, less payments reversed in it. Bills paid: of that month's water bills, the share paid so far (bills go out at the end of the month, so most are paid in the next one); "so far" until all of them are past their due date.</flux:text>
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
