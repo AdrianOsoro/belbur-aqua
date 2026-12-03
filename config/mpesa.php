@@ -22,6 +22,11 @@ return [
         'system_user_email' => env('MPESA_SYSTEM_USER_EMAIL', 'mpesa-automatic@belbur.invalid'),
     ],
 
+    // fuzzy-match (belbur-aqua-rust): the customers an unmatched payment most likely belongs to, shown on the M-Pesa
+    // page as suggestions, and customer records that are probably one person (data health). Run hourly 07:00-19:00
+    // and at 01:40 (mpesa:find-likely-matches). Optional: without it, the page shows only its own suggestions, as before.
+    'fuzzy_match_binary' => env('FUZZY_MATCH_BINARY', base_path('bin/fuzzy-match')),
+
     'statement' => [
         'max_file_kb' => 5120,
         'max_rows' => 10000,

@@ -178,3 +178,14 @@ it('offers explicit superseding and keeps independent creation available in the 
         ->assertSet('supersedeId', '');
     expect($this->old->fresh()->effective_to->toDateString())->toBe('2026-10-31');
 });
+
+it('says which tariff is in the way, and to supersede it, when a new one would overlap', function () {
+    // The owner's case: a tariff with no end date covers every month to come, so a new one from a later month
+    // must supersede it (it used to say only "This tariff period overlaps an existing tariff schedule").
+    $page = Livewire::actingAs($this->admin)->test('admin.billing.tariffs')
+        ->set('name', 'Demo tariff')->set('effectiveFrom', '2028-03-01')
+        ->call('createTariff')->assertHasErrors('effectiveFrom');
+
+    expect($page->errors()->first('effectiveFrom'))->toBe('Original already applies to domestic bills from '.$this->old->effective_from->format('F Y')
+        .' with no end date. To start a new tariff in March 2028, choose "Supersede Original" at the top of this form: Original then ends in February 2028.');
+});

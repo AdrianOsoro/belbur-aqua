@@ -54,6 +54,9 @@
             @if ($p['minimum_line'])
                 <tr><td>{{ $p['minimum_line'] }}</td><td class="num">{{ $p['minimum_top_up'] }}</td></tr>
             @endif
+            @foreach ($p['levies'] as $levy)
+                <tr><td>{{ $levy['line'] }}</td><td class="num">{{ $levy['amount'] }}</td></tr>
+            @endforeach
             <tr class="total"><td>Bill total</td><td class="num">{{ $p['bill_total'] }}</td></tr>
             <tr><td>Paid towards this bill</td><td class="num">{{ $p['paid'] }}</td></tr>
             @if ($p['credit_covers'] !== null)
