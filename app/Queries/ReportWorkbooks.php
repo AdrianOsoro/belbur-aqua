@@ -66,7 +66,7 @@ final class ReportWorkbooks
     {
         $rows = [];
         foreach ($this->reports->billingAndCollections($months) as $row) {
-            $rows[] = [$row['month']->format('F Y'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'],
+            $rows[] = [$row['month']->format('F Y'), $row['water'], $row['levies'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'],
                 $row['billsPaid'], $row['billsDue'] ? 'Yes' : 'No, so far', $row['partial'] ? 'Yes' : 'No'];
         }
         $first = $rows[0][0] ?? null;
@@ -77,12 +77,13 @@ final class ReportWorkbooks
             'period' => $first !== null && $first !== $end ? $first.' to '.$end.' (to '.BusinessDate::today()->format('j F Y').')' : $end,
             'about' => [
                 'Billed: water bills by the month they were issued (a September bill issued in October counts in October), plus reconnection and new-service fees and debit adjustments, less billing corrections (opening balances are not new billing).',
+                'Of which levies: the part of the water bills that is levies (a percentage of the water charge set on the tariff). It is already in water bills issued, so it is not added again in total billed.',
                 'Collected: payments received in that month, less payments reversed in it.',
                 'Water bills paid: of that month\'s water bills, the share paid so far. Bills go out at the end of the month, so most are paid in the next one; the share is "so far" until all of them are past their due date.',
                 'The last month is not over yet: its figures will still grow.',
             ],
             'sheets' => [['name' => 'Billing and collections', 'columns' => [
-                self::text('Month'), self::money('Water bills issued', total: true), self::money('Fees', total: true),
+                self::text('Month'), self::money('Water bills issued', total: true), self::money('Of which levies', total: true), self::money('Fees', total: true),
                 self::money('Adjustments', total: true), self::money('Total billed', total: true), self::money('Collected', total: true),
                 ['header' => 'Water bills paid', 'type' => 'percent', 'decimals' => 1], self::text('Bills all past due'), self::text('Month not over'),
             ], 'rows' => $rows]],

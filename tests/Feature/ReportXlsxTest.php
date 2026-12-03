@@ -146,7 +146,7 @@ function excelReports(): array
             'spec' => fn () => app(ReportWorkbooks::class)->agedDebt(), 'map' => []],
         'billing and collections' => ['component' => 'admin.reports.finance', 'set' => ['tab' => 'collections'], 'csv' => 'exportCollections', 'excel' => 'exportCollectionsExcel', 'file' => 'billing-and-collections-2026-11.xlsx',
             'spec' => fn () => app(ReportWorkbooks::class)->billingAndCollections(12),
-            'map' => [0 => $month, 6 => fn (string $v): ?string => $v === '' ? null : $v, 7 => fn (string $v): string => $v === 'yes' ? 'Yes' : 'No, so far', 8 => $yesNo]],
+            'map' => [0 => $month, 7 => fn (string $v): ?string => $v === '' ? null : $v, 8 => fn (string $v): string => $v === 'yes' ? 'Yes' : 'No, so far', 9 => $yesNo]],
         'the month\'s bills' => ['component' => 'admin.billing.billing-run', 'set' => ['month' => '2026-10'], 'csv' => 'exportBills', 'excel' => 'exportBillsExcel', 'file' => 'bills-2026-10.xlsx',
             'spec' => fn () => app(ReportWorkbooks::class)->monthBills(CarbonImmutable::parse('2026-10-01')),
             'map' => [6 => $month, 10 => $yesNo]],
