@@ -20,6 +20,8 @@ use Illuminate\Support\Carbon;
  * @property numeric-string $total_charges
  * @property numeric-string $minimum_top_up
  * @property numeric-string $levies_total
+ * @property numeric-string|null $early_discount_amount
+ * @property Carbon|null $early_discount_by
  * @property list<array{name: string, percent: numeric-string, amount: numeric-string}>|null $levies
  * @property list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null $water_bands
  */
@@ -49,6 +51,8 @@ class Bill extends Model
         'minimum_top_up',
         'levies',
         'levies_total',
+        'early_discount_amount',
+        'early_discount_by',
     ];
 
     protected function casts(): array
@@ -69,6 +73,9 @@ class Bill extends Model
             // The tariff's levies it charged: [{name, percent, amount}] (null when the tariff had none).
             'levies' => 'array',
             'levies_total' => 'decimal:2',
+            // The early payment discount it offers, and by when it must be paid in full to earn it (none: null).
+            'early_discount_amount' => 'decimal:2',
+            'early_discount_by' => 'date',
         ];
     }
 

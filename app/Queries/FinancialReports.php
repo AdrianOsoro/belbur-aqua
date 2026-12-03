@@ -4,6 +4,7 @@ namespace App\Queries;
 
 use App\Enums\AdjustmentType;
 use App\Enums\BillStatus;
+use App\Models\AccountAdjustment;
 use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -145,7 +146,9 @@ final class FinancialReports
         // up, and go-live opening credits are not billing. A 5,000 debit then its 5,000 correction added 5,000.
         $adjustments = DB::table('account_adjustments')
             ->where(fn ($q) => $q->where(fn ($q) => $q->where('type', AdjustmentType::DebitAdjustment->value)->where(fn ($q) => $q->whereNull('category')->orWhere('category', '<>', 'REFUND')))
-                ->orWhere(fn ($q) => $q->where('type', AdjustmentType::CreditAdjustment->value)->whereNull('category')->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%'))))
+                ->orWhere(fn ($q) => $q->where('type', AdjustmentType::CreditAdjustment->value)->whereNull('category')->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', 'not like', 'CUTOVER-%')))
+                // An early payment discount gives billing back (and its taking back, a debit, bills it again).
+                ->orWhere(fn ($q) => $q->where('type', AdjustmentType::CreditAdjustment->value)->where('category', AccountAdjustment::EARLY_DISCOUNT)))
             ->where('adjustment_date', '>=', $from)
             ->selectRaw("date_trunc('month', adjustment_date)::date AS month, SUM(CASE WHEN type = 'CREDIT_ADJUSTMENT' THEN -amount ELSE amount END) AS amount")->groupByRaw('1');
         // Payments are UTC instants; months are Nairobi calendar months. As in the accountant's month journal

@@ -57,6 +57,8 @@ class PaymentReversalService
                 $this->returnToMpesaReview($released, $shareReason);
                 filled($released->transaction_reference) && MpesaPayments::recheckRecorded((string) $released->transaction_reference, $shareReason);
                 $this->payments->reallocateOldestFirst($customer, $actor, 'payment '.$released->payment_number.' was reversed');
+                // An early payment discount this payment earned goes with it, if its bill is no longer paid in full.
+                app(EarlyPaymentDiscounts::class)->withdrawFor($share, $actor, 'payment '.$released->payment_number.' was reversed');
                 app(ReconnectionService::class)->withdrawIneligibleApprovals($customer, $actor, 'payment '.$released->payment_number.' was reversed');
                 ActivityLog::record('reversed', $released, ['reversal_reason' => [null, $shareReason]], 'Payment reversed: '.$shareReason);
                 $share->id === $payment->id && $reversed = $released;
@@ -115,6 +117,7 @@ class PaymentReversalService
             $isSplitShare = $this->splitShares($payment)->count() > 1;
             $original = $this->release($payment, $from, $actor, 'Moved to '.$to->customer_number.': '.$reason);
             $this->payments->reallocateOldestFirst($from, $actor, 'payment '.$original->payment_number.' was moved to another customer');
+            app(EarlyPaymentDiscounts::class)->withdrawFor($original, $actor, 'payment '.$original->payment_number.' was moved to another customer');
             app(ReconnectionService::class)->withdrawIneligibleApprovals($from, $actor, 'payment '.$original->payment_number.' was moved to another customer');
 
             $moved = $this->payments->recordAndAllocate(
