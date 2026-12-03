@@ -1,6 +1,7 @@
 <?php
 
 use App\Health\DataHealth;
+use App\Models\AccountAdjustment;
 use App\Models\ApprovalRequest;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -20,6 +21,7 @@ use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Services\TariffService;
 use App\Support\Staff;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -129,6 +131,19 @@ it('counts an estimate trued up by recording a reading as such, not as a choice 
 
     $export = app(StaffActionsExport::class)->build();
     expect(collect($export['corrections'])->map(fn ($c) => [$c['kind'], $c['by']])->all())->toBe([['estimate_true_up', $this->bob->id]]);
+});
+
+it('leaves out early payment discounts, which are earned by paying, not given by the one who recorded the payment', function () {
+    // 2% of the water charge off when paid in full within 7 days (TariffService, as the tariff page makes it),
+    // in place of the flat tariff.
+    TariffSchedule::query()->update(['effective_to' => '2025-12-31']);
+    app(TariffService::class)->create('Discount', Carbon::parse('2026-01-01'), null, '0', 15,
+        [['min_consumption' => '0', 'max_consumption' => null, 'rate_per_m3' => '100']], $this->alice, 'DOMESTIC', 'WHOLE', null, [], '2', 7);
+    $customer = ($this->customer)('1015', $this->alice);
+    app(PaymentService::class)->recordAndAllocate($customer, null, '1500.00', 'CASH', CarbonImmutable::parse('2026-11-20 10:00', 'Africa/Nairobi'), $this->bob, 'RCPT-9');
+    expect(AccountAdjustment::query()->where('category', AccountAdjustment::EARLY_DISCOUNT)->where('created_by', $this->bob->id)->count())->toBe(1);
+
+    expect(app(StaffActionsExport::class)->build()['adjustments'])->toBe([]);
 });
 
 it('keeps what audit-patterns found and shows it to administrators with the names, replacing the last run', function () {

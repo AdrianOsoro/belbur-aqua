@@ -2,12 +2,12 @@
 
 namespace App\Queries;
 
+use App\Models\AccountAdjustment;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * What staff did through the app over the last WINDOW_DAYS days, for audit-patterns (belbur-aqua-rust,
@@ -175,10 +175,9 @@ final class StaffActionsExport
             ->selectRaw('a.id, a.created_by, ar.requested_by, a.type, a.category, customer.customer_number,
                 CAST(ROUND(a.amount * 100) AS BIGINT) AS cents, '.self::local('a.created_at', false).' AS at', [BusinessDate::timezone()])
             ->orderBy('a.id');
-        // An early-payment discount (when that feature is in) is earned by paying, not given by anyone.
-        if (Schema::hasColumn('account_adjustments', 'earned_by_payment_id')) {
-            $query->whereNull('a.earned_by_payment_id');
-        }
+        // An early-payment discount (and taking it back) is earned by paying in time, not given by anyone: it is
+        // written in the name of whoever recorded the payment, so counting it would make a cashier look generous.
+        $query->where(fn ($q) => $q->whereNull('a.category')->orWhereNotIn('a.category', [AccountAdjustment::EARLY_DISCOUNT, AccountAdjustment::EARLY_DISCOUNT_BACK]));
         $this->within($query, 'a.created_at', false);
 
         return array_values($query->get()->map(fn (\stdClass $a): array => [
