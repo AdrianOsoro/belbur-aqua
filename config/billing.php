@@ -97,4 +97,15 @@ return [
     // Typst (a typesetter written in Rust), for a month's bills as one PDF made on the server. Optional: without
     // it, bills are printed from the browser in parts, as before (deploy/fetch-typst.sh installs it).
     'typst_binary' => env('TYPST_BINARY', base_path('bin/typst')),
+
+    // Receipts anyone can check: a QR code on each receipt with an Ed25519 signature over its facts, checked on
+    // the public /verify page in the browser (App\Support\ReceiptSignature). `key` is the secret: make one with
+    // `php artisan receipts:make-key`; without it receipts print as before, with no QR code. After changing the
+    // key, list the old public key under `retired_public_keys` (comma-separated) so receipts already printed
+    // still check. `verify_binary`: receipt-verify (belbur-aqua-rust), the same check for staff and auditors.
+    'receipt_signing' => [
+        'key' => env('RECEIPT_SIGNING_KEY'),
+        'retired_public_keys' => env('RECEIPT_RETIRED_PUBLIC_KEYS', ''),
+        'verify_binary' => env('RECEIPT_VERIFY_BINARY', base_path('bin/receipt-verify')),
+    ],
 ];

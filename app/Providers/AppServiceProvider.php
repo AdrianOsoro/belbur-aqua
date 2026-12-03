@@ -85,7 +85,8 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\Validator::resolver(fn ($translator, $data, $rules, $messages, $attributes) => new Validator($translator, $data, $rules, $messages, $attributes));
 
         // Calls from outside services, each counted on its own (routes/web.php).
-        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30] as $name => $perMinute) {
+        // receipt-verify: the public receipt check (a person scanning receipts one by one never comes near it).
+        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30, 'receipt-verify' => 60] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)->by($name.'|'.$request->ip()));
         }
 

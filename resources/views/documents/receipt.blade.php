@@ -3,6 +3,8 @@
 @php
     $customer = $payment->customer;
     $money = fn (string $amount): string => 'KES '.\App\Support\Decimal::format($amount);
+    // Anyone can check the receipt with this (App\Support\ReceiptSignature); none without a signing key.
+    $qr = \App\Support\ReceiptSignature::qrSvg($payment);
 @endphp
 
 @section('title', 'Payment receipt')
@@ -72,4 +74,14 @@
         @else settled
         @endif
     </div>
+
+    @if ($qr)
+        <div class="receipt-check" style="display:flex;gap:14px;align-items:center;margin-top:18px">
+            <div style="width:30mm;flex:none">{!! $qr !!}</div>
+            <div class="muted" style="font-size:12px">
+                <strong>Scan to check this receipt is genuine.</strong> The page that opens shows the receipt number, amount,
+                date paid and customer number that {{ config('billing.business.name') }} signed. If they differ from this paper, it has been changed.
+            </div>
+        </div>
+    @endif
 @endsection

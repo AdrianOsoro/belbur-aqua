@@ -23,6 +23,8 @@ final class RustTools
         'fuzzy-match' => ['purpose' => 'Suggests whose unmatched payments are, and finds likely duplicate customers, hourly', 'binary' => 'mpesa.fuzzy_match_binary', 'mode' => null, 'automation' => 'mpesa:find-likely-matches', 'compares' => false],
         'collection-priority' => ['purpose' => 'Orders who to call first, each morning', 'binary' => 'billing.collection_priority_binary', 'mode' => null, 'automation' => 'collections:prioritise', 'compares' => false],
         'ledger-seal' => ['purpose' => 'Seals the money records nightly; texts the fingerprint', 'binary' => 'data-health.ledger_seal_binary', 'mode' => null, 'automation' => 'ledger:seal', 'compares' => false],
+        // Run by hand (the app signs receipts itself; the public page checks them in the browser).
+        'receipt-verify' => ['purpose' => 'Checks a receipt\'s QR code, for staff and auditors', 'binary' => 'billing.receipt_signing.verify_binary', 'mode' => null, 'automation' => null, 'compares' => false],
     ];
 
     /** A comparison of a tool with its PHP original, for the agreement counts (kept 90 days). */
@@ -38,7 +40,7 @@ final class RustTools
     }
 
     /**
-     * @return list<array{tool: string, purpose: string, installed: bool, version: string|null, pinned: string|null, mode: string|null,
+     * @return list<array{tool: string, purpose: string, installed: bool, version: string|null, pinned: string|null, mode: string|null, by_hand: bool,
      *     last_run: object{started_at: CarbonImmutable, finished_at: ?CarbonImmutable, failed: bool, summary: ?string}|null,
      *     agreed: int|null, disagreed: int|null}>
      */
@@ -63,6 +65,7 @@ final class RustTools
                 'version' => $installed && is_file($versionFile) ? trim((string) file_get_contents($versionFile)) : null,
                 'pinned' => $pinned[$tool] ?? null,
                 'mode' => $about['mode'] !== null ? (string) config($about['mode']) : null,
+                'by_hand' => $about['mode'] === null && $about['automation'] === null,
                 'last_run' => $about['automation'] !== null ? ($runs[$about['automation']] ?? null) : null,
                 'agreed' => $about['compares'] ? (int) ($count->agreed ?? 0) : null,
                 'disagreed' => $about['compares'] ? (int) ($count->disagreed ?? 0) : null,
