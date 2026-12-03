@@ -28,6 +28,7 @@ use App\Queries\MeterHistoryExport;
 use App\Queries\TodayChecklist;
 use App\Services\BillCheckService;
 use App\Services\BillingPeriodService;
+use App\Services\BillReviewService;
 use App\Services\CollectionAgreementService;
 use App\Services\CollectionPriorityService;
 use App\Services\EstimationService;
@@ -50,6 +51,7 @@ use App\Support\Csv;
 use App\Support\CustomerNumber;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
+use App\Support\ReceiptSignature;
 use App\Support\Staff;
 use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
@@ -323,6 +325,45 @@ Artisan::command('collections:prioritise', function (CollectionPriorityService $
 
     return 0;
 })->purpose('Order the customers due for disconnection by who to call first, with the reasons');
+
+// The month's bills ranked by what is at stake if they are wrong, with the reasons (bill-review from
+// belbur-aqua-rust), for the billing run and Bill texts to approve: the office checks the riskiest texts first.
+// Each morning, after month-end's estimates; also after Estimate all and from the billing run. Optional (see
+// config/billing.php): without the binary, nothing changes.
+Artisan::command('billing:review-bills {--month= : Billing month as YYYY-MM (default: the open month, and the one before while not closed)}', function (BillReviewService $reviews) {
+    $month = $this->option('month');
+    if (is_string($month) && $month !== '' && preg_match('/\A\d{4}-(0[1-9]|1[0-2])\z/', $month) !== 1) {
+        $this->error('--month must be a billing month such as 2026-10.');
+
+        return 1;
+    }
+    if (! $reviews->installed()) {
+        $this->info('bill-review is not installed at '.$reviews->binary().': nothing to do.');
+
+        return 0;
+    }
+    $months = is_string($month) && $month !== '' ? [CarbonImmutable::parse($month.'-01')] : $reviews->openMonths();
+    try {
+        Automation::run('billing:review-bills', function () use ($reviews, $months) {
+            $said = [];
+            foreach ($months as $period) {
+                $result = $reviews->run($period);
+                $said[] = $period->format('F Y').': '.($result['reviewed'] ?? 0).' bills reviewed, '.($result['flagged'] ?? 0).' worth checking first';
+            }
+            $this->info($summary = 'Bill review: '.($said === [] ? 'no open month.' : implode('; ', $said).'.'));
+
+            return $summary;
+        });
+    } catch (Throwable $failed) {
+        // (Logged as a failed run for System health; the month's last good review stays on the pages.)
+        report($failed);
+        $this->error($failed->getMessage());
+
+        return 1;
+    }
+
+    return 0;
+})->purpose('Rank the month\'s bills by what is at stake if they are wrong, so the riskiest are checked before their texts go out');
 
 Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     $run = $scanner->request();
@@ -830,6 +871,7 @@ Schedule::command('sms:collections')->dailyAt('09:00')->timezone(BusinessDate::t
 Schedule::command('jobs:recurring')->dailyAt('06:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 Schedule::command('admin:digest')->dailyAt('07:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 Schedule::command('billing:month-end')->dailyAt('06:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
+Schedule::command('billing:review-bills')->dailyAt('06:20')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('reconnections:advance')->everyTenMinutes()->withoutOverlapping(10);
 Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 
@@ -847,3 +889,26 @@ Schedule::call(function () {
 })->dailyAt('03:00')->timezone(BusinessDate::timezone())->name('prune-expired-cache')->withoutOverlapping(60);
 Schedule::command('queue:prune-failed --hours=720')->dailyAt('03:10')->timezone(BusinessDate::timezone());
 Schedule::command('auth:clear-resets')->dailyAt('03:15')->timezone(BusinessDate::timezone());
+
+// Receipts anyone can check (App\Support\ReceiptSignature): a new signing key, printed for .env and never
+// written anywhere by this command, so the secret only lives where the owner puts it.
+Artisan::command('receipts:make-key', function () {
+    $key = ReceiptSignature::makeKey();
+    $current = ReceiptSignature::publicKey();
+    $retired = array_values(array_filter(array_map('trim', explode(',', (string) config('billing.receipt_signing.retired_public_keys')))));
+    $this->line('Put these lines in .env (keep RECEIPT_SIGNING_KEY secret: whoever has it can make receipts that check as genuine):');
+    $this->newLine();
+    $this->line('RECEIPT_SIGNING_KEY='.$key['secret']);
+    if ($current !== null) {
+        // Receipts already printed were signed with the current key: keep accepting it, or they all show "cannot confirm".
+        $this->line('RECEIPT_RETIRED_PUBLIC_KEYS='.implode(',', array_unique([...$retired, $current])));
+    }
+    $this->newLine();
+    $this->line('Then run php artisan config:cache (if the config is cached). The public key, shown on /verify and in System health:');
+    $this->line($key['public'].' (key id '.ReceiptSignature::keyId($key['public']).')');
+    if ($current !== null) {
+        $this->warn('This replaces the key in use ('.ReceiptSignature::keyId($current).'). Only change it if the old one may have leaked or the owner asked.');
+    }
+
+    return 0;
+})->purpose('Make a key for signing receipts (prints the .env lines; changes nothing)');

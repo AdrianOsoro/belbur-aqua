@@ -32,6 +32,10 @@ new #[Title('Bill texts to approve')] class extends Component
     #[Url]
     public string $search = '';
 
+    /** "risk": the texts bill-review marked worth checking first come first, riskiest first; otherwise street order. */
+    #[Url]
+    public string $order = '';
+
     /** One group of BillTextInbox::GROUPS (fix, ready, waiting, check), or every text. */
     #[Url]
     public string $show = '';
@@ -71,7 +75,7 @@ new #[Title('Bill texts to approve')] class extends Component
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['month', 'zone', 'search', 'show'], true)) {
+        if (in_array($property, ['month', 'zone', 'search', 'show', 'order'], true)) {
             $this->resetPage('inboxPage');
             $this->selected = [];
         }
@@ -310,12 +314,14 @@ new #[Title('Bill texts to approve')] class extends Component
             $this->month = '';
         }
         $show = in_array($this->show, BillTextInbox::GROUPS, true) ? $this->show : '';
-        $texts = \App\Support\Paging::within($this, fn () => $inbox->paginate($this->month, $this->zone, $this->search, group: $show), 'inboxPage');
+        $texts = \App\Support\Paging::within($this, fn () => $inbox->paginate($this->month, $this->zone, $this->search, group: $show, riskFirst: $this->order === 'risk'), 'inboxPage');
 
         return [
             'texts' => $texts,
             'total' => $this->held()->count(),
             'inView' => count($inbox->ids($this->month, $this->zone, $this->search)),
+            // Texts bill-review marked worth checking first (none without it, and the page is as before).
+            'marked' => $inbox->markedCount($this->month, $this->zone, $this->search),
             'groups' => $groups = $inbox->groupCounts($this->month, $this->zone, $this->search),
             'normal' => $groups['ready'],
             // Texts not sent by their bill's due date are dropped: the first deadline in view.
@@ -404,6 +410,20 @@ new #[Title('Bill texts to approve')] class extends Component
         </div>
     </div>
 
+    @if ($marked > 0)
+        {{-- bill-review ranked the month's bills by the money at stake if wrong: these are the ones to look at first. --}}
+        <x-ui.notice variant="info">
+            {{ number_format($marked) }} {{ $marked === 1 ? 'text here is' : 'texts here are' }} marked <strong>worth checking first</strong>: compared with the customer's own earlier bills and similar customers in the zone, the most money is at stake if {{ $marked === 1 ? 'its bill is' : 'their bills are' }} wrong.
+            <x-slot:actions>
+                @if ($order === 'risk')
+                    <flux:button size="sm" variant="ghost" wire:click="$set('order', '')">Street order</flux:button>
+                @else
+                    <flux:button size="sm" wire:click="$set('order', 'risk')">Riskiest first</flux:button>
+                @endif
+            </x-slot:actions>
+        </x-ui.notice>
+    @endif
+
     @if ($total === 0)
         <x-ui.empty title="All done: no bill texts are waiting for approval.">Bills that look unusual appear here when they are issued.</x-ui.empty>
     @else
@@ -455,6 +475,12 @@ new #[Title('Bill texts to approve')] class extends Component
                             <td data-label="Bill" class="whitespace-nowrap text-right"><div><x-ui.money :amount="(string) $text->total_charges" /><span class="block text-xs text-zinc-500">{{ \Carbon\Carbon::parse($text->billing_period)->format('M Y') }}</span></div></td>
                             {{-- (Wraps: one long check kept the row's Send and menu off-screen at desktop width.) --}}
                             <td data-label="Check" class="min-w-48 max-w-72 !whitespace-normal"><div>
+                                @if ($text->review_rank !== null)
+                                    <span class="mb-1 block text-xs font-semibold text-red-800">Worth checking first · <x-ui.money :amount="(string) $text->review_at_stake" whole /> at stake</span>
+                                    @foreach ($text->review_reasons as $reason)
+                                        <span class="mb-1 block text-xs text-zinc-700">{{ $reason['detail'] ?? '' }}</span>
+                                    @endforeach
+                                @endif
                                 @if ($confirmed)
                                     <span class="block text-xs font-medium text-green-700">Confirmed by a second reading.</span>
                                     <span class="mt-1 block text-xs text-zinc-600">{{ $text->reread }}</span>

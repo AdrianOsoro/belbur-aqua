@@ -94,7 +94,26 @@ return [
     // with the reasons, each morning (collections:prioritise). Optional: without it, the list is by amount.
     'collection_priority_binary' => env('COLLECTION_PRIORITY_BINARY', base_path('bin/collection-priority')),
 
+    // bill-review (belbur-aqua-rust): ranks the month's bills by what is at stake if they are wrong, with the
+    // reasons, so the office checks the riskiest before bill texts go out (billing:review-bills, nightly and after
+    // estimating). Optional: without it, the billing run and Bill texts are as before.
+    'bill_review_binary' => env('BILL_REVIEW_BINARY', base_path('bin/bill-review')),
+
     // Typst (a typesetter written in Rust), for a month's bills as one PDF made on the server. Optional: without
     // it, bills are printed from the browser in parts, as before (deploy/fetch-typst.sh installs it).
     'typst_binary' => env('TYPST_BINARY', base_path('bin/typst')),
+
+    // report-xlsx (belbur-aqua-rust): Excel workbooks of reports (Download Excel beside the CSV buttons).
+    // Optional: without it, the button is not shown and the CSV works as before.
+    'report_xlsx_binary' => env('REPORT_XLSX_BINARY', base_path('bin/report-xlsx')),
+    // Receipts anyone can check: a QR code on each receipt with an Ed25519 signature over its facts, checked on
+    // the public /verify page in the browser (App\Support\ReceiptSignature). `key` is the secret: make one with
+    // `php artisan receipts:make-key`; without it receipts print as before, with no QR code. After changing the
+    // key, list the old public key under `retired_public_keys` (comma-separated) so receipts already printed
+    // still check. `verify_binary`: receipt-verify (belbur-aqua-rust), the same check for staff and auditors.
+    'receipt_signing' => [
+        'key' => env('RECEIPT_SIGNING_KEY'),
+        'retired_public_keys' => env('RECEIPT_RETIRED_PUBLIC_KEYS', ''),
+        'verify_binary' => env('RECEIPT_VERIFY_BINARY', base_path('bin/receipt-verify')),
+    ],
 ];
