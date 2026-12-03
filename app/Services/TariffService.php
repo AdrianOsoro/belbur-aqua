@@ -34,6 +34,8 @@ class TariffService
         string $bandMode = TariffSchedule::WHOLE,
         ?string $minimumCharge = null,
         array $levies = [],
+        ?string $earlyDiscountPercent = null,
+        ?int $earlyDiscountDays = null,
     ): TariffSchedule {
         if (! array_key_exists($category, TariffSchedule::CATEGORIES)) {
             throw ValidationException::withMessages(['category' => 'Choose a customer category.']);
@@ -47,6 +49,18 @@ class TariffService
             throw ValidationException::withMessages(['minimumCharge' => 'A minimum charge must be more than 0, or left empty for none.']);
         }
         $levies = $this->levies($levies);
+        // An early payment discount (billing engine, part 3): a percentage of the water charge back when the bill is
+        // paid in full within so many days of being issued. Both or neither.
+        $earlyDiscountPercent = $earlyDiscountPercent === null || trim($earlyDiscountPercent) === '' ? null : $this->decimal($earlyDiscountPercent, 4, 'earlyDiscountPercent');
+        if (($earlyDiscountPercent === null) !== ($earlyDiscountDays === null)) {
+            throw ValidationException::withMessages(['earlyDiscountPercent' => 'An early payment discount needs both a percentage and the days to pay in full, or neither.']);
+        }
+        if ($earlyDiscountPercent !== null && (Decimal::compare($earlyDiscountPercent, '0', 4) <= 0 || Decimal::compare($earlyDiscountPercent, '100', 4) > 0)) {
+            throw ValidationException::withMessages(['earlyDiscountPercent' => 'An early payment discount is more than 0% and at most 100% of the water charge.']);
+        }
+        if ($earlyDiscountDays !== null && ($earlyDiscountDays < 0 || $earlyDiscountDays > 365)) {
+            throw ValidationException::withMessages(['earlyDiscountDays' => 'The days to pay in full for the discount are 0 to 365.']);
+        }
         try {
             return DB::transaction(function () use (
                 $category,
@@ -59,7 +73,9 @@ class TariffService
                 $createdBy,
                 $bandMode,
                 $minimumCharge,
-                $levies
+                $levies,
+                $earlyDiscountPercent,
+                $earlyDiscountDays
             ) {
                 $createdBy = Staff::admin($createdBy);
                 $name = trim($name);
@@ -150,6 +166,8 @@ class TariffService
                 $tariff = TariffSchedule::create([
                     'band_mode' => $bandMode,
                     'minimum_charge' => $minimumCharge,
+                    'early_discount_percent' => $earlyDiscountPercent,
+                    'early_discount_days' => $earlyDiscountDays,
                     'name' => $name,
                     'effective_from' => $effectiveFrom->toDateString(),
                     'effective_to' => $effectiveTo?->toDateString(),
@@ -214,8 +232,10 @@ class TariffService
         string $bandMode = TariffSchedule::WHOLE,
         ?string $minimumCharge = null,
         array $levies = [],
+        ?string $earlyDiscountPercent = null,
+        ?int $earlyDiscountDays = null,
     ): TariffSchedule {
-        return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy, $bandMode, $minimumCharge, $levies) {
+        return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy, $bandMode, $minimumCharge, $levies, $earlyDiscountPercent, $earlyDiscountDays) {
             $actor = Staff::admin($createdBy);
 
             $previous = TariffSchedule::query()->whereKey($ongoing->id)->lockForUpdate()->firstOrFail();
@@ -245,7 +265,7 @@ class TariffService
 
             // All successor validation and overlap handling use the ordinary creation path.
             // Any failure rolls back both this end date and the nested creation savepoint.
-            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category, $bandMode, $minimumCharge, $levies);
+            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category, $bandMode, $minimumCharge, $levies, $earlyDiscountPercent, $earlyDiscountDays);
         });
     }
 
