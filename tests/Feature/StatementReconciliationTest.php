@@ -232,7 +232,7 @@ it('shows every matching recorded payment beside the conflicting 900 and 901 on 
     $second = ($this->statement)(['QK00000002,02-11-2026 09:00:00,Pay Bill,Completed,901.00,,,']);
     $screen = Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
         ->set('statement', $first)->set('secondStatement', $second)->call('check')->assertHasNoErrors()
-        ->assertSeeInOrder(['Receipts to check', 'QK00000002', 'Statement 1, row 2 · money in', 'KES 900.00',
+        ->assertSeeHtmlInOrder(['Receipts to check', 'QK00000002', 'Statement 1, row 2 · money in', 'KES 900.00',
             'Statement 2, row 2 · money in', 'KES 901.00', 'Recorded payment', $recorded->payment_number, 'KES 950.00',
             $other->payment_number, 'KES 2.50']);
     $report = $screen->get('report');
@@ -245,7 +245,7 @@ it('asks staff to check every copy when an identical shared credit occurs twice 
     $line = 'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,5.00,,,';
     $screen = Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
         ->set('statement', ($this->statement)([$line, $line]))->set('secondStatement', ($this->statement)([$line]))
-        ->call('check')->assertHasNoErrors()->assertSeeInOrder(['Receipts to check', 'Check the source rows',
+        ->call('check')->assertHasNoErrors()->assertSeeHtmlInOrder(['Receipts to check', 'Check the source rows',
             'Statement 1, row 2 · money in', 'Statement 1, row 3 · money in', 'Statement 2, row 2 · money in']);
     expect($screen->get('report.statement_total'))->toBe('5.00')->and($screen->get('report.statement_count'))->toBe(1);
 });
