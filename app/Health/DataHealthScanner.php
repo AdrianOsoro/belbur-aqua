@@ -86,7 +86,7 @@ final class DataHealthScanner
     private function scanCheck(DataHealthRun $run, ?DataHealthRun $previous, string $key, Check $check, int $limit, int $started): void
     {
         $count = DB::query()->fromSub($check->query(), 'findings')->count();
-        $rows = DB::query()->fromSub($check->query(), 'findings')->orderBy('record_id')->limit($limit)->get();
+        $rows = $check->order(DB::query()->fromSub($check->query(), 'findings'))->limit($limit)->get();
         $seen = $previous === null ? collect() : DataHealthFinding::query()->where('run_id', $previous->id)->where('check_key', $key)
             ->whereIn('record_id', $rows->map(fn ($row): string => (string) $row->record_id)->all())
             ->pluck('first_seen_at', 'record_id');

@@ -72,6 +72,21 @@ abstract class Check
         ];
     }
 
+    /** The order findings are listed in (and kept in, when a check finds more than are kept). */
+    public function order(Builder $findings): Builder
+    {
+        return $findings->orderBy('record_id');
+    }
+
+    /**
+     * Whether order() ranks the findings (most important first), so a saved scan is listed in the order it was
+     * saved, not newest first.
+     */
+    public function ranked(): bool
+    {
+        return false;
+    }
+
     /**
      * Select the uniform finding columns. Every argument is a trusted SQL expression from the check itself.
      *

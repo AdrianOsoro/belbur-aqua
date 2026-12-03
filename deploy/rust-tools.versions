@@ -4,5 +4,5 @@
 statement-reader 0.1.0
 customer-import-normalizer 0.1.0
 bill-checker 0.2.0
-meter-patterns 0.1.0
+meter-patterns 0.2.1
 collection-priority 0.1.0
