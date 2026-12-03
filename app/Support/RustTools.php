@@ -21,6 +21,7 @@ final class RustTools
         'bill-checker' => ['purpose' => 'Works every bill out again, nightly', 'binary' => 'billing.bill_checker_binary', 'mode' => null, 'automation' => 'billing:check', 'compares' => false],
         'meter-patterns' => ['purpose' => 'Finds patterns in meter histories, nightly', 'binary' => 'data-health.meter_patterns_binary', 'mode' => null, 'automation' => 'meters:find-patterns', 'compares' => false],
         'fuzzy-match' => ['purpose' => 'Suggests whose unmatched payments are, and finds likely duplicate customers, hourly', 'binary' => 'mpesa.fuzzy_match_binary', 'mode' => null, 'automation' => 'mpesa:find-likely-matches', 'compares' => false],
+        'meter-health' => ['purpose' => 'Scores meters for replacement, nightly', 'binary' => 'data-health.meter_health_binary', 'mode' => null, 'automation' => 'meters:health', 'compares' => false],
         'collection-priority' => ['purpose' => 'Orders who to call first, each morning', 'binary' => 'billing.collection_priority_binary', 'mode' => null, 'automation' => 'collections:prioritise', 'compares' => false],
         'ledger-seal' => ['purpose' => 'Seals the money records nightly; texts the fingerprint', 'binary' => 'data-health.ledger_seal_binary', 'mode' => null, 'automation' => 'ledger:seal', 'compares' => false],
         'bill-review' => ['purpose' => 'Ranks the month\'s bills to check before texts go out, each morning', 'binary' => 'billing.bill_review_binary', 'mode' => null, 'automation' => 'billing:review-bills', 'compares' => false],

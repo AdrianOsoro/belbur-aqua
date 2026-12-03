@@ -9,6 +9,7 @@ collection-priority 0.1.0
 statement-reconciler 0.2.0
 ledger-seal 0.1.0
 fuzzy-match 0.1.1
+meter-health 0.1.0
 bill-review 0.1.0
 report-xlsx 0.1.0
 receipt-verify 0.1.0
