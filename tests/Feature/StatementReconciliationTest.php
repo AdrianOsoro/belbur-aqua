@@ -9,6 +9,7 @@ use App\Services\PaymentService;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -124,6 +125,43 @@ it('preserves the PHP report if the reconciler fails and records a comparison fa
     expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([false]);
 });
 
+it('counts a shared credit once, keeps its source lines, and asks staff to check conflicting amounts and reversals', function () {
+    $first = ($this->statement)([
+        'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,10.50,,,',
+        'QK00000002,02-11-2026 09:00:00,Pay Bill,Completed,20.30,,,',
+        'QK00000003,02-11-2026 10:00:00,Pay Bill,Completed,4.00,,,',
+    ]);
+    $second = ($this->statement)([
+        'QK00000002,02-11-2026 09:00:00,Pay Bill,Completed,20.31,,,',
+        'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,10.50,,,',
+        'QK00000020,03-11-2026 10:00:00,Reversal for QK00000003,Completed,,-4.00,,',
+    ]);
+    $service = app(StatementReconciliation::class);
+    $result = $service->reconcilePair($first, $second, $this->admin);
+    expect($result['statement_total'])->toBe('14.50')
+        ->and($result['statement_count'])->toBe(2)
+        ->and(array_column($result['overlaps'][0]['sources'], 'row'))->toBe([2, 3])
+        ->and(array_column($result['review_receipts'], 'receipt'))->toBe(['QK00000002', 'QK00000003'])
+        ->and($result['review_receipts'][0]['different_amounts'])->toBeTrue()
+        ->and($result['review_receipts'][1]['reversal'])->toBeTrue();
+
+    if (($binary = getenv('MPESA_RECONCILER_BINARY')) && is_executable($binary)) {
+        config(['mpesa.statement.reconciliation' => 'compare', 'mpesa.statement.reconciler_binary' => $binary]);
+        expect($service->reconcilePair($first, $second, $this->admin))->toBe($result);
+        expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->value('agreed'))->toBeTrue();
+    }
+});
+
+it('leaves payments from the gap between two statements outside the report', function () {
+    ($this->pay)('50.00', 'QK00000002', '2026-11-05 10:00');
+    $result = app(StatementReconciliation::class)->reconcilePair(
+        ($this->statement)(['QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,1.00,,,']),
+        ($this->statement)(['QK00000003,10-11-2026 08:15:00,Pay Bill,Completed,3.00,,,']),
+        $this->admin
+    );
+    expect($result['recorded_count'])->toBe(0)->and($result['not_on_statement'])->toBeEmpty();
+});
+
 it('agrees across all three modes for a mixed ledger, including payments matched outside the period or method', function () {
     $binary = getenv('MPESA_RECONCILER_BINARY');
     if (! $binary || ! is_executable($binary)) {
@@ -175,4 +213,79 @@ it('does not say everything matches when the only discrepancy is a payment witho
     Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
         ->set('statement', ($this->statement)(['QK00000001,02-11-2026 10:00:00,Pay Bill,Completed,5.00,,,']))
         ->call('check')->assertHasNoErrors()->assertSee('M-Pesa payments without a code (1)')->assertDontSee('Everything matches');
+});
+
+it('shows both original rows for a shared receipt on the upload screen', function () {
+    $line = 'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,5.00,,,';
+    Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
+        ->set('statement', ($this->statement)([$line]))
+        ->set('secondStatement', ($this->statement)(['QK00000002,03-11-2026 08:15:00,Pay Bill,Completed,4.00,,,', $line]))
+        ->call('check')->assertHasNoErrors()->assertSee('Receipts counted once across both statements')
+        ->assertSee('Statement 1, row 2')->assertSee('Statement 2, row 3');
+});
+
+it('shows every matching recorded payment beside the conflicting 900 and 901 on the upload screen', function () {
+    $recorded = ($this->pay)('950.00', 'QK00000002', '2026-11-02 09:00');
+    $neighbour = Customer::create(['customer_number' => 'REC-2', 'name' => 'Neighbour', 'status' => 'ACTIVE']);
+    $other = app(PaymentService::class)->recordAndAllocate($neighbour, null, '2.50', 'BANK', Carbon::parse('2026-10-25 10:00', 'Africa/Nairobi'), $this->admin, 'QK00000002', allowRepeatedReference: true);
+    $first = ($this->statement)(['QK00000002,02-11-2026 09:00:00,Pay Bill,Completed,900.00,,,']);
+    $second = ($this->statement)(['QK00000002,02-11-2026 09:00:00,Pay Bill,Completed,901.00,,,']);
+    $screen = Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
+        ->set('statement', $first)->set('secondStatement', $second)->call('check')->assertHasNoErrors()
+        ->assertSeeHtmlInOrder(['Receipts to check', 'QK00000002', 'Statement 1, row 2 · money in', 'KES 900.00',
+            'Statement 2, row 2 · money in', 'KES 901.00', 'Recorded payment', $recorded->payment_number, 'KES 950.00',
+            $other->payment_number, 'KES 2.50']);
+    $report = $screen->get('report');
+    expect($report['statement_total'])->toBe('0.00')->and($report['recorded_total'])->toBe('950.00')
+        ->and(array_column($report['review_receipts'][0]['recorded_payments'], 'payment_id'))->toBe([$recorded->id, $other->id])
+        ->and($report['not_on_statement'])->toBe([])->and($report['not_recorded'])->toBe([]);
+});
+
+it('asks staff to check every copy when an identical shared credit occurs twice in one file', function () {
+    $line = 'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,5.00,,,';
+    $screen = Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
+        ->set('statement', ($this->statement)([$line, $line]))->set('secondStatement', ($this->statement)([$line]))
+        ->call('check')->assertHasNoErrors()->assertSeeHtmlInOrder(['Receipts to check', 'Check the source rows',
+            'Statement 1, row 2 · money in', 'Statement 1, row 3 · money in', 'Statement 2, row 2 · money in']);
+    expect($screen->get('report.statement_total'))->toBe('5.00')->and($screen->get('report.statement_count'))->toBe(1);
+});
+
+it('checks both input files with the tool on a rejected pair and preserves the PHP validation message', function (string $position, bool $agree) {
+    $message = $position === 'empty' ? 'The statement has no money received to check against.'
+        : 'No table with a receipt number and an amount column was found. Export the Paybill statement as CSV from the M-Pesa portal.';
+    $invalid = UploadedFile::fake()->createWithContent('invalid.csv', "Name,Value\nA,1\n");
+    $valid = ($this->statement)(['QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,5.00,,,']);
+    [$first, $second] = match ($position) {
+        'first' => [$invalid, $valid],
+        'second' => [$valid, $invalid],
+        default => [($this->statement)([]), ($this->statement)([])],
+    };
+    config(['mpesa.statement.reconciliation' => 'compare', 'mpesa.statement.reconciler_binary' => 'test-reconciler']);
+    Process::fake(['*' => Process::result(errorOutput: ($agree ? $message : 'Different error')."\nusage:", exitCode: 2)]);
+    expect(fn () => app(StatementReconciliation::class)->reconcilePair($first, $second, $this->admin))->toThrow(ValidationException::class, $message);
+    Process::assertRan(fn ($process) => array_slice($process->command, 0, 5) === ['test-reconciler', '--json', '--pair', $first->getRealPath(), $second->getRealPath()]
+        && json_decode($process->input, true)['format'] === 2);
+    expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([$agree]);
+})->with([['first', true], ['second', true], ['second', false], ['empty', true]]);
+
+it('matches real file and row numbers across modes when both files have an unrecorded row three', function () {
+    $binary = getenv('MPESA_RECONCILER_BINARY');
+    if (! $binary || ! is_executable($binary)) {
+        $this->markTestSkipped('Set MPESA_RECONCILER_BINARY to the built statement-reconciler.');
+    }
+    config(['mpesa.statement.reconciler_binary' => $binary, 'mpesa.statement.reconciliation' => 'php']);
+    ($this->pay)('950.00', 'QK00000002', '2026-11-02 09:00');
+    $first = ($this->statement)(['QK00000002,02-11-2026 09:00:00,x,Completed,900.00,,,',
+        'QK00000003,02-11-2026 10:00:00,x,Completed,3.00,,Payer A,Account A']);
+    $second = ($this->statement)(['QK00000002,02-11-2026 09:00:00,x,Completed,901.00,,,',
+        'QK00000004,02-11-2026 11:00:00,x,Completed,4.00,,Payer B,Account B']);
+    $service = app(StatementReconciliation::class);
+    $php = $service->reconcilePair($first, $second, $this->admin);
+    expect(array_column($php['not_recorded'], 'account', 'receipt'))->toBe(['QK00000003' => 'Account A', 'QK00000004' => 'Account B'])
+        ->and(array_column($php['review_receipts'][0]['recorded_payments'], 'amount'))->toBe(['950.00']);
+    foreach (['compare', 'rust'] as $mode) {
+        config(['mpesa.statement.reconciliation' => $mode]);
+        expect($service->reconcilePair($first, $second, $this->admin))->toBe($php);
+    }
+    expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([true]);
 });
