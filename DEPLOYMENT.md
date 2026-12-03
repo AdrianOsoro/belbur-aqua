@@ -391,13 +391,15 @@ php artisan mpesa:system-user        # the account automatic payments are record
 
 Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer number.
 
-**Rust tools (optional).** Five helpers from the private `belbur-aqua-rust` repository, each off until installed and switched on, and the app works the same without them: the statement reader and the customer import normalizer (each with `php`, `compare` or `rust`: `MPESA_STATEMENT_READER`, `CUSTOMER_IMPORT_NORMALIZER`), and three that run on their own once installed: the nightly bill check, meter patterns, and the morning's who-to-call-first. The versions the app was tested with are in `deploy/rust-tools.versions`. Install or update them all (the GitHub CLI must be signed in on the server, or `GH_TOKEN` set to a token that can read that repository):
+**Rust tools (optional).** Five helpers from the private `belbur-aqua-rust` repository, each off until installed and switched on, and the app works the same without them: the statement reader and the customer import normalizer (each with `php`, `compare` or `rust`: `MPESA_STATEMENT_READER`, `CUSTOMER_IMPORT_NORMALIZER`), and those that run on their own once installed: the nightly bill check, meter patterns, staff actions worth a look, and the morning's who-to-call-first. The versions the app was tested with are in `deploy/rust-tools.versions`. Install or update them all (the GitHub CLI must be signed in on the server, or `GH_TOKEN` set to a token that can read that repository):
 
 ```sh
 deploy/fetch-rust-tools.sh                 # all, at the pinned versions; or name some: deploy/fetch-rust-tools.sh bill-checker
 ```
 
 Each is checksum-checked and tried before it replaces anything in `bin/` (ignored by git, so deploys leave it). **System health → Rust tools** shows each one installed or not, its version against the pinned one, its mode, its last run, and for the two with a compare mode how often they agreed with PHP in the last 30 days (*Ready to switch to rust* after ten or more agreements and none against).
+
+**Staff actions worth a look** (`audit-patterns`, `AUDIT_PATTERNS_BINARY`): nightly at 01:40 it looks across the last 90 days of reading corrections, credits, write-offs, refunds and payment reversals for patterns worth a look (many readings lowered or credits given against colleagues, amounts just under or split around the approval limit, credits bunched at month end, one's own payments reversed soon after, changes to money at night) and lists them on *Reports → Data health*, which only administrators see. Staff go to the tool as user ids and roles only. A finding about an administrator is marked as OK by the other one. Without the binary nothing is looked for.
 
 ## 13. Text messages
 

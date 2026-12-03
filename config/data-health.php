@@ -31,4 +31,9 @@ return [
     // meter-patterns (belbur-aqua-rust): swapped digits, sustained drops and steady climbs across a meter's
     // months, run nightly before the scan (meters:find-patterns). Optional: without it, nothing is looked for.
     'meter_patterns_binary' => env('METER_PATTERNS_BINARY', base_path('bin/meter-patterns')),
+
+    // audit-patterns (belbur-aqua-rust): staff actions worth a look (readings lowered, credits, amounts under the
+    // approval limit, quick reversals, night changes), run nightly before the scan (audit:find-patterns).
+    // Optional: without it, nothing is looked for.
+    'audit_patterns_binary' => env('AUDIT_PATTERNS_BINARY', base_path('bin/audit-patterns')),
 ];
