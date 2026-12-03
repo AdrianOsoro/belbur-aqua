@@ -84,7 +84,7 @@ final class Settings
         'sms.send.disconnection_warning' => ['group' => 'messages', 'label' => 'Text disconnection warnings', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.arrangement_agreed' => ['group' => 'messages', 'label' => 'Text the customer when a payment plan is agreed', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.instalment_reminder' => ['group' => 'messages', 'label' => 'Remind customers two days before a plan instalment', 'type' => 'boolean', 'rules' => ['boolean']],
-        'sms.send.leak_alert' => ['group' => 'messages', 'label' => 'Warn a customer of a possible leak when their use is far above usual', 'type' => 'boolean', 'rules' => ['boolean']],
+        'sms.send.leak_alert' => ['group' => 'messages', 'label' => 'Also text the customer about a possible leak when their use is far above usual (off: staff see these bills held for review)', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.missed_reading' => ['group' => 'messages', 'label' => 'Ask for access when an agent could not reach a meter', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.interruption_notice' => ['group' => 'messages', 'label' => 'Text affected customers about supply interruptions', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.supply_restored' => ['group' => 'messages', 'label' => 'Text them again when supply is restored', 'type' => 'boolean', 'rules' => ['boolean']],
