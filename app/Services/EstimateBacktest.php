@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\DB;
  * Replay one billing round using the real preview service. Temporary PostgreSQL views shadow its normal
  * tables on this connection only. Rolling back removes the views even if the preview throws.
  *
+ * @phpstan-import-type Adjustment from ZoneAdjustment
+ *
  * @phpstan-type Sample array{reference:string,zone:string,actual:string,estimate:string,error:string,absolute:string}
  */
 final class EstimateBacktest
@@ -49,14 +51,17 @@ final class EstimateBacktest
                 DB::table('estimate_backtest_case')->delete();
                 $readingDay = ['day' => $day->toDateString(), 'cutoff' => $cutoff->format('Y-m-d H:i:s.u'), 'peers' => false];
                 DB::table('estimate_backtest_case')->insert($readingDay + ['id' => $case->id, 'period' => $month->startOfMonth()->toDateString()]);
-                $zones = new ZoneAdjustment;
-                $estimator = app()->makeWith(EstimationService::class, ['zones' => $zones]);
                 $connection = Connection::find((int) $case->connection_id);
-                $reason = null;
                 if ($connection === null) {
                     $reason = 'Connection history unavailable on the reading day.';
-                } elseif ($this->uncertainHistory($connection, $estimator)
-                    || $this->uncertainRound($connection, $month, $roundEnd, $zones, $readingDay)) {
+                    $skipped[$reason] = ($skipped[$reason] ?? 0) + 1;
+
+                    continue;
+                }
+                $round = $this->roundAdjustment($connection->zone, $month, $roundEnd, $readingDay);
+                $estimator = app()->makeWith(EstimationService::class, ['zones' => ZoneAdjustment::pinned($round['adjustment'])]);
+                $reason = null;
+                if ($round['edited'] || $this->uncertainHistory($connection, $estimator)) {
                     $reason = 'A later edit or zone merge prevents a reliable historical comparison.';
                 } else {
                     $preview = CarbonImmutable::withTestNow($cutoff, fn () => $estimator->preview($connection, $month));
@@ -130,18 +135,20 @@ final class EstimateBacktest
             ->whereIntegerInRaw('meter_installation_id', $estimator->premises($connection))->exists();
     }
 
-    /** @param array{day:string,cutoff:string,peers:bool} $readingDay */
-    private function uncertainRound(Connection $connection, CarbonImmutable $month, CarbonImmutable $end, ZoneAdjustment $zones, array $readingDay): bool
+    /**
+     * @param  array{day:string,cutoff:string,peers:bool}  $readingDay
+     * @return array{adjustment:Adjustment|null,edited:bool}
+     */
+    private function roundAdjustment(?string $zone, CarbonImmutable $month, CarbonImmutable $end, array $readingDay): array
     {
         // Bulk estimation opens after the reading round. A later peer in this round was available then,
         // while the held-out actual and every later billing month must stay out of the calculation.
         $context = DB::table('estimate_backtest_case');
         $context->update(['day' => $end->toDateString(), 'cutoff' => $end->utc()->format('Y-m-d H:i:s.u'), 'peers' => true]);
-        $readings = [];
-        $zones->for($connection->zone, $month, $readings);
-        $edited = $readings !== [] && DB::table('estimate_backtest_edited')->whereIntegerInRaw('id', $readings)->exists();
+        $round = (new ZoneAdjustment)->replay($zone, $month);
+        $edited = $round['readings'] !== [] && DB::table('estimate_backtest_edited')->whereIntegerInRaw('id', $round['readings'])->exists();
         $context->update($readingDay);
 
-        return $edited;
+        return ['adjustment' => $round['adjustment'], 'edited' => $edited];
     }
 }

@@ -15,47 +15,68 @@ use Illuminate\Support\Facades\DB;
  * The meters read (actual readings) in the zone this month, each against its own usual use (its last actual bills
  * before this month, a month's worth each); the MEDIAN of those ratios, so one leak or one empty house does not
  * move a zone. None with fewer than billing.estimation.zone_min_meters read; capped at ±zone_max_change percent.
+ *
+ * @phpstan-type Adjustment array{factor:float, meters:int}
+ * @phpstan-type RoundResult array{adjustment:Adjustment|null, readings:list<int>}
  */
 final class ZoneAdjustment
 {
-    /** @var array<string, array{factor: float, meters: int}|null> per zone and month, for a whole Estimate all */
+    /** @var array<string, Adjustment|null> per zone and month, for a whole Estimate all */
     private array $known = [];
 
-    /**
-     * Pass an empty list when replaying a completed round. It receives the source reading IDs and pins the
-     * result (including no adjustment) while the backtest restores the premises to its reading day.
-     *
-     * @param  list<int>|null  $readings
-     * @return array{factor: float, meters: int}|null null: no adjustment (switched off, no zone, too few read)
-     */
-    public function for(?string $zone, CarbonInterface $month, ?array &$readings = null): ?array
+    /** @var array{adjustment:Adjustment|null}|null A held-out preview uses the completed round, even if it had no adjustment. */
+    private ?array $pinnedRound = null;
+
+    /** @param Adjustment|null $adjustment */
+    public static function pinned(?array $adjustment): self
     {
-        if ($zone === null || $zone === '' || ! (bool) config('billing.estimation.zone_adjustment', true)) {
+        $zones = new self;
+        $zones->pinnedRound = ['adjustment' => $adjustment];
+
+        return $zones;
+    }
+
+    /** @return Adjustment|null null: no adjustment (switched off, no zone, too few read) */
+    public function for(?string $zone, CarbonInterface $month): ?array
+    {
+        if ($this->pinnedRound !== null) {
+            return $this->pinnedRound['adjustment'];
+        }
+        if (! $this->enabled($zone)) {
             return null;
         }
         $period = $month->copy()->startOfMonth()->toDateString();
         $key = $zone.'|'.$period;
-        if ($readings === null && array_key_exists($key, $this->known)) {
-            return $this->known[$key];
-        }
-        $adjustment = $this->work($zone, $period, $readings);
-        if ($adjustment !== null || $readings !== null) {
-            $this->known[$key] = $adjustment;
+        if (! array_key_exists($key, $this->known)) {
+            $this->known[$key] = $this->work($zone, $period, includeReadings: false)['adjustment'];
         }
 
-        return $adjustment;
+        return $this->known[$key];
     }
 
-    /**
-     * @param  list<int>|null  $readings  Collect source IDs only when replaying history.
-     * @return array{factor: float, meters: int}|null
-     */
-    private function work(string $zone, string $period, ?array &$readings = null): ?array
+    /** @return RoundResult The historical adjustment and every source reading behind the peer ratios. */
+    public function replay(?string $zone, CarbonInterface $month): array
+    {
+        if (! $this->enabled($zone)) {
+            return ['adjustment' => null, 'readings' => []];
+        }
+
+        return $this->work($zone, $month->copy()->startOfMonth()->toDateString(), includeReadings: true);
+    }
+
+    /** @phpstan-assert-if-true non-empty-string $zone */
+    private function enabled(?string $zone): bool
+    {
+        return $zone !== null && $zone !== '' && (bool) config('billing.estimation.zone_adjustment', true);
+    }
+
+    /** @return RoundResult */
+    private function work(string $zone, string $period, bool $includeReadings): array
     {
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
         // (A bill covering missed months counts a month's worth: its use over its months.)
-        $historyIds = $readings === null ? '' : ', json_agg(reading_id) AS history_ids';
-        $sources = $readings === null ? '' : ', read_now.reading_id, usual.history_ids';
+        $historyIds = $includeReadings ? ', json_agg(reading_id) AS history_ids' : '';
+        $sources = $includeReadings ? ', read_now.reading_id, usual.history_ids' : '';
         $rows = DB::select(<<<SQL
             WITH read_now AS (
                 SELECT r.id AS reading_id, r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used
@@ -79,12 +100,12 @@ final class ZoneAdjustment
             SQL, [$zone, $period, BillStatus::Void->value, $period, BillStatus::Void->value, $history]);
 
         if (count($rows) < max(1, (int) config('billing.estimation.zone_min_meters', 10))) {
-            return null;
+            return ['adjustment' => null, 'readings' => []];
         }
-        $ratios = [];
+        $ratios = $readings = [];
         foreach ($rows as $row) {
             /** @var \stdClass $row */
-            if ($readings !== null) {
+            if ($includeReadings) {
                 $readings[] = (int) $row->reading_id;
                 foreach (json_decode($row->history_ids, flags: JSON_THROW_ON_ERROR) as $id) {
                     $readings[] = (int) $id;
@@ -99,6 +120,6 @@ final class ZoneAdjustment
         // To whole percent, as the bill says it.
         $factor = round(min(1 + $cap, max(1 - $cap, $median)), 2);
 
-        return $factor === 1.0 ? null : ['factor' => $factor, 'meters' => count($rows)];
+        return ['adjustment' => $factor === 1.0 ? null : ['factor' => $factor, 'meters' => count($rows)], 'readings' => $readings];
     }
 }
