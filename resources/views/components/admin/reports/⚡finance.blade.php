@@ -80,7 +80,7 @@ new #[Title('Financial reports')] class extends Component
     public function with(FinancialReports $reports): array
     {
         $aged = $this->tab === 'aged';
-        if ($this->tab === 'cashup') {
+        if ($this->tab === 'cashup' || $this->tab === 'bank') {
             return ['aged' => null, 'totals' => null, 'collections' => [], 'bands' => FinancialReports::BANDS, 'hasLevies' => false];
         }
 
@@ -101,7 +101,7 @@ new #[Title('Financial reports')] class extends Component
 <div class="space-y-8">
     <x-ui.page-header title="Financial reports" description="Who owes what and for how long, and how much of each month's billing is being collected." />
 
-    @php($financeTabs = ['aged' => 'Aged debt', 'collections' => 'Billing and collections', 'cashup' => 'Cash-up'])
+    @php($financeTabs = ['aged' => 'Aged debt', 'collections' => 'Billing and collections', 'cashup' => 'Cash-up', 'bank' => 'Bank statement'])
     {{-- Arrow keys, Home and End move between the tabs (the selected one is the only Tab stop). --}}
     <div class="flex gap-x-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Financial reports" x-data x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')]; const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
         @foreach ($financeTabs as $key => $label)
@@ -115,6 +115,10 @@ new #[Title('Financial reports')] class extends Component
     <div role="tabpanel" id="finance-panel-{{ $tab }}" aria-labelledby="finance-tab-{{ $tab }}" class="space-y-6">
     @if ($tab === 'cashup')
         <livewire:admin.reports.cash-up />
+    @endif
+
+    @if ($tab === 'bank')
+        <livewire:admin.reports.bank-statement />
     @endif
 
     @if ($tab === 'aged')
