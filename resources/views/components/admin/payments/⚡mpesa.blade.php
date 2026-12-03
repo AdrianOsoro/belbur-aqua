@@ -426,8 +426,10 @@ new #[Title('M-Pesa payments')] class extends Component
             'matched' => $import?->transactions()->where('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->get() ?? collect(),
             'others' => $import?->transactions()->whereNot('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->limit(200)->get() ?? collect(),
             'queue' => $queue,
-            // fuzzy-match's likely customers (nightly; none while it is not installed), for the rows on this page.
-            'likely' => $fuzzy->suggestionsFor(collect($queue->items())->where('status', MpesaTransaction::NEEDS_REVIEW)->pluck('id')->map(fn ($id): int => (int) $id)->all()),
+            // fuzzy-match's likely customers (hourly in office hours; none while it is not installed), for the rows on
+            // this page, and the rows too many customers fit.
+            'likely' => $fuzzy->suggestionsFor($unmatched = collect($queue->items())->where('status', MpesaTransaction::NEEDS_REVIEW)->pluck('id')->map(fn ($id): int => (int) $id)->all()),
+            'manyFit' => $fuzzy->manyFitFor($unmatched),
             'waiting' => $this->waitingMatched()->toBase()->selectRaw('COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total')->reorder()->first(),
             'recent' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::RECORDED, MpesaTransaction::IGNORED])
                 ->with(['customer:id,name,customer_number', 'payment:id,payment_number,amount'])->latest('resolved_at')->limit(15)->get(),
@@ -599,7 +601,12 @@ new #[Title('M-Pesa payments')] class extends Component
                                             <span class="text-xs text-zinc-600"><flux:badge size="sm" :color="['very likely' => 'green', 'likely' => 'sky', 'possible' => 'zinc'][$suggested->confidence] ?? 'zinc'">{{ ucfirst($suggested->confidence) }}</flux:badge> As of {{ $suggested->found_at->format('j M H:i') }}: {{ implode(' ', $suggested->reasons) }}</span>
                                         </div>
                                     @endforeach
-                                    @foreach ($open ? $mpesa->suggestions($row)->whereNotIn('id', $fuzzy->pluck('customer_id')) : [] as $suggested)
+                                    @php($crowd = $open ? $manyFit->get($row->id) : null)
+                                    {{-- Too many alike (20 John Kamaus): three of them by name would hide the rest, so none are offered. --}}
+                                    @if ($crowd)
+                                        <p class="mt-2 text-xs text-zinc-600">As of {{ $crowd->found_at->format('j M H:i') }}: {{ number_format($crowd->customers) }} customers fit this payment about as well, so none is suggested. Search for the customer with Assign.</p>
+                                    @endif
+                                    @foreach ($open && ! $crowd ? $mpesa->suggestions($row)->whereNotIn('id', $fuzzy->pluck('customer_id')) : [] as $suggested)
                                         <button type="button" class="ba-touch-link mt-1 block text-left text-sm font-medium text-accent underline-offset-2 hover:underline" wire:click="askAssignTo({{ $row->id }}, {{ $suggested->id }})">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
                                     @endforeach
                                 @endif

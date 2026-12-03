@@ -142,8 +142,8 @@ Artisan::command('meters:find-patterns', function (MeterPatternService $patterns
 })->purpose('Look through meters\' billing histories for swapped digits, sustained drops and steady climbs');
 
 // The customers each unmatched M-Pesa payment most likely belongs to (suggestions on the M-Pesa page) and customer
-// records that are probably one person (data health), with fuzzy-match from belbur-aqua-rust. Before the nightly scan;
-// optional (see config/mpesa.php). Suggests only: nothing is assigned or merged.
+// records that are probably one person (data health), with fuzzy-match from belbur-aqua-rust. Hourly in office hours
+// and once before the nightly scan; optional (see config/mpesa.php). Suggests only: nothing is assigned or merged.
 Artisan::command('mpesa:find-likely-matches', function (FuzzyMatchService $fuzzy) {
     if (! $fuzzy->installed()) {
         $this->info('fuzzy-match is not installed at '.$fuzzy->binary().': nothing to do.');
@@ -151,8 +151,9 @@ Artisan::command('mpesa:find-likely-matches', function (FuzzyMatchService $fuzzy
         return 0;
     }
     Automation::run('mpesa:find-likely-matches', function () use ($fuzzy) {
-        ['suggestions' => $payments, 'duplicates' => $pairs] = $fuzzy->run() ?? ['suggestions' => 0, 'duplicates' => 0];
+        ['suggestions' => $payments, 'many_fit' => $crowded, 'duplicates' => $pairs] = $fuzzy->run() ?? ['suggestions' => 0, 'many_fit' => 0, 'duplicates' => 0];
         $this->info($summary = 'Likely matches: suggestions for '.$payments.' unmatched '.Str::plural('payment', $payments)
+            .($crowded > 0 ? ' ('.$crowded.' more with too many customers to choose from)' : '')
             .', '.$pairs.' likely duplicate customer '.Str::plural('pair', $pairs).'.');
 
         return $summary;
@@ -750,7 +751,11 @@ Artisan::command('system:alert', function () {
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 // Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
 // lasts a day and the next run of that task is skipped.
-Schedule::command('mpesa:find-likely-matches')->dailyAt('01:40')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
+// Likely matches: hourly while the office works through today's payments (07:00-19:00; about 100 ms a run, and each
+// run replaces the last in one transaction), and once before the 02:00 scan so its duplicate pairs are current.
+// (Nightly only, today's payments never had suggestions: lead's decision, review of #65.)
+Schedule::command('mpesa:find-likely-matches')->hourly()->between('07:00', '19:00')->timezone(BusinessDate::timezone())->withoutOverlapping(30);
+Schedule::command('mpesa:find-likely-matches')->dailyAt('01:40')->timezone(BusinessDate::timezone())->withoutOverlapping(30);
 Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);

@@ -27,6 +27,13 @@ return new class extends Migration
             $table->unique(['mpesa_transaction_id', 'rank']);
             $table->index('customer_id');
         });
+        // Payments for which more than three customers fit about as well (20 John Kamaus who each pay KES 1,000): none
+        // is suggested, and the page says how many fit so staff search instead.
+        Schema::create('payment_many_fits', function (Blueprint $table) {
+            $table->foreignId('mpesa_transaction_id')->primary()->constrained()->cascadeOnDelete();
+            $table->unsignedInteger('customers');
+            $table->timestampTz('found_at');
+        });
         // Pairs of customer records that are probably one person, for the data health page
         // (App\Health\Checks\Issues\LikelyDuplicateCustomers). Each pair once, lower id first.
         Schema::create('likely_duplicate_customers', function (Blueprint $table) {
@@ -42,6 +49,7 @@ return new class extends Migration
         });
         DB::statement("ALTER TABLE payment_suggestions ADD CONSTRAINT payment_suggestions_confidence_check CHECK (confidence IN ('very likely', 'likely', 'possible'))");
         DB::statement('ALTER TABLE payment_suggestions ADD CONSTRAINT payment_suggestions_score_check CHECK (score >= 0 AND score <= 1)');
+        DB::statement('ALTER TABLE payment_many_fits ADD CONSTRAINT payment_many_fits_customers_check CHECK (customers > 3)');
         DB::statement("ALTER TABLE likely_duplicate_customers ADD CONSTRAINT likely_duplicate_customers_confidence_check CHECK (confidence IN ('very likely', 'likely', 'possible'))");
         DB::statement('ALTER TABLE likely_duplicate_customers ADD CONSTRAINT likely_duplicate_customers_order_check CHECK (customer_id < other_customer_id)');
     }
@@ -49,6 +57,7 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists('likely_duplicate_customers');
+        Schema::dropIfExists('payment_many_fits');
         Schema::dropIfExists('payment_suggestions');
     }
 };

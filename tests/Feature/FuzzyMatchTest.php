@@ -16,7 +16,11 @@ use App\Services\FuzzyMatchService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schedule as ScheduleFacade;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -122,7 +126,7 @@ it('keeps the suggestions and duplicates, replacing the last run and skipping wh
         ['customer_ids' => [$jane->id, $gone->id], 'confidence' => 'likely', 'reasons' => ['x']],
     ]]);
 
-    expect($kept)->toBe(['suggestions' => 1, 'duplicates' => 1])
+    expect($kept)->toBe(['suggestions' => 1, 'many_fit' => 0, 'duplicates' => 1])
         ->and(DB::table('payment_suggestions')->orderBy('rank')->get(['mpesa_transaction_id', 'customer_id', 'rank', 'confidence'])->map(fn ($r) => (array) $r)->all())
         ->toBe([
             ['mpesa_transaction_id' => $payment->id, 'customer_id' => $jane->id, 'rank' => 1, 'confidence' => 'likely'],
@@ -130,7 +134,7 @@ it('keeps the suggestions and duplicates, replacing the last run and skipping wh
         ]);
 
     // The next run replaces it: what is no longer found is no longer shown.
-    expect($service->keep(['format' => 1, 'suggestions' => [], 'duplicates' => []]))->toBe(['suggestions' => 0, 'duplicates' => 0])
+    expect($service->keep(['format' => 1, 'suggestions' => [], 'duplicates' => []]))->toBe(['suggestions' => 0, 'many_fit' => 0, 'duplicates' => 0])
         ->and(DB::table('payment_suggestions')->count())->toBe(0)
         ->and(DB::table('likely_duplicate_customers')->count())->toBe(0);
 });
@@ -155,7 +159,33 @@ it('refuses a report it cannot read, and keeps the last one', function (array $r
     'the same customer twice' => [['format' => 1, 'suggestions' => [['transaction_id' => 1, 'candidates' => array_map(fn ($i) => ['customer_id' => $i, 'confidence' => 'likely', 'score' => 0.5, 'reasons' => ['x']], [1, 1])]], 'duplicates' => []]],
     'a pair out of order' => [['format' => 1, 'suggestions' => [], 'duplicates' => [['customer_ids' => [9, 3], 'confidence' => 'likely', 'reasons' => ['x']]]]],
     'a pair of one' => [['format' => 1, 'suggestions' => [], 'duplicates' => [['customer_ids' => [3], 'confidence' => 'likely', 'reasons' => ['x']]]]],
+    'a pair twice' => [['format' => 1, 'suggestions' => [], 'duplicates' => array_fill(0, 2, ['customer_ids' => [3, 9], 'confidence' => 'likely', 'reasons' => ['x']])]],
+    // (The later one silently replaced the earlier.)
+    'the same payment twice' => [['format' => 1, 'suggestions' => [
+        ['transaction_id' => 1, 'candidates' => [['customer_id' => 1, 'confidence' => 'likely', 'score' => 0.6, 'reasons' => ['x']]]],
+        ['transaction_id' => 1, 'candidates' => [['customer_id' => 2, 'confidence' => 'likely', 'score' => 0.6, 'reasons' => ['x']]]],
+    ], 'duplicates' => []]],
+    'very likely after the first' => [['format' => 1, 'suggestions' => [['transaction_id' => 1, 'candidates' => [
+        ['customer_id' => 1, 'confidence' => 'likely', 'score' => 0.9, 'reasons' => ['x']], ['customer_id' => 2, 'confidence' => 'very likely', 'score' => 0.8, 'reasons' => ['x']],
+    ]]], 'duplicates' => []]],
+    'many fit, and customers too' => [['format' => 1, 'suggestions' => [['transaction_id' => 1, 'many_fit' => 20, 'candidates' => [
+        ['customer_id' => 1, 'confidence' => 'possible', 'score' => 0.3, 'reasons' => ['x']],
+    ]]], 'duplicates' => []]],
+    'many fit, but three' => [['format' => 1, 'suggestions' => [['transaction_id' => 1, 'many_fit' => 3, 'candidates' => []]], 'duplicates' => []]],
 ]);
+
+it('says how many customers fit, and offers none, when too many fit about as well', function () {
+    $this->travelBack();
+    ($this->customer)('12345', 'John Kamau', '0712345678');
+    $payment = ($this->unmatched)('SKA1B2C3D4', '99999', '500.00', 'JOHN', 'KAMAU', '254799999999');
+    expect(app(FuzzyMatchService::class)->keep(['format' => 1, 'suggestions' => [['transaction_id' => $payment->id, 'many_fit' => 20, 'candidates' => []]], 'duplicates' => []]))
+        ->toBe(['suggestions' => 0, 'many_fit' => 1, 'duplicates' => 0]);
+
+    Livewire::actingAs($this->admin)->test('admin.payments.mpesa')
+        ->assertSee('20 customers fit this payment about as well, so none is suggested. Search for the customer with Assign.')
+        // Not even the page's own name suggestion: three of twenty by name would hide the rest.
+        ->assertDontSee('Assign to John Kamau');
+});
 
 it('lists likely duplicate customers on the data health page, most likely first, with the reasons', function () {
     $a = ($this->customer)('11111', 'Jane Mwangi', '0712345678');
@@ -209,6 +239,46 @@ it('shows a suggestion with its confidence and reasons, and assigns it only when
         ->and(Payment::query()->where('transaction_reference', 'SKA1B2C3D4')->sole()->customer_id)->toBe($jane->id);
 });
 
+it('refuses a suggestion whose customer was closed after the page was loaded, and records nothing', function () {
+    $this->travelBack();
+    $jane = ($this->customer)('12345', 'Jane Mwangi', '0712345678');
+    $payment = ($this->unmatched)('SKA1B2C3D4', '12354', '500.00', 'SOMEONE', 'ELSE', '254799999999');
+    app(FuzzyMatchService::class)->keep(['format' => 1, 'suggestions' => [['transaction_id' => $payment->id, 'candidates' => [
+        ['customer_id' => $jane->id, 'confidence' => 'likely', 'score' => 0.6, 'reasons' => ['Because of the number.']],
+    ]]], 'duplicates' => []]);
+    $page = Livewire::actingAs($this->admin)->test('admin.payments.mpesa')->assertSee('Assign to Jane Mwangi · 12345')
+        ->call('askAssignTo', $payment->id, $jane->id);
+
+    // Meanwhile another administrator closes her account (merged into another record).
+    $jane->update(['status' => 'INACTIVE']);
+    $page->call('confirmPending')
+        ->assertHasErrors('customer')
+        ->assertSee('Jane Mwangi (12345) was closed after this page was loaded, so nothing was recorded. Choose who this payment is for.');
+
+    expect($payment->fresh()->status)->toBe(MpesaTransaction::NEEDS_REVIEW)
+        ->and(Payment::query()->where('transaction_reference', 'SKA1B2C3D4')->exists())->toBeFalse();
+});
+
+it('runs hourly in office hours and once before the nightly data health scan', function () {
+    // The schedule as the scheduler builds it at that moment (Laravel reads the clock for between() when the
+    // schedule is defined, as `schedule:run` does every minute).
+    $events = function (string $time) {
+        $this->travelTo(Carbon::parse('2026-11-20 '.$time, 'Africa/Nairobi'));
+        ScheduleFacade::swap($schedule = new Schedule('UTC'));
+        require base_path('routes/console.php');
+
+        return collect($schedule->events())->filter(fn (Event $event) => str_contains((string) $event->command, 'mpesa:find-likely-matches'))->values();
+    };
+
+    $found = $events('07:00');
+    expect($found)->toHaveCount(2)
+        ->and($found->pluck('expression')->sort()->values()->all())->toBe(['0 * * * *', '40 1 * * *'])
+        ->and($found->every(fn (Event $event) => $event->withoutOverlapping && $event->timezone === 'Africa/Nairobi'))->toBeTrue();
+    foreach (['06:00' => false, '07:00' => true, '13:00' => true, '19:00' => true, '20:00' => false] as $time => $runs) {
+        expect($events($time)->firstWhere('expression', '0 * * * *')->filtersPass($this->app))->toBe($runs, $time);
+    }
+});
+
 it('shows no suggestion once the payment is dealt with', function () {
     $this->travelBack();
     $jane = ($this->customer)('12345', 'Jane Mwangi', '0712345678');
@@ -239,11 +309,24 @@ it('suggests the owner of a mistyped payment and finds a customer entered twice 
     $mistyped = ($this->unmatched)('SKA1B2C3D4', '12354', '500.00', 'JANE', 'MWANGI', '254711000222');
     // Nobody like this payer.
     $stranger = ($this->unmatched)('SKA1B2C3D5', '98765', '50.00', 'ZEDEKIAH', 'KARANJA', '254701010101');
+    // Contested (the reviewer's neighbour case): the number typed is one swap from Mary's, who owes the amount;
+    // the phone (her second one) and the name are Grace's. Both fit well: neither may be "very likely".
+    $grace = ($this->customer)('13579', 'Grace Wanjiku Njeri', '0700111222', null, ['alt_phone' => '0700333444']);
+    $contested = ($this->unmatched)('SKA1B2C3D6', '24608', '500.00', 'GRACE WANJIKU', 'NJERI', '254700333444');
 
     $this->artisan('mpesa:find-likely-matches')
-        ->expectsOutputToContain('Likely matches: suggestions for 1 unmatched payment, 1 likely duplicate customer pair.')->assertSuccessful();
+        ->expectsOutputToContain('Likely matches: suggestions for 2 unmatched payments, 1 likely duplicate customer pair.')->assertSuccessful();
 
-    $suggested = DB::table('payment_suggestions')->get();
+    expect(DB::table('payment_suggestions')->where('mpesa_transaction_id', $contested->id)->orderBy('rank')->get(['customer_id', 'confidence'])->map(fn ($r) => [$r->customer_id, $r->confidence])->all())
+        ->toBe([[$grace->id, 'likely'], [Customer::query()->where('customer_number', '24680')->value('id'), 'likely']]);
+    // On the page: never more than one "Very likely" for a payment.
+    $html = Livewire::actingAs($this->admin)->test('admin.payments.mpesa')->html();
+    foreach ([$mistyped->id => 1, $contested->id => 0] as $id => $veryLikely) {
+        $row = Str::before(Str::after($html, 'wire:key="queue-'.$id.'"'), '</tr>');
+        expect(substr_count($row, 'Very likely'))->toBe($veryLikely);
+    }
+
+    $suggested = DB::table('payment_suggestions')->where('mpesa_transaction_id', '!=', $contested->id)->get();
     expect($suggested)->toHaveCount(1)
         ->and($suggested[0])->mpesa_transaction_id->toBe($mistyped->id)->customer_id->toBe($jane->id)->confidence->toBe('very likely')
         ->and(json_decode($suggested[0]->reasons, true))->toBe([

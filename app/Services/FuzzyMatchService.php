@@ -37,7 +37,7 @@ final class FuzzyMatchService
         return is_file($this->binary()) && is_executable($this->binary());
     }
 
-    /** @return array{suggestions: int, duplicates: int}|null what was kept, or null when fuzzy-match is not installed */
+    /** @return array{suggestions: int, many_fit: int, duplicates: int}|null what was kept, or null when fuzzy-match is not installed */
     public function run(): ?array
     {
         if (! $this->installed()) {
@@ -69,10 +69,12 @@ final class FuzzyMatchService
 
     /**
      * Replace what was found with this report. Every field is checked first: anything malformed refuses the whole
-     * report and keeps the last one. Payments dealt with and customers deactivated since the export are skipped.
+     * report and keeps the last one: a payment or a pair listed twice, "very likely" said of any customer but the
+     * first (or of two), a payment with both customers and a count of many that fit. Payments dealt with and
+     * customers deactivated since the export are skipped.
      *
      * @param  array<mixed>  $report
-     * @return array{suggestions: int, duplicates: int}
+     * @return array{suggestions: int, many_fit: int, duplicates: int}
      */
     public function keep(array $report): array
     {
@@ -80,23 +82,34 @@ final class FuzzyMatchService
             throw new RuntimeException('fuzzy-match gave a report this app cannot read.');
         }
         $suggestions = [];
+        $manyFit = [];
         foreach ($report['suggestions'] as $suggestion) {
-            if (! is_array($suggestion) || ! is_int($suggestion['transaction_id'] ?? null) || ! self::isList($suggestion['candidates'] ?? null)
-                || count($suggestion['candidates']) < 1 || count($suggestion['candidates']) > 3) {
+            $id = is_array($suggestion) ? ($suggestion['transaction_id'] ?? null) : null;
+            $many = is_array($suggestion) ? ($suggestion['many_fit'] ?? null) : null;
+            $candidates = is_array($suggestion) ? ($suggestion['candidates'] ?? null) : null;
+            // Either up to three customers, or none and how many fit about as well (more than three).
+            if (! is_int($id) || isset($suggestions[$id]) || isset($manyFit[$id]) || ! self::isList($candidates)
+                || ! ($many === null ? count($candidates) >= 1 && count($candidates) <= 3 : is_int($many) && $many > 3 && $candidates === [])) {
                 throw new RuntimeException('fuzzy-match gave a suggestion this app cannot read.');
             }
             $seen = [];
-            foreach ($suggestion['candidates'] as $candidate) {
+            foreach ($candidates as $rank => $candidate) {
                 $score = is_array($candidate) ? ($candidate['score'] ?? null) : null;
                 if (! is_array($candidate) || ! is_int($candidate['customer_id'] ?? null) || isset($seen[$candidate['customer_id']])
                     || ! in_array($candidate['confidence'] ?? null, self::CONFIDENCES, true)
+                    // "Very likely" is said of the first customer only (fuzzy-match 0.1.0 promises it).
+                    || ($candidate['confidence'] === 'very likely' && $rank !== 0)
                     || ! (is_int($score) || is_float($score)) || $score < 0 || $score > 1
                     || ! self::sentences($candidate['reasons'] ?? null)) {
                     throw new RuntimeException('fuzzy-match gave a suggestion this app cannot read.');
                 }
                 $seen[$candidate['customer_id']] = true;
             }
-            $suggestions[$suggestion['transaction_id']] = $suggestion['candidates'];
+            if ($many !== null) {
+                $manyFit[$id] = $many;
+            } else {
+                $suggestions[$id] = $candidates;
+            }
         }
         $duplicates = [];
         foreach ($report['duplicates'] as $duplicate) {
@@ -105,11 +118,15 @@ final class FuzzyMatchService
                 || ! in_array($duplicate['confidence'] ?? null, self::CONFIDENCES, true) || ! self::sentences($duplicate['reasons'] ?? null)) {
                 throw new RuntimeException('fuzzy-match gave a duplicate this app cannot read.');
             }
+            if (isset($duplicates[$ids[0].':'.$ids[1]])) {
+                throw new RuntimeException('fuzzy-match listed a pair of customers twice.');
+            }
             $duplicates[$ids[0].':'.$ids[1]] = $duplicate;
         }
 
-        return DB::transaction(function () use ($suggestions, $duplicates) {
+        return DB::transaction(function () use ($suggestions, $manyFit, $duplicates) {
             DB::table('payment_suggestions')->delete();
+            DB::table('payment_many_fits')->delete();
             DB::table('likely_duplicate_customers')->delete();
             $now = BusinessDate::instant(BusinessDate::now());
             $customerIds = [];
@@ -121,10 +138,16 @@ final class FuzzyMatchService
             }
             $active = DB::table('customers')->whereIntegerInRaw('id', array_values(array_unique($customerIds)))->where('status', 'ACTIVE')
                 ->pluck('id')->map(fn ($id): int => (int) $id)->flip();
-            $waiting = DB::table('mpesa_transactions')->whereIntegerInRaw('id', array_keys($suggestions))->where('status', MpesaTransaction::NEEDS_REVIEW)
+            $waiting = DB::table('mpesa_transactions')->whereIntegerInRaw('id', [...array_keys($suggestions), ...array_keys($manyFit)])->where('status', MpesaTransaction::NEEDS_REVIEW)
                 ->pluck('id')->map(fn ($id): int => (int) $id)->flip();
 
-            $kept = ['suggestions' => 0, 'duplicates' => 0];
+            $kept = ['suggestions' => 0, 'many_fit' => 0, 'duplicates' => 0];
+            foreach ($manyFit as $transactionId => $many) {
+                if ($waiting->has($transactionId)) {
+                    DB::table('payment_many_fits')->insert(['mpesa_transaction_id' => $transactionId, 'customers' => $many, 'found_at' => $now]);
+                    $kept['many_fit']++;
+                }
+            }
             foreach ($suggestions as $transactionId => $candidates) {
                 if (! $waiting->has($transactionId)) {
                     continue;
@@ -186,6 +209,30 @@ final class FuzzyMatchService
                 return $row;
             })
             ->groupBy('mpesa_transaction_id');
+    }
+
+    /**
+     * Payments for which more than three customers fit about as well, so none is suggested: keyed by payment, each with
+     * customers (how many) and found_at (business time).
+     *
+     * @param  array<int>  $transactionIds
+     * @return Collection<array-key, \stdClass>
+     */
+    public function manyFitFor(array $transactionIds): Collection
+    {
+        if ($transactionIds === []) {
+            return collect();
+        }
+
+        return DB::table('payment_many_fits')->whereIntegerInRaw('mpesa_transaction_id', $transactionIds)
+            ->get(['mpesa_transaction_id', 'customers', 'found_at'])
+            ->map(function (\stdClass $row): object {
+                $row->customers = (int) $row->customers;
+                $row->found_at = CarbonImmutable::parse((string) $row->found_at)->setTimezone(BusinessDate::timezone());
+
+                return $row;
+            })
+            ->keyBy('mpesa_transaction_id');
     }
 
     /** @phpstan-assert-if-true list<mixed> $value */
