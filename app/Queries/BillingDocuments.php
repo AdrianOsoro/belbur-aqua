@@ -30,6 +30,9 @@ final class BillingDocuments
         'CREDIT_ADJUSTMENT' => 'Credit adjustment',
         'REFUND' => 'Credit refunded',
         'WRITE_OFF' => 'Debt written off',
+        // The billing engine, part 3: a bill paid in full in time, and the discount taken back after a reversal.
+        'EARLY_DISCOUNT' => 'Early payment discount',
+        'EARLY_DISCOUNT_BACK' => 'Early payment discount taken back',
     ];
 
     public function __construct(private AccountService $accounts) {}

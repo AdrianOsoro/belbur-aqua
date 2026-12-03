@@ -72,6 +72,9 @@
         @if ($p['estimated'])
             <div style="margin-top: 8px"><strong>This bill is estimated</strong> because your meter could not be read ({{ $p['estimate_basis'] }}). Your next actual meter reading will correct it: you will only ever pay for the water you really used.</div>
         @endif
+        @if ($p['early_discount'] !== null)
+            <div style="margin-top: 8px"><strong>{{ $p['early_discount'] }}</strong></div>
+        @endif
         @if ($p['paybill'] !== null)
             <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ $p['paybill'] }}</strong>, Account <strong>{{ $p['account'] }}</strong>. Your customer number is <strong>{{ $p['customer_number'] }}</strong>.</div>
         @endif

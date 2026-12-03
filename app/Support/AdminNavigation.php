@@ -48,6 +48,7 @@ final class AdminNavigation
                     ['admin.readings.offline', 'Readings from phones'],
                 ]),
                 self::item('admin.billing.tariffs', 'Tariffs', 'calculator'),
+                self::item('admin.billing.calculator', 'Bill calculator', 'banknotes'),
             ]],
             ['label' => 'Water service', 'items' => [
                 self::hub('Collections', 'no-symbol', [

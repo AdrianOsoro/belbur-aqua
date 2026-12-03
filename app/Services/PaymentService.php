@@ -234,9 +234,10 @@ class PaymentService
             }
             foreach ($charges as $charge) {
                 if ($charge->target_type === 'bill_id' && ($charge->changed ?? false)) {
-                    Bill::query()->whereKey($charge->id)->update([
-                        'status' => Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0 ? 'PAID' : BillStatus::PartiallyPaid->value,
-                    ]);
+                    $paid = Decimal::compare((string) $charge->allocated_amount, (string) $charge->charge_amount) >= 0;
+                    Bill::query()->whereKey($charge->id)->update(['status' => $paid ? 'PAID' : BillStatus::PartiallyPaid->value]);
+                    // Paid in full in time: its early payment discount, if its tariff gives one.
+                    $paid && app(EarlyPaymentDiscounts::class)->grantIfEarned((int) $charge->id);
                 }
             }
         });
@@ -342,6 +343,7 @@ class PaymentService
             : (Decimal::compare($allocated, '0') > 0 ? BillStatus::PartiallyPaid->value : BillStatus::Unpaid->value);
         if ($bill->status !== $status) {
             $bill->update(['status' => $status]);
+            $status === 'PAID' && app(EarlyPaymentDiscounts::class)->grantIfEarned($bill->id);
         }
     }
 
