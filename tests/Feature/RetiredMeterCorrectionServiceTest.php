@@ -89,7 +89,7 @@ beforeEach(function () {
     $this->billSnapshot = fn (Bill $bill): array => json_decode(json_encode(($bill->fresh() ?? $bill)->only([
         'bill_number', 'tariff_schedule_id', 'billing_period', 'previous_reading', 'current_reading',
         // (As MeterReadingCorrectionService::snapshot: the billing engine's bands and minimum top-up too.)
-        'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'minimum_top_up', 'water_bands', 'levies', 'levies_total', 'total_charges', 'due_date', 'status',
+        'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'minimum_top_up', 'water_bands', 'levies', 'levies_total', 'early_discount_amount', 'total_charges', 'due_date', 'status',
     ]), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
 });
 
