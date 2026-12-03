@@ -466,7 +466,7 @@ new class extends Component
             </div>
             <flux:text>Each bill compared with the customer's own earlier bills and with similar customers in its zone, most money at stake first. A reason to look, not a mistake found: check the reading or charges before its text goes out.</flux:text>
             @if ($review['last'] === null)
-                <flux:text>Not checked yet. Bills are checked each morning at 06:20 and after Estimate all; press Check again to check now.</flux:text>
+                <flux:text>Not checked yet. Bills are checked each morning at 06:20 and after missing readings are estimated; press Check again to check now.</flux:text>
             @else
                 <flux:text class="text-sm">
                     Checked {{ $review['last']->reviewed_at->timezone(BusinessDate::timezone())->format('j M H:i') }}: {{ number_format($review['last']->bills_reviewed) }} {{ Str::plural('bill', $review['last']->bills_reviewed) }},
