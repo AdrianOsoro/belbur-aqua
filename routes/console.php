@@ -30,6 +30,7 @@ use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
 use App\Services\CollectionPriorityService;
 use App\Services\EstimationService;
+use App\Services\LedgerSealService;
 use App\Services\MeterPatternService;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
@@ -139,6 +140,24 @@ Artisan::command('meters:find-patterns', function (MeterPatternService $patterns
 
     return 0;
 })->purpose('Look through meters\' billing histories for swapped digits, sustained drops and steady climbs');
+
+Artisan::command('ledger:seal', function (LedgerSealService $ledger) {
+    if (! $ledger->installed()) {
+        $this->info('ledger-seal is not installed at '.$ledger->binary().': nothing sealed.');
+
+        return 0;
+    }
+    Automation::run('ledger:seal', function () use ($ledger) {
+        $day = $ledger->seal();
+        $summary = $day === null ? 'Already sealed tonight.'
+            : 'Ledger sealed: '.$day['fingerprint'].($day['chain_ok'] ? '' : ', the chain was REWRITTEN').', '.$day['findings'].' changed outside the app, texted to '.$day['texted'].'.';
+        $this->info($summary);
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Seal the money records (tamper-evident) and text tonight\'s fingerprint to staff');
 
 // Bills and meter histories for belbur-aqua-rust's tools, from the command line.
 Artisan::command('meters:export-history {--output= : File to write (default: standard output)}', function (MeterHistoryExport $export) {
@@ -729,6 +748,8 @@ Artisan::command('system:alert', function () {
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 // Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
 // lasts a day and the next run of that task is skipped.
+// The day's money records sealed late, after the day's payments; before the 02:00 data health scan shows findings.
+Schedule::command('ledger:seal')->dailyAt('23:30')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);

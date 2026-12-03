@@ -38,6 +38,7 @@ final class DataHealth
         Integrity\AllocationCustomerMismatch::class,
         Integrity\BillStatusMismatch::class,
         Integrity\CreditNotApplied::class,
+        Integrity\LedgerChangedOutsideApp::class,
     ];
 
     /** @var array<string, Check>|null */
