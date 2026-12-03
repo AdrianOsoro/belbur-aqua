@@ -391,6 +391,23 @@ php artisan mpesa:system-user        # the account automatic payments are record
 
 Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer number.
 
+**M-Pesa prompts (optional, off until set up).** With a Paybill of Belbur's own, staff can send a customer an "enter your M-Pesa PIN" prompt from the customer's page (*Send M-Pesa prompt*): Safaricom's M-Pesa Express, also called STK push or Lipa na M-Pesa Online. It goes only to the phone on file, for the balance (rounded up to whole shillings) or a smaller whole amount, with the customer number as the account. One prompt waits at a time per customer, at most `MPESA_STK_PER_CUSTOMER_PER_DAY` (3) a day, and not two within 2 minutes (M-Pesa refuses that itself). When the customer pays, Safaricom posts the result to `/mpesa/stk/<MPESA_CALLBACK_TOKEN>/callback` (no session; only results for prompts the app sent, each taken once) and the payment is filed and recorded like any other M-Pesa payment, under its receipt number, so the same receipt in a C2B notification or a statement is never recorded twice. *M-Pesa payments → Prompts sent* lists every prompt and what became of it. Prompts with no result are asked about every 2 minutes (`mpesa:check-prompts`, from 3 minutes after sending) and marked *No answer* after an hour.
+
+It does **not** work with KCB's Paybill (522533): Safaricom gives the M-Pesa Express passkey only to the owner of the shortcode, after approving the Daraja app for it (*Go Live* on developer.safaricom.co.ke, by the Paybill's M-Pesa business administrator). Then:
+
+```dotenv
+MPESA_ENVIRONMENT=production
+MPESA_SHORTCODE=<Belbur's own Paybill>
+MPESA_CONSUMER_KEY=...           # the production Daraja app
+MPESA_CONSUMER_SECRET=...
+MPESA_CALLBACK_TOKEN=...         # the same secret as the C2B URLs, 32+ characters
+MPESA_STK_ENABLED=true
+MPESA_STK_PASSKEY=...            # emailed by Safaricom after go-live
+# MPESA_STK_ALLOWED_IPS=...      # Safaricom's callback addresses; defaults to MPESA_ALLOWED_IPS
+```
+
+Daraja's callbacks are not signed. A paid prompt is recorded straight away (as *Automatic (system)*, and only while `MPESA_C2B_AUTO_RECORD` is on) when results are limited to Safaricom's addresses, or otherwise once the app has asked Safaricom (the status query) and been told the prompt was paid; anything else waits on *M-Pesa payments* for an administrator. To try it in Daraja's sandbox, use the sandbox app's key and secret with shortcode 174379 and the sandbox passkey from the M-Pesa Express simulator, and an `APP_URL` Safaricom can reach.
+
 **Rust tools (optional).** Helpers from the private `belbur-aqua-rust` repository, each off until installed and switched on, and the app works the same without them: the statement reader and the customer import normalizer (each with `php`, `compare` or `rust`: `MPESA_STATEMENT_READER`, `CUSTOMER_IMPORT_NORMALIZER`), and those that run on their own once installed: the nightly bill check, meter patterns, staff actions worth a look, likely matches (fuzzy-match, hourly 07:00–19:00 and at 01:40: suggested customers for unmatched M-Pesa payments on the M-Pesa page, and likely duplicate customers on the data health page; the one tool that compares names and phone numbers, so its export is a temporary file deleted after each run and its report names customers by id only), and the morning's who-to-call-first; and receipt-verify, run by hand to check a receipt's QR code (see *Receipts anyone can check*). A further one, `report-xlsx`, adds *Download Excel* beside the CSV buttons for billing and collections, aged debt, a month's bills and a month's accounts journal: a workbook with amounts as numbers shown `KES 1,234.50` (exact to the cent), real dates, a frozen header, a filter, `SUM` totals and an *About this report* sheet (when, by whom, what it covers). Without it the button is not shown and the CSVs work as before; if a workbook ever cannot be made, the page says so and the CSV still works. Its setting is `REPORT_XLSX_BINARY` (default `bin/report-xlsx`). Meter health (`meter-health`) runs on its own each night too: it scores every installed meter for *Water network → Meters to replace first* (the page and its menu item appear once it is installed). The versions the app was tested with are in `deploy/rust-tools.versions`. Install or update them all (the GitHub CLI must be signed in on the server, or `GH_TOKEN` set to a token that can read that repository):
 
 ```sh

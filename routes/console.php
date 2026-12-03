@@ -15,11 +15,13 @@ use App\Models\CustomerImportTask;
 use App\Models\DataHealthRun;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MpesaPrompt;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
+use App\Mpesa\PayPrompts;
 use App\Queries\BillCheckExport;
 use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
@@ -819,6 +821,19 @@ Artisan::command('mpesa:register-urls', function (DarajaClient $daraja) {
     return 0;
 })->purpose('Register the M-Pesa C2B callback URLs with Safaricom');
 
+// M-Pesa prompts with no result a few minutes after they were sent: ask Safaricom where each stands (the callback
+// can be lost). Does nothing while prompts are off or none are waiting; only a run with prompts to ask about is logged.
+Artisan::command('mpesa:check-prompts', function (PayPrompts $prompts) {
+    if (! PayPrompts::available() || ! MpesaPrompt::query()->where('status', MpesaPrompt::PENDING)->exists()) {
+        $this->info('No M-Pesa prompts waiting.');
+
+        return 0;
+    }
+    $this->info(Automation::asSystem(fn () => 'Asked M-Pesa about '.$prompts->checkWaiting().' waiting prompt(s).'));
+
+    return 0;
+})->purpose('Ask M-Pesa about payment prompts that have had no answer');
+
 Artisan::command('staff:reset-two-factor {email : The staff member\'s sign-in email}', function (string $email) {
     // For a lost phone with no recovery codes: they sign in with their password and set it up again.
     $user = User::query()->where('email', $email)->first();
@@ -952,3 +967,4 @@ Artisan::command('receipts:make-key', function () {
 
     return 0;
 })->purpose('Make a key for signing receipts (prints the .env lines; changes nothing)');
+Schedule::command('mpesa:check-prompts')->everyTwoMinutes()->withoutOverlapping(10);

@@ -56,6 +56,14 @@ new #[Title('M-Pesa payments')] class extends Component
         abort_unless(Gate::allows('manage'), 403);
     }
 
+    /** "Prompts sent": one status, or '' for all. */
+    public string $promptStatus = '';
+
+    public function updatedPromptStatus(): void
+    {
+        $this->resetPage('promptsPage');
+    }
+
     // Not named upload(): that is Livewire's own file-upload helper in the browser ($wire.upload), so a form
     // calling it never reached the server.
     public function readStatement(MpesaPayments $mpesa): void
@@ -301,7 +309,7 @@ new #[Title('M-Pesa payments')] class extends Component
     private function waitingMatched(): \Illuminate\Database\Eloquent\Builder
     {
         return MpesaTransaction::query()->where('status', MpesaTransaction::MATCHED)->whereNotNull('customer_id')
-            ->where(fn ($q) => $q->where('source', 'C2B')->orWhere(fn ($q) => $q->whereNotNull('import_id')
+            ->where(fn ($q) => $q->whereIn('source', ['C2B', 'STK'])->orWhere(fn ($q) => $q->whereNotNull('import_id')
                 ->when($this->importId !== null, fn ($q) => $q->where('import_id', '!=', $this->importId))))
             ->orderBy('paid_at')->orderBy('id');
     }
@@ -417,7 +425,7 @@ new #[Title('M-Pesa payments')] class extends Component
         // Matched statement rows that were never confirmed are listed too (they were shown only while their
         // statement was open, so leaving the page lost them), except the statement on screen now.
         $queue = MpesaTransaction::query()->whereIn('status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])
-            ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhere('source', 'C2B')
+            ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhereIn('source', ['C2B', 'STK'])
                 ->orWhere(fn ($q) => $q->whereNotNull('import_id')->when($import !== null, fn ($q) => $q->where('import_id', '!=', $import->id))))
             ->with('customer:id,name,customer_number')->orderBy('paid_at')->paginate(25, pageName: 'queuePage');
 
@@ -440,6 +448,11 @@ new #[Title('M-Pesa payments')] class extends Component
             'automatic' => config('mpesa.c2b.enabled'),
             'autoRecord' => config('mpesa.c2b.auto_record') && $mpesa->systemUser() !== null,
             'mpesa' => $mpesa,
+            // M-Pesa prompts sent from customers' pages (App\Mpesa\PayPrompts), shown while prompts are on or any were sent.
+            'prompts' => \App\Mpesa\PayPrompts::available() || \App\Models\MpesaPrompt::query()->exists()
+                ? \App\Models\MpesaPrompt::query()->when($this->promptStatus !== '' && isset(\App\Models\MpesaPrompt::LABELS[$this->promptStatus]), fn ($q) => $q->where('status', $this->promptStatus))
+                    ->with(['customer:id,name,customer_number', 'requester:id,name', 'transaction:id,status,payment_id', 'transaction.payment:id,payment_number'])->latest('id')->paginate(15, pageName: 'promptsPage')
+                : null,
         ];
     }
 };
@@ -582,7 +595,7 @@ new #[Title('M-Pesa payments')] class extends Component
                     @forelse ($queue as $row)
                         <tr wire:key="queue-{{ $row->id }}" class="align-top">
                             <td data-label="Receipt" class="ba-stack-title tabular-nums">{{ $row->trans_id }}
-                                <span class="block text-xs font-normal text-zinc-500">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ $row->source === 'C2B' ? 'Safaricom' : 'Statement' }}</span></td>
+                                <span class="block text-xs font-normal text-zinc-500">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ match ($row->source) { 'C2B' => 'Safaricom', 'STK' => 'M-Pesa prompt', default => 'Statement' } }}</span></td>
                             <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $row->amount" /></td>
                             <td data-label="Account typed · payer" class="whitespace-normal!"><div>{{ $row->account_reference ?? '—' }}<div class="text-xs text-zinc-500">{{ $row->payer }}</div></div></td>
                             <td data-label="Why" class="whitespace-normal! text-zinc-600 md:w-1/2"><div class="min-w-0">
@@ -762,6 +775,53 @@ new #[Title('M-Pesa payments')] class extends Component
             <p>{{ $pendingAction === 'keep' ? 'The recorded payment stays as it is and the receipt leaves this list.' : 'It is recorded on this customer\'s account, oldest charge first, and they get the usual receipt text.' }}</p>
         @endif
     </x-ui.confirm>
+
+    {{-- M-Pesa prompts sent from customers' pages, newest first --}}
+    @if ($prompts !== null)
+        <section class="space-y-3" aria-labelledby="prompts-heading">
+            <div class="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                    <flux:heading level="2" id="prompts-heading" size="lg">Prompts sent</flux:heading>
+                    <flux:text>"Enter your M-Pesa PIN" prompts sent to customers' phones from their page. A paid one is recorded like any M-Pesa payment.</flux:text>
+                </div>
+                <flux:select wire:model.live="promptStatus" class="max-w-56" aria-label="Show prompts">
+                    <flux:select.option value="">All prompts</flux:select.option>
+                    @foreach (\App\Models\MpesaPrompt::LABELS as $value => [$label, $color])
+                        <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+            </div>
+            <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <caption class="sr-only">M-Pesa prompts sent</caption>
+                    <thead><tr><th scope="col">Sent</th><th scope="col">Customer</th><th scope="col" class="text-right">Amount</th><th scope="col">Status</th><th scope="col">Result</th></tr></thead>
+                    <tbody>
+                        @forelse ($prompts as $prompt)
+                            @php([$promptLabel, $promptColor] = \App\Models\MpesaPrompt::LABELS[$prompt->status])
+                            <tr wire:key="prompt-{{ $prompt->id }}" class="align-top">
+                                <td data-label="Sent" class="ba-stack-title tabular-nums">{{ $prompt->created_at->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}
+                                    <span class="block text-xs font-normal text-zinc-500">{{ $prompt->requester?->name ?? 'Customer' }} · to {{ $prompt->phoneForDisplay() }}</span></td>
+                                <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $prompt->customer_id) }}" wire:navigate>{{ $prompt->customer?->name }}</a>
+                                    <span class="block text-xs text-zinc-500">{{ $prompt->customer?->customer_number }}</span></td>
+                                <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $prompt->amount" /></td>
+                                <td data-label="Status"><flux:badge size="sm" :color="$promptColor">{{ $promptLabel }}</flux:badge></td>
+                                <td data-label="Result" class="whitespace-normal! text-zinc-600">
+                                    @if ($prompt->transaction)
+                                        Receipt {{ $prompt->mpesa_receipt }}{{ $prompt->transaction->payment ? ', recorded as '.$prompt->transaction->payment->payment_number : ($prompt->transaction->status === 'RECORDED' || $prompt->transaction->status === 'ALREADY_RECORDED' ? ', recorded' : ', in the list above') }}.
+                                    @else
+                                        {{ $prompt->result_desc ?? '—' }}
+                                    @endif
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="5" data-label="Prompts"><x-ui.empty title="No prompts">Prompts sent from a customer's page appear here.</x-ui.empty></td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            {{ $prompts->links() }}
+        </section>
+    @endif
 
     {{-- 4. Recently dealt with --}}
     @if ($recent->isNotEmpty())
