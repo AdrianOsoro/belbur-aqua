@@ -23,7 +23,7 @@ final class BacktestEstimates extends Command
         }
         $result = $backtest->run(CarbonImmutable::parse($month.'-01'));
         $rows = $result['samples'];
-        $this->info(sprintf('%s — %d actual readings scored, %d skipped.', $month, count($rows), array_sum($result['skipped'])));
+        $this->info(sprintf('%s — %d actual %s scored, %d skipped.', $month, count($rows), count($rows) === 1 ? 'reading' : 'readings', array_sum($result['skipped'])));
         foreach ($result['skipped'] as $reason => $count) {
             $this->line("$count skipped — $reason");
         }
@@ -55,6 +55,6 @@ final class BacktestEstimates extends Command
         usort($values, fn ($a, $b) => Decimal::compare($a, $b, 4));
         $middle = intdiv(count($values), 2);
 
-        return count($values) % 2 ? $values[$middle] : bcdiv(Decimal::add($values[$middle - 1], $values[$middle], 4), '2', 5);
+        return count($values) % 2 ? Decimal::normalize($values[$middle], 5) : bcdiv(Decimal::add($values[$middle - 1], $values[$middle], 4), '2', 5);
     }
 }

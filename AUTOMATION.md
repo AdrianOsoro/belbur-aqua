@@ -71,8 +71,8 @@ Every switch is on Settings → Automation. In tests the switches are off (`phpu
 ### Checking estimate accuracy
 
 Run `php artisan billing:backtest-estimates YYYY-MM` for a billing round. This manual report holds each
-known actual billing reading out and calls the normal estimate preview with the records available on the
-reading day. It uses the current estimation settings. The unit is m³ and a positive error means the
-estimate was high. The report includes skipped cases, median signed and absolute errors, median signed
+known actual billing reading out and calls the normal estimate preview with the premises' history on the
+reading day. Its zone adjustment uses peers billed for that month by the end of its reading round.
+It uses the current estimation settings. The unit is m³ and a positive error means the estimate was high. The report includes skipped cases, median signed and absolute errors, median signed
 error and sample count by zone, and the ten largest misses. Later edits that make an affected history
 uncertain can exclude a sample. The temporary PostgreSQL views and transaction are rolled back on exit.

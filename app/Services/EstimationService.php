@@ -209,7 +209,7 @@ class EstimationService
      *
      * @return list<int>
      */
-    private function premises(Connection $connection): array
+    public function premises(Connection $connection): array
     {
         $connections = [$connection->id];
         $installations = [];

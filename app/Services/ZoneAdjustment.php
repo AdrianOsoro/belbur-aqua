@@ -21,40 +21,59 @@ final class ZoneAdjustment
     /** @var array<string, array{factor: float, meters: int}|null> per zone and month, for a whole Estimate all */
     private array $known = [];
 
-    /** @return array{factor: float, meters: int}|null null: no adjustment (switched off, no zone, too few read) */
-    public function for(?string $zone, CarbonInterface $month): ?array
+    /**
+     * Pass an empty list when replaying a completed round. It receives the source reading IDs and pins the
+     * result (including no adjustment) while the backtest restores the premises to its reading day.
+     *
+     * @param  list<int>|null  $readings
+     * @return array{factor: float, meters: int}|null null: no adjustment (switched off, no zone, too few read)
+     */
+    public function for(?string $zone, CarbonInterface $month, ?array &$readings = null): ?array
     {
         if ($zone === null || $zone === '' || ! (bool) config('billing.estimation.zone_adjustment', true)) {
             return null;
         }
         $period = $month->copy()->startOfMonth()->toDateString();
+        $key = $zone.'|'.$period;
+        if ($readings === null && array_key_exists($key, $this->known)) {
+            return $this->known[$key];
+        }
+        $adjustment = $this->work($zone, $period, $readings);
+        if ($adjustment !== null || $readings !== null) {
+            $this->known[$key] = $adjustment;
+        }
 
-        return $this->known[$zone.'|'.$period] ??= $this->work($zone, $period);
+        return $adjustment;
     }
 
-    /** @return array{factor: float, meters: int}|null */
-    private function work(string $zone, string $period): ?array
+    /**
+     * @param  list<int>|null  $readings  Collect source IDs only when replaying history.
+     * @return array{factor: float, meters: int}|null
+     */
+    private function work(string $zone, string $period, ?array &$readings = null): ?array
     {
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
         // (A bill covering missed months counts a month's worth: its use over its months.)
-        $rows = DB::select(<<<'SQL'
+        $historyIds = $readings === null ? '' : ', json_agg(reading_id) AS history_ids';
+        $sources = $readings === null ? '' : ', read_now.reading_id, usual.history_ids';
+        $rows = DB::select(<<<SQL
             WITH read_now AS (
-                SELECT r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used
+                SELECT r.id AS reading_id, r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used
                 FROM bills b
                 JOIN meter_readings r ON r.id = b.meter_reading_id
                 JOIN connections c ON c.id = b.connection_id
                 WHERE c.zone = ? AND b.billing_period = ? AND r.is_estimated = false AND b.status <> ?
             ), earlier AS (
-                SELECT r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used,
+                SELECT r.id AS reading_id, r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used,
                     ROW_NUMBER() OVER (PARTITION BY r.meter_installation_id ORDER BY b.billing_period DESC, b.id DESC) AS position
                 FROM bills b
                 JOIN meter_readings r ON r.id = b.meter_reading_id
                 WHERE r.meter_installation_id IN (SELECT id FROM read_now)
                     AND b.billing_period < ? AND r.is_estimated = false AND b.status <> ?
             ), usual AS (
-                SELECT id, AVG(used) AS used FROM earlier WHERE position <= ? GROUP BY id
+                SELECT id, AVG(used) AS used$historyIds FROM earlier WHERE position <= ? GROUP BY id
             )
-            SELECT read_now.used AS now, usual.used AS usual
+            SELECT read_now.used AS now, usual.used AS usual$sources
             FROM read_now JOIN usual ON usual.id = read_now.id
             WHERE usual.used > 0
             SQL, [$zone, $period, BillStatus::Void->value, $period, BillStatus::Void->value, $history]);
@@ -65,6 +84,12 @@ final class ZoneAdjustment
         $ratios = [];
         foreach ($rows as $row) {
             /** @var \stdClass $row */
+            if ($readings !== null) {
+                $readings[] = (int) $row->reading_id;
+                foreach (json_decode($row->history_ids, flags: JSON_THROW_ON_ERROR) as $id) {
+                    $readings[] = (int) $id;
+                }
+            }
             $ratios[] = (float) $row->now / (float) $row->usual;
         }
         sort($ratios);
