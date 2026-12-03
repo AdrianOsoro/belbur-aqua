@@ -104,6 +104,23 @@ new class extends Component
             ->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->whereDate('billing_period', $this->period()->toDateString())->select('id'));
     }
 
+    /** Rank the month's bills again now (bill-review): readings saved since the morning's run made new bills. */
+    public function reviewBills(\App\Services\BillReviewService $reviews): void
+    {
+        try {
+            $result = $reviews->runLogged($this->period());
+        } catch (\Throwable $failed) {
+            report($failed);
+            $this->dispatch('toast', type: 'error', message: 'The check could not finish, so the last one is kept. System health shows why.');
+
+            return;
+        }
+        if ($result !== null) {
+            $this->dispatch('toast', type: 'success', message: number_format($result['reviewed']).' '.Str::plural('bill', $result['reviewed']).' checked: '
+                .($result['flagged'] === 0 ? 'none stands out.' : number_format($result['flagged']).' worth checking first.'));
+        }
+    }
+
     /** The month's bills as a spreadsheet, for distribution lists or the accountant. */
     public function exportBills(BillingDocuments $documents): StreamedResponse
     {
@@ -249,6 +266,12 @@ new class extends Component
                 'estimate' => ReadingRound::notDoneMessage($period, 'estimating all missing readings for'),
                 'close' => ReadingRound::notDoneMessage($period, 'closing'),
             ],
+            // The bills worth checking first (bill-review), only while it is installed: without it, as before.
+            'review' => ($reviews = app(\App\Services\BillReviewService::class))->installed() ? [
+                'last' => $reviews->lastReview($period),
+                'findings' => $reviews->findings($period),
+                'changed' => $reviews->changedSince($period),
+            ] : null,
             'readingDate' => $readingDate->toDateString(),
             'maxMonth' => BusinessDate::today()->format('Y-m'),
         ];
@@ -448,6 +471,55 @@ new class extends Component
         <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldCount) }} bill {{ Str::plural('text', $heldCount) }}?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
             <p>Every bill text for {{ $periodLabel }} still waiting is sent now, with each account's latest balance unless you edited it. Texts cannot be recalled once sent.</p>
         </x-ui.confirm>
+    @endif
+
+    @if ($review !== null)
+        {{-- bill-review: the month's bills ranked by the money at stake if they are wrong, checked before their texts go out. --}}
+        <section class="space-y-3 rounded-xl border border-line bg-white p-5" aria-labelledby="bills-to-check">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <flux:heading level="2" id="bills-to-check" size="lg">Bills worth checking first · {{ $periodLabel }}</flux:heading>
+                <flux:button size="sm" icon="arrow-path" wire:click="reviewBills" wire:loading.attr="disabled" wire:target="reviewBills">Check again</flux:button>
+            </div>
+            <flux:text>Each bill compared with the customer's own earlier bills and with similar customers in its zone, most money at stake first. A reason to look, not a mistake found: check the reading or charges before its text goes out.</flux:text>
+            @if ($review['last'] === null)
+                <flux:text>Not checked yet. Bills are checked each morning at 06:20 and after missing readings are estimated; press Check again to check now.</flux:text>
+            @else
+                <flux:text class="text-sm">
+                    Checked {{ $review['last']->reviewed_at->timezone(BusinessDate::timezone())->format('j M H:i') }}: {{ number_format($review['last']->bills_reviewed) }} {{ Str::plural('bill', $review['last']->bills_reviewed) }},
+                    {{ $review['last']->flagged === 0 ? 'none stands out.' : number_format($review['last']->flagged).' worth checking first'.($review['last']->flagged > $review['findings']->count() + $review['changed'] ? ' (the '.($review['findings']->count() + $review['changed']).' with most at stake listed).' : '.') }}
+                    @if ($review['changed'] > 0) {{ $review['changed'] }} {{ $review['changed'] === 1 ? 'bill was' : 'bills were' }} corrected since and {{ $review['changed'] === 1 ? 'is' : 'are' }} left out until the next check. @endif
+                </flux:text>
+                @if ($review['findings']->isNotEmpty())
+                    <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                        <table class="ba-table ba-table-stack w-full text-sm">
+                            <thead><tr><th scope="col">#</th><th scope="col">Customer</th><th scope="col">Bill</th><th scope="col" class="text-right">At stake</th><th scope="col">Why check</th><th scope="col">Text</th></tr></thead>
+                            <tbody>
+                                @foreach ($review['findings'] as $finding)
+                                    <tr wire:key="review-{{ $finding->bill_id }}">
+                                        <td data-label="#" class="tabular-nums">{{ $finding->rank }}</td>
+                                        <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $finding->customer_id) }}" wire:navigate>{{ $finding->customer_name }}</a><span class="block text-xs text-zinc-500">{{ $finding->connection_number }}</span></td>
+                                        <td data-label="Bill" class="tabular-nums">{{ $finding->bill_number }}<span class="block text-xs text-zinc-500">{{ \App\Support\Decimal::quantity((string) $finding->consumption) }} m³ · <x-ui.money :amount="(string) $finding->total_charges" /></span></td>
+                                        <td data-label="At stake" class="text-right tabular-nums"><x-ui.money :amount="(string) $finding->at_stake" whole /></td>
+                                        <td data-label="Why check" class="min-w-64 !whitespace-normal"><ul class="space-y-1">
+                                            @foreach ($finding->reasons as $reason)
+                                                <li>{{ $reason['detail'] ?? '' }}</li>
+                                            @endforeach
+                                        </ul></td>
+                                        <td data-label="Text">
+                                            @if ($finding->text_held)
+                                                <a class="text-accent underline-offset-2 hover:underline" href="{{ route('admin.messages.bills', ['month' => $month, 'order' => 'risk']) }}" wire:navigate>Waiting for approval</a>
+                                            @else
+                                                <span class="text-zinc-500">Not held for approval</span>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            @endif
+        </section>
     @endif
 
     @if ($estimatedBills->total() > 0)

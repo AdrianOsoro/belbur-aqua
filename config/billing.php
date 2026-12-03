@@ -94,6 +94,11 @@ return [
     // with the reasons, each morning (collections:prioritise). Optional: without it, the list is by amount.
     'collection_priority_binary' => env('COLLECTION_PRIORITY_BINARY', base_path('bin/collection-priority')),
 
+    // bill-review (belbur-aqua-rust): ranks the month's bills by what is at stake if they are wrong, with the
+    // reasons, so the office checks the riskiest before bill texts go out (billing:review-bills, nightly and after
+    // estimating). Optional: without it, the billing run and Bill texts are as before.
+    'bill_review_binary' => env('BILL_REVIEW_BINARY', base_path('bin/bill-review')),
+
     // Typst (a typesetter written in Rust), for a month's bills as one PDF made on the server. Optional: without
     // it, bills are printed from the browser in parts, as before (deploy/fetch-typst.sh installs it).
     'typst_binary' => env('TYPST_BINARY', base_path('bin/typst')),
