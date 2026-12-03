@@ -7,6 +7,7 @@ use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\OfflineReadingController;
 use App\Http\Controllers\PrintableDocumentController;
 use App\Http\Controllers\ReadingPhotoController;
+use App\Http\Controllers\ReceiptVerifyController;
 use App\Http\Controllers\SmsDeliveryReportController;
 use App\Http\Controllers\SourceReadingPhotoController;
 use App\Models\OfflineReading;
@@ -36,6 +37,12 @@ Route::withoutMiddleware([PreventRequestForgery::class])->group(function () {
     // The backup tool reporting each run (deploy/backup/); guarded by BACKUP_REPORT_TOKEN.
     Route::post('/backups/report/{token}', BackupReportController::class)->name('backups.report')->middleware('throttle:webhook-backup');
 });
+
+// Receipts anyone can check (the QR code on each receipt; App\Support\ReceiptSignature): public, no login. None of
+// the web group: no session (a session row for every scan, for a page that keeps nothing), no cookies, no user. Its
+// own rate limit (AppServiceProvider).
+Route::get('/verify', ReceiptVerifyController::class)->name('receipts.verify')
+    ->withoutMiddleware('web')->middleware('throttle:receipt-verify');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Meter agents only record readings, so they go straight to that screen.

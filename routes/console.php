@@ -46,6 +46,7 @@ use App\Support\Csv;
 use App\Support\CustomerNumber;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
+use App\Support\ReceiptSignature;
 use App\Support\Staff;
 use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
@@ -759,3 +760,26 @@ Schedule::call(function () {
 })->dailyAt('03:00')->timezone(BusinessDate::timezone())->name('prune-expired-cache')->withoutOverlapping(60);
 Schedule::command('queue:prune-failed --hours=720')->dailyAt('03:10')->timezone(BusinessDate::timezone());
 Schedule::command('auth:clear-resets')->dailyAt('03:15')->timezone(BusinessDate::timezone());
+
+// Receipts anyone can check (App\Support\ReceiptSignature): a new signing key, printed for .env and never
+// written anywhere by this command, so the secret only lives where the owner puts it.
+Artisan::command('receipts:make-key', function () {
+    $key = ReceiptSignature::makeKey();
+    $current = ReceiptSignature::publicKey();
+    $retired = array_values(array_filter(array_map('trim', explode(',', (string) config('billing.receipt_signing.retired_public_keys')))));
+    $this->line('Put these lines in .env (keep RECEIPT_SIGNING_KEY secret: whoever has it can make receipts that check as genuine):');
+    $this->newLine();
+    $this->line('RECEIPT_SIGNING_KEY='.$key['secret']);
+    if ($current !== null) {
+        // Receipts already printed were signed with the current key: keep accepting it, or they all show "cannot confirm".
+        $this->line('RECEIPT_RETIRED_PUBLIC_KEYS='.implode(',', array_unique([...$retired, $current])));
+    }
+    $this->newLine();
+    $this->line('Then run php artisan config:cache (if the config is cached). The public key, shown on /verify and in System health:');
+    $this->line($key['public'].' (key id '.ReceiptSignature::keyId($key['public']).')');
+    if ($current !== null) {
+        $this->warn('This replaces the key in use ('.ReceiptSignature::keyId($current).'). Only change it if the old one may have leaked or the owner asked.');
+    }
+
+    return 0;
+})->purpose('Make a key for signing receipts (prints the .env lines; changes nothing)');
