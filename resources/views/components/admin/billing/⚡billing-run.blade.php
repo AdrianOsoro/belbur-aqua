@@ -141,6 +141,19 @@ new class extends Component
         });
     }
 
+    /** The month's bills as an Excel workbook: the CSV's columns, with amounts as numbers, totals and dates. */
+    public function exportBillsExcel(\App\Queries\ReportWorkbooks $workbooks): ?StreamedResponse
+    {
+        $period = $this->period();
+        $zone = $this->zone !== '' ? $this->zone : null;
+        $download = \App\Support\ReportXlsx::download('bills-'.$period->format('Y-m').($zone !== null ? '-'.Str::slug($zone) : '').'.xlsx', $workbooks->monthBills($period, $zone), Auth::user());
+        if ($download === null) {
+            $this->dispatch('toast', type: 'error', message: 'The Excel file could not be made. The CSV export still works.');
+        }
+
+        return $download;
+    }
+
     /** The one connection waiting in the "Estimate" confirmation. */
     #[\Livewire\Attributes\Locked]
     public ?int $estimatingConnectionId = null;
@@ -336,6 +349,9 @@ new class extends Component
             </flux:select>
             <flux:button icon="printer" :href="route('admin.billing.run.bills.print', ['month' => $month] + ($zone !== '' ? ['zone' => $zone] : []))" target="_blank">Print all bills</flux:button>
             <flux:button icon="arrow-down-tray" wire:click="exportBills">Export bills (CSV)</flux:button>
+            @if (\App\Support\ReportXlsx::installed())
+                <flux:button icon="table-cells" wire:click="exportBillsExcel">Download Excel</flux:button>
+            @endif
             @if (\App\Support\Typst::installed())
                 {{-- Each billed customer's full statement, in delivery order, to go out with the bills. --}}
                 <flux:button icon="document-text" :href="route('admin.billing.run.statements.pdf', ['month' => $month] + ($zone !== '' ? ['zone' => $zone] : []))">Statements (PDF)</flux:button>

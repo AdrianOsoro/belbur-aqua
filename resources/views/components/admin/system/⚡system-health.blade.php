@@ -78,6 +78,9 @@ new #[Title('System health')] class extends Component
             'rustTools' => \App\Support\RustTools::all(),
             'swapPrompts' => \App\Support\SwapPrompts::summary(),
             'ledgerSeal' => DB::table('ledger_seal_days')->orderByDesc('sealed_on')->first(['sealed_on', 'fingerprint', 'chain_ok', 'findings']),
+            'receiptKey' => \App\Support\ReceiptSignature::publicKey(),
+            'receiptKeyProblem' => \App\Support\ReceiptSignature::problem(),
+            'receiptKeysAccepted' => \App\Support\ReceiptSignature::acceptedPublicKeys(),
         ];
     }
 };
@@ -125,7 +128,7 @@ new #[Title('System health')] class extends Component
                                     @endif
                                 @endif
                             </td>
-                            <td data-label="Mode">{{ $tool['mode'] ?? 'Runs on its own' }}</td>
+                            <td data-label="Mode">{{ $tool['mode'] ?? ($tool['by_hand'] ? 'Run by hand' : 'Runs on its own') }}</td>
                             <td data-label="Last run or comparisons" class="!whitespace-normal">
                                 @if ($tool['agreed'] !== null)
                                     @if ($tool['agreed'] + $tool['disagreed'] === 0)
@@ -138,6 +141,8 @@ new #[Title('System health')] class extends Component
                                             <div class="text-xs text-zinc-600">The log says which rows and fields differed.</div>
                                         @endif
                                     @endif
+                                @elseif ($tool['by_hand'])
+                                    <span class="text-zinc-600">Nothing runs it: staff run it when needed (its README says how).</span>
                                 @elseif ($tool['last_run'])
                                     @if ($tool['last_run']->failed)<span class="font-medium text-red-700">Failed</span>@endif
                                     {{ $tool['last_run']->started_at->timezone($tz)->format('j M H:i') }}: {{ $tool['last_run']->summary }}
@@ -171,6 +176,21 @@ new #[Title('System health')] class extends Component
                 and typed another {{ number_format($swapPrompts['changed']) }}.
             @endif
         </flux:text>
+    </section>
+
+    {{-- Receipts anyone can check (App\Support\ReceiptSignature): which key signs them, for anyone asked to confirm one. --}}
+    <section class="space-y-3" aria-labelledby="receipt-key-heading" data-receipt-key>
+        <flux:heading level="2" id="receipt-key-heading" size="lg">Receipt checking</flux:heading>
+        @if ($receiptKeyProblem)
+            <x-ui.notice variant="error">{{ $receiptKeyProblem }}</x-ui.notice>
+        @elseif ($receiptKey === null)
+            <flux:text>Receipts print without a QR code: no signing key is set. Make one with <code>php artisan receipts:make-key</code> (DEPLOYMENT.md, "Receipts anyone can check").</flux:text>
+        @else
+            <flux:text>Each receipt has a QR code anyone can check at <a class="underline" href="{{ \App\Support\ReceiptSignature::verifyUrl() }}" target="_blank" rel="noopener">{{ \App\Support\ReceiptSignature::verifyUrl() }}</a>. Receipts are signed with key <strong>{{ \App\Support\ReceiptSignature::keyId($receiptKey) }}</strong>; its full public key is <code class="break-all">{{ $receiptKey }}</code>.</flux:text>
+        @endif
+        @if (count(array_diff($receiptKeysAccepted, [$receiptKey])) > 0)
+            <flux:text class="text-sm">Older receipts signed with these keys still check: @foreach (array_diff($receiptKeysAccepted, [$receiptKey]) as $old) <code class="break-all">{{ $old }}</code> @endforeach</flux:text>
+        @endif
     </section>
 
     <section class="space-y-3" aria-labelledby="errors-heading">

@@ -10,6 +10,7 @@ export default defineConfig({
                 'resources/css/admin.css',
                 'resources/js/app.js',
                 'resources/js/passkeys.js',
+                'resources/js/receipt-verify.js',
             ],
             refresh: true,
         }),
