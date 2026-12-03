@@ -98,6 +98,9 @@ return [
     // it, bills are printed from the browser in parts, as before (deploy/fetch-typst.sh installs it).
     'typst_binary' => env('TYPST_BINARY', base_path('bin/typst')),
 
+    // report-xlsx (belbur-aqua-rust): Excel workbooks of reports (Download Excel beside the CSV buttons).
+    // Optional: without it, the button is not shown and the CSV works as before.
+    'report_xlsx_binary' => env('REPORT_XLSX_BINARY', base_path('bin/report-xlsx')),
     // Receipts anyone can check: a QR code on each receipt with an Ed25519 signature over its facts, checked on
     // the public /verify page in the browser (App\Support\ReceiptSignature). `key` is the secret: make one with
     // `php artisan receipts:make-key`; without it receipts print as before, with no QR code. After changing the

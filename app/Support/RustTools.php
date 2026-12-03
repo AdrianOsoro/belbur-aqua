@@ -23,6 +23,7 @@ final class RustTools
         'fuzzy-match' => ['purpose' => 'Suggests whose unmatched payments are, and finds likely duplicate customers, hourly', 'binary' => 'mpesa.fuzzy_match_binary', 'mode' => null, 'automation' => 'mpesa:find-likely-matches', 'compares' => false],
         'collection-priority' => ['purpose' => 'Orders who to call first, each morning', 'binary' => 'billing.collection_priority_binary', 'mode' => null, 'automation' => 'collections:prioritise', 'compares' => false],
         'ledger-seal' => ['purpose' => 'Seals the money records nightly; texts the fingerprint', 'binary' => 'data-health.ledger_seal_binary', 'mode' => null, 'automation' => 'ledger:seal', 'compares' => false],
+        'report-xlsx' => ['purpose' => 'Makes Excel workbooks of reports', 'binary' => 'billing.report_xlsx_binary', 'mode' => null, 'automation' => null, 'compares' => false],
         // Run by hand (the app signs receipts itself; the public page checks them in the browser).
         'receipt-verify' => ['purpose' => 'Checks a receipt\'s QR code, for staff and auditors', 'binary' => 'billing.receipt_signing.verify_binary', 'mode' => null, 'automation' => null, 'compares' => false],
     ];
