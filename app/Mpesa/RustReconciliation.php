@@ -19,7 +19,7 @@ final class RustReconciliation
     /** @param array<string, mixed> $ledger */
     private function run(string $path, array $ledger): ProcessResult
     {
-        return Process::timeout(60)->input(json_encode($ledger, JSON_THROW_ON_ERROR))->run([
+        return Process::timeout(max(1, (int) config('mpesa.statement.reconciler_timeout', 30)))->input(json_encode($ledger, JSON_THROW_ON_ERROR))->run([
             (string) config('mpesa.statement.reconciler_binary'), '--json', $path,
             (string) config('mpesa.statement.max_rows'), BusinessDate::timezone(), '-',
         ]);
@@ -30,6 +30,7 @@ final class RustReconciliation
         $agreed = false;
         try {
             $result = $this->run($path, ['format' => 1, 'from' => '', 'to' => '', 'codes' => [], 'ignored' => [], 'payments' => []]);
+            // Compare the staff-facing validation message too. Wording changes count as a disagreement.
             $agreed = $result->exitCode() === 2 && strtok($result->errorOutput(), "\n") === ($php->errors()['statement'][0] ?? null);
         } catch (\Throwable) {
             // PHP's original validation error still goes back to the uploader.
