@@ -108,12 +108,20 @@ it('finds a rewritten history, and the text says so', function () {
 });
 
 it('keeps nothing from a report it cannot trust, and does nothing without the tool', function () {
-    $fake = storage_path('framework/testing/ledger/fake-seal');
+    // A stand-in tool in a folder of its own (CI has no other: it must not rely on one made by hand).
+    $folder = storage_path('framework/testing/ledger-fake-'.bin2hex(random_bytes(4)));
+    mkdir($folder, 0700, true);
+    $fake = $folder.'/fake-seal';
     file_put_contents($fake, "#!/bin/sh\necho '{\"sealed_on\":\"2026-11-12\",\"root\":\"nothex\"}'\n");
     chmod($fake, 0755);
-    config(['data-health.ledger_seal_binary' => $fake]);
-    expect(fn () => app(LedgerSealService::class)->seal())->toThrow(RuntimeException::class, 'cannot keep')
-        ->and(DB::table('ledger_seal_days')->count())->toBe(0);
+    try {
+        config(['data-health.ledger_seal_binary' => $fake]);
+        expect(fn () => app(LedgerSealService::class)->seal())->toThrow(RuntimeException::class, 'cannot keep')
+            ->and(DB::table('ledger_seal_days')->count())->toBe(0);
+    } finally {
+        @unlink($fake);
+        @rmdir($folder);
+    }
 
     config(['data-health.ledger_seal_binary' => '/nonexistent/ledger-seal']);
     $this->artisan('ledger:seal')->expectsOutputToContain('ledger-seal is not installed')->assertSuccessful();
