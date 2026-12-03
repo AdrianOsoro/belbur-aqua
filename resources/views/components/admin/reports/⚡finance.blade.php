@@ -48,9 +48,9 @@ new #[Title('Financial reports')] class extends Component
     public function exportCollections(FinancialReports $reports): StreamedResponse
     {
         return \App\Support\Csv::download('billing-and-collections-'.BusinessDate::today()->format('Y-m').'.csv', function ($out) use ($reports): void {
-            \App\Support\Csv::row($out, ['month', 'water_bills_issued', 'fees', 'adjustments', 'total_billed', 'collected', 'water_bills_paid_percent', 'water_bills_all_due', 'partial_month'], ',', '"', '');
+            \App\Support\Csv::row($out, ['month', 'water_bills_issued', 'of_which_levies', 'fees', 'adjustments', 'total_billed', 'collected', 'water_bills_paid_percent', 'water_bills_all_due', 'partial_month'], ',', '"', '');
             foreach ($reports->billingAndCollections($this->months) as $row) {
-                \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['billsPaid'], $row['billsDue'] ? 'yes' : 'no', $row['partial'] ? 'yes' : 'no'], ',', '"', '');
+                \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['levies'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['billsPaid'], $row['billsDue'] ? 'yes' : 'no', $row['partial'] ? 'yes' : 'no'], ',', '"', '');
             }
         });
     }
@@ -60,13 +60,17 @@ new #[Title('Financial reports')] class extends Component
     {
         $aged = $this->tab === 'aged';
         if ($this->tab === 'cashup') {
-            return ['aged' => null, 'totals' => null, 'collections' => [], 'bands' => FinancialReports::BANDS];
+            return ['aged' => null, 'totals' => null, 'collections' => [], 'bands' => FinancialReports::BANDS, 'hasLevies' => false];
         }
 
+        $collections = $aged ? [] : $reports->billingAndCollections(in_array($this->months, [6, 12, 24], true) ? $this->months : 12);
+
         return [
+            // The levies column only once a tariff has charged levies.
+            'hasLevies' => collect($collections)->contains(fn (array $row): bool => \App\Support\Decimal::compare($row['levies'], '0') !== 0),
             'aged' => $aged ? \App\Support\Paging::within($this, fn () => DB::query()->fromSub($reports->agedDebt($this->search, $this->sort), 'aged')->orderBy($this->sort === 'oldest' ? 'oldest_due' : 'total', $this->sort === 'oldest' ? 'asc' : 'desc')->orderBy('id')->paginate(50)) : null,
             'totals' => $aged ? $reports->agedDebtTotals() : null,
-            'collections' => $aged ? [] : $reports->billingAndCollections(in_array($this->months, [6, 12, 24], true) ? $this->months : 12),
+            'collections' => $collections,
             'bands' => FinancialReports::BANDS,
         ];
     }
@@ -144,12 +148,13 @@ new #[Title('Financial reports')] class extends Component
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Billing and collections by month</caption>
-                <thead><tr><th scope="col">Month</th><th scope="col" class="text-right">Water bills issued</th><th scope="col" class="text-right">Fees</th><th scope="col" class="text-right">Adjustments</th><th scope="col" class="text-right">Total billed</th><th scope="col" class="text-right">Collected</th><th scope="col" class="text-right">Bills paid</th></tr></thead>
+                <thead><tr><th scope="col">Month</th><th scope="col" class="text-right">Water bills issued</th>@if ($hasLevies)<th scope="col" class="text-right">Of which levies</th>@endif<th scope="col" class="text-right">Fees</th><th scope="col" class="text-right">Adjustments</th><th scope="col" class="text-right">Total billed</th><th scope="col" class="text-right">Collected</th><th scope="col" class="text-right">Bills paid</th></tr></thead>
                 <tbody>
                     @foreach ($collections as $row)
                         <tr wire:key="month-{{ $row['month']->format('Y-m') }}">
                             <td data-label="Month" class="ba-stack-title font-medium text-zinc-900">{{ $row['month']->format('F Y') }}</td>
                             <td data-label="Water bills issued" class="text-right"><x-ui.money :amount="(string) $row['water']" /></td>
+                            @if ($hasLevies)<td data-label="Of which levies" class="text-right"><x-ui.money :amount="(string) $row['levies']" /></td>@endif
                             <td data-label="Fees" class="text-right"><x-ui.money :amount="(string) $row['fees']" /></td>
                             <td data-label="Adjustments" class="text-right"><x-ui.money :amount="(string) $row['adjustments']" /></td>
                             <td data-label="Total billed" class="ba-stack-key text-right font-semibold"><x-ui.money :amount="(string) $row['billed']" /></td>

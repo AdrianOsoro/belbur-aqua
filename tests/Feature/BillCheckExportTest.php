@@ -87,11 +87,11 @@ it('exports every bill and tariff exactly as stored, with no customer data', fun
     $json = exportBills();
     $export = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
 
-    expect($export['format'])->toBe(3)
+    expect($export['format'])->toBe(4)
         ->and($export['reading_cutoff_day'])->toBe(25)
         // Format 3: how the bands charge and any minimum; on a bill, its bands (none: whole-band) and top-up.
-        ->and($export['tariffs'][0])->toMatchArray(['band_mode' => 'WHOLE', 'minimum_charge' => null])
-        ->and($export['bills'][0])->toMatchArray(['water_bands' => null, 'minimum_top_up' => '0.00'])
+        ->and($export['tariffs'][0])->toMatchArray(['band_mode' => 'WHOLE', 'minimum_charge' => null, 'levies' => []])
+        ->and($export['bills'][0])->toMatchArray(['water_bands' => null, 'minimum_top_up' => '0.00', 'levies' => null, 'levies_total' => '0.00'])
         ->and($export['period'])->toBeNull()
         ->and($export['bills'])->toHaveCount(Bill::count())
         ->and($export['tariffs'][0]['brackets'])->toHaveCount(2)

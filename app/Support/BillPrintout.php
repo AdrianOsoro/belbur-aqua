@@ -79,6 +79,11 @@ final class BillPrintout
                 ? 'Minimum charge (bills are at least '.$money(bcdiv((string) $bill->total_charges, (string) max(1, $months), 2)).' a month'.($months > 1 ? ', for '.$months.' months' : '').')'
                 : null,
             'minimum_top_up' => Decimal::compare((string) $bill->minimum_top_up, '0') > 0 ? $money((string) $bill->minimum_top_up) : null,
+            // Levies, each its own line: "Sewerage levy (10% of the water charge)  KES 207.50".
+            'levies' => array_map(fn (array $levy): array => [
+                'line' => $levy['name'].' ('.Decimal::quantity((string) $levy['percent']).'% of the water charge)',
+                'amount' => $money((string) $levy['amount']),
+            ], is_array($bill->levies) ? $bill->levies : []),
             'standing_line' => 'Standing fee'.($months > 1 ? ' ('.$months.' months: no reading for '.($months - 1).' '.Str::plural('month', $months - 1).')' : ''),
             'standing_fee' => $money((string) $bill->standing_fee),
             'bill_total' => $money((string) $bill->total_charges),

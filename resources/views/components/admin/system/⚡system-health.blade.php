@@ -77,6 +77,7 @@ new #[Title('System health')] class extends Component
             'alertPhones' => \App\Sms\PhoneNumber::list((string) config('monitoring.alert_phones', '')),
             'rustTools' => \App\Support\RustTools::all(),
             'swapPrompts' => \App\Support\SwapPrompts::summary(),
+            'ledgerSeal' => DB::table('ledger_seal_days')->orderByDesc('sealed_on')->first(['sealed_on', 'fingerprint', 'chain_ok', 'findings']),
         ];
     }
 };
@@ -149,6 +150,16 @@ new #[Title('System health')] class extends Component
                 </tbody>
             </table>
         </div>
+        {{-- Tamper-evident money records (ledger-seal): the latest fingerprint, to compare with the texts on staff phones. --}}
+        <flux:text class="text-sm" data-ledger-seal>
+            @if ($ledgerSeal === null)
+                The money records have not been sealed yet (ledger-seal, nightly at 23:30).
+            @else
+                Money records sealed {{ \Carbon\CarbonImmutable::parse($ledgerSeal->sealed_on)->format('j M Y') }}: fingerprint <strong>{{ $ledgerSeal->fingerprint }}</strong>,
+                {{ $ledgerSeal->chain_ok ? 'the chain holds' : 'THE CHAIN WAS REWRITTEN' }},
+                {{ count(json_decode($ledgerSeal->findings, true) ?? []) }} changed outside the app. It should match the text staff received that night.
+            @endif
+        </flux:text>
         {{-- Whether "did you mean 1245?" on the reading screens helps (belbur-rules' likely_swap; App\Support\SwapPrompts). --}}
         <flux:text class="text-sm" data-swap-prompts>
             @if ($swapPrompts['shown'] === 0)
