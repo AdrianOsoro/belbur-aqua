@@ -16,20 +16,24 @@ use RuntimeException;
 /** @phpstan-import-type Reconciliation from StatementReconciliation */
 final class RustReconciliation
 {
-    /** @param array<string, mixed> $ledger */
-    private function run(string $path, array $ledger): ProcessResult
+    /**
+     * @param  list<string>  $paths
+     * @param  array<string,mixed>  $ledger
+     */
+    private function run(array $paths, array $ledger): ProcessResult
     {
         return Process::timeout(max(1, (int) config('mpesa.statement.reconciler_timeout', 30)))->input(json_encode($ledger, JSON_THROW_ON_ERROR))->run([
-            (string) config('mpesa.statement.reconciler_binary'), '--json', $path,
+            (string) config('mpesa.statement.reconciler_binary'), '--json', ...(count($paths) === 2 ? ['--pair'] : []), ...$paths,
             (string) config('mpesa.statement.max_rows'), BusinessDate::timezone(), '-',
         ]);
     }
 
-    public function compareRejection(string $path, ValidationException $php): void
+    /** @param list<string> $paths */
+    public function compareRejection(array $paths, ValidationException $php): void
     {
         $agreed = false;
         try {
-            $result = $this->run($path, ['format' => 1, 'from' => '', 'to' => '', 'codes' => [], 'ignored' => [], 'payments' => []]);
+            $result = $this->run($paths, ['format' => count($paths), 'ranges' => [], 'from' => '', 'to' => '', 'codes' => [], 'ignored' => [], 'payments' => []]);
             // Compare the staff-facing validation message too. Wording changes count as a disagreement.
             $agreed = $result->exitCode() === 2 && strtok($result->errorOutput(), "\n") === ($php->errors()['statement'][0] ?? null);
         } catch (\Throwable) {
@@ -44,19 +48,19 @@ final class RustReconciliation
     /**
      * @param  array<string, mixed>  $ledger
      * @param  Collection<int, Payment>  $payments
-     * @param  list<array{receipt:string,paid_at:CarbonImmutable,amount:string,payer:?string,account:?string}>  $rows
+     * @param  list<array{row?:int,file?:int,receipt:string,paid_at:CarbonImmutable,amount:string,payer:?string,account:?string}>  $rows
      * @return Reconciliation
      */
-    public function report(string $path, array $ledger, Collection $payments, array $rows): array
+    public function report(string $path, array $ledger, Collection $payments, array $rows, ?OverlappingStatements $pair = null): array
     {
-        $result = $this->run($path, $ledger);
+        $result = $this->run($pair->paths ?? [$path], $ledger);
         if (! in_array($result->exitCode(), [0, 1], true)) {
             throw new RuntimeException('The statement reconciler could not complete.');
         }
         $raw = json_decode($result->output(), true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($raw) || ($raw['from'] ?? null) !== $ledger['from'] || ($raw['to'] ?? null) !== $ledger['to']
             || ! is_int($raw['statement_count'] ?? null) || ! is_int($raw['recorded_count'] ?? null)
-            || $raw['statement_count'] < 1 || $raw['recorded_count'] < 0) {
+            || $raw['statement_count'] < 0 || ($raw['statement_count'] === 0) !== ($rows === []) || $raw['recorded_count'] < 0) {
             throw new RuntimeException('Invalid reconciliation totals.');
         }
         $money = static function (mixed $value): string {
@@ -89,10 +93,17 @@ final class RustReconciliation
             $p = $payment($id);
             $report['not_on_statement'][] = StatementReconciliation::payment($p) + ['reference' => array_key_first([StatementReconciliation::code((string) $p->transaction_reference) => true])];
         }
-        $sourceRows = array_column($rows, null, 'row');
+        $sourceRows = [];
+        foreach ($rows as $source) {
+            if (isset($source['row'])) {
+                $sourceRows[$source['file'] ?? 1][$source['row']] = $source;
+            }
+        }
         foreach ($list($raw['not_recorded'] ?? null) as $item) {
-            $row = $sourceRows[$item['row']] ?? null;
-            if (! $row || $row['receipt'] !== $item['receipt']) {
+            $file = $pair === null ? 1 : ($item['file'] ?? null);
+            $record = $item['row'] ?? null;
+            $row = is_int($file) && is_int($record) ? ($sourceRows[$file][$record] ?? null) : null;
+            if ($row === null || $row['receipt'] !== ($item['receipt'] ?? null)) {
                 throw new RuntimeException('Unknown reconciliation statement row.');
             }
             $report['not_recorded'][] = ['receipt' => array_key_first([$row['receipt'] => true]), 'amount' => $money($item['amount']),
@@ -114,6 +125,34 @@ final class RustReconciliation
         }
         foreach ($list($raw['without_code'] ?? null) as $id) {
             $report['without_code'][] = StatementReconciliation::payment($payment($id));
+        }
+
+        if ($pair !== null) {
+            // The labels must identify exactly the source records Laravel received. Fall back on any disagreement.
+            $review = $list($raw['review_receipts'] ?? null);
+            $details = [];
+            foreach ($review as $index => $item) {
+                if ($item['different_amounts'] ?? false) {
+                    $details[$index] = [];
+                    foreach ($list($item['payment_ids'] ?? null) as $id) {
+                        $p = $payment($id);
+                        if (StatementReconciliation::code((string) $p->transaction_reference) !== $item['receipt']) {
+                            throw new RuntimeException('The recorded payment belongs to another receipt.');
+                        }
+                        $details[$index][] = StatementReconciliation::payment($p);
+                    }
+                    unset($review[$index]['payment_ids']);
+                }
+            }
+            if (($raw['overlaps'] ?? null) !== $pair->overlaps || $review !== $pair->review) {
+                throw new RuntimeException('The tools disagree on the source records.');
+            }
+            foreach ($details as $index => $recorded) {
+                $review[$index]['recorded_payments'] = $recorded;
+            }
+            $report['overlaps'] = $pair->overlaps;
+            $report['review_receipts'] = $review;
+            $report['ranges'] = $pair->ranges;
         }
 
         /** @var Reconciliation $report */

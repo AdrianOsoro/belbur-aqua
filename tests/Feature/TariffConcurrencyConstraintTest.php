@@ -83,8 +83,9 @@ it('keeps the service precheck and its user-facing overlap validation', function
         );
         $this->fail('The precheck must reject a visible inclusive overlap.');
     } catch (ValidationException $exception) {
+        // The precheck names the tariff in the way (the database's own refusal, below, keeps the general wording).
         expect($exception->errors())->toBe([
-            'effectiveFrom' => ['This tariff period overlaps an existing tariff schedule.'],
+            'effectiveFrom' => ['Existing already applies to domestic bills in January 2027. Choose a start date outside those months.'],
         ]);
     }
     Event::assertNotDispatched('eloquent.creating: '.TariffSchedule::class);

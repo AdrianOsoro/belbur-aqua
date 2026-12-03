@@ -30,7 +30,7 @@ use Illuminate\Validation\ValidationException;
  *
  * Only for the days the statement covers. Reads only: nothing is recorded or changed.
  *
- * @phpstan-type Reconciliation array{from: string, to: string, statement_total: string, recorded_total: string, statement_count: int, recorded_count: int, not_on_statement: list<array{payment_id: int, payment_number: string, customer_id: int, reference: string, amount: string, paid_at: string}>, not_recorded: list<array{receipt: string, amount: string, paid_at: string, payer: string|null, account: string|null}>, amounts_differ: list<array{receipt: string, statement: string, recorded: string, payment_ids: list<int>}>, reversed_but_recorded: list<array{receipt: string, recorded: string, payment_ids: list<int>}>, without_code: list<array{payment_id: int, payment_number: string, customer_id: int, amount: string, paid_at: string}>}
+ * @phpstan-type Reconciliation array{from: string, to: string, statement_total: string, recorded_total: string, statement_count: int, recorded_count: int, not_on_statement: list<array{payment_id: int, payment_number: string, customer_id: int, reference: string, amount: string, paid_at: string}>, not_recorded: list<array{receipt: string, amount: string, paid_at: string, payer: string|null, account: string|null}>, amounts_differ: list<array{receipt: string, statement: string, recorded: string, payment_ids: list<int>}>, reversed_but_recorded: list<array{receipt: string, recorded: string, payment_ids: list<int>}>, without_code: list<array{payment_id: int, payment_number: string, customer_id: int, amount: string, paid_at: string}>, overlaps?: list<array<string,mixed>>, review_receipts?: list<array<string,mixed>>, ranges?: list<array{string,string}>}
  */
 final class StatementReconciliation
 {
@@ -41,36 +41,69 @@ final class StatementReconciliation
      */
     public function reconcile(UploadedFile $file, User $actor): array
     {
-        Staff::admin($actor);
+        return $this->reconcileUploads([$file], $actor);
+    }
+
+    private function uploadPath(UploadedFile $file): string
+    {
         if (! in_array(strtolower($file->getClientOriginalExtension()), ['csv', 'txt'], true) || $file->getSize() > (int) config('mpesa.statement.max_file_kb', 5120) * 1024) {
             throw ValidationException::withMessages(['statement' => 'Upload the statement as a CSV file of at most 5 MB (in Excel: File → Save As → CSV).']);
         }
-        $path = (string) $file->getRealPath();
-        try {
-            $statement = $this->reader->read($path, (int) config('mpesa.statement.max_rows', 10000));
 
-            return $this->compare($statement['rows'], $statement['reversals'], $path);
+        return (string) $file->getRealPath();
+    }
+
+    /** @return Reconciliation */
+    public function reconcilePair(UploadedFile $first, UploadedFile $second, User $actor): array
+    {
+        return $this->reconcileUploads([$first, $second], $actor);
+    }
+
+    /**
+     * @param  non-empty-list<UploadedFile>  $files
+     * @return Reconciliation
+     */
+    private function reconcileUploads(array $files, User $actor): array
+    {
+        Staff::admin($actor);
+        $paths = array_map($this->uploadPath(...), $files);
+        try {
+            $statements = [];
+            foreach ($paths as $path) {
+                $statement = $this->reader->read($path, (int) config('mpesa.statement.max_rows', 10000));
+                $statements[] = ['rows' => $statement['rows'], 'reversals' => $statement['reversals']];
+            }
+            if (count($paths) === 1) {
+                return $this->compare($statements[0]['rows'], $statements[0]['reversals'], $paths[0]);
+            }
+            $pair = new OverlappingStatements($paths, $statements);
+
+            return $this->compare($pair->rows, $pair->reversals, $paths[0], $pair);
         } catch (ValidationException $rejected) {
             if (config('mpesa.statement.reconciliation') === 'compare') {
-                app(RustReconciliation::class)->compareRejection($path, $rejected);
+                app(RustReconciliation::class)->compareRejection($paths, $rejected);
             }
             throw $rejected;
         }
     }
 
     /**
-     * @param  list<array{receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null}>  $rows
+     * @param  list<array{row?:int,file?:int,receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null}>  $rows
      * @param  list<array{receipt: string, amount: string|null}>  $reversals
      * @return Reconciliation
      */
-    public function compare(array $rows, array $reversals, ?string $path = null): array
+    public function compare(array $rows, array $reversals, ?string $path = null, ?OverlappingStatements $pair = null): array
     {
-        if ($rows === []) {
+        $zone = BusinessDate::timezone();
+        $ranges = $pair->ranges ?? [];
+        if ($pair === null && $rows !== []) {
+            $days = array_map(fn (array $row) => $row['paid_at']->setTimezone($zone)->toDateString(), $rows);
+            $ranges[] = [min($days), max($days)];
+        }
+        if ($ranges === []) {
             throw ValidationException::withMessages(['statement' => 'The statement has no money received to check against.']);
         }
-        $zone = BusinessDate::timezone();
-        $days = array_map(fn (array $row) => $row['paid_at']->setTimezone($zone)->toDateString(), $rows);
-        [$from, $to] = [min($days), max($days)];
+        [$from, $to] = [min(array_column($ranges, 0)), max(array_column($ranges, 1))];
 
         // The statement's money in, by receipt (a receipt appears once; twice would be the bank's own error).
         $received = [];
@@ -86,11 +119,15 @@ final class StatementReconciliation
 
         // Live M-Pesa payments on those days (by the business day they were paid), and any live payment under a
         // code the statement names, whatever its day or method (a statement receipt entered as Bank still counts).
-        $start = BusinessDate::instant(CarbonImmutable::parse($from, $zone));
-        $end = BusinessDate::instant(CarbonImmutable::parse($to, $zone)->addDay());
         $inPeriod = Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')
-            ->where('paid_at', '>=', $start)->where('paid_at', '<', $end)->get();
-        $codes = array_keys($received + $reversed);
+            ->where(function ($query) use ($ranges, $zone) {
+                foreach ($ranges as [$start, $end]) {
+                    $query->orWhere(fn ($range) => $range->where('paid_at', '>=', BusinessDate::instant(CarbonImmutable::parse($start, $zone)))
+                        ->where('paid_at', '<', BusinessDate::instant(CarbonImmutable::parse($end, $zone)->addDay())));
+                }
+            })->get();
+        $conflicts = $pair->conflicts ?? [];
+        $codes = array_keys($received + $reversed + $conflicts);
         $byCode = Payment::query()->whereNull('reversed_at')
             // Written the same way as code() below: no spaces anywhere, capitals.
             ->whereIn(DB::raw("UPPER(REGEXP_REPLACE(transaction_reference, '\\s+', '', 'g'))"), $codes)->get();
@@ -104,7 +141,7 @@ final class StatementReconciliation
         if ($path !== null && in_array($mode, ['compare', 'rust'], true)) {
             $byId = $payments->keyBy('id');
             $inPeriodIds = array_fill_keys($inPeriod->modelKeys(), true);
-            $known = $received + $reversed;
+            $known = $received + $reversed + $conflicts;
             $aliases = [];
             $ledger = [];
             foreach ($payments as $payment) {
@@ -117,8 +154,8 @@ final class StatementReconciliation
             }
             try {
                 $tool = app(RustReconciliation::class);
-                $rust = $tool->report($path, ['format' => 1, 'from' => $from, 'to' => $to, 'codes' => array_map('strval', $codes),
-                    'payments' => $ledger, 'ignored' => array_map('strval', $setAside->keys()->all())], $byId, $rows);
+                $rust = $tool->report($path, ['format' => $pair === null ? 1 : 2, 'ranges' => $ranges, 'from' => $from, 'to' => $to, 'codes' => array_map('strval', $codes),
+                    'payments' => $ledger, 'ignored' => array_map('strval', $setAside->keys()->all())], $byId, $rows, $pair);
                 if ($mode === 'rust') {
                     return $rust;
                 }
@@ -126,7 +163,7 @@ final class StatementReconciliation
                 Log::warning('Statement reconciliation used PHP.', ['reason' => $failure::class]);
             }
         }
-        $php = $this->phpReport($from, $to, $received, $reversed, $inPeriod, $payments, $setAside);
+        $php = $this->phpReport($from, $to, $received, $reversed, $inPeriod, $payments, $setAside, $pair);
         if ($path !== null && $mode === 'compare') {
             $differences = isset($rust) ? ComparingStatementReader::differences($php, $rust) : ['tool unavailable or incompatible'];
             RustTools::recordComparison('statement-reconciler', $differences === []);
@@ -146,7 +183,7 @@ final class StatementReconciliation
      * @param  Collection<string, int|string>  $setAside
      * @return Reconciliation
      */
-    private function phpReport(string $from, string $to, array $received, array $reversed, Collection $inPeriod, Collection $payments, Collection $setAside): array
+    private function phpReport(string $from, string $to, array $received, array $reversed, Collection $inPeriod, Collection $payments, Collection $setAside, ?OverlappingStatements $pair): array
     {
         $recordedByCode = [];
         $withoutCode = [];
@@ -165,6 +202,8 @@ final class StatementReconciliation
             $ids = array_map(fn (Payment $p) => $p->id, $list);
             if (isset($reversed[$code])) {
                 $result['reversed_but_recorded'][] = ['receipt' => $code, 'recorded' => $total, 'payment_ids' => $ids];
+            } elseif (isset($pair->conflicts[$code])) {
+                continue;
             } elseif (! isset($received[$code])) {
                 foreach ($list as $payment) {
                     $result['not_on_statement'][] = self::payment($payment) + ['reference' => $code];
@@ -179,6 +218,17 @@ final class StatementReconciliation
             }
         }
         $result['without_code'] = array_map(fn (Payment $p) => self::payment($p), $withoutCode);
+        if ($pair !== null) {
+            $result['overlaps'] = $pair->overlaps;
+            $result['review_receipts'] = array_map(function (array $item) use ($recordedByCode): array {
+                if ($item['different_amounts']) {
+                    $item['recorded_payments'] = array_map(self::payment(...), $recordedByCode[$item['receipt']] ?? []);
+                }
+
+                return $item;
+            }, $pair->review);
+            $result['ranges'] = $pair->ranges;
+        }
 
         return [
             'from' => $from, 'to' => $to,
