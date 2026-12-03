@@ -395,7 +395,7 @@ class MeterReadingCorrectionService
     /** @return array{bill_number: string, tariff_schedule_id: int, billing_period: CarbonInterface, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, due_date: CarbonInterface, status: string} */
     private function snapshot(Bill $bill): array
     {
-        return $bill->only(['bill_number', 'tariff_schedule_id', 'billing_period', 'previous_reading', 'current_reading', 'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'minimum_top_up', 'water_bands', 'total_charges', 'due_date', 'status']);
+        return $bill->only(['bill_number', 'tariff_schedule_id', 'billing_period', 'previous_reading', 'current_reading', 'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'minimum_top_up', 'water_bands', 'levies', 'levies_total', 'total_charges', 'due_date', 'status']);
     }
 
     /**

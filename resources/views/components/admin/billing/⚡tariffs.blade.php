@@ -38,6 +38,21 @@ new class extends Component
     /** A minimum charge a month in KES, or empty for none. */
     public string $minimumCharge = '';
 
+    /** @var list<array{name: string, percent: string}> levies, each a percentage of the water charge (at most five) */
+    public array $levies = [];
+
+    public function addLevy(): void
+    {
+        if (count($this->levies) < 5) {
+            $this->levies = [...$this->levies, ['name' => '', 'percent' => '']];
+        }
+    }
+
+    public function removeLevy(int $index): void
+    {
+        $this->levies = array_values(array_filter($this->levies, fn (array $levy, int $i): bool => $i !== $index, ARRAY_FILTER_USE_BOTH));
+    }
+
     public ?string $successMessage = null;
 
     public function mount(): void
@@ -169,6 +184,12 @@ new class extends Component
 
             'minimumCharge' => ['nullable', 'numeric', 'gt:0'],
 
+            'levies' => ['array', 'max:5'],
+
+            'levies.*.name' => ['nullable', 'string', 'max:60'],
+
+            'levies.*.percent' => ['nullable', 'numeric', 'gt:0', 'max:100'],
+
             'brackets' => [
                 'required',
                 'array',
@@ -194,6 +215,7 @@ new class extends Component
             ],
         ], [], [
             'effectiveFrom' => 'start date', 'dueDays' => 'days to pay', 'bandMode' => 'how the bands charge', 'minimumCharge' => 'minimum charge',
+            'levies.*.name' => 'levy :position name', 'levies.*.percent' => 'levy :position percentage',
             'brackets.*.min_consumption' => 'band :position "From"',
             'brackets.*.max_consumption' => 'band :position "To"',
             'brackets.*.rate_per_m3' => 'band :position price',
@@ -232,8 +254,8 @@ new class extends Component
         ];
         $minimum = $this->minimumCharge === '' ? null : $this->minimumCharge;
         $tariff = $this->supersedeId === ''
-            ? $service->create(...[...$arguments, $this->category, $this->bandMode, $minimum])
-            : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...[...$arguments, $this->bandMode, $minimum]);
+            ? $service->create(...[...$arguments, $this->category, $this->bandMode, $minimum, $this->levies])
+            : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...[...$arguments, $this->bandMode, $minimum, $this->levies]);
 
         $this->successMessage =
             "{$tariff->name} was created successfully.";
@@ -255,6 +277,7 @@ new class extends Component
     {
         $tariffs = TariffSchedule::query()
             ->with([
+                'levies',
                 'brackets' => function ($query) {
                     $query->orderBy(
                         'min_consumption'
@@ -365,6 +388,7 @@ new class extends Component
 
                             <div class="mt-1 text-xs text-zinc-500">
                                 {{ $tariff->band_mode === 'STEPPED' ? 'Bands step by step' : 'Whole-band rates' }}@if ($tariff->minimum_charge !== null) · minimum <x-ui.money :amount="(string) $tariff->minimum_charge" /> a month @endif
+                                @foreach ($tariff->levies as $levy) · {{ $levy->name }} {{ \App\Support\Decimal::quantity((string) $levy->percent) }}% @endforeach
                             </div>
 
                         </div>
@@ -494,6 +518,21 @@ new class extends Component
                         </flux:select>
                         <flux:input wire:model="minimumCharge" label="Minimum charge a month (KES, optional)" type="number" min="0" step="0.01"
                             description="A bill for less is topped up to this, shown as its own line." />
+                    </div>
+
+                    {{-- Levies (billing engine, part 2): each a percentage of the water charge, its own line on the bill. --}}
+                    <div class="space-y-2">
+                        <flux:text class="font-medium text-ink">Levies (optional): a percentage of each bill's water charge, shown as its own line</flux:text>
+                        @foreach ($levies as $index => $levy)
+                            <div class="flex flex-wrap items-end gap-2" wire:key="levy-{{ $index }}">
+                                <flux:input wire:model="levies.{{ $index }}.name" label="Levy name" placeholder="Sewerage levy" class="min-w-48 flex-1" />
+                                <flux:input wire:model="levies.{{ $index }}.percent" label="% of the water charge" type="number" min="0" max="100" step="0.0001" class="w-40" />
+                                <flux:button type="button" variant="ghost" icon="x-mark" wire:click="removeLevy({{ $index }})" aria-label="Remove this levy" />
+                            </div>
+                        @endforeach
+                        @if (count($levies) < 5)
+                            <flux:button type="button" size="sm" icon="plus" wire:click="addLevy">Add a levy</flux:button>
+                        @endif
                     </div>
 
 
@@ -635,6 +674,7 @@ new class extends Component
                 <dt class="text-zinc-500">Standing fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standingFee) ? (string) $standingFee : '0')" /> a month</dd>
                 <dt class="text-zinc-500">Payment due</dt><dd>{{ $dueDays }} days after the bill</dd>
                 <dt class="text-zinc-500">Bands</dt><dd>{{ $bandMode === 'STEPPED' ? 'Step by step: each band charges only its own part' : 'All the water at the rate of the band it reaches' }}</dd>
+                <dt class="text-zinc-500">Levies</dt><dd>@php($named = array_filter($levies, fn ($l) => trim((string) ($l['name'] ?? '')) !== '')){{ $named === [] ? 'None' : implode(', ', array_map(fn ($l) => trim($l['name']).' '.(is_numeric($l['percent'] ?? null) ? \App\Support\Decimal::quantity((string) $l['percent']) : '?').'% of water', $named)) }}</dd>
                 <dt class="text-zinc-500">Minimum charge</dt><dd>@if (is_numeric($minimumCharge) && (float) $minimumCharge > 0)<x-ui.money :amount="\App\Support\Decimal::normalize((string) $minimumCharge)" /> a month @else None @endif</dd>
             </dl>
             {{-- The rates as a short list of band and price, like the summary above (not a data table). --}}
