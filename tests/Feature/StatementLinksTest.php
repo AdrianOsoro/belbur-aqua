@@ -307,10 +307,12 @@ it('limits how often one address can try links, right or wrong', function () {
 });
 
 it('makes tokens of 11 letters and digits that do not repeat', function () {
-    $customers = Customer::factory()->count(200)->create();
+    // (40, not hundreds: customer numbers come from a database sequence no test rolls back, and the suite's other
+    // tests expect it to stay within five digits.)
+    $customers = Customer::factory()->count(40)->create();
     $tokens = $customers->map(fn (Customer $c) => app(StatementLinks::class)->replace($c, null)[1]);
 
-    expect($tokens->unique())->toHaveCount(200)
+    expect($tokens->unique())->toHaveCount(40)
         ->and($tokens->every(fn (string $t) => preg_match('/\A[A-Za-z0-9]{11}\z/', $t) === 1))->toBeTrue()
         // Mixed case and digits are all used (62 symbols, about 65 bits a token).
         ->and(count(count_chars($tokens->join(''), 1)))->toBeGreaterThan(55);
