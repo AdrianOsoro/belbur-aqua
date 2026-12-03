@@ -4,6 +4,7 @@ use App\Http\Controllers\BackupReportController;
 use App\Http\Controllers\CustomerLookupController;
 use App\Http\Controllers\InboundSmsController;
 use App\Http\Controllers\MpesaCallbackController;
+use App\Http\Controllers\MpesaPromptCallbackController;
 use App\Http\Controllers\OfflineReadingController;
 use App\Http\Controllers\PrintableDocumentController;
 use App\Http\Controllers\ReadingPhotoController;
@@ -51,6 +52,10 @@ Route::withoutMiddleware('web')->middleware('throttle:statement-link')->group(fu
     Route::get('/s/{token}', [StatementLinkController::class, 'show'])->name('statement-links.show');
     Route::get('/s/{token}/pdf', [StatementLinkController::class, 'pdf'])->name('statement-links.pdf');
 });
+// Safaricom's result for an M-Pesa prompt (App\Mpesa\PayPrompts): none of the web group (no session, cookies or
+// CSRF token), like /verify; the secret token in the URL and the prompt's own CheckoutRequestID guard it.
+Route::post('/mpesa/stk/{token}/callback', MpesaPromptCallbackController::class)->name('mpesa.stk.callback')
+    ->withoutMiddleware('web')->middleware('throttle:webhook-mpesa');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Meter agents only record readings, so they go straight to that screen.

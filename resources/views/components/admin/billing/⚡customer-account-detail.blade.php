@@ -260,6 +260,9 @@ new class extends CustomerEditingComponent
         {{-- Everything that can be done for this customer, at the foot of the same block --}}
         <div class="flex flex-wrap gap-2 border-t border-line bg-surface-subtle/60 px-5 py-3">
         <flux:button :href="route('admin.payments.record', ['customer' => $customer->id])" wire:navigate variant="primary" icon="banknotes">Record payment</flux:button>
+        @if (\App\Mpesa\PayPrompts::available())
+            <livewire:admin.payments.mpesa-prompt :customer-id="$customer->id" :key="'mpesa-prompt-'.$customer->id" />
+        @endif
         <flux:button icon="chat-bubble-left-right" x-on:click="$dispatch('open-customer-tab', { tab: 'messages' })">Send message</flux:button>
         @foreach ($connectionActions as $action)
             @continue($action['label'] !== 'Record reading')

@@ -22,6 +22,28 @@ return [
         'system_user_email' => env('MPESA_SYSTEM_USER_EMAIL', 'mpesa-automatic@belbur.invalid'),
     ],
 
+    // M-Pesa Express (Daraja "STK push"): staff send an "enter your M-Pesa PIN" prompt for an amount to the customer's phone
+    // on file, from the customer's page. Off, and not shown, until switched on with every setting below and the consumer
+    // key and secret above (see DEPLOYMENT.md). Needs Safaricom to approve the Daraja app for M-Pesa Express on the
+    // Paybill (go-live), which gives the passkey. The payment is then filed and recorded like any other M-Pesa payment.
+    'stk' => [
+        'enabled' => (bool) env('MPESA_STK_ENABLED', false),
+        // The Paybill the prompt pays (BusinessShortCode and PartyB): the shortcode above unless set.
+        'shortcode' => env('MPESA_STK_SHORTCODE', env('MPESA_SHORTCODE', env('BILLING_MPESA_PAYBILL'))),
+        'passkey' => env('MPESA_STK_PASSKEY'),
+        // Where Safaricom posts the result. Empty: this site's /mpesa/stk/{MPESA_CALLBACK_TOKEN}/callback (APP_URL).
+        'callback_url' => env('MPESA_STK_CALLBACK_URL'),
+        // Optional: only accept results from these addresses. Daraja callbacks are not signed; Safaricom's advice is to
+        // allow only its callback addresses (ask Daraja support for the current list). Only with the list set are paid
+        // prompts recorded straight away; without it they wait on the M-Pesa page for an administrator (PayPrompts::receive()).
+        'allowed_ips' => array_filter(explode(',', (string) env('MPESA_STK_ALLOWED_IPS', (string) env('MPESA_ALLOWED_IPS', '')))),
+        // At most this many prompts per customer a day (and only one waiting at a time), so nobody's phone is flooded.
+        'per_customer_per_day' => (int) env('MPESA_STK_PER_CUSTOMER_PER_DAY', 3),
+        // Ask M-Pesa about a prompt with no answer after this many minutes; give up on it after the second figure.
+        'query_after_minutes' => (int) env('MPESA_STK_QUERY_AFTER_MINUTES', 3),
+        'give_up_after_minutes' => (int) env('MPESA_STK_GIVE_UP_AFTER_MINUTES', 60),
+    ],
+
     // fuzzy-match (belbur-aqua-rust): the customers an unmatched payment most likely belongs to, shown on the M-Pesa
     // page as suggestions, and customer records that are probably one person (data health). Run hourly 07:00-19:00
     // and at 01:40 (mpesa:find-likely-matches). Optional: without it, the page shows only its own suggestions, as before.

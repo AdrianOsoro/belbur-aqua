@@ -7,7 +7,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * An M-Pesa payment seen by the app, from a statement upload or a Safaricom notification.
+ * An M-Pesa payment seen by the app, from a statement upload, a Safaricom notification (source C2B) or the
+ * result of a prompt the app sent (source STK, App\Mpesa\PayPrompts).
  *
  * MATCHED: account number found a customer; waiting to be recorded.
  * NEEDS_REVIEW: no customer found, or held back by an administrator; assign it by hand.
