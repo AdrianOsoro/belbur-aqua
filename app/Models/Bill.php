@@ -18,6 +18,8 @@ use Illuminate\Support\Carbon;
  * @property numeric-string $consumption_charge
  * @property numeric-string $standing_fee
  * @property numeric-string $total_charges
+ * @property numeric-string $minimum_top_up
+ * @property list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null $water_bands
  */
 class Bill extends Model
 {
@@ -41,6 +43,8 @@ class Bill extends Model
         'total_charges',
         'due_date',
         'status',
+        'water_bands',
+        'minimum_top_up',
     ];
 
     protected function casts(): array
@@ -55,6 +59,9 @@ class Bill extends Model
             'consumption_charge' => 'decimal:2',
             'standing_fee' => 'decimal:2',
             'total_charges' => 'decimal:2',
+            // A stepped tariff's bands: [{from, to, m3, rate, charge}] (null on a whole-band bill).
+            'water_bands' => 'array',
+            'minimum_top_up' => 'decimal:2',
         ];
     }
 

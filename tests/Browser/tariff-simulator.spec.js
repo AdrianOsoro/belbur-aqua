@@ -78,3 +78,19 @@ test('says when bands leave a gap or a number cannot be read', async ({ page }) 
     await page.evaluate(async () => { window.sim.bands[0].rate = 'abc'; await window.sim.run(); });
     expect(await page.evaluate(() => window.sim.problem)).toBe('rate "abc" is not an amount');
 });
+
+test('tries a step-by-step tariff with a minimum charge, starting from whole-band with none', async ({ page }) => {
+    await harness(page);
+    expect(await page.evaluate(() => [window.sim.bandMode, window.sim.minimumCharge])).toEqual(['WHOLE', '']);
+    await page.evaluate(async () => {
+        window.sim.bandMode = 'STEPPED';
+        window.sim.minimumCharge = '500';
+        await window.sim.run();
+    });
+    // Step by step: 10 m³ at 100 = 1,000 + 50 (1,050, as before); 20 m³ = 14 × 100 + 6 × 150 = 2,300 + 50 = 2,350
+    // (was 3,050 at the top band for all); 4 m³ = 400 + 50 = 450, topped up to the 500 minimum.
+    expect(await outcome(page)).toEqual({ charged: '4550.00', proposed: '3900.00', difference: '-650.00', counts: [1, 1, 1], uncovered: 0 });
+    // A step-by-step tariff must start at 0 m³.
+    await page.evaluate(async () => { window.sim.bands[0].min = '1'; await window.sim.run(); });
+    expect(await page.evaluate(() => window.sim.problem)).toBe("A step-by-step tariff's first band must start at 0 m³.");
+});

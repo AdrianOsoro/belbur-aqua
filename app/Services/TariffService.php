@@ -28,9 +28,19 @@ class TariffService
         array $brackets,
         User $createdBy,
         string $category = 'DOMESTIC',
+        string $bandMode = TariffSchedule::WHOLE,
+        ?string $minimumCharge = null,
     ): TariffSchedule {
         if (! array_key_exists($category, TariffSchedule::CATEGORIES)) {
             throw ValidationException::withMessages(['category' => 'Choose a customer category.']);
+        }
+        // How the bands charge, and a minimum charge a month (the billing engine; owner's choice, 3 Dec 2026).
+        if (! in_array($bandMode, [TariffSchedule::WHOLE, TariffSchedule::STEPPED], true)) {
+            throw ValidationException::withMessages(['bandMode' => 'Choose how the bands charge.']);
+        }
+        $minimumCharge = $minimumCharge === null || trim($minimumCharge) === '' ? null : $this->decimal($minimumCharge, 2, 'minimumCharge');
+        if ($minimumCharge !== null && Decimal::compare($minimumCharge, '0') <= 0) {
+            throw ValidationException::withMessages(['minimumCharge' => 'A minimum charge must be more than 0, or left empty for none.']);
         }
         try {
             return DB::transaction(function () use (
@@ -41,7 +51,9 @@ class TariffService
                 $standingFee,
                 $dueDays,
                 $brackets,
-                $createdBy
+                $createdBy,
+                $bandMode,
+                $minimumCharge
             ) {
                 $createdBy = Staff::admin($createdBy);
                 $name = trim($name);
@@ -130,6 +142,8 @@ class TariffService
                 }
 
                 $tariff = TariffSchedule::create([
+                    'band_mode' => $bandMode,
+                    'minimum_charge' => $minimumCharge,
                     'name' => $name,
                     'effective_from' => $effectiveFrom->toDateString(),
                     'effective_to' => $effectiveTo?->toDateString(),
@@ -186,8 +200,10 @@ class TariffService
         int $dueDays,
         array $brackets,
         User $createdBy,
+        string $bandMode = TariffSchedule::WHOLE,
+        ?string $minimumCharge = null,
     ): TariffSchedule {
-        return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy) {
+        return DB::transaction(function () use ($ongoing, $name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $createdBy, $bandMode, $minimumCharge) {
             $actor = Staff::admin($createdBy);
 
             $previous = TariffSchedule::query()->whereKey($ongoing->id)->lockForUpdate()->firstOrFail();
@@ -217,7 +233,7 @@ class TariffService
 
             // All successor validation and overlap handling use the ordinary creation path.
             // Any failure rolls back both this end date and the nested creation savepoint.
-            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category);
+            return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category, $bandMode, $minimumCharge);
         });
     }
 

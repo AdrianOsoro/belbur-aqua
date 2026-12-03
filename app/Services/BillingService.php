@@ -83,7 +83,7 @@ class BillingService
         return $bracket;
     }
 
-    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, due_date: string} */
+    /** @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, water_bands: list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null, minimum_top_up: numeric-string, due_date: string} */
     public function calculate(
         CarbonInterface $billingPeriod,
         string $previousReading,
@@ -107,7 +107,7 @@ class BillingService
      * not the top band for two months' water at once (about 40% more).
      *
      * @param  string|null  $standingFee  the standing fee per month (default: the tariff's)
-     * @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int}
+     * @return array{tariff_schedule_id: int, previous_reading: numeric-string, current_reading: numeric-string, consumption: numeric-string, rate_per_m3: numeric-string, consumption_charge: numeric-string, standing_fee: numeric-string, total_charges: numeric-string, months_covered: int, water_bands: list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null, minimum_top_up: numeric-string}
      */
     public function calculateForTariff(
         TariffSchedule $tariff,
@@ -125,12 +125,32 @@ class BillingService
         }
 
         $consumption = Decimal::subtract($currentReading, $previousReading, 4);
-        // Truncated, not rounded: 27.9999 m³ over two months is 13.99995 a month, inside the band ending at 13.9999.
-        $bracket = $this->findBracket($tariff, $months > 1 ? bcdiv($consumption, (string) $months, 4) : $consumption);
-        $rate = $this->nonNegativeDecimal((string) $bracket->rate_per_m3, 2);
         $standingFee = $this->nonNegativeDecimal(Decimal::multiply($this->nonNegativeDecimal($standingFee ?? (string) $tariff->standing_fee, 2), (string) $months), 2);
-        $consumptionCharge = $this->nonNegativeDecimal(Decimal::multiply($consumption, $rate), 2);
-        $totalCharges = $this->nonNegativeDecimal(Decimal::add($consumptionCharge, $standingFee), 2);
+        $bands = null;
+        if ($tariff->band_mode === TariffSchedule::STEPPED) {
+            // Each band charges only its own part (owner's choice, 3 Dec 2026), each part rounded to the cent so
+            // the lines printed on the bill add up to its total. Over several months each band is that many
+            // months wide, as the whole-band rule takes the band of the average month.
+            $bands = $this->steppedBands($tariff, $consumption, $months);
+            $consumptionCharge = '0.00';
+            foreach ($bands as $band) {
+                $consumptionCharge = Decimal::add($consumptionCharge, $band['charge']);
+            }
+            $consumptionCharge = $this->nonNegativeDecimal($consumptionCharge, 2);
+            // The rate of the highest band reached (what reports showing one rate per bill read).
+            $rate = $bands === [] ? $this->nonNegativeDecimal((string) $tariff->brackets()->orderBy('min_consumption')->value('rate_per_m3'), 2) : end($bands)['rate'];
+        } else {
+            // Truncated, not rounded: 27.9999 m³ over two months is 13.99995 a month, inside the band ending at 13.9999.
+            $bracket = $this->findBracket($tariff, $months > 1 ? bcdiv($consumption, (string) $months, 4) : $consumption);
+            $rate = $this->nonNegativeDecimal((string) $bracket->rate_per_m3, 2);
+            $consumptionCharge = $this->nonNegativeDecimal(Decimal::multiply($consumption, $rate), 2);
+        }
+        // A minimum charge a month (owner's choice, 3 Dec 2026): a bill for less water and standing fee than the
+        // minimum for its months is topped up to it, as its own line.
+        $charged = Decimal::add($consumptionCharge, $standingFee);
+        $minimum = $tariff->minimum_charge !== null ? Decimal::multiply((string) $tariff->minimum_charge, (string) $months) : '0.00';
+        $topUp = Decimal::compare($minimum, $charged) > 0 ? Decimal::subtract($minimum, $charged) : '0.00';
+        $totalCharges = $this->nonNegativeDecimal(Decimal::add($charged, $topUp), 2);
 
         return [
             'tariff_schedule_id' => $tariff->id,
@@ -142,7 +162,39 @@ class BillingService
             'standing_fee' => $standingFee,
             'total_charges' => $totalCharges,
             'months_covered' => $months,
+            'water_bands' => $bands,
+            'minimum_top_up' => $this->nonNegativeDecimal($topUp, 2),
         ];
+    }
+
+    /**
+     * A stepped tariff's bands for this much water: each band from its own lower limit to the next band's (the
+     * limits times the months covered), with the water in it and its charge to the cent. Bands with no water are
+     * left out. Bands join at 0.0001 m³ (3.9999 then 4.0000), so a band ends where the next begins.
+     *
+     * @return list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>
+     */
+    private function steppedBands(TariffSchedule $tariff, string $consumption, int $months): array
+    {
+        $brackets = $tariff->brackets()->orderBy('min_consumption')->get()->values();
+        if ($brackets->isEmpty() || Decimal::compare((string) $brackets[0]->min_consumption, '0', 4) !== 0) {
+            throw ValidationException::withMessages(['currentReading' => 'A step-by-step tariff must have bands starting at 0 m³.']);
+        }
+        $bands = [];
+        foreach ($brackets as $i => $bracket) {
+            $from = Decimal::multiply((string) $bracket->min_consumption, (string) $months, 4);
+            $next = $brackets[$i + 1] ?? null;
+            $to = $next !== null ? Decimal::multiply((string) $next->min_consumption, (string) $months, 4) : null;
+            if (Decimal::compare($consumption, $from, 4) <= 0) {
+                break;
+            }
+            $upper = $to === null || Decimal::compare($consumption, $to, 4) < 0 ? $consumption : $to;
+            $m3 = Decimal::subtract($upper, $from, 4);
+            $rate = $this->nonNegativeDecimal((string) $bracket->rate_per_m3, 2);
+            $bands[] = ['from' => $from, 'to' => $to, 'm3' => $m3, 'rate' => $rate, 'charge' => $this->nonNegativeDecimal(Decimal::multiply($m3, $rate), 2)];
+        }
+
+        return $bands;
     }
 
     /**
@@ -336,6 +388,8 @@ class BillingService
                 'standing_fee' => $result['standing_fee'],
                 'total_charges' => $result['total_charges'],
                 'months_covered' => $result['months_covered'],
+                'water_bands' => $result['water_bands'],
+                'minimum_top_up' => $result['minimum_top_up'],
 
                 'due_date' => $result['due_date'],
                 'status' => Decimal::compare($result['total_charges'], '0.00') === 0 ? 'PAID' : BillStatus::Unpaid->value,
