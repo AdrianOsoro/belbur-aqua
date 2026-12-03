@@ -94,7 +94,7 @@ class TariffService
                  * Do not allow two tariff schedules whose effective
                  * periods overlap.
                  */
-                $overlapExists = TariffSchedule::query()
+                $overlapping = TariffSchedule::query()
                     ->where('category', $category)
                     ->where(function ($query) use (
                         $effectiveFrom
@@ -121,11 +121,12 @@ class TariffService
                             $effectiveTo->toDateString()
                         );
                     })
-                    ->exists();
+                    ->orderBy('effective_from')
+                    ->first();
 
-                if ($overlapExists) {
+                if ($overlapping !== null) {
                     throw ValidationException::withMessages([
-                        'effectiveFrom' => self::PERIOD_OVERLAP_MESSAGE,
+                        'effectiveFrom' => self::overlapMessage($overlapping, $effectiveFrom),
                     ]);
                 }
 
@@ -219,6 +220,28 @@ class TariffService
             // Any failure rolls back both this end date and the nested creation savepoint.
             return $this->create($name, $effectiveFrom, $effectiveTo, $standingFee, $dueDays, $brackets, $actor, (string) $previous->category);
         });
+    }
+
+    /**
+     * Why a new tariff cannot start then, and what to do: name the tariff already covering those months. "This
+     * tariff period overlaps an existing tariff schedule" left an owner trying a new tariff for March 2028 with no
+     * idea that the current one, with no end date, already covers every month to come.
+     */
+    private static function overlapMessage(TariffSchedule $existing, CarbonInterface $effectiveFrom): string
+    {
+        $category = strtolower(TariffSchedule::CATEGORIES[$existing->category] ?? $existing->category);
+        $from = $existing->effective_from->format('F Y');
+        $covers = match (true) {
+            $existing->effective_to === null => 'from '.$from.' with no end date',
+            $existing->effective_to->format('F Y') === $from => 'in '.$from,
+            default => 'from '.$from.' to '.$existing->effective_to->format('F Y'),
+        };
+        $how = $existing->effective_to === null && $existing->effective_from->lt($effectiveFrom)
+            ? ' To start a new tariff in '.$effectiveFrom->format('F Y').', choose "Supersede '.$existing->name.'" at the top of this form: '
+                .$existing->name.' then ends in '.$effectiveFrom->copy()->subMonth()->format('F Y').'.'
+            : ' Choose a start date outside those months.';
+
+        return $existing->name.' already applies to '.$category.' bills '.$covers.'.'.$how;
     }
 
     private function decimal(string $value, int $scale, string $field): string
