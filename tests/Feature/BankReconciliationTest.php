@@ -64,7 +64,7 @@ it('reads each bank\'s layout exactly', function (string $file, string $format) 
 })->with([
     'Equity' => ['equity', 'equity'],
     'KCB (a wrapped description, a closing balance line)' => ['kcb', 'kcb'],
-    'Co-operative (money out written negative)' => ['coop', 'coop'],
+    'Co-operative (money out written negative, a totals row)' => ['coop', 'coop'],
     'NCBA (one signed amount, CR balances, times)' => ['ncba', 'ncba'],
     'Family (newest first, semicolons)' => ['family', 'family'],
 ]);

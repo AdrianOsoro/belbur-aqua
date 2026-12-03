@@ -62,6 +62,10 @@ final class BankStatementReader
                 continue;
             }
             $date = $this->date($dateText);
+            // A totals row at the foot of the table (money in and out added up, no date): not a line.
+            if ($date === null && preg_match('/\Atotals?\b/i', trim($dateText !== '' ? $dateText : $description)) === 1) {
+                continue;
+            }
             if ($date === null) {
                 throw self::refuse("Line {$row}: the date \"".mb_substr($dateText, 0, 40).'" could not be read. Dates are read day first (02/11/2026, 02-Nov-2026 or 2026-11-02).');
             }
