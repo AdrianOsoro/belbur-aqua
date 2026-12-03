@@ -1,0 +1,55 @@
+{
+    "about": "Receipt codes signed by belbur-aqua (App\\Support\\ReceiptSignature, libsodium) with a published TEST key; written by tools/receipt-verify/export-fixtures.php.",
+    "test_seed_base64": "kfPZ58XQ3RJb2kmT5IxFwKgZqxn9ZvgsyQBCZ4fXdyA=",
+    "public_key": "iplRyzIxRF9LKkaxpIfl1382G4w0M8PcDTmANXzrhZk",
+    "receipts": [
+        {
+            "facts": {
+                "receipt": "R-01838",
+                "amount": "3728.75",
+                "paid_on": "2026-10-10",
+                "customer": "13672",
+                "method": "MPESA"
+            },
+            "payload": "1~iplRyzIx~R-01838~3728.75~2026-10-10~13672~MPESA",
+            "signature": "bgmZdmU6B-pYwPrVHhvqE1B38APDE8VhrT0vT8yxSKGHMbpwLigEVYsii653wjOR2WuXaN3Iu82Re5UvwBHwBw",
+            "link": "https://belbur-aqua.example/verify#1~iplRyzIx~R-01838~3728.75~2026-10-10~13672~MPESA~bgmZdmU6B-pYwPrVHhvqE1B38APDE8VhrT0vT8yxSKGHMbpwLigEVYsii653wjOR2WuXaN3Iu82Re5UvwBHwBw"
+        },
+        {
+            "facts": {
+                "receipt": "R-00001",
+                "amount": "1500.00",
+                "paid_on": "2026-12-03",
+                "customer": "10234",
+                "method": "CASH"
+            },
+            "payload": "1~iplRyzIx~R-00001~1500.00~2026-12-03~10234~CASH",
+            "signature": "ztECtl7s1kKbDFRqUvRIiom__why5EXUiSCSBFuMlw36tdnOc5eOo0meuKVlcmDTQfGudNTDP7V1IZRZ7fr7Cw",
+            "link": "https://belbur-aqua.example/verify#1~iplRyzIx~R-00001~1500.00~2026-12-03~10234~CASH~ztECtl7s1kKbDFRqUvRIiom__why5EXUiSCSBFuMlw36tdnOc5eOo0meuKVlcmDTQfGudNTDP7V1IZRZ7fr7Cw"
+        },
+        {
+            "facts": {
+                "receipt": "R-123456",
+                "amount": "0.50",
+                "paid_on": "2028-02-29",
+                "customer": "CUST/2026_007.a",
+                "method": "BANK"
+            },
+            "payload": "1~iplRyzIx~R-123456~0.50~2028-02-29~CUST/2026_007.a~BANK",
+            "signature": "EEfxLyFSoThzFbWpRMfpC-V0LZ1aZD62v_MU9w5EcgIh3acz3Q7DHaPmcQajySIcAWfa8wZbNTm7T0-AemIuCw",
+            "link": "https://belbur-aqua.example/verify#1~iplRyzIx~R-123456~0.50~2028-02-29~CUST/2026_007.a~BANK~EEfxLyFSoThzFbWpRMfpC-V0LZ1aZD62v_MU9w5EcgIh3acz3Q7DHaPmcQajySIcAWfa8wZbNTm7T0-AemIuCw"
+        },
+        {
+            "facts": {
+                "receipt": "R-99999",
+                "amount": "999999999999.99",
+                "paid_on": "2026-01-31",
+                "customer": "1",
+                "method": "OTHER"
+            },
+            "payload": "1~iplRyzIx~R-99999~999999999999.99~2026-01-31~1~OTHER",
+            "signature": "yGQVgruCD3oSUC2iQQSn7dRwMBlyjojF8Yzv9CJMvxKWgTu8VTUSKyLmC8bs2rowd1rKuWo16O9kQgI08FXnAA",
+            "link": "https://belbur-aqua.example/verify#1~iplRyzIx~R-99999~999999999999.99~2026-01-31~1~OTHER~yGQVgruCD3oSUC2iQQSn7dRwMBlyjojF8Yzv9CJMvxKWgTu8VTUSKyLmC8bs2rowd1rKuWo16O9kQgI08FXnAA"
+        }
+    ]
+}

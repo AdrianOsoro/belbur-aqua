@@ -68,10 +68,14 @@ final class BillTextInbox
             ->join('connections as c', 'c.id', '=', 'b.connection_id')
             ->join('customers as cu', 'cu.id', '=', 'c.customer_id')
             ->leftJoin('zones as z', 'z.name', '=', 'c.zone')
+            // bill-review's mark (worth checking first), only while the bill still has the figures it reviewed.
+            ->leftJoin('bill_review_findings as brf', fn ($join) => $join->on('brf.bill_id', '=', 'b.id')
+                ->on('brf.consumption', '=', 'b.consumption')->on('brf.total_charges', '=', 'b.total_charges'))
             ->where('m.kind', 'bill_issued')->where('m.status', SmsMessage::HELD)
             ->select('m.id', 'm.body', 'm.subject', 'm.phone', 'm.edited_at', 'm.error', 'b.id as bill_id', 'b.bill_number', 'b.billing_period', 'b.previous_reading', 'b.current_reading',
                 'b.consumption', 'b.months_covered', 'b.total_charges', 'b.due_date', 'r.id as reading_id', 'r.reading_date', 'r.is_estimated', 'r.photo_path', 'mt.meter_number',
-                'c.connection_number', 'c.zone', 'z.sort_order as zone_sort', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
+                'c.connection_number', 'c.zone', 'z.sort_order as zone_sort', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number',
+                'brf.rank as review_rank', 'brf.at_stake as review_at_stake', 'brf.reasons as review_reasons')
             // The usual use for as many months as this bill covers: a catch-up bill was flagged as "unusually high".
             ->selectSub(DB::query()->fromSub($average, 'avg_bills')->selectRaw('AVG(consumption) * GREATEST(b.months_covered, 1)'), 'usual')
             // The meter agent's second look, when the reading was sent back to read again.
@@ -127,17 +131,23 @@ final class BillTextInbox
         return array_map(fn (string $group) => (int) ($row->{$group} ?? 0), array_combine(self::GROUPS, self::GROUPS));
     }
 
-    /** @return LengthAwarePaginator<int, \stdClass> */
-    public function paginate(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false, int $perPage = 50, string $group = ''): LengthAwarePaginator
+    /**
+     * $riskFirst: the texts bill-review marked first, riskiest first, then the rest in street order.
+     *
+     * @return LengthAwarePaginator<int, \stdClass>
+     */
+    public function paginate(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false, int $perPage = 50, string $group = '', bool $riskFirst = false): LengthAwarePaginator
     {
-        $query = in_array($group, self::GROUPS, true)
-            ? DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->whereRaw(self::groupSql($group))
-                ->orderByRaw('inbox.zone_sort NULLS LAST')->orderBy('inbox.zone')->orderBy('inbox.connection_number')->orderBy('inbox.id')
-            : $this->query($month, $zone, $search, $flaggedOnly);
+        $query = DB::query()->fromSub($this->query($month, $zone, $search, $flaggedOnly), 'inbox')
+            ->when(in_array($group, self::GROUPS, true), fn (Builder $q) => $q->whereRaw(self::groupSql($group)))
+            ->when($riskFirst, fn (Builder $q) => $q->orderByRaw('inbox.review_rank NULLS LAST'))
+            ->orderByRaw('inbox.zone_sort NULLS LAST')->orderBy('inbox.zone')->orderBy('inbox.connection_number')->orderBy('inbox.id');
         $page = $query->paginate($perPage, pageName: 'inboxPage');
         $page->getCollection()->each(function (\stdClass $row) {
             $row->warning = $this->warning($row);
             $row->body_now = $this->bodyAsSent($row);
+            $reasons = $row->review_reasons === null ? [] : json_decode((string) $row->review_reasons, true);
+            $row->review_reasons = is_array($reasons) ? array_values(array_filter($reasons, 'is_array')) : [];
         });
 
         return $page;
@@ -165,6 +175,12 @@ final class BillTextInbox
 
             return (string) $row->body;
         }
+    }
+
+    /** Held texts in view that bill-review marked worth checking first. */
+    public function markedCount(string $month = '', string $zone = '', string $search = ''): int
+    {
+        return DB::query()->fromSub($this->query($month, $zone, $search), 'inbox')->whereNotNull('review_rank')->count();
     }
 
     /** @return list<int> held text ids ready to send: normal, or confirmed by a second reading */

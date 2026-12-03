@@ -39,4 +39,8 @@ return [
     // ledger-seal (belbur-aqua-rust): tamper-evident money records, nightly (ledger:seal); its fingerprint is
     // texted to the staff phones for system alerts. Optional: without it, nothing is sealed.
     'ledger_seal_binary' => env('LEDGER_SEAL_BINARY', base_path('bin/ledger-seal')),
+
+    // meter-health (belbur-aqua-rust): a score for every installed meter and the ones to replace first, run
+    // nightly (meters:health) for Water network → Meters to replace first. Optional: without it, nothing is scored.
+    'meter_health_binary' => env('METER_HEALTH_BINARY', base_path('bin/meter-health')),
 ];

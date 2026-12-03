@@ -21,9 +21,14 @@ final class RustTools
         'bill-checker' => ['purpose' => 'Works every bill out again, nightly', 'binary' => 'billing.bill_checker_binary', 'mode' => null, 'automation' => 'billing:check', 'compares' => false],
         'meter-patterns' => ['purpose' => 'Finds patterns in meter histories, nightly', 'binary' => 'data-health.meter_patterns_binary', 'mode' => null, 'automation' => 'meters:find-patterns', 'compares' => false],
         'fuzzy-match' => ['purpose' => 'Suggests whose unmatched payments are, and finds likely duplicate customers, hourly', 'binary' => 'mpesa.fuzzy_match_binary', 'mode' => null, 'automation' => 'mpesa:find-likely-matches', 'compares' => false],
+        'meter-health' => ['purpose' => 'Scores meters for replacement, nightly', 'binary' => 'data-health.meter_health_binary', 'mode' => null, 'automation' => 'meters:health', 'compares' => false],
         'collection-priority' => ['purpose' => 'Orders who to call first, each morning', 'binary' => 'billing.collection_priority_binary', 'mode' => null, 'automation' => 'collections:prioritise', 'compares' => false],
         'audit-patterns' => ['purpose' => 'Finds staff actions worth a look, nightly', 'binary' => 'data-health.audit_patterns_binary', 'mode' => null, 'automation' => 'audit:find-patterns', 'compares' => false],
         'ledger-seal' => ['purpose' => 'Seals the money records nightly; texts the fingerprint', 'binary' => 'data-health.ledger_seal_binary', 'mode' => null, 'automation' => 'ledger:seal', 'compares' => false],
+        'bill-review' => ['purpose' => 'Ranks the month\'s bills to check before texts go out, each morning', 'binary' => 'billing.bill_review_binary', 'mode' => null, 'automation' => 'billing:review-bills', 'compares' => false],
+        'report-xlsx' => ['purpose' => 'Makes Excel workbooks of reports', 'binary' => 'billing.report_xlsx_binary', 'mode' => null, 'automation' => null, 'compares' => false],
+        // Run by hand (the app signs receipts itself; the public page checks them in the browser).
+        'receipt-verify' => ['purpose' => 'Checks a receipt\'s QR code, for staff and auditors', 'binary' => 'billing.receipt_signing.verify_binary', 'mode' => null, 'automation' => null, 'compares' => false],
     ];
 
     /** A comparison of a tool with its PHP original, for the agreement counts (kept 90 days). */
@@ -39,7 +44,7 @@ final class RustTools
     }
 
     /**
-     * @return list<array{tool: string, purpose: string, installed: bool, version: string|null, pinned: string|null, mode: string|null,
+     * @return list<array{tool: string, purpose: string, installed: bool, version: string|null, pinned: string|null, mode: string|null, by_hand: bool,
      *     last_run: object{started_at: CarbonImmutable, finished_at: ?CarbonImmutable, failed: bool, summary: ?string}|null,
      *     agreed: int|null, disagreed: int|null}>
      */
@@ -64,6 +69,7 @@ final class RustTools
                 'version' => $installed && is_file($versionFile) ? trim((string) file_get_contents($versionFile)) : null,
                 'pinned' => $pinned[$tool] ?? null,
                 'mode' => $about['mode'] !== null ? (string) config($about['mode']) : null,
+                'by_hand' => $about['mode'] === null && $about['automation'] === null,
                 'last_run' => $about['automation'] !== null ? ($runs[$about['automation']] ?? null) : null,
                 'agreed' => $about['compares'] ? (int) ($count->agreed ?? 0) : null,
                 'disagreed' => $about['compares'] ? (int) ($count->disagreed ?? 0) : null,

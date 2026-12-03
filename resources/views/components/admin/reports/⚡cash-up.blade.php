@@ -102,6 +102,18 @@ new class extends Component
         });
     }
 
+    public function exportJournalExcel(\App\Queries\ReportWorkbooks $workbooks): ?StreamedResponse
+    {
+        $this->updatedJournalMonth();
+        $month = Carbon::parse($this->journalMonth.'-01');
+        $download = \App\Support\ReportXlsx::download('accounts-'.$month->format('Y-m').'.xlsx', $workbooks->accountsJournal($month), Auth::user());
+        if ($download === null) {
+            $this->dispatch('toast', type: 'error', message: 'The Excel file could not be made. The CSV download still works.');
+        }
+
+        return $download;
+    }
+
     /** @return array<string, mixed> */
     public function with(CashUp $cashUp): array
     {
@@ -217,6 +229,9 @@ new class extends Component
         <div class="flex items-end gap-2">
             <flux:input type="month" wire:model="journalMonth" label="Month" />
             <flux:button icon="arrow-down-tray" wire:click="exportJournal">Download CSV</flux:button>
+            @if (\App\Support\ReportXlsx::installed())
+                <flux:button icon="table-cells" wire:click="exportJournalExcel">Download Excel</flux:button>
+            @endif
         </div>
     </section>
 </div>
