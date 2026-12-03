@@ -20,7 +20,9 @@ final class RustTools
         'customer-import-normalizer' => ['purpose' => 'Checks customer import rows', 'binary' => 'customer-imports.rust_normalizer_binary', 'mode' => 'customer-imports.normalizer', 'automation' => null, 'compares' => true],
         'bill-checker' => ['purpose' => 'Works every bill out again, nightly', 'binary' => 'billing.bill_checker_binary', 'mode' => null, 'automation' => 'billing:check', 'compares' => false],
         'meter-patterns' => ['purpose' => 'Finds patterns in meter histories, nightly', 'binary' => 'data-health.meter_patterns_binary', 'mode' => null, 'automation' => 'meters:find-patterns', 'compares' => false],
+        'fuzzy-match' => ['purpose' => 'Suggests whose unmatched payments are, and finds likely duplicate customers, hourly', 'binary' => 'mpesa.fuzzy_match_binary', 'mode' => null, 'automation' => 'mpesa:find-likely-matches', 'compares' => false],
         'collection-priority' => ['purpose' => 'Orders who to call first, each morning', 'binary' => 'billing.collection_priority_binary', 'mode' => null, 'automation' => 'collections:prioritise', 'compares' => false],
+        'ledger-seal' => ['purpose' => 'Seals the money records nightly; texts the fingerprint', 'binary' => 'data-health.ledger_seal_binary', 'mode' => null, 'automation' => 'ledger:seal', 'compares' => false],
         // Run by hand (the app signs receipts itself; the public page checks them in the browser).
         'receipt-verify' => ['purpose' => 'Checks a receipt\'s QR code, for staff and auditors', 'binary' => 'billing.receipt_signing.verify_binary', 'mode' => null, 'automation' => null, 'compares' => false],
     ];

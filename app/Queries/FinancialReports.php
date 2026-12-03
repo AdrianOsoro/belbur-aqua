@@ -124,7 +124,7 @@ final class FinancialReports
      * go out on the 26th–28th and are paid the next month: November read 11.8% and December 106%. The current
      * month is partial, and months before the first bill are left out.
      *
-     * @return array<int, array{month: CarbonImmutable, water: string, fees: string, adjustments: string, billed: string, collected: string, billsPaid: string|null, billsDue: bool, partial: bool}>
+     * @return array<int, array{month: CarbonImmutable, water: string, levies: string, fees: string, adjustments: string, billed: string, collected: string, billsPaid: string|null, billsDue: bool, partial: bool}>
      */
     public function billingAndCollections(int $months = 12): array
     {
@@ -135,7 +135,7 @@ final class FinancialReports
         $tz = BusinessDate::timezone();
         // created_at holds UTC without a zone: the issue month is the Nairobi month.
         $water = DB::table('bills')->where('status', '<>', BillStatus::Void->value)->where('created_at', '>=', CarbonImmutable::parse($from.' 00:00:00', $tz)->utc()->format('Y-m-d H:i:s'))
-            ->selectRaw("date_trunc('month', (created_at AT TIME ZONE 'UTC') AT TIME ZONE ?)::date AS month, SUM(total_charges) AS amount", [$tz])->groupByRaw('1');
+            ->selectRaw("date_trunc('month', (created_at AT TIME ZONE 'UTC') AT TIME ZONE ?)::date AS month, SUM(total_charges) AS amount, SUM(levies_total) AS levies", [$tz])->groupByRaw('1');
         $reconnections = DB::table('reconnection_requests')->where('assessed_at', '>=', $from)
             ->selectRaw("date_trunc('month', assessed_at)::date AS month, SUM(fee_amount) AS amount")->groupByRaw('1');
         $serviceFees = DB::table('service_fees')->where('assessed_at', '>=', $from)
@@ -164,7 +164,7 @@ final class FinancialReports
             ->leftJoinSub($adjustments, 'adjustment', 'adjustment.month', '=', 's.month')
             ->leftJoinSub($paid, 'paid', 'paid.month', '=', 's.month')
             ->orderBy('s.month')
-            ->selectRaw('s.month, COALESCE(water.amount, 0) AS water, COALESCE(reconnection.amount, 0) + COALESCE(service.amount, 0) AS fees, COALESCE(adjustment.amount, 0) AS adjustments, COALESCE(paid.amount, 0) AS collected')
+            ->selectRaw('s.month, COALESCE(water.amount, 0) AS water, COALESCE(water.levies, 0) AS levies, COALESCE(reconnection.amount, 0) + COALESCE(service.amount, 0) AS fees, COALESCE(adjustment.amount, 0) AS adjustments, COALESCE(paid.amount, 0) AS collected')
             ->get();
 
         $bills = collect(app(WaterBalance::class)->billing($start, $end))->keyBy(fn (array $month): string => $month['period']->format('Y-m'));
@@ -177,6 +177,8 @@ final class FinancialReports
             return [
                 'month' => $month,
                 'water' => Decimal::normalize((string) $row->water),
+                // Of the water bills, the levies (billing engine, part 2): often owed on to someone else.
+                'levies' => Decimal::normalize((string) $row->levies),
                 'fees' => Decimal::normalize((string) $row->fees),
                 'adjustments' => Decimal::normalize((string) $row->adjustments),
                 'billed' => $billed,

@@ -77,4 +77,10 @@ class TariffSchedule extends Model
     {
         return $this->hasMany(TariffBracket::class);
     }
+
+    /** @return HasMany<TariffLevy, $this> its levies, in the order the bill prints them */
+    public function levies(): HasMany
+    {
+        return $this->hasMany(TariffLevy::class)->orderBy('position');
+    }
 }

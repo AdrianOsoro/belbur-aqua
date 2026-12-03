@@ -31,4 +31,8 @@ return [
     // meter-patterns (belbur-aqua-rust): swapped digits, sustained drops and steady climbs across a meter's
     // months, run nightly before the scan (meters:find-patterns). Optional: without it, nothing is looked for.
     'meter_patterns_binary' => env('METER_PATTERNS_BINARY', base_path('bin/meter-patterns')),
+
+    // ledger-seal (belbur-aqua-rust): tamper-evident money records, nightly (ledger:seal); its fingerprint is
+    // texted to the staff phones for system alerts. Optional: without it, nothing is sealed.
+    'ledger_seal_binary' => env('LEDGER_SEAL_BINARY', base_path('bin/ledger-seal')),
 ];
