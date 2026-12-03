@@ -30,6 +30,7 @@ use App\Services\BillingPeriodService;
 use App\Services\CollectionAgreementService;
 use App\Services\CollectionPriorityService;
 use App\Services\EstimationService;
+use App\Services\FuzzyMatchService;
 use App\Services\MeterPatternService;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
@@ -139,6 +140,26 @@ Artisan::command('meters:find-patterns', function (MeterPatternService $patterns
 
     return 0;
 })->purpose('Look through meters\' billing histories for swapped digits, sustained drops and steady climbs');
+
+// The customers each unmatched M-Pesa payment most likely belongs to (suggestions on the M-Pesa page) and customer
+// records that are probably one person (data health), with fuzzy-match from belbur-aqua-rust. Before the nightly scan;
+// optional (see config/mpesa.php). Suggests only: nothing is assigned or merged.
+Artisan::command('mpesa:find-likely-matches', function (FuzzyMatchService $fuzzy) {
+    if (! $fuzzy->installed()) {
+        $this->info('fuzzy-match is not installed at '.$fuzzy->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('mpesa:find-likely-matches', function () use ($fuzzy) {
+        ['suggestions' => $payments, 'duplicates' => $pairs] = $fuzzy->run() ?? ['suggestions' => 0, 'duplicates' => 0];
+        $this->info($summary = 'Likely matches: suggestions for '.$payments.' unmatched '.Str::plural('payment', $payments)
+            .', '.$pairs.' likely duplicate customer '.Str::plural('pair', $pairs).'.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Suggest whose unmatched M-Pesa payments are, and find customer records that are probably one person');
 
 // Bills and meter histories for belbur-aqua-rust's tools, from the command line.
 Artisan::command('meters:export-history {--output= : File to write (default: standard output)}', function (MeterHistoryExport $export) {
@@ -729,6 +750,7 @@ Artisan::command('system:alert', function () {
 // Needs the Laravel scheduler on the server: * * * * * php artisan schedule:run
 // Each overlap lock expires (minutes) in case a task is killed outright (out of memory): otherwise the lock
 // lasts a day and the next run of that task is skipped.
+Schedule::command('mpesa:find-likely-matches')->dailyAt('01:40')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);

@@ -24,6 +24,7 @@ final class DataHealth
         Issues\GoLiveIncomplete::class,
         Issues\ConnectionWithoutMeter::class,
         Issues\SharedPhoneNumber::class,
+        Issues\LikelyDuplicateCustomers::class,
         Issues\MissingPhoneNumber::class,
         Integrity\BillingReadingWithoutBill::class,
         Integrity\MonitoringReadingWithBill::class,
