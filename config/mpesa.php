@@ -34,8 +34,8 @@ return [
         // Where Safaricom posts the result. Empty: this site's /mpesa/stk/{MPESA_CALLBACK_TOKEN}/callback (APP_URL).
         'callback_url' => env('MPESA_STK_CALLBACK_URL'),
         // Optional: only accept results from these addresses. Daraja callbacks are not signed; Safaricom's advice is to
-        // allow only its callback addresses (ask Daraja support for the current list). With the list set (or the STK
-        // status query confirming the payment), paid prompts are recorded straight away; see PayPrompts::receive().
+        // allow only its callback addresses (ask Daraja support for the current list). Only with the list set are paid
+        // prompts recorded straight away; without it they wait on the M-Pesa page for an administrator (PayPrompts::receive()).
         'allowed_ips' => array_filter(explode(',', (string) env('MPESA_STK_ALLOWED_IPS', (string) env('MPESA_ALLOWED_IPS', '')))),
         // At most this many prompts per customer a day (and only one waiting at a time), so nobody's phone is flooded.
         'per_customer_per_day' => (int) env('MPESA_STK_PER_CUSTOMER_PER_DAY', 3),

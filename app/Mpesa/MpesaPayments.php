@@ -440,9 +440,10 @@ final class MpesaPayments
      *
      * @param  bool  $record  whether a matched payment may be recorded straight away (the caller trusts the result)
      * @param  string|null  $holdNote  set: filed, but held for an administrator with this note
+     * @param  string|null  $note  set: a matched payment that is not recorded straight away waits with this note
      * @param  array<string, mixed>  $raw
      */
-    public function receivePromptPayment(string $receipt, string $amount, CarbonImmutable $paidAt, string $account, ?string $payer, array $raw, bool $record, ?string $holdNote = null): MpesaTransaction
+    public function receivePromptPayment(string $receipt, string $amount, CarbonImmutable $paidAt, string $account, ?string $payer, array $raw, bool $record, ?string $holdNote = null, ?string $note = null): MpesaTransaction
     {
         $existing = MpesaTransaction::query()->where('trans_id', $receipt)->first();
         if ($existing !== null) {
@@ -459,6 +460,8 @@ final class MpesaPayments
         $system = $record && config('mpesa.c2b.auto_record') ? $this->systemUser() : null;
         if ($transaction->status === MpesaTransaction::MATCHED && $system !== null) {
             $transaction = $this->record($transaction, Customer::query()->findOrFail($transaction->customer_id), $system);
+        } elseif ($note !== null && $transaction->status === MpesaTransaction::MATCHED) {
+            $transaction->update(['note' => $note]);
         }
 
         return $transaction;

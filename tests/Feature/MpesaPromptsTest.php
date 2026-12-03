@@ -155,29 +155,70 @@ it('records a paid prompt through the M-Pesa payments path, once however often S
     Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'stkpushquery'));
 });
 
-it('without an address list, records a paid prompt only once Safaricom confirms it by query', function () {
+it('without an address list, never records a paid prompt by itself: an administrator records it once', function () {
+    // Safaricom's query confirms the prompt was paid, but not the receipt number, which comes from the unsigned
+    // callback alone: a made-up one recorded automatically would make the real receipt on the statement a second payment.
     ($this->switchOn)();
     ($this->fakeDaraja)(['ResponseCode' => '0', 'ResultCode' => '0', 'ResultDesc' => 'The service request is processed successfully.', 'CheckoutRequestID' => 'ws_CO_20112026090000123712345678'], 200);
+    $prompt = ($this->send)();
+
+    ($this->callback)(($this->paid)())->assertOk();
+
+    $transaction = MpesaTransaction::query()->sole();
+    expect($transaction)->status->toBe('MATCHED')->source->toBe('STK')->customer_id->toBe($this->alice->id)
+        ->note->toContain('Safaricom\'s status check says it was paid')
+        ->and(Payment::query()->where('transaction_reference', 'TKK7RT61SV')->exists())->toBeFalse()
+        ->and($prompt->fresh())->status->toBe('PAID')->mpesa_receipt->toBe('TKK7RT61SV')->mpesa_transaction_id->toBe($transaction->id);
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), 'stkpushquery') && $request['CheckoutRequestID'] === $this->checkout);
+
+    // Staff see it waiting, on the customer's page and on the M-Pesa page with the receipt, amount and the query's answer.
+    Livewire::actingAs($this->admin)->test('admin.payments.mpesa-prompt', ['customerId' => $this->alice->id])
+        ->assertSee('Receipt TKK7RT61SV: waiting on the M-Pesa payments page to be recorded.');
+    $page = Livewire::actingAs($this->admin)->test('admin.payments.mpesa')
+        ->assertSee('TKK7RT61SV')->assertSee('M-Pesa prompt')->assertSee('800.00')->assertSee('status check says it was paid')
+        ->assertSee('Record for Payer 10427');
+
+    // One click (and its confirmation) records it through the usual path; doing it again records nothing more.
+    $page->call('askAssignTo', $transaction->id, $this->alice->id)->call('confirmPending');
+    $page->call('askAssignTo', $transaction->id, $this->alice->id)->call('confirmPending');
+
+    $payment = Payment::query()->where('transaction_reference', 'TKK7RT61SV')->sole();
+    expect($payment)->customer_id->toBe($this->alice->id)->amount->toBe('800.00')->recorded_by->toBe($this->admin->id)
+        ->and($transaction->fresh()->status)->toBe('RECORDED');
+
+    // The real receipt arriving later on Safaricom's notification is not a second payment.
+    config(['mpesa.c2b.enabled' => true]);
+    $this->postJson(route('mpesa.c2b.confirmation', ['token' => $this->token]), [
+        'TransactionType' => 'Pay Bill', 'TransID' => 'TKK7RT61SV', 'TransTime' => '20261120085930', 'TransAmount' => '800.00',
+        'BusinessShortCode' => SANDBOX_SHORTCODE, 'BillRefNumber' => '10427', 'MSISDN' => '2547 ***** 678', 'FirstName' => 'PAYER',
+    ])->assertOk();
+    expect(Payment::query()->where('transaction_reference', 'TKK7RT61SV')->count())->toBe(1);
+});
+
+it('with an address list, records a paid prompt straight away without asking Safaricom', function () {
+    ($this->switchOn)();
+    config(['mpesa.stk.allowed_ips' => ['127.0.0.1']]);
+    ($this->fakeDaraja)(['ResponseCode' => '0', 'ResultCode' => '0', 'ResultDesc' => 'The service request is processed successfully.'], 200);
     ($this->send)();
 
     ($this->callback)(($this->paid)())->assertOk();
 
     expect(MpesaTransaction::query()->sole()->status)->toBe('RECORDED')
-        ->and(Payment::query()->where('transaction_reference', 'TKK7RT61SV')->count())->toBe(1);
+        ->and(User::find(Payment::query()->where('transaction_reference', 'TKK7RT61SV')->sole()->recorded_by)->name)->toBe('Automatic (system)');
+    Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'stkpushquery'));
 });
 
-it('leaves a paid prompt for an administrator when Safaricom does not confirm it', function () {
-    // A forged "paid" result for a real prompt, posted to a leaked URL: filed, never recorded with nobody checking.
+it('holds a paid result that Safaricom\'s status check says was not paid', function () {
+    // A forged "paid" result for a real prompt, posted to a leaked URL: filed for review, never recorded with nobody checking.
     ($this->switchOn)();
     ($this->fakeDaraja)(['ResponseCode' => '0', 'ResultCode' => '1032', 'ResultDesc' => 'Request cancelled by user'], 200);
     $prompt = ($this->send)();
 
     ($this->callback)(($this->paid)())->assertOk();
 
-    expect(MpesaTransaction::query()->sole())->status->toBe('MATCHED')->customer_id->toBe($this->alice->id)
+    expect(MpesaTransaction::query()->sole())->status->toBe('NEEDS_REVIEW')->note->toContain('status check says it was not paid (Request cancelled by user)')
         ->and(Payment::query()->where('transaction_reference', 'TKK7RT61SV')->exists())->toBeFalse()
         ->and($prompt->fresh()->status)->toBe('PAID');
-    // It waits in the M-Pesa page's list, named as a prompt.
     $this->actingAs($this->admin)->get(route('admin.payments.mpesa'))->assertOk()->assertSee('TKK7RT61SV')->assertSee('M-Pesa prompt')->assertSee('Prompts sent');
 });
 

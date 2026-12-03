@@ -203,12 +203,26 @@ final class PayPrompts
         }
         $code = (string) $result['ResultCode'];
         $paid = $code === '0' ? $this->paidDetails($result) : null;
-        // Callbacks are not signed. Unless they are limited to Safaricom's addresses, ask Safaricom itself whether this
-        // prompt was paid before recording it with nobody checking: a forged "paid" result for a real prompt would
-        // otherwise clear the debt. Asked before the lock, so a slow answer holds nothing.
-        $confirmed = $paid !== null && ($fromAllowedAddress || $this->queryResult($checkout) === '0');
+        // Callbacks are not signed. Only a result from Safaricom's addresses (MPESA_STK_ALLOWED_IPS) is recorded with
+        // nobody checking. Without the list, Safaricom's status query can confirm that the prompt was paid, but not the
+        // receipt number, which comes from the callback alone: whoever held the URL could make one up, and the real
+        // receipt arriving later on the statement would be recorded as a second payment. So the payment waits on the
+        // M-Pesa page with the query's answer, for an administrator to record (team lead's review of #77).
+        // Asked before the lock, so a slow answer holds nothing.
+        $hold = null;
+        $note = null;
+        if ($paid !== null && ! $fromAllowedAddress) {
+            $queried = $this->queryResult($checkout, $queryDescription);
+            if ($queried === '0') {
+                $note = 'Paid from an M-Pesa prompt. Safaricom\'s status check says it was paid. Results are not limited to Safaricom\'s addresses, so check the receipt number on the statement or with the customer, then record it.';
+            } elseif ($queried !== null) {
+                $hold = 'From an M-Pesa prompt, but Safaricom\'s status check says it was not paid ('.($queryDescription ?: 'code '.$queried).'). Check the receipt with M-Pesa before recording it.';
+            } else {
+                $note = 'Paid from an M-Pesa prompt. Safaricom\'s status check gave no answer. Results are not limited to Safaricom\'s addresses, so check the receipt number on the statement or with the customer, then record it.';
+            }
+        }
 
-        return DB::transaction(function () use ($prompt, $code, $result, $paid, $confirmed): MpesaPrompt {
+        return DB::transaction(function () use ($prompt, $code, $result, $paid, $fromAllowedAddress, $hold, $note): MpesaPrompt {
             $prompt = MpesaPrompt::query()->lockForUpdate()->findOrFail($prompt->id);
             if ($prompt->callback_received_at !== null) {
                 return $prompt; // the same retry at the same moment
@@ -229,9 +243,9 @@ final class PayPrompts
             }
             $hold = Decimal::compare($paid['amount'], (string) $prompt->amount) !== 0
                 ? 'The prompt asked for KES '.Decimal::format((string) $prompt->amount).', but M-Pesa reports KES '.Decimal::format($paid['amount']).' paid. Check the receipt before recording it.'
-                : null;
+                : $hold;
             $transaction = $this->payments->receivePromptPayment($paid['receipt'], $paid['amount'], $paid['at'], $prompt->account_reference,
-                $paid['phone'] !== null ? '('.$paid['phone'].')' : null, $result, $confirmed, $hold);
+                $paid['phone'] !== null ? '('.$paid['phone'].')' : null, $result, $fromAllowedAddress, $hold, $note);
             $prompt->fill(['status' => MpesaPrompt::PAID, 'mpesa_receipt' => $paid['receipt'], 'mpesa_transaction_id' => $transaction->id, 'resolved_at' => BusinessDate::instant(now())])->save();
 
             return $prompt;

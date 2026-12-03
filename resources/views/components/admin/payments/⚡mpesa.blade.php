@@ -600,6 +600,10 @@ new #[Title('M-Pesa payments')] class extends Component
                             <td data-label="Account typed · payer" class="whitespace-normal!"><div>{{ $row->account_reference ?? '—' }}<div class="text-xs text-zinc-500">{{ $row->payer }}</div></div></td>
                             <td data-label="Why" class="whitespace-normal! text-zinc-600 md:w-1/2"><div class="min-w-0">
                                 {{ $row->status === 'MATCHED' ? 'Matched to '.$row->customer?->name.' ('.$row->customer?->customer_number.') but not recorded yet.' : $row->note }}
+                                {{-- A prompt's result not from Safaricom's addresses: what Safaricom's status check said, before recording it. --}}
+                                @if ($row->status === 'MATCHED' && $row->source === 'STK' && $row->note)
+                                    <span class="mt-1 block">{{ $row->note }}</span>
+                                @endif
                                 @if ($row->status === 'MATCHED' && $row->customer)
                                     <button type="button" class="ba-touch-link mt-1 block text-left text-sm font-medium text-accent underline-offset-2 hover:underline" wire:click="askAssignTo({{ $row->id }}, {{ $row->customer_id }})">Record for {{ $row->customer->name }} · {{ $row->customer->customer_number }}</button>
                                 @endif
