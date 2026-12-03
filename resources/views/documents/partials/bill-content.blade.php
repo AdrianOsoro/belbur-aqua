@@ -47,7 +47,13 @@
         <thead><tr><th>Charges</th><th class="num">Amount</th></tr></thead>
         <tbody>
             <tr><td>{{ $p['water_line'] }}</td><td class="num">{{ $p['water_charge'] }}</td></tr>
+            @foreach ($p['water_bands'] as $band)
+                <tr><td style="padding-left: 1.5em" class="muted">{{ $band['line'] }}</td><td class="num muted">{{ $band['charge'] }}</td></tr>
+            @endforeach
             <tr><td>{{ $p['standing_line'] }}</td><td class="num">{{ $p['standing_fee'] }}</td></tr>
+            @if ($p['minimum_line'])
+                <tr><td>{{ $p['minimum_line'] }}</td><td class="num">{{ $p['minimum_top_up'] }}</td></tr>
+            @endif
             <tr class="total"><td>Bill total</td><td class="num">{{ $p['bill_total'] }}</td></tr>
             <tr><td>Paid towards this bill</td><td class="num">{{ $p['paid'] }}</td></tr>
             @if ($p['credit_covers'] !== null)

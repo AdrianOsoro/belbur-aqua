@@ -14,6 +14,8 @@ use Illuminate\Support\Carbon;
  * @property Carbon $effective_from
  * @property Carbon|null $effective_to
  * @property numeric-string $standing_fee
+ * @property string $band_mode
+ * @property numeric-string|null $minimum_charge
  */
 class TariffSchedule extends Model
 {
@@ -28,7 +30,14 @@ class TariffSchedule extends Model
         'due_days',
         'created_by',
         'category',
+        'band_mode',
+        'minimum_charge',
     ];
+
+    /** How a tariff charges its bands (BillingService::calculateForTariff). */
+    public const WHOLE = 'WHOLE';
+
+    public const STEPPED = 'STEPPED';
 
     /** Customer categories with their own tariff. A connection is billed on its category's tariff. */
     /**
@@ -59,6 +68,7 @@ class TariffSchedule extends Model
             'effective_to' => 'date',
             'standing_fee' => 'decimal:2',
             'due_days' => 'integer',
+            'minimum_charge' => 'decimal:2',
         ];
     }
 

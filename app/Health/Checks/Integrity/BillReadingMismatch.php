@@ -45,16 +45,25 @@ final class BillReadingMismatch extends Check
               AND (bracket.max_consumption IS NULL OR bracket.max_consumption >= {$monthly})
             ORDER BY bracket.min_consumption, bracket.id LIMIT 1)";
         $charge = "ROUND({$consumption} * {$rate}, 2)";
-        $query = $this->bills()->whereRaw("(b.current_reading <> r.reading_value
+        // A step-by-step tariff's bill keeps its bands: they must hold all the water and add up to the water charge.
+        $bandsM3 = "(SELECT COALESCE(SUM((band->>'m3')::numeric), 0) FROM jsonb_array_elements(b.water_bands) band)";
+        $bandsCharge = "(SELECT COALESCE(SUM((band->>'charge')::numeric), 0) FROM jsonb_array_elements(b.water_bands) band)";
+        // The minimum charge tops a bill up to the minimum for its months, never more (BillingService).
+        $topUp = 'GREATEST(0, COALESCE(tariff.minimum_charge, 0) * GREATEST(b.months_covered, 1) - (b.consumption_charge + b.standing_fee))';
+        $query = $this->bills()->join('tariff_schedules as tariff', 'tariff.id', '=', 'b.tariff_schedule_id')
+            ->whereRaw("(b.current_reading <> r.reading_value
             OR b.connection_id <> i.connection_id OR b.billing_period <> r.billing_period
-            OR b.consumption <> {$consumption} OR {$rate} IS NULL
-            OR b.rate_per_m3 <> {$rate} OR b.consumption_charge <> {$charge}
-            OR b.consumption_charge <> ROUND(b.consumption * b.rate_per_m3, 2)
-            OR b.total_charges <> b.consumption_charge + b.standing_fee
-            OR b.total_charges <> {$charge} + b.standing_fee)");
+            OR b.consumption <> {$consumption}
+            OR b.total_charges <> b.consumption_charge + b.standing_fee + b.minimum_top_up
+            OR b.minimum_top_up <> {$topUp}
+            OR (tariff.band_mode = 'WHOLE' AND (b.water_bands IS NOT NULL OR {$rate} IS NULL
+                OR b.rate_per_m3 <> {$rate} OR b.consumption_charge <> {$charge}
+                OR b.consumption_charge <> ROUND(b.consumption * b.rate_per_m3, 2)))
+            OR (tariff.band_mode = 'STEPPED' AND (b.water_bands IS NULL
+                OR {$bandsM3} <> b.consumption OR {$bandsCharge} <> b.consumption_charge)))");
 
         return $this->columns($query, 'b.id', 'b.bill_number', 'r.id', 'Linked reading, ownership, period, consumption or original-tariff bill arithmetic differs.',
-            "CONCAT('connection=', i.connection_id, '; period=', r.billing_period, '; current=', r.reading_value, '; consumption=', {$consumption}, '; rate=', {$rate}, '; charge=', {$charge}, '; total=', {$charge} + b.standing_fee)",
-            "CONCAT('connection=', b.connection_id, '; period=', b.billing_period, '; current=', b.current_reading, '; consumption=', b.consumption, '; rate=', b.rate_per_m3, '; charge=', b.consumption_charge, '; total=', b.total_charges)");
+            "CONCAT('connection=', i.connection_id, '; period=', r.billing_period, '; current=', r.reading_value, '; consumption=', {$consumption}, '; bands=', tariff.band_mode, '; rate=', {$rate}, '; charge=', CASE WHEN tariff.band_mode = 'STEPPED' THEN {$bandsCharge} ELSE {$charge} END, '; minimum top-up=', {$topUp})",
+            "CONCAT('connection=', b.connection_id, '; period=', b.billing_period, '; current=', b.current_reading, '; consumption=', b.consumption, '; rate=', b.rate_per_m3, '; charge=', b.consumption_charge, '; minimum top-up=', b.minimum_top_up, '; total=', b.total_charges)");
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Tariffs → Try a change: proposed bands and standing fee tried on a category's last months of real bills, in
+ * Tariffs → Try a change: proposed bands, standing fee, band mode and minimum charge tried on a category's last months of real bills, in
  * the browser, as they are typed. The arithmetic is belbur-rules' simulate_tariff (resources/js/rules.js,
  * WebAssembly): the rules every bill is made by, so the totals are what those bills would have charged.
  */
@@ -9,6 +9,9 @@ window.belburTariffSimulator = (config) => ({
     tariffName: null,
     bands: [],
     standingFee: '',
+    // The billing engine: how the bands charge (WHOLE or STEPPED) and a minimum charge a month ('' for none).
+    bandMode: 'WHOLE',
+    minimumCharge: '',
     bills: [],
     outcome: null,
     problem: null,
@@ -19,6 +22,8 @@ window.belburTariffSimulator = (config) => ({
         await this.load();
         this.$watch('bands', () => this.later(), { deep: true });
         this.$watch('standingFee', () => this.later());
+        this.$watch('bandMode', () => this.later());
+        this.$watch('minimumCharge', () => this.later());
     },
 
     async load() {
@@ -32,6 +37,8 @@ window.belburTariffSimulator = (config) => ({
             // Start from the tariff in force: the proposal is a change to it.
             this.bands = (data.tariff?.brackets ?? [{ min: '0', max: null, rate: '' }]).map((b) => ({ min: trim(b.min), max: b.max === null ? '' : trim(b.max), rate: b.rate }));
             this.standingFee = data.tariff?.standing_fee ?? '0';
+            this.bandMode = data.tariff?.band_mode ?? 'WHOLE';
+            this.minimumCharge = data.tariff?.minimum_charge ?? '';
         } finally {
             this.loading = false;
         }
@@ -53,6 +60,8 @@ window.belburTariffSimulator = (config) => ({
             bills: this.bills.map(({ period, previous, current, months, charged }) => ({ period, previous, current, months, charged })),
             brackets: this.bands.map((b) => ({ min: String(b.min).trim() || '0', max: String(b.max).trim() === '' ? null : String(b.max).trim(), rate: String(b.rate).trim() })),
             standing_fee: String(this.standingFee).trim() || '0',
+            band_mode: this.bandMode,
+            minimum_charge: String(this.minimumCharge ?? '').trim() || null,
         });
         if (result.error) {
             this.problem = result.error.replace(/^bad request: .*/, 'Check the numbers: each band needs a start, a rate and (except the last) an end.');

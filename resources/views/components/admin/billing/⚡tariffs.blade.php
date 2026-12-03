@@ -32,8 +32,13 @@ new class extends Component
     /** Which customers this tariff charges (a superseding tariff keeps its predecessor's). */
     public string $category = 'DOMESTIC';
 
-    public ?string $successMessage = null;
+    /** How the bands charge: WHOLE (all the water at its band's rate) or STEPPED (each band its own part). */
+    public string $bandMode = 'WHOLE';
 
+    /** A minimum charge a month in KES, or empty for none. */
+    public string $minimumCharge = '';
+
+    public ?string $successMessage = null;
 
     public function mount(): void
     {
@@ -42,7 +47,6 @@ new class extends Component
 
         $this->loadBelburDefaults();
     }
-
 
     public function loadBelburDefaults(): void
     {
@@ -90,7 +94,6 @@ new class extends Component
         ];
     }
 
-
     public function addBracket(): void
     {
         $this->brackets[] = [
@@ -99,7 +102,6 @@ new class extends Component
             'rate_per_m3' => '',
         ];
     }
-
 
     public function removeBracket(int $index): void
     {
@@ -112,7 +114,6 @@ new class extends Component
 
         $this->brackets = array_values($brackets);
     }
-
 
     /** Check the tariff, then show its rates and start date before they apply to every future bill. */
     public function reviewTariff(): void
@@ -164,6 +165,10 @@ new class extends Component
                 'max:365',
             ],
 
+            'bandMode' => ['required', 'in:WHOLE,STEPPED'],
+
+            'minimumCharge' => ['nullable', 'numeric', 'gt:0'],
+
             'brackets' => [
                 'required',
                 'array',
@@ -188,7 +193,7 @@ new class extends Component
                 'min:0',
             ],
         ], [], [
-            'effectiveFrom' => 'start date', 'dueDays' => 'days to pay',
+            'effectiveFrom' => 'start date', 'dueDays' => 'days to pay', 'bandMode' => 'how the bands charge', 'minimumCharge' => 'minimum charge',
             'brackets.*.min_consumption' => 'band :position "From"',
             'brackets.*.max_consumption' => 'band :position "To"',
             'brackets.*.rate_per_m3' => 'band :position price',
@@ -202,21 +207,17 @@ new class extends Component
                 ->map(function ($bracket) {
 
                     return [
-                        'min_consumption' =>
-                            (string) $bracket['min_consumption'],
+                        'min_consumption' => (string) $bracket['min_consumption'],
 
-                        'max_consumption' =>
-                            $bracket['max_consumption'] === ''
+                        'max_consumption' => $bracket['max_consumption'] === ''
                                 ? null
                                 : (string) $bracket['max_consumption'],
 
-                        'rate_per_m3' =>
-                            (string) $bracket['rate_per_m3'],
+                        'rate_per_m3' => (string) $bracket['rate_per_m3'],
                     ];
                 })
                 ->values()
                 ->all();
-
 
         $arguments = [
             $this->name,
@@ -229,17 +230,16 @@ new class extends Component
             $normalisedBrackets,
             Auth::user(),
         ];
+        $minimum = $this->minimumCharge === '' ? null : $this->minimumCharge;
         $tariff = $this->supersedeId === ''
-            ? $service->create(...[...$arguments, $this->category])
-            : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...$arguments);
-
+            ? $service->create(...[...$arguments, $this->category, $this->bandMode, $minimum])
+            : $service->supersede(TariffSchedule::findOrFail($this->supersedeId), ...[...$arguments, $this->bandMode, $minimum]);
 
         $this->successMessage =
             "{$tariff->name} was created successfully.";
 
         \Flux\Flux::modal('confirm-tariff')->close();
         \Flux\Flux::modal('tariff-form')->close();
-
 
         $this->name = '';
 
@@ -249,7 +249,6 @@ new class extends Component
 
         $this->resetValidation();
     }
-
 
     /** @return array<string, mixed> */
     public function with(): array
@@ -265,7 +264,6 @@ new class extends Component
             ->orderByRaw("CASE category WHEN 'DOMESTIC' THEN 0 WHEN 'COMMERCIAL' THEN 1 WHEN 'INSTITUTION' THEN 2 ELSE 3 END")
             ->orderByDesc('effective_from')
             ->get();
-
 
         $month = \App\Support\BusinessDate::today()->startOfMonth();
 
@@ -363,6 +361,10 @@ new class extends Component
                                 Due in
                                 {{ $tariff->due_days }}
                                 days
+                            </div>
+
+                            <div class="mt-1 text-xs text-zinc-500">
+                                {{ $tariff->band_mode === 'STEPPED' ? 'Bands step by step' : 'Whole-band rates' }}@if ($tariff->minimum_charge !== null) · minimum <x-ui.money :amount="(string) $tariff->minimum_charge" /> a month @endif
                             </div>
 
                         </div>
@@ -482,6 +484,16 @@ new class extends Component
                             min="0"
                         />
 
+                    </div>
+
+                    {{-- The billing engine (owner's choice, 3 Dec 2026): how the bands charge, and a minimum a month. --}}
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <flux:select wire:model="bandMode" label="How the bands charge">
+                            <flux:select.option value="WHOLE">All the water at the rate of the band it reaches</flux:select.option>
+                            <flux:select.option value="STEPPED">Step by step: each band charges its own part</flux:select.option>
+                        </flux:select>
+                        <flux:input wire:model="minimumCharge" label="Minimum charge a month (KES, optional)" type="number" min="0" step="0.01"
+                            description="A bill for less is topped up to this, shown as its own line." />
                     </div>
 
 
@@ -622,6 +634,8 @@ new class extends Component
                 <dt class="text-zinc-500">Name</dt><dd>{{ $name }}</dd>
                 <dt class="text-zinc-500">Standing fee</dt><dd><x-ui.money :amount="\App\Support\Decimal::normalize(is_numeric($standingFee) ? (string) $standingFee : '0')" /> a month</dd>
                 <dt class="text-zinc-500">Payment due</dt><dd>{{ $dueDays }} days after the bill</dd>
+                <dt class="text-zinc-500">Bands</dt><dd>{{ $bandMode === 'STEPPED' ? 'Step by step: each band charges only its own part' : 'All the water at the rate of the band it reaches' }}</dd>
+                <dt class="text-zinc-500">Minimum charge</dt><dd>@if (is_numeric($minimumCharge) && (float) $minimumCharge > 0)<x-ui.money :amount="\App\Support\Decimal::normalize((string) $minimumCharge)" /> a month @else None @endif</dd>
             </dl>
             {{-- The rates as a short list of band and price, like the summary above (not a data table). --}}
             <div>

@@ -85,9 +85,11 @@ beforeEach(function () {
         'meters', 'meter_installations', 'meter_readings', 'bills', 'payments', 'payment_allocations',
         'meter_reading_corrections', 'bill_revisions', 'payment_allocation_adjustments',
     ])->mapWithKeys(fn ($table) => [$table => DB::table($table)->orderBy('id')->get()->toJson()])->all();
-    $this->billSnapshot = fn (Bill $bill): array => json_decode(json_encode($bill->only([
+    // As stored (a bill made in the test lacks the columns the database defaults, such as minimum_top_up).
+    $this->billSnapshot = fn (Bill $bill): array => json_decode(json_encode(($bill->fresh() ?? $bill)->only([
         'bill_number', 'tariff_schedule_id', 'billing_period', 'previous_reading', 'current_reading',
-        'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'total_charges', 'due_date', 'status',
+        // (As MeterReadingCorrectionService::snapshot: the billing engine's bands and minimum top-up too.)
+        'consumption', 'rate_per_m3', 'consumption_charge', 'standing_fee', 'minimum_top_up', 'water_bands', 'total_charges', 'due_date', 'status',
     ]), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
 });
 

@@ -62,8 +62,23 @@ final class BillPrintout
             'current_label' => ($estimated ? 'ESTIMATED reading' : 'Current reading')
                 .($bill->meterReading?->reading_date ? ' ('.$bill->meterReading->reading_date->format('j M Y').')' : ''),
             'water_used' => Decimal::quantity((string) $bill->consumption),
-            'water_line' => 'Water: '.Decimal::quantity((string) $bill->consumption).' m³ × '.$money((string) $bill->rate_per_m3).'/m³',
+            'water_line' => is_array($bill->water_bands)
+                ? 'Water: '.Decimal::quantity((string) $bill->consumption).' m³, band by band'
+                : 'Water: '.Decimal::quantity((string) $bill->consumption).' m³ × '.$money((string) $bill->rate_per_m3).'/m³',
             'water_charge' => $money((string) $bill->consumption_charge),
+            // A step-by-step tariff: each band's part, which add up to the water charge ("4 m³ from 0 to 4 m³ ×
+            // KES 95.00/m³ ... KES 380.00"). Empty on a whole-band bill.
+            'water_bands' => array_map(fn (array $band): array => [
+                'line' => Decimal::quantity((string) $band['m3']).' m³ ('.Decimal::quantity((string) $band['from']).' to '
+                    .($band['to'] !== null ? Decimal::quantity((string) $band['to']) : 'more').' m³) × '.$money((string) $band['rate']).'/m³',
+                'charge' => $money((string) $band['charge']),
+            ], is_array($bill->water_bands) ? $bill->water_bands : []),
+            // Topped up, the bill is exactly the minimum for its months: "Minimum charge (bills are at least KES
+            // 300.00 a month)".
+            'minimum_line' => Decimal::compare((string) $bill->minimum_top_up, '0') > 0
+                ? 'Minimum charge (bills are at least '.$money(bcdiv((string) $bill->total_charges, (string) max(1, $months), 2)).' a month'.($months > 1 ? ', for '.$months.' months' : '').')'
+                : null,
+            'minimum_top_up' => Decimal::compare((string) $bill->minimum_top_up, '0') > 0 ? $money((string) $bill->minimum_top_up) : null,
             'standing_line' => 'Standing fee'.($months > 1 ? ' ('.$months.' months: no reading for '.($months - 1).' '.Str::plural('month', $months - 1).')' : ''),
             'standing_fee' => $money((string) $bill->standing_fee),
             'bill_total' => $money((string) $bill->total_charges),

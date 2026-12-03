@@ -56,6 +56,18 @@ new #[Title('Try a tariff change')] class extends Component
                     <label class="block text-sm font-medium" for="sim-fee">Standing fee a month (KES)</label>
                     <input id="sim-fee" x-model="standingFee" inputmode="decimal" class="mt-1 w-40 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
                 </div>
+                {{-- The billing engine (owner's choice, 3 Dec 2026): how the bands charge, and a minimum a month. --}}
+                <div>
+                    <label class="block text-sm font-medium" for="sim-mode">How the bands charge</label>
+                    <select id="sim-mode" x-model="bandMode" class="mt-1 w-full max-w-md rounded-lg border border-zinc-300 px-3 py-2">
+                        <option value="WHOLE">All the water at the rate of the band it reaches</option>
+                        <option value="STEPPED">Step by step: each band charges its own part</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium" for="sim-minimum">Minimum charge a month (KES, optional)</label>
+                    <input id="sim-minimum" x-model="minimumCharge" inputmode="decimal" class="mt-1 w-40 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
+                </div>
             </section>
 
             <section aria-labelledby="effect-heading" aria-live="polite" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">

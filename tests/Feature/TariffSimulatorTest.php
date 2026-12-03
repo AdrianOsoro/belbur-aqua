@@ -33,7 +33,7 @@ it('gives the last months\' bills of a category and the tariff in force to start
 
     $data = $this->actingAs($this->admin)->getJson(route('admin.billing.tariffs.try.data', ['category' => 'DOMESTIC']))->assertOk()->json();
 
-    expect($data['tariff'])->toBe(['name' => 'Domestic 2026', 'standing_fee' => '50.00', 'brackets' => [
+    expect($data['tariff'])->toBe(['name' => 'Domestic 2026', 'standing_fee' => '50.00', 'band_mode' => 'WHOLE', 'minimum_charge' => null, 'brackets' => [
         ['min' => '0.0000', 'max' => '13.9999', 'rate' => '100.00'], ['min' => '14.0000', 'max' => null, 'rate' => '150.00'],
     ]])
         // October's round now: May to October. March is too old; September was voided.
