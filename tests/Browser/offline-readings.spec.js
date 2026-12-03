@@ -21,7 +21,7 @@ const meters = [
     { connection_id: 12, installation_id: 22, connection_number: 'CON-12', customer_name: 'Otieno', customer_number: '10012', meter_number: 'M-12', zone: 'A', address: null, previous_reading: '5.0000', usual_use: null, months: 2, reread: false, missed_reason: null },
 ];
 
-async function harness(page, answers = [], { rules = true } = {}) {
+async function harness(page, answers = [], { rules = true, extraMeters = [] } = {}) {
     const sent = [];
     await page.route(`${origin}/**`, async (route) => {
         const url = new URL(route.request().url());
@@ -41,7 +41,7 @@ async function harness(page, answers = [], { rules = true } = {}) {
             return route.fulfill({ contentType: 'text/javascript', body: moduleSource });
         }
         if (url.pathname === '/readings/offline/round') {
-            return route.fulfill({ json: { round: '2026-10-01', round_label: 'October 2026', generated_at: '2026-11-12T09:00:00+03:00', meters } });
+            return route.fulfill({ json: { round: '2026-10-01', round_label: 'October 2026', generated_at: '2026-11-12T09:00:00+03:00', meters: [...meters, ...extraMeters] } });
         }
         if (url.pathname === '/readings/offline' && route.request().method() === 'POST') {
             sent.push({ body: route.request().postData() ?? '', csrf: route.request().headers()['x-csrf-token'] });
@@ -170,4 +170,42 @@ test('keeps a reading the phone could not check, saying the office checks it if 
     expect(await page.evaluate(() => window.offline.savedNote)).toContain('The phone could not check it, so the office checks it if it looks high.');
     // Not ticked: the server asks the question itself and holds a high reading for the office.
     expect(await page.evaluate(() => window.offline.queue[0].confirmed_high_use)).toBe(false);
+});
+
+test('asks "did you mean …?" when two digits look swapped, and keeps what the agent chooses (the shared rules)', async ({ page }) => {
+    // A meter last read at 1230 that uses about 15 m³ a month.
+    const sent = await harness(page, [], { extraMeters: [{ connection_id: 13, installation_id: 23, connection_number: 'CON-13', customer_name: 'Akinyi', customer_number: '10013', meter_number: 'M-13', zone: 'A', address: null, previous_reading: '1230.0000', usual_use: '15.0000', months: 1, reread: false, missed_reason: null }] });
+
+    // 1425 typed: asked, and nothing is kept until the agent answers.
+    const asked = await keep(page, 13, '1425');
+    expect(asked.queued).toBe(0);
+    expect(await page.evaluate(() => window.offline.likelySwap)).toEqual({
+        reading: '1245',
+        message: "Did you mean 1245? 1425 would be 195 m³ since the last reading; 1245 would be 15 m³, close to this meter's usual 15 m³ a month. Check the dial.",
+    });
+
+    // "Use 1245": kept as 1245, and the phone says it asked.
+    await page.evaluate(() => window.offline.useSwap());
+    await expect.poll(() => page.evaluate(() => window.offline.queue.length)).toBe(1);
+    expect(await page.evaluate(() => window.offline.queue[0].reading)).toBe('1245');
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0].body).toContain('name="swap_typed"\r\n\r\n1425');
+    expect(sent[0].body).toContain('name="swap_suggested"\r\n\r\n1245');
+
+    // "The dial says 2145" (2145 → 1245, the first two swapped): their own figure, after the high-use question it still needs.
+    await keep(page, 13, '2145');
+    expect(await page.evaluate(() => window.offline.likelySwap?.reading)).toBe('1245');
+    await page.evaluate(() => window.offline.keepTyped());
+    expect(await page.evaluate(() => [window.offline.highUse !== null, window.offline.queue.length])).toEqual([true, 1]);
+    await page.evaluate(async () => { window.offline.checked = true; await window.offline.keep(); });
+    await expect.poll(() => page.evaluate(() => window.offline.queue.length)).toBe(2);
+    expect(await page.evaluate(() => window.offline.queue[1].reading)).toBe('2145');
+    expect(await page.evaluate(() => window.offline.queue[1].swap_typed)).toBe('2145');
+
+    // An ordinary reading asks nothing and sends nothing about it.
+    const ordinary = await keep(page, 13, '1246');
+    expect([ordinary.problem, ordinary.highUse, await page.evaluate(() => window.offline.likelySwap)]).toEqual([null, null, null]);
+    await expect.poll(() => sent.length).toBe(3);
+    expect(sent[2].body).toContain('name="reading"\r\n\r\n1246');
+    expect(sent[2].body).not.toContain('swap_typed');
 });

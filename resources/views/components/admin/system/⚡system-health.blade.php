@@ -76,6 +76,7 @@ new #[Title('System health')] class extends Component
                 ]),
             'alertPhones' => \App\Sms\PhoneNumber::list((string) config('monitoring.alert_phones', '')),
             'rustTools' => \App\Support\RustTools::all(),
+            'swapPrompts' => \App\Support\SwapPrompts::summary(),
         ];
     }
 };
@@ -148,6 +149,17 @@ new #[Title('System health')] class extends Component
                 </tbody>
             </table>
         </div>
+        {{-- Whether "did you mean 1245?" on the reading screens helps (belbur-rules' likely_swap; App\Support\SwapPrompts). --}}
+        <flux:text class="text-sm" data-swap-prompts>
+            @if ($swapPrompts['shown'] === 0)
+                "Did you mean …?" (two digits swapped) has not been asked on the reading screens in the last {{ \App\Support\SwapPrompts::DAYS }} days.
+            @else
+                "Did you mean …?" (two digits swapped) was asked {{ number_format($swapPrompts['shown']) }} {{ Str::plural('time', $swapPrompts['shown']) }} on the reading screens in the last {{ \App\Support\SwapPrompts::DAYS }} days:
+                the agent used the suggestion {{ number_format($swapPrompts['corrected']) }},
+                kept their own figure {{ number_format($swapPrompts['kept']) }},
+                and typed another {{ number_format($swapPrompts['changed']) }}.
+            @endif
+        </flux:text>
     </section>
 
     <section class="space-y-3" aria-labelledby="errors-heading">
