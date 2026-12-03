@@ -96,6 +96,11 @@ final class BillPrintout
                 default => 'settled',
             },
             'estimate_basis' => $estimated ? (string) $bill->meterReading->estimate_basis : null,
+            // The early payment discount it offers (billing engine, part 3), while it can still be earned.
+            'early_discount' => $bill->early_discount_by !== null && Decimal::compare((string) $bill->early_discount_amount, '0') > 0
+                && ! $nothingToPay && $bill->early_discount_by->toDateString() >= BusinessDate::today()->toDateString()
+                ? 'Pay this bill in full by '.$bill->early_discount_by->format('j M Y').' and get '.$money((string) $bill->early_discount_amount).' off (a discount on the water charge, credited to your account).'
+                : null,
             'paybill' => $pay !== '' ? PaymentInstructions::paybill() : null,
             'account' => $pay !== '' ? PaymentInstructions::account($customer) : null,
         ];
