@@ -10,6 +10,7 @@ use App\Services\EstimationService;
 use App\Services\ReadingService;
 use App\Services\ZoneAdjustment;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 // Estimates adjusted by how this month's read meters in the zone compare with their usual use (ZoneAdjustment).
 
@@ -89,4 +90,39 @@ it('counts only actual readings: a zone whose meters were all estimated this mon
     }
 
     expect(app(ZoneAdjustment::class)->for('Zone A', Carbon::parse('2026-10-01')))->toBeNull();
+});
+
+it('looks up each zone only once during Estimate all when too few peers qualify', function () {
+    config(['billing.estimation.zone_min_meters' => 10]);
+    foreach (['Zone A' => ['a2'], 'Zone B' => ['b1', 'b2']] as $zone => $keys) {
+        foreach ($keys as $key) {
+            ($this->history)(($this->meter)($key, $zone), ['2026-06-01' => 10, '2026-07-01' => 10, '2026-08-01' => 10]);
+        }
+    }
+    // The shared fixture already has one unread meter in Zone A. Each zone also has one actual September bill.
+    ($this->zoneRead)(1, 12, 'Zone A');
+    ($this->zoneRead)(1, 12, 'Zone B');
+
+    DB::enableQueryLog();
+    try {
+        $result = app(EstimationService::class)->estimateMissing(Carbon::parse('2026-09-01'), $this->admin);
+        $zoneQueries = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'WITH read_now AS'));
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+
+    expect($result['skipped'])->toBe([])->and($result['estimated'])->toHaveCount(4)
+        ->and($zoneQueries->pluck('bindings.0')->sort()->values()->all())->toBe(['Zone A', 'Zone B']);
+});
+
+it('keeps a pinned empty round empty when a fresh preview would now find an adjustment', function () {
+    $month = Carbon::parse('2026-09-01');
+    $round = (new ZoneAdjustment)->replay('Zone A', $month);
+    $pinned = ZoneAdjustment::pinned($round['adjustment']);
+    ($this->zoneRead)();
+
+    expect($round)->toBe(['adjustment' => null, 'readings' => []])
+        ->and((new ZoneAdjustment)->for('Zone A', $month))->toBe(['factor' => 1.2, 'meters' => 10])
+        ->and($pinned->for('Zone A', $month))->toBeNull();
 });

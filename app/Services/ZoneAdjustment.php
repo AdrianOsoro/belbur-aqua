@@ -15,56 +15,102 @@ use Illuminate\Support\Facades\DB;
  * The meters read (actual readings) in the zone this month, each against its own usual use (its last actual bills
  * before this month, a month's worth each); the MEDIAN of those ratios, so one leak or one empty house does not
  * move a zone. None with fewer than billing.estimation.zone_min_meters read; capped at ±zone_max_change percent.
+ *
+ * @phpstan-type Adjustment array{factor:float, meters:int}
+ * @phpstan-type RoundResult array{adjustment:Adjustment|null, readings:list<int>}
  */
 final class ZoneAdjustment
 {
-    /** @var array<string, array{factor: float, meters: int}|null> per zone and month, for a whole Estimate all */
+    /** @var array<string, Adjustment|null> per zone and month, for a whole Estimate all */
     private array $known = [];
 
-    /** @return array{factor: float, meters: int}|null null: no adjustment (switched off, no zone, too few read) */
+    /** @var array{adjustment:Adjustment|null}|null A held-out preview uses the completed round, even if it had no adjustment. */
+    private ?array $pinnedRound = null;
+
+    /** @param Adjustment|null $adjustment */
+    public static function pinned(?array $adjustment): self
+    {
+        $zones = new self;
+        $zones->pinnedRound = ['adjustment' => $adjustment];
+
+        return $zones;
+    }
+
+    /** @return Adjustment|null null: no adjustment (switched off, no zone, too few read) */
     public function for(?string $zone, CarbonInterface $month): ?array
     {
-        if ($zone === null || $zone === '' || ! (bool) config('billing.estimation.zone_adjustment', true)) {
+        if ($this->pinnedRound !== null) {
+            return $this->pinnedRound['adjustment'];
+        }
+        if (! $this->enabled($zone)) {
             return null;
         }
         $period = $month->copy()->startOfMonth()->toDateString();
+        $key = $zone.'|'.$period;
+        if (! array_key_exists($key, $this->known)) {
+            $this->known[$key] = $this->work($zone, $period, includeReadings: false)['adjustment'];
+        }
 
-        return $this->known[$zone.'|'.$period] ??= $this->work($zone, $period);
+        return $this->known[$key];
     }
 
-    /** @return array{factor: float, meters: int}|null */
-    private function work(string $zone, string $period): ?array
+    /** @return RoundResult The historical adjustment and every source reading behind the peer ratios. */
+    public function replay(?string $zone, CarbonInterface $month): array
+    {
+        if (! $this->enabled($zone)) {
+            return ['adjustment' => null, 'readings' => []];
+        }
+
+        return $this->work($zone, $month->copy()->startOfMonth()->toDateString(), includeReadings: true);
+    }
+
+    /** @phpstan-assert-if-true non-empty-string $zone */
+    private function enabled(?string $zone): bool
+    {
+        return $zone !== null && $zone !== '' && (bool) config('billing.estimation.zone_adjustment', true);
+    }
+
+    /** @return RoundResult */
+    private function work(string $zone, string $period, bool $includeReadings): array
     {
         $history = max(1, (int) config('billing.estimation.history_bills', 3));
         // (A bill covering missed months counts a month's worth: its use over its months.)
-        $rows = DB::select(<<<'SQL'
+        $historyIds = $includeReadings ? ', json_agg(reading_id) AS history_ids' : '';
+        $sources = $includeReadings ? ', read_now.reading_id, usual.history_ids' : '';
+        $rows = DB::select(<<<SQL
             WITH read_now AS (
-                SELECT r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used
+                SELECT r.id AS reading_id, r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used
                 FROM bills b
                 JOIN meter_readings r ON r.id = b.meter_reading_id
                 JOIN connections c ON c.id = b.connection_id
                 WHERE c.zone = ? AND b.billing_period = ? AND r.is_estimated = false AND b.status <> ?
             ), earlier AS (
-                SELECT r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used,
+                SELECT r.id AS reading_id, r.meter_installation_id AS id, b.consumption / GREATEST(b.months_covered, 1) AS used,
                     ROW_NUMBER() OVER (PARTITION BY r.meter_installation_id ORDER BY b.billing_period DESC, b.id DESC) AS position
                 FROM bills b
                 JOIN meter_readings r ON r.id = b.meter_reading_id
                 WHERE r.meter_installation_id IN (SELECT id FROM read_now)
                     AND b.billing_period < ? AND r.is_estimated = false AND b.status <> ?
             ), usual AS (
-                SELECT id, AVG(used) AS used FROM earlier WHERE position <= ? GROUP BY id
+                SELECT id, AVG(used) AS used$historyIds FROM earlier WHERE position <= ? GROUP BY id
             )
-            SELECT read_now.used AS now, usual.used AS usual
+            SELECT read_now.used AS now, usual.used AS usual$sources
             FROM read_now JOIN usual ON usual.id = read_now.id
             WHERE usual.used > 0
             SQL, [$zone, $period, BillStatus::Void->value, $period, BillStatus::Void->value, $history]);
 
         if (count($rows) < max(1, (int) config('billing.estimation.zone_min_meters', 10))) {
-            return null;
+            return ['adjustment' => null, 'readings' => []];
         }
-        $ratios = [];
+        $ratios = $readings = [];
         foreach ($rows as $row) {
             /** @var \stdClass $row */
+            if ($includeReadings) {
+                $readings[] = (int) $row->reading_id;
+                foreach (json_decode($row->history_ids, flags: JSON_THROW_ON_ERROR) as $id) {
+                    $readings[] = (int) $id;
+                }
+            }
             $ratios[] = (float) $row->now / (float) $row->usual;
         }
         sort($ratios);
@@ -74,6 +120,6 @@ final class ZoneAdjustment
         // To whole percent, as the bill says it.
         $factor = round(min(1 + $cap, max(1 - $cap, $median)), 2);
 
-        return $factor === 1.0 ? null : ['factor' => $factor, 'meters' => count($rows)];
+        return ['adjustment' => $factor === 1.0 ? null : ['factor' => $factor, 'meters' => count($rows)], 'readings' => $readings];
     }
 }
