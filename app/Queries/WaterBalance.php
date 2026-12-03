@@ -293,8 +293,7 @@ final class WaterBalance
      */
     public function latestMonthWithData(): ?CarbonImmutable
     {
-        $previous = BusinessDate::today()->startOfMonth()->subMonth();
-        $cap = (ReadingRound::isDone($previous) ? $previous : $previous->subMonth())->toDateString();
+        $cap = self::lastCompleteMonth()->toDateString();
         $latest = DB::query()->fromSub(
             DB::table('bills')->where('status', '<>', BillStatus::Void->value)->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
                 ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period')),
@@ -302,6 +301,22 @@ final class WaterBalance
         )->max('period');
 
         return $latest === null ? null : CarbonImmutable::parse($latest)->startOfMonth();
+    }
+
+    /** The last month whose reading round is done: later months have only some of their bills. */
+    public static function lastCompleteMonth(): CarbonImmutable
+    {
+        $previous = BusinessDate::today()->startOfMonth()->subMonth();
+
+        return ReadingRound::isDone($previous) ? $previous : $previous->subMonth();
+    }
+
+    /** The first month anything was billed for: go-live. Null before any bill. */
+    public static function firstBilledMonth(): ?CarbonImmutable
+    {
+        $first = DB::table('bills')->where('status', '<>', BillStatus::Void->value)->min('billing_period');
+
+        return $first === null ? null : CarbonImmutable::parse((string) $first)->startOfMonth();
     }
 
     /**

@@ -3,6 +3,8 @@
 namespace App\Queries;
 
 use App\Bank\BankReconciliation;
+use App\Models\ExpenseCategory;
+use App\Models\WasrebFigure;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
@@ -179,6 +181,71 @@ final class ReportWorkbooks
                 self::text('Section'), ['header' => 'Statement date', 'type' => 'date'], self::text('Account'), self::text('Statement description'), self::text('Statement reference'), self::money('Statement amount'),
                 self::text('Recorded'), ['header' => 'Recorded date', 'type' => 'date'], self::text('Recorded reference'), self::money('Recorded amount'), self::text('Note'),
             ], 'rows' => BankReconciliation::rows($report)]],
+        ];
+    }
+
+    /**
+     * The WASREB report's indicator columns, in the CSV's order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function wasrebColumns(): array
+    {
+        return [self::text('Indicator'), self::text('Cluster'), ['header' => 'Value', 'type' => 'quantity', 'decimals' => 1], self::text('Unit'),
+            self::text('WASREB band'), self::text('WASREB bands'), self::text('Worked out'), self::text('Data from'), self::text('Notes'), self::text('Missing')];
+    }
+
+    /**
+     * An indicator as a row of the CSV and of the workbook's Indicators sheet.
+     *
+     * @param  array{name: string, cluster: string, value: string|null, unit: string, band: string|null, bands: string, formula: string, source: string, notes: list<string>, missing: list<string>}  $indicator
+     * @return list<string|null>
+     */
+    public static function wasrebRow(array $indicator): array
+    {
+        return [$indicator['name'], $indicator['cluster'], $indicator['value'], $indicator['unit'], $indicator['band'] ?? ($indicator['value'] === null ? 'Not worked out' : 'No band'),
+            $indicator['bands'], $indicator['formula'], $indicator['source'], implode(' ', $indicator['notes']) ?: null, implode(' ', $indicator['missing']) ?: null];
+    }
+
+    /**
+     * The WASREB report pack for a financial year (WasrebReport): the indicators, the months they come from, the
+     * figures entered by hand and how each expense category counts, with definitions and sources on the About sheet.
+     *
+     * @return array{title: string, period: string, about: list<string>, sheets: list<array<string, mixed>>}
+     */
+    public function wasreb(int $year): array
+    {
+        $report = app(WasrebReport::class)->forYear($year);
+        $months = array_map(fn (array $m): array => [$m['month']->format('F Y'), $m['extracted'], $m['domestic'], $m['billedM3'], $m['waterCounted'] ? 'Yes' : 'No',
+            $m['waterBilled'], $m['feesBilled'], $m['billed'], $m['collected'], $m['om'], $m['staff'], $m['notOm']], $report['months']);
+        $figures = [];
+        foreach (WasrebFigure::FIGURES as $key => $definition) {
+            $figure = $report['figures'][$key] ?? null;
+            $figures[] = [$definition['label'], $figure !== null ? (string) $figure->value : null, $definition['unit'], $figure?->note,
+                $figure?->recorder?->name, $figure?->updated_at?->copy()->setTimezone(BusinessDate::timezone())->toDateString()];
+        }
+        $classes = ExpenseCategory::WASREB_CLASSES;
+        $categories = array_map(fn (array $c): array => [$c['name'], $c['class'] !== null ? $classes[$c['class']] : 'Running cost (O&M)', $c['amount']], $report['categories']);
+        $about = [...$report['notes'], 'Water service provider performance indicators as WASREB (the Water Services Regulatory Board) defines them, for the financial year 1 July '.$year.' to 30 June '.($year + 1).'. Bands are WASREB\'s for a small provider (under 5,000 connections): good, satisfactory, poor.'];
+        foreach ($report['indicators'] as $indicator) {
+            $about[] = $indicator['name'].': '.$indicator['formula'].'. Bands: '.$indicator['bands'].'.';
+        }
+        $about[] = 'Sources: '.implode('; ', WasrebReport::SOURCES).'.';
+
+        return [
+            'title' => 'WASREB report '.$report['label'],
+            'period' => 'Financial year '.$report['label'].': '.$report['period'],
+            'about' => $about,
+            'sheets' => [
+                ['name' => 'Indicators', 'columns' => self::wasrebColumns(), 'rows' => array_map(self::wasrebRow(...), $report['indicators'])],
+                ['name' => 'Months', 'columns' => [self::text('Month'), self::quantity('Water produced (m³)', total: true), self::quantity('Homestead use (m³)', total: true),
+                    self::quantity('Water billed (m³)', total: true), self::text('In the water balance'), self::money('Water bills for the month', total: true),
+                    self::money('Fees and adjustments', total: true), self::money('Billed', total: true), self::money('Collected', total: true),
+                    self::money('O&M costs', total: true), self::money('Of which staff costs', total: true), self::money('Not O&M', total: true)], 'rows' => $months],
+                ['name' => 'Figures entered', 'columns' => [self::text('Figure'), self::quantity('Value'), self::text('Unit'), self::text('Note'), self::text('Recorded by'),
+                    ['header' => 'Recorded on', 'type' => 'date']], 'rows' => $figures],
+                ['name' => 'Expense categories', 'columns' => [self::text('Category'), self::text('Counts as'), self::money('Spent in these months', total: true)], 'rows' => $categories],
+            ],
         ];
     }
 

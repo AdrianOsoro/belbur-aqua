@@ -9,6 +9,7 @@ use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -123,13 +124,15 @@ final class FinancialReports
      * (payments by Nairobi date), and how much of the month's water bills has been paid so far (billsPaid,
      * WaterBalance::billing). Money received was once divided by the bills issued in the same month, but bills
      * go out on the 26th–28th and are paid the next month: November read 11.8% and December 106%. The current
-     * month is partial, and months before the first bill are left out.
+     * month is partial, and months before the first bill are left out. $last ends the months earlier than this
+     * month (the WASREB report's financial year).
      *
      * @return array<int, array{month: CarbonImmutable, water: string, levies: string, fees: string, adjustments: string, billed: string, collected: string, billsPaid: string|null, billsDue: bool, partial: bool}>
      */
-    public function billingAndCollections(int $months = 12): array
+    public function billingAndCollections(int $months = 12, ?CarbonInterface $last = null): array
     {
-        $end = BusinessDate::today()->startOfMonth();
+        $thisMonth = BusinessDate::today()->startOfMonth();
+        $end = $last !== null ? CarbonImmutable::parse($last->toDateString())->startOfMonth() : $thisMonth;
         $start = $end->subMonths(max(1, $months) - 1);
         $from = $start->toDateString();
         $series = DB::query()->selectRaw("generate_series(CAST(? AS DATE), CAST(? AS DATE), INTERVAL '1 month')::date AS month", [$from, $end->toDateString()]);
@@ -171,11 +174,11 @@ final class FinancialReports
             ->get();
 
         $bills = collect(app(WaterBalance::class)->billing($start, $end))->keyBy(fn (array $month): string => $month['period']->format('Y-m'));
-        $mapped = $rows->map(function ($row) use ($end, $bills): array {
+        $mapped = $rows->map(function ($row) use ($thisMonth, $bills): array {
             $collected = Decimal::normalize((string) $row->collected);
             $billed = Decimal::add(Decimal::add((string) $row->water, (string) $row->fees), (string) $row->adjustments);
             $month = CarbonImmutable::parse($row->month);
-            $partial = $month->format('Y-m') === $end->format('Y-m'); // calendar months, not instants (UTC vs Nairobi)
+            $partial = $month->format('Y-m') === $thisMonth->format('Y-m'); // calendar months, not instants (UTC vs Nairobi)
 
             return [
                 'month' => $month,
