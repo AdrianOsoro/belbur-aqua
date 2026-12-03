@@ -17,10 +17,10 @@ use RuntimeException;
 final class RustReconciliation
 {
     /** @param array<string, mixed> $ledger */
-    private function run(string $path, array $ledger): ProcessResult
+    private function run(string $path, array $ledger, ?OverlappingStatements $pair = null): ProcessResult
     {
         return Process::timeout(max(1, (int) config('mpesa.statement.reconciler_timeout', 30)))->input(json_encode($ledger, JSON_THROW_ON_ERROR))->run([
-            (string) config('mpesa.statement.reconciler_binary'), '--json', $path,
+            (string) config('mpesa.statement.reconciler_binary'), '--json', ...($pair === null ? [$path] : ['--pair', ...$pair->paths]),
             (string) config('mpesa.statement.max_rows'), BusinessDate::timezone(), '-',
         ]);
     }
@@ -47,9 +47,9 @@ final class RustReconciliation
      * @param  list<array{receipt:string,paid_at:CarbonImmutable,amount:string,payer:?string,account:?string}>  $rows
      * @return Reconciliation
      */
-    public function report(string $path, array $ledger, Collection $payments, array $rows): array
+    public function report(string $path, array $ledger, Collection $payments, array $rows, ?OverlappingStatements $pair = null): array
     {
-        $result = $this->run($path, $ledger);
+        $result = $this->run($path, $ledger, $pair);
         if (! in_array($result->exitCode(), [0, 1], true)) {
             throw new RuntimeException('The statement reconciler could not complete.');
         }
@@ -114,6 +114,17 @@ final class RustReconciliation
         }
         foreach ($list($raw['without_code'] ?? null) as $id) {
             $report['without_code'][] = StatementReconciliation::payment($payment($id));
+        }
+
+        if ($pair !== null) {
+            // The labels must identify exactly the source records Laravel received. Fall back on any disagreement.
+            foreach (['overlaps' => $pair->overlaps, 'review_receipts' => $pair->review] as $key => $expected) {
+                if (($raw[$key] ?? null) !== $expected) {
+                    throw new RuntimeException('The tools disagree on the source records.');
+                }
+                $report[$key] = $expected;
+            }
+            $report['ranges'] = $pair->ranges;
         }
 
         /** @var Reconciliation $report */

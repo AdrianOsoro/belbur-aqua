@@ -124,6 +124,43 @@ it('preserves the PHP report if the reconciler fails and records a comparison fa
     expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->pluck('agreed')->all())->toBe([false]);
 });
 
+it('counts a shared credit once, keeps its source lines, and asks staff to check conflicting amounts and reversals', function () {
+    $first = ($this->statement)([
+        'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,10.50,,,',
+        'QK00000002,02-11-2026 09:00:00,Pay Bill,Completed,20.30,,,',
+        'QK00000003,02-11-2026 10:00:00,Pay Bill,Completed,4.00,,,',
+    ]);
+    $second = ($this->statement)([
+        'QK00000002,02-11-2026 09:00:00,Pay Bill,Completed,20.31,,,',
+        'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,10.50,,,',
+        'QK00000020,03-11-2026 10:00:00,Reversal for QK00000003,Completed,,-4.00,,',
+    ]);
+    $service = app(StatementReconciliation::class);
+    $result = $service->reconcilePair($first, $second, $this->admin);
+    expect($result['statement_total'])->toBe('14.50')
+        ->and($result['statement_count'])->toBe(2)
+        ->and(array_column($result['overlaps'][0]['sources'], 'row'))->toBe([2, 3])
+        ->and(array_column($result['review_receipts'], 'receipt'))->toBe(['QK00000002', 'QK00000003'])
+        ->and($result['review_receipts'][0]['different_amounts'])->toBeTrue()
+        ->and($result['review_receipts'][1]['reversal'])->toBeTrue();
+
+    if (($binary = getenv('MPESA_RECONCILER_BINARY')) && is_executable($binary)) {
+        config(['mpesa.statement.reconciliation' => 'compare', 'mpesa.statement.reconciler_binary' => $binary]);
+        expect($service->reconcilePair($first, $second, $this->admin))->toBe($result);
+        expect(DB::table('rust_comparisons')->where('tool', 'statement-reconciler')->value('agreed'))->toBeTrue();
+    }
+});
+
+it('leaves payments from the gap between two statements outside the report', function () {
+    ($this->pay)('50.00', 'QK00000002', '2026-11-05 10:00');
+    $result = app(StatementReconciliation::class)->reconcilePair(
+        ($this->statement)(['QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,1.00,,,']),
+        ($this->statement)(['QK00000003,10-11-2026 08:15:00,Pay Bill,Completed,3.00,,,']),
+        $this->admin
+    );
+    expect($result['recorded_count'])->toBe(0)->and($result['not_on_statement'])->toBeEmpty();
+});
+
 it('agrees across all three modes for a mixed ledger, including payments matched outside the period or method', function () {
     $binary = getenv('MPESA_RECONCILER_BINARY');
     if (! $binary || ! is_executable($binary)) {
@@ -175,4 +212,13 @@ it('does not say everything matches when the only discrepancy is a payment witho
     Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
         ->set('statement', ($this->statement)(['QK00000001,02-11-2026 10:00:00,Pay Bill,Completed,5.00,,,']))
         ->call('check')->assertHasNoErrors()->assertSee('M-Pesa payments without a code (1)')->assertDontSee('Everything matches');
+});
+
+it('shows both original rows for a shared receipt on the upload screen', function () {
+    $line = 'QK00000001,02-11-2026 08:15:00,Pay Bill,Completed,5.00,,,';
+    Livewire::actingAs($this->admin)->test('admin.payments.reconcile')
+        ->set('statement', ($this->statement)([$line]))
+        ->set('secondStatement', ($this->statement)(['QK00000002,03-11-2026 08:15:00,Pay Bill,Completed,4.00,,,', $line]))
+        ->call('check')->assertHasNoErrors()->assertSee('Receipts counted once across both statements')
+        ->assertSee('Statement 1, row 2')->assertSee('Statement 2, row 3');
 });
