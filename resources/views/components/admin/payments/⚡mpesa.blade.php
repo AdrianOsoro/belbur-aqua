@@ -5,6 +5,7 @@ use App\Models\MpesaImport;
 use App\Models\MpesaTransaction;
 use App\Mpesa\MpesaPayments;
 use App\Queries\CustomerDirectory;
+use App\Services\FuzzyMatchService;
 use App\Services\PaymentService;
 use App\Support\Decimal;
 use Flux\Flux;
@@ -409,21 +410,26 @@ new #[Title('M-Pesa payments')] class extends Component
     }
 
     /** @return array<string, mixed> */
-    public function with(CustomerDirectory $directory, PaymentService $payments, MpesaPayments $mpesa): array
+    public function with(CustomerDirectory $directory, PaymentService $payments, MpesaPayments $mpesa, FuzzyMatchService $fuzzy): array
     {
         $import = $this->importId !== null ? MpesaImport::query()->find($this->importId) : null;
         $chosen = $this->customerId !== null ? Customer::query()->find($this->customerId) : null;
+        // Matched statement rows that were never confirmed are listed too (they were shown only while their
+        // statement was open, so leaving the page lost them), except the statement on screen now.
+        $queue = MpesaTransaction::query()->whereIn('status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])
+            ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhere('source', 'C2B')
+                ->orWhere(fn ($q) => $q->whereNotNull('import_id')->when($import !== null, fn ($q) => $q->where('import_id', '!=', $import->id))))
+            ->with('customer:id,name,customer_number')->orderBy('paid_at')->paginate(25, pageName: 'queuePage');
 
         return [
             'import' => $import,
             'matched' => $import?->transactions()->where('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->get() ?? collect(),
             'others' => $import?->transactions()->whereNot('status', MpesaTransaction::MATCHED)->with('customer:id,name,customer_number')->orderBy('source_row')->limit(200)->get() ?? collect(),
-            // Matched statement rows that were never confirmed are listed too (they were shown only while their
-            // statement was open, so leaving the page lost them), except the statement on screen now.
-            'queue' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])
-                ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhere('source', 'C2B')
-                    ->orWhere(fn ($q) => $q->whereNotNull('import_id')->when($import !== null, fn ($q) => $q->where('import_id', '!=', $import->id))))
-                ->with('customer:id,name,customer_number')->orderBy('paid_at')->paginate(25, pageName: 'queuePage'),
+            'queue' => $queue,
+            // fuzzy-match's likely customers (hourly in office hours; none while it is not installed), for the rows on
+            // this page, and the rows too many customers fit.
+            'likely' => $fuzzy->suggestionsFor($unmatched = collect($queue->items())->where('status', MpesaTransaction::NEEDS_REVIEW)->pluck('id')->map(fn ($id): int => (int) $id)->all()),
+            'manyFit' => $fuzzy->manyFitFor($unmatched),
             'waiting' => $this->waitingMatched()->toBase()->selectRaw('COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total')->reorder()->first(),
             'recent' => MpesaTransaction::query()->whereIn('status', [MpesaTransaction::RECORDED, MpesaTransaction::IGNORED])
                 ->with(['customer:id,name,customer_number', 'payment:id,payment_number,amount'])->latest('resolved_at')->limit(15)->get(),
@@ -586,7 +592,21 @@ new #[Title('M-Pesa payments')] class extends Component
                                 @endif
                                 @if ($row->status === 'NEEDS_REVIEW')
                                     {{-- No one-click suggestion while the whole receipt is already recorded. --}}
-                                    @foreach (\App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), (string) $row->amount) >= 0 ? [] : $mpesa->suggestions($row) as $suggested)
+                                    @php($open = \App\Support\Decimal::compare(\App\Mpesa\MpesaPayments::liveTotal($row->trans_id), (string) $row->amount) < 0)
+                                    @php($fuzzy = $open ? $likely->get($row->id, collect()) : collect())
+                                    {{-- fuzzy-match's likely customers, with why: a suggestion only, confirmed like any other. --}}
+                                    @foreach ($fuzzy as $suggested)
+                                        <div class="mt-2" wire:key="likely-{{ $row->id }}-{{ $suggested->customer_id }}">
+                                            <button type="button" class="ba-touch-link block text-left text-sm font-medium text-accent underline-offset-2 hover:underline" wire:click="askAssignTo({{ $row->id }}, {{ $suggested->customer_id }})">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
+                                            <span class="text-xs text-zinc-600"><flux:badge size="sm" :color="['very likely' => 'green', 'likely' => 'sky', 'possible' => 'zinc'][$suggested->confidence] ?? 'zinc'">{{ ucfirst($suggested->confidence) }}</flux:badge> As of {{ $suggested->found_at->format('j M H:i') }}: {{ implode(' ', $suggested->reasons) }}</span>
+                                        </div>
+                                    @endforeach
+                                    @php($crowd = $open ? $manyFit->get($row->id) : null)
+                                    {{-- Too many alike (20 John Kamaus): three of them by name would hide the rest, so none are offered. --}}
+                                    @if ($crowd)
+                                        <p class="mt-2 text-xs text-zinc-600">As of {{ $crowd->found_at->format('j M H:i') }}: {{ number_format($crowd->customers) }} customers fit this payment about as well, so none is suggested. Search for the customer with Assign.</p>
+                                    @endif
+                                    @foreach ($open && ! $crowd ? $mpesa->suggestions($row)->whereNotIn('id', $fuzzy->pluck('customer_id')) : [] as $suggested)
                                         <button type="button" class="ba-touch-link mt-1 block text-left text-sm font-medium text-accent underline-offset-2 hover:underline" wire:click="askAssignTo({{ $row->id }}, {{ $suggested->id }})">Assign to {{ $suggested->name }} · {{ $suggested->customer_number }}</button>
                                     @endforeach
                                 @endif
