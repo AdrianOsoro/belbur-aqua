@@ -464,7 +464,8 @@ new class extends Component
                     class="mt-5 space-y-5"
                 >
 
-                    <flux:select wire:model.live="supersedeId" label="Create independently or supersede an ongoing tariff">
+                    <flux:select wire:model.live="supersedeId" label="Create independently or supersede an ongoing tariff"
+                        description="To change a category's prices from a date, supersede its tariff in force: it ends the month before the new one starts. An independent schedule is only for months no tariff covers yet.">
                         <flux:select.option value="">Create an independent schedule</flux:select.option>
                         @foreach ($tariffs->whereNull('effective_to') as $ongoing)
                             <flux:select.option value="{{ $ongoing->id }}">Supersede {{ $ongoing->name }} ({{ \App\Models\TariffSchedule::CATEGORIES[$ongoing->category] ?? $ongoing->category }})</flux:select.option>
