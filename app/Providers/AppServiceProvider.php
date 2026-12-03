@@ -11,6 +11,7 @@ use App\Imports\Customers\CustomerImportNormalizer;
 use App\Imports\Customers\NormalizesImportRows;
 use App\Imports\Customers\RustFirstImportNormalizer;
 use App\Imports\Customers\RustImportNormalizer;
+use App\Models\Customer;
 use App\Models\User;
 use App\Mpesa\ComparingStatementReader;
 use App\Mpesa\ReadsStatements;
@@ -20,6 +21,7 @@ use App\Reactions\CancelStaleDisconnectionJobs;
 use App\Reactions\MoveReconnectionOn;
 use App\Reactions\TextNewBill;
 use App\Reactions\ThankForPayment;
+use App\Services\StatementLinks;
 use App\Sms\AfricasTalkingGateway;
 use App\Sms\LogGateway;
 use App\Sms\SmsGateway;
@@ -86,7 +88,9 @@ class AppServiceProvider extends ServiceProvider
 
         // Calls from outside services, each counted on its own (routes/web.php).
         // receipt-verify: the public receipt check (a person scanning receipts one by one never comes near it).
-        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30, 'receipt-verify' => 60] as $name => $perMinute) {
+        // statement-link: customers' own statement links (a customer opens theirs a few times; a guesser gets 20 a minute
+        // at 62^11 tokens).
+        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30, 'receipt-verify' => 60, 'statement-link' => 20] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)->by($name.'|'.$request->ip()));
         }
 
@@ -114,6 +118,8 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(PaymentRecorded::class, MoveReconnectionOn::class);
         Event::listen(PaymentRecorded::class, ThankForPayment::class);
         Event::listen(BillIssued::class, TextNewBill::class);
+        // A customer's new phone number stops their statement link (StatementLinks::customerUpdated).
+        Customer::updated(fn (Customer $customer) => app(StatementLinks::class)->customerUpdated($customer));
 
         // /up fails when the database, the scheduler or the disk does (SystemHealth::diagnose).
         Event::listen(DiagnosingHealth::class, fn () => SystemHealth::diagnose());

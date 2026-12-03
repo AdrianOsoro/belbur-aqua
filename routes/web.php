@@ -10,6 +10,7 @@ use App\Http\Controllers\ReadingPhotoController;
 use App\Http\Controllers\ReceiptVerifyController;
 use App\Http\Controllers\SmsDeliveryReportController;
 use App\Http\Controllers\SourceReadingPhotoController;
+use App\Http\Controllers\StatementLinkController;
 use App\Models\OfflineReading;
 use App\Models\TariffSchedule;
 use App\Queries\AdminOverview;
@@ -43,6 +44,13 @@ Route::withoutMiddleware([PreventRequestForgery::class])->group(function () {
 // own rate limit (AppServiceProvider).
 Route::get('/verify', ReceiptVerifyController::class)->name('receipts.verify')
     ->withoutMiddleware('web')->middleware('throttle:receipt-verify');
+
+// A customer's own statement, from the link in their bill text (StatementLinkController, StatementLinks): public, no
+// login, none of the web group (no session, no cookies), its own rate limit. A wrong or stopped link: the same 404.
+Route::withoutMiddleware('web')->middleware('throttle:statement-link')->group(function () {
+    Route::get('/s/{token}', [StatementLinkController::class, 'show'])->name('statement-links.show');
+    Route::get('/s/{token}/pdf', [StatementLinkController::class, 'pdf'])->name('statement-links.pdf');
+});
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Meter agents only record readings, so they go straight to that screen.
