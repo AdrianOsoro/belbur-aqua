@@ -16,7 +16,7 @@ use Carbon\CarbonImmutable;
  */
 final class OverlappingStatements
 {
-    /** @var list<Credit> */
+    /** @var list<array{file:int,row:int,receipt:string,amount:string,paid_at:CarbonImmutable,payer:?string,account:?string}> */
     public array $rows = [];
 
     /** @var list<Reversal> */
@@ -31,7 +31,7 @@ final class OverlappingStatements
     /** @var list<array{receipt:string,sources:list<Source>}> */
     public array $overlaps = [];
 
-    /** @var list<array{receipt:string,different_amounts:bool,reversal:bool,sources:list<Source>}> */
+    /** @var list<array{receipt:string,different_amounts:bool,reversal:bool,repeated_in_file:bool,sources:list<Source>}> */
     public array $review = [];
 
     /**
@@ -69,8 +69,9 @@ final class OverlappingStatements
                 $this->reversals[] = $row;
             }
             $different = $both && count($amounts) > 1;
-            if ($different || $reversals !== []) {
-                $this->review[] = ['receipt' => (string) $code, 'different_amounts' => $different, 'reversal' => $reversals !== [], 'sources' => $sources];
+            $repeatedInFile = $both && count($credits) > 2;
+            if ($different || $repeatedInFile || $reversals !== []) {
+                $this->review[] = ['receipt' => (string) $code, 'different_amounts' => $different, 'reversal' => $reversals !== [], 'repeated_in_file' => $repeatedInFile, 'sources' => $sources];
             } elseif ($both) {
                 $this->overlaps[] = ['receipt' => (string) $code, 'sources' => $sources];
             }
@@ -80,9 +81,7 @@ final class OverlappingStatements
                 continue;
             }
             foreach ($both ? array_slice($credits, 0, 1) : $credits as [$index, $row]) {
-                // Internal lookup key shared with the tool. Staff see the original record number above.
-                $row['row'] = $row['row'] * 2 + $index;
-                $this->rows[] = $row;
+                $this->rows[] = $row + ['file' => $index + 1];
             }
         }
     }

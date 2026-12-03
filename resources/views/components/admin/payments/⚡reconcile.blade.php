@@ -82,12 +82,23 @@ new #[Title('Check a statement')] class extends Component
                     @foreach ($report[$key] as $item)
                         <p><strong>{{ $item['receipt'] }}</strong>
                             @if ($item['different_amounts'] ?? false) Check the amounts. This receipt is excluded from the received total. @endif
+                            @if ($item['repeated_in_file'] ?? false) This receipt appears more than once within a statement. Check the source rows. @endif
                             @if ($item['reversal'] ?? false) Check the reversal. The received total is before reversals. @endif
                             @foreach ($item['sources'] as $source)
-                                <span class="block">Statement {{ $source['file'] }}, row {{ $source['row'] }} · {{ $source['kind'] }}
+                                <span class="block">Statement {{ $source['file'] }}, row {{ $source['row'] }} · {{ $source['kind'] === 'credit' ? 'money in' : 'reversal' }}
                                     @if ($source['amount'] !== null) <x-ui.money :amount="$source['amount']" /> @endif
                                 </span>
                             @endforeach
+                            @isset($item['recorded_payments'])
+                                @forelse ($item['recorded_payments'] as $payment)
+                                    <span class="block">Recorded payment
+                                        <a class="underline" href="{{ route('admin.billing.accounts.show', $payment['customer_id']) }}" wire:navigate>{{ $payment['payment_number'] }}</a>
+                                        · {{ $payment['paid_at'] }} · <x-ui.money :amount="$payment['amount']" />
+                                    </span>
+                                @empty
+                                    <span class="block">No matching payment is recorded.</span>
+                                @endforelse
+                            @endisset
                         </p>
                     @endforeach
                 </section>

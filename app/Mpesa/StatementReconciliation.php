@@ -41,18 +41,7 @@ final class StatementReconciliation
      */
     public function reconcile(UploadedFile $file, User $actor): array
     {
-        Staff::admin($actor);
-        $path = $this->uploadPath($file);
-        try {
-            $statement = $this->reader->read($path, (int) config('mpesa.statement.max_rows', 10000));
-
-            return $this->compare($statement['rows'], $statement['reversals'], $path);
-        } catch (ValidationException $rejected) {
-            if (config('mpesa.statement.reconciliation') === 'compare') {
-                app(RustReconciliation::class)->compareRejection($path, $rejected);
-            }
-            throw $rejected;
-        }
+        return $this->reconcileUploads([$file], $actor);
     }
 
     private function uploadPath(UploadedFile $file): string
@@ -67,20 +56,39 @@ final class StatementReconciliation
     /** @return Reconciliation */
     public function reconcilePair(UploadedFile $first, UploadedFile $second, User $actor): array
     {
-        Staff::admin($actor);
-        $paths = [$this->uploadPath($first), $this->uploadPath($second)];
-        $statements = [];
-        foreach ($paths as $path) {
-            $statement = $this->reader->read($path, (int) config('mpesa.statement.max_rows', 10000));
-            $statements[] = ['rows' => $statement['rows'], 'reversals' => $statement['reversals']];
-        }
-        $pair = new OverlappingStatements($paths, $statements);
-
-        return $this->compare($pair->rows, $pair->reversals, $paths[0], $pair);
+        return $this->reconcileUploads([$first, $second], $actor);
     }
 
     /**
-     * @param  list<array{receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null}>  $rows
+     * @param  non-empty-list<UploadedFile>  $files
+     * @return Reconciliation
+     */
+    private function reconcileUploads(array $files, User $actor): array
+    {
+        Staff::admin($actor);
+        $paths = array_map($this->uploadPath(...), $files);
+        try {
+            $statements = [];
+            foreach ($paths as $path) {
+                $statement = $this->reader->read($path, (int) config('mpesa.statement.max_rows', 10000));
+                $statements[] = ['rows' => $statement['rows'], 'reversals' => $statement['reversals']];
+            }
+            if (count($paths) === 1) {
+                return $this->compare($statements[0]['rows'], $statements[0]['reversals'], $paths[0]);
+            }
+            $pair = new OverlappingStatements($paths, $statements);
+
+            return $this->compare($pair->rows, $pair->reversals, $paths[0], $pair);
+        } catch (ValidationException $rejected) {
+            if (config('mpesa.statement.reconciliation') === 'compare') {
+                app(RustReconciliation::class)->compareRejection($paths, $rejected);
+            }
+            throw $rejected;
+        }
+    }
+
+    /**
+     * @param  list<array{row?:int,file?:int,receipt: string, paid_at: CarbonImmutable, amount: string, account: string|null, payer: string|null}>  $rows
      * @param  list<array{receipt: string, amount: string|null}>  $reversals
      * @return Reconciliation
      */
@@ -155,12 +163,7 @@ final class StatementReconciliation
                 Log::warning('Statement reconciliation used PHP.', ['reason' => $failure::class]);
             }
         }
-        $php = $this->phpReport($from, $to, $received, $reversed, $inPeriod, $payments, $setAside, $conflicts);
-        if ($pair !== null) {
-            $php['overlaps'] = $pair->overlaps;
-            $php['review_receipts'] = $pair->review;
-            $php['ranges'] = $pair->ranges;
-        }
+        $php = $this->phpReport($from, $to, $received, $reversed, $inPeriod, $payments, $setAside, $pair);
         if ($path !== null && $mode === 'compare') {
             $differences = isset($rust) ? ComparingStatementReader::differences($php, $rust) : ['tool unavailable or incompatible'];
             RustTools::recordComparison('statement-reconciler', $differences === []);
@@ -177,11 +180,10 @@ final class StatementReconciliation
      * @param  array<string, bool>  $reversed
      * @param  Collection<int, Payment>  $inPeriod
      * @param  Collection<int, Payment>  $payments
-     * @param  array<string,true>  $conflicts
      * @param  Collection<string, int|string>  $setAside
      * @return Reconciliation
      */
-    private function phpReport(string $from, string $to, array $received, array $reversed, Collection $inPeriod, Collection $payments, Collection $setAside, array $conflicts): array
+    private function phpReport(string $from, string $to, array $received, array $reversed, Collection $inPeriod, Collection $payments, Collection $setAside, ?OverlappingStatements $pair): array
     {
         $recordedByCode = [];
         $withoutCode = [];
@@ -200,7 +202,7 @@ final class StatementReconciliation
             $ids = array_map(fn (Payment $p) => $p->id, $list);
             if (isset($reversed[$code])) {
                 $result['reversed_but_recorded'][] = ['receipt' => $code, 'recorded' => $total, 'payment_ids' => $ids];
-            } elseif (isset($conflicts[$code])) {
+            } elseif (isset($pair->conflicts[$code])) {
                 continue;
             } elseif (! isset($received[$code])) {
                 foreach ($list as $payment) {
@@ -216,6 +218,17 @@ final class StatementReconciliation
             }
         }
         $result['without_code'] = array_map(fn (Payment $p) => self::payment($p), $withoutCode);
+        if ($pair !== null) {
+            $result['overlaps'] = $pair->overlaps;
+            $result['review_receipts'] = array_map(function (array $item) use ($recordedByCode): array {
+                if ($item['different_amounts']) {
+                    $item['recorded_payments'] = array_map(self::payment(...), $recordedByCode[$item['receipt']] ?? []);
+                }
+
+                return $item;
+            }, $pair->review);
+            $result['ranges'] = $pair->ranges;
+        }
 
         return [
             'from' => $from, 'to' => $to,
