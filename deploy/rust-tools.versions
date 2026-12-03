@@ -3,8 +3,10 @@
 # here: it runs from another machine, against a throwaway copy.)
 statement-reader 0.1.0
 customer-import-normalizer 0.1.0
-bill-checker 0.3.0
+bill-checker 0.4.0
 meter-patterns 0.2.1
 collection-priority 0.1.0
 statement-reconciler 0.2.0
 audit-patterns 0.1.0
+ledger-seal 0.1.0
+fuzzy-match 0.1.1

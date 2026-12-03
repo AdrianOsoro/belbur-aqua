@@ -180,6 +180,12 @@ final class MpesaPayments
         if (! in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW], true)) {
             throw ValidationException::withMessages(['assign' => 'This payment has already been dealt with.']);
         }
+        // The customer as they are now, too: a suggestion or a search shown before the account was closed (or merged
+        // into another and deactivated) still offered them. PaymentService refuses it again under its lock.
+        $customer = $customer->fresh() ?? throw ValidationException::withMessages(['customer' => 'That customer no longer exists. Choose who this payment is for.']);
+        if ($customer->status !== 'ACTIVE') {
+            throw ValidationException::withMessages(['customer' => $customer->name.' ('.$customer->customer_number.') was closed after this page was loaded, so nothing was recorded. Choose who this payment is for.']);
+        }
         $target = null;
         if ($targetType !== null) {
             $class = self::TARGETS[$targetType] ?? throw ValidationException::withMessages(['target' => 'Choose a valid charge.']);

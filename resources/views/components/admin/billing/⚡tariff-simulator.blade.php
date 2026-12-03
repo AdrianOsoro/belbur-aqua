@@ -68,6 +68,17 @@ new #[Title('Try a tariff change')] class extends Component
                     <label class="block text-sm font-medium" for="sim-minimum">Minimum charge a month (KES, optional)</label>
                     <input id="sim-minimum" x-model="minimumCharge" inputmode="decimal" class="mt-1 w-40 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
                 </div>
+                <div class="space-y-2">
+                    <p class="text-sm font-medium">Levies: a percentage of the water charge, each its own line</p>
+                    <template x-for="(levy, index) in levies" :key="index">
+                        <div class="flex flex-wrap items-end gap-2">
+                            <label class="text-sm">Name <input x-model="levy.name" class="mt-1 block w-48 rounded-lg border border-zinc-300 px-3 py-2" /></label>
+                            <label class="text-sm">% of water <input x-model="levy.percent" inputmode="decimal" class="mt-1 block w-28 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" /></label>
+                            <button type="button" x-on:click="removeLevy(index)" class="ba-tap-button rounded-lg border border-zinc-300 px-3 text-sm">Remove</button>
+                        </div>
+                    </template>
+                    <button type="button" x-show="levies.length < 5" x-on:click="addLevy()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 text-sm font-medium">Add a levy</button>
+                </div>
             </section>
 
             <section aria-labelledby="effect-heading" aria-live="polite" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">

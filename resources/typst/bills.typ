@@ -52,6 +52,7 @@
     ..bill.water_bands.map(b => (h(1.5em) + muted(b.line), muted(b.charge))),
     ([#bill.standing_line], bill.standing_fee),
     ..if bill.minimum_line != none { (([#bill.minimum_line], bill.minimum_top_up),) } else { () },
+    ..bill.levies.map(l => ([#l.line], l.amount)),
     ([*Bill total*], strong(bill.bill_total)),
     ([Paid towards this bill], bill.paid),
     ..if bill.credit_covers != none { (([Covered by credit on your account], bill.credit_covers),) } else { () },

@@ -25,6 +25,7 @@ final class DataHealth
         Issues\GoLiveIncomplete::class,
         Issues\ConnectionWithoutMeter::class,
         Issues\SharedPhoneNumber::class,
+        Issues\LikelyDuplicateCustomers::class,
         Issues\MissingPhoneNumber::class,
         Integrity\BillingReadingWithoutBill::class,
         Integrity\MonitoringReadingWithBill::class,
@@ -39,6 +40,7 @@ final class DataHealth
         Integrity\AllocationCustomerMismatch::class,
         Integrity\BillStatusMismatch::class,
         Integrity\CreditNotApplied::class,
+        Integrity\LedgerChangedOutsideApp::class,
     ];
 
     /** @var array<string, Check>|null */

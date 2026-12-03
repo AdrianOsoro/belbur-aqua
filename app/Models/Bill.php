@@ -19,6 +19,8 @@ use Illuminate\Support\Carbon;
  * @property numeric-string $standing_fee
  * @property numeric-string $total_charges
  * @property numeric-string $minimum_top_up
+ * @property numeric-string $levies_total
+ * @property list<array{name: string, percent: numeric-string, amount: numeric-string}>|null $levies
  * @property list<array{from: numeric-string, to: numeric-string|null, m3: numeric-string, rate: numeric-string, charge: numeric-string}>|null $water_bands
  */
 class Bill extends Model
@@ -45,6 +47,8 @@ class Bill extends Model
         'status',
         'water_bands',
         'minimum_top_up',
+        'levies',
+        'levies_total',
     ];
 
     protected function casts(): array
@@ -62,6 +66,9 @@ class Bill extends Model
             // A stepped tariff's bands: [{from, to, m3, rate, charge}] (null on a whole-band bill).
             'water_bands' => 'array',
             'minimum_top_up' => 'decimal:2',
+            // The tariff's levies it charged: [{name, percent, amount}] (null when the tariff had none).
+            'levies' => 'array',
+            'levies_total' => 'decimal:2',
         ];
     }
 
