@@ -15,6 +15,7 @@ use Illuminate\Support\Carbon;
  * @property int $customer_id
  * @property string $token_hash
  * @property string $token
+ * @property string $phone the customer's phone when made (StatementLinks::phoneKey)
  * @property int|null $created_by
  * @property Carbon $created_at
  * @property Carbon|null $revoked_at
@@ -39,7 +40,7 @@ class StatementLink extends Model
 
     protected $guarded = ['id'];
 
-    protected $hidden = ['token', 'token_hash'];
+    protected $hidden = ['token', 'token_hash', 'phone'];
 
     protected function casts(): array
     {

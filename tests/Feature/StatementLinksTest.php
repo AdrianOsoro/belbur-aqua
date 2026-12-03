@@ -162,6 +162,38 @@ it('gives no link in texts once staff turn it off, and a new one after the phone
         ->and(StatementLink::query()->whereNull('revoked_at')->count())->toBe(0);
 });
 
+it('stops the link however the phone number changes, even by a mass update with no model event', function () {
+    config(['sms.statement_links.enabled' => true]);
+    $mary = ($this->customer)('1', 'Mary Wanjiku', [12]);
+    $link = StatementLink::query()->sole();
+    expect($link->phone)->toBe('+254712000001');
+    $bill = $mary->connections()->first()->bills()->first();
+
+    // The same number written another way, as an import might: still the same link, still opens.
+    DB::table('customers')->where('id', $mary->id)->update(['phone' => '+254 712 000 001']);
+    $this->get('/s/'.$link->token)->assertOk();
+    expect(app(CustomerNotifications::class)->billBody($bill))->toContain('/s/'.$link->token);
+
+    // A different number by a query-builder update (an import): no model event, no revoke hook.
+    DB::table('customers')->where('id', $mary->id)->update(['phone' => '0799 123 456']);
+    expect($link->fresh()->revoked_at)->toBeNull();
+    $notFound = $this->get('/s/Zz9Zz9Zz9Zz')->assertNotFound()->getContent();
+    expect($this->get('/s/'.$link->token)->assertNotFound()->getContent())->toBe($notFound)
+        ->and(StatementLinkView::query()->count())->toBe(1);
+
+    $this->actingAs($this->admin);
+    Livewire::test('admin.customers.statement-link', ['customerId' => $mary->id])
+        ->assertSee('The phone number changed: make a new link')->assertDontSee('/s/'.$link->token);
+
+    // The next bill text never carries the old link; it gets a new one, made for the new number.
+    $body = app(CustomerNotifications::class)->billBody($bill);
+    expect($body)->not->toContain('/s/'.$link->token)
+        ->and($link->fresh()->revoked_reason)->toBe('phone_changed');
+    $new = StatementLink::query()->whereNull('revoked_at')->sole();
+    expect($new->phone)->toBe('+254799123456')->and($body)->toContain('/s/'.$new->token);
+    $this->get('/s/'.$new->token)->assertOk();
+});
+
 it('shows the customer their balance, latest bills, statement and how to pay, and nothing more', function () {
     config(['sms.statement_links.enabled' => true]);
     $mary = ($this->customer)('1', 'Mary Wanjiku Kamau', [12, 25]);

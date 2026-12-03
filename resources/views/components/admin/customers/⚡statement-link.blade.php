@@ -62,11 +62,18 @@ new class extends Component
     {
         $latest = StatementLink::query()->with('creator:id,name')->where('customer_id', $this->customerId)->latest('id')->first();
         $active = $latest?->revoked_at === null ? $latest : null;
+        // Made for a number the customer no longer has (changed by an import, which fires no model event): it no
+        // longer opens (StatementLinks::find), so it is not offered for copying.
+        $phoneChanged = $active !== null && ! StatementLinks::phoneMatches($active, $this->customer());
+        if ($phoneChanged) {
+            $active = null;
+        }
 
         return [
             'link' => $active,
             'url' => $active !== null ? StatementLinks::url($active->token) : null,
-            'stopped' => $active === null ? $latest : null,
+            'stopped' => $active === null && ! $phoneChanged ? $latest : null,
+            'phoneChanged' => $phoneChanged,
             // Different addresses that opened it lately: one or two is the customer; many may mean it was passed around.
             'places' => $active !== null ? StatementLinkView::query()->where('statement_link_id', $active->id)
                 ->where('viewed_at', '>=', BusinessDate::instant(now()->subDays(30)))->distinct()->count('ip_hash') : 0,
@@ -101,7 +108,10 @@ new class extends Component
         <p class="text-xs text-zinc-500">Anyone with this link can see this customer's balance, bills and payments, without the phone number.</p>
     @else
         <p class="text-sm text-zinc-600">
-            @if ($stopped)
+            @if ($phoneChanged)
+                The phone number changed: make a new link. The old link no longer opens.
+                @if ($enabled) The next bill text brings a new one. @endif
+            @elseif ($stopped)
                 No working link: {{ StatementLink::REVOKED_REASONS[$stopped->revoked_reason] ?? 'stopped' }} on {{ $stopped->revoked_at->setTimezone($tz)->format('j M Y') }}.
                 @if ($stopped->revoked_reason !== 'turned_off' && $enabled) The next bill text brings a new one. @endif
             @else
@@ -111,7 +121,7 @@ new class extends Component
     @endif
 
     <div class="flex flex-wrap gap-3">
-        <button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" wire:click="askReplace">{{ $link ? 'Make a new link' : 'Make a link' }}</button>
+        <button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" wire:click="askReplace">{{ $link || $phoneChanged ? 'Make a new link' : 'Make a link' }}</button>
         @if ($link)
             <button type="button" class="ba-tap text-xs font-medium text-red-700 hover:text-red-900" wire:click="askTurnOff">Turn off</button>
         @endif

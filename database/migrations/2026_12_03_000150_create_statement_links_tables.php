@@ -18,6 +18,9 @@ return new class extends Migration
             $table->foreignId('customer_id')->constrained()->cascadeOnDelete();
             $table->char('token_hash', 64)->unique();
             $table->text('token');
+            // The customer's phone (StatementLinks::phoneKey) when the link was made: a link stops working once the
+            // customer's number differs, however it changed (an import's mass update fires no model event).
+            $table->text('phone');
             // Null when made automatically for a bill text.
             $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestampTz('created_at');

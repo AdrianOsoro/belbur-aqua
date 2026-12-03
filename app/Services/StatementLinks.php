@@ -55,12 +55,21 @@ class StatementLinks
     public function urlForText(Customer $customer): ?string
     {
         $link = $this->active($customer);
+        // The number as stored now, not as the caller's copy of the customer had it (a held text is rebuilt from
+        // models loaded earlier).
+        $phone = self::phoneKey(Customer::query()->whereKey($customer->id)->value('phone'));
+        if ($link !== null && $link->phone !== $phone) {
+            // The number changed without the model event (an import's mass update): stop the old link and make a new
+            // one for the new number, as an ordinary edit does (the old number's holder may have the old link).
+            $this->revokeActive($customer, 'phone_changed', null);
+            $link = null;
+        }
         if ($link === null) {
             $last = StatementLink::query()->where('customer_id', $customer->id)->latest('id')->first();
             if ($last?->revoked_reason === 'turned_off') {
                 return null;
             }
-            $link = $this->create($customer, null)[0];
+            $link = $this->create($customer, null, $phone)[0];
         }
 
         return self::url($link->token);
@@ -102,20 +111,39 @@ class StatementLinks
      */
     public function customerUpdated(Customer $customer): void
     {
-        $number = fn (mixed $phone): string => PhoneNumber::kenyan((string) $phone) ?? (string) preg_replace('/\D+/', '', (string) $phone);
-        if ($customer->wasChanged('phone') && $number($customer->getRawOriginal('phone')) !== $number($customer->phone)) {
+        if ($customer->wasChanged('phone') && self::phoneKey($customer->getRawOriginal('phone')) !== self::phoneKey($customer->phone)) {
             $this->revokeActive($customer, 'phone_changed', null);
         }
     }
 
-    /** The working link with this token, or null for a token that is wrong, malformed or no longer works. */
+    /**
+     * The working link with this token, or null for a token that is wrong, malformed or no longer works, including a
+     * link made for a phone number the customer no longer has: however the number changed (an edit, or an import's
+     * mass update that fires no model event), whoever has the old number must not keep the statement.
+     */
     public function find(string $token): ?StatementLink
     {
         if (preg_match('/\A[A-Za-z0-9]{'.self::TOKEN_LENGTH.'}\z/', $token) !== 1) {
             return null;
         }
+        $link = StatementLink::query()->with('customer')->where('token_hash', hash('sha256', $token))->whereNull('revoked_at')->first();
 
-        return StatementLink::query()->where('token_hash', hash('sha256', $token))->whereNull('revoked_at')->first();
+        return $link !== null && $link->customer !== null && self::phoneMatches($link, $link->customer) ? $link : null;
+    }
+
+    /**
+     * A phone number as compared for links: the Kenyan number (PhoneNumber::kenyan), so "0712 345 678" and
+     * "+254712345678" are one number; anything else by its digits; no phone is "".
+     */
+    public static function phoneKey(?string $phone): string
+    {
+        return PhoneNumber::kenyan((string) $phone) ?? (string) preg_replace('/\D+/', '', (string) $phone);
+    }
+
+    /** Whether the link was made for the customer's phone number as it is now. */
+    public static function phoneMatches(StatementLink $link, Customer $customer): bool
+    {
+        return $link->phone === self::phoneKey($customer->phone);
     }
 
     /** Record one opening: when, a keyed hash of the address, and what was opened. */
@@ -136,18 +164,19 @@ class StatementLinks
     /**
      * @return array{0: StatementLink, 1: string}
      */
-    private function create(Customer $customer, ?User $actor): array
+    private function create(Customer $customer, ?User $actor, ?string $phone = null): array
     {
         try {
             // A savepoint: two texts for one customer at once both found no link; the second insert fails on the
             // one-working-link index and uses the first's.
-            return DB::transaction(function () use ($customer, $actor) {
+            return DB::transaction(function () use ($customer, $actor, $phone) {
                 $token = self::token();
                 $link = StatementLink::query()->create([
                     'customer_id' => $customer->id,
                     'token_hash' => hash('sha256', $token),
                     'token' => $token,
                     'created_by' => $actor?->id,
+                    'phone' => $phone ?? self::phoneKey(Customer::query()->whereKey($customer->id)->value('phone')),
                     'created_at' => BusinessDate::instant(now()),
                 ]);
 
