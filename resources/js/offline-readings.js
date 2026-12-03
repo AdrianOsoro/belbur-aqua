@@ -98,6 +98,10 @@ window.belburOfflineReadings = (config) => ({
     checked: false,
     problem: null,
     highUse: null,
+    // "Did you mean 1245?" (belbur-rules' likely_swap): asked once, before keeping; the agent's answer stands.
+    likelySwap: null,
+    swapAnswered: null,
+    swapPrompt: null,
     savedNote: null,
     showQueue: false,
 
@@ -191,6 +195,9 @@ window.belburOfflineReadings = (config) => ({
         this.checked = false;
         this.problem = null;
         this.highUse = null;
+        this.likelySwap = null;
+        this.swapAnswered = null;
+        this.swapPrompt = null;
         this.$nextTick(() => this.$root.querySelector('[data-offline-reading]')?.focus());
     },
 
@@ -210,6 +217,15 @@ window.belburOfflineReadings = (config) => ({
         const check = await checkReading(this.meter, this.reading);
         this.problem = check.error ?? null;
         this.highUse = check.high_use ?? null;
+        // Two digits swapped? Asked once for this figure: the agent checks the dial, then uses the suggestion or
+        // keeps their own (it is their reading). What they chose is sent with the reading.
+        const typed = this.reading.trim();
+        if (check.likely_swap && this.swapAnswered !== typed) {
+            this.likelySwap = check.likely_swap;
+            this.swapPrompt = { typed, suggested: check.likely_swap.reading };
+            return;
+        }
+        this.likelySwap = null;
         if (this.problem || (this.highUse && !this.checked)) return;
 
         const item = {
@@ -221,6 +237,8 @@ window.belburOfflineReadings = (config) => ({
             read_at: localIsoNow(),
             notes: this.notes.trim(),
             confirmed_high_use: Boolean(this.highUse && this.checked),
+            swap_typed: this.swapPrompt?.typed ?? null,
+            swap_suggested: this.swapPrompt?.suggested ?? null,
             photo: this.photo,
             customer_name: this.meter.customer_name,
             connection_number: this.meter.connection_number,
@@ -240,6 +258,22 @@ window.belburOfflineReadings = (config) => ({
         this.sync();
     },
 
+    /** "Did you mean 1245?": the agent checked the dial and the suggestion is right. */
+    useSwap() {
+        this.reading = this.likelySwap.reading;
+        this.swapAnswered = this.reading;
+        this.likelySwap = null;
+        this.problem = null;
+        this.keep();
+    },
+
+    /** The dial says what they typed: keep it. */
+    keepTyped() {
+        this.swapAnswered = this.reading.trim();
+        this.likelySwap = null;
+        this.keep();
+    },
+
     /** Send what is waiting, oldest first. Stops at the first sign of no signal; tried again later. */
     async sync() {
         if (this.sending || !navigator.onLine || this.waiting.length === 0) return;
@@ -249,6 +283,10 @@ window.belburOfflineReadings = (config) => ({
                 const body = new FormData();
                 for (const field of ['uuid', 'connection_id', 'installation_id', 'reading', 'read_at', 'notes']) body.append(field, item[field] ?? '');
                 body.append('confirmed_high_use', item.confirmed_high_use ? '1' : '0');
+                if (item.swap_suggested) {
+                    body.append('swap_typed', item.swap_typed);
+                    body.append('swap_suggested', item.swap_suggested);
+                }
                 if (item.photo) body.append('photo', item.photo, 'meter.jpg');
                 let response;
                 try {

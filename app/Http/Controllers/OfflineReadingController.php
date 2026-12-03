@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\OfflineReading;
 use App\Services\OfflineReadingService;
+use App\Support\SwapPrompts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -30,6 +31,9 @@ class OfflineReadingController extends Controller
             'notes' => ['nullable', 'string', 'max:1000'],
             'confirmed_high_use' => ['required', 'boolean'],
             'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
+            // "Did you mean ...?" asked on the phone, and the figure typed then (App\Support\SwapPrompts).
+            'swap_typed' => ['nullable', 'required_with:swap_suggested', 'string', 'regex:/\A[0-9]{1,8}(?:\.[0-9]{1,4})?\z/'],
+            'swap_suggested' => ['nullable', 'required_with:swap_typed', 'string', 'regex:/\A[0-9]{1,8}(?:\.[0-9]{1,4})?\z/'],
         ], ['reading.regex' => 'The reading must be a number with at most four decimals.']);
 
         $saved = $offline->receive($request->user(), [
@@ -41,6 +45,12 @@ class OfflineReadingController extends Controller
             'notes' => $data['notes'] ?? null,
             'confirmed_high_use' => (bool) $data['confirmed_high_use'],
         ], $request->file('photo'));
+
+        if (filled($data['swap_suggested'] ?? null)) {
+            SwapPrompts::record((int) $request->user()->id, (int) $data['connection_id'], (int) $data['installation_id'], 'offline',
+                (string) $data['swap_typed'], (string) $data['swap_suggested'], $data['reading'],
+                meterReadingId: $saved->meter_reading_id, offlineReadingId: $saved->id);
+        }
 
         return response()->json([
             'uuid' => $saved->uuid,

@@ -54,6 +54,14 @@ new class extends Component
 
     /** Ticked to save a reading far above the meter's usual use (a 10× typo was billed with one tap). */
     public bool $confirmHighUse = false;
+
+    /**
+     * The last "did you mean 1245?" the screen showed for this meter ({typed, suggested}, set in the browser by the
+     * live check): kept with what was saved, to see whether the question helps (App\Support\SwapPrompts).
+     *
+     * @var array<string, mixed>|null
+     */
+    public ?array $swapPrompt = null;
     /** After saving a reading, open the next meter on the walk list. */
     public bool $nextAfterSave = true;
     public string $missedNotes = '';
@@ -143,7 +151,11 @@ new class extends Component
         return $value;
     }
 
-    /** The months a bill for the open round would cover for the chosen meter (more than one after missed months). */
+    /**
+     * The months a bill for the open round would cover for the chosen meter (more than one after missed months).
+     * Also asked by the live "did you mean …?" check, only when it runs: renderless, so asking never redraws the form.
+     */
+    #[\Livewire\Attributes\Renderless]
     public function monthsThisBillCovers(): int
     {
         $connection = $this->selectedConnectionId !== null ? Connection::query()->find($this->selectedConnectionId) : null;
@@ -155,6 +167,7 @@ new class extends Component
     {
         $this->cancelConfirmation();
         $this->confirmHighUse = false;
+        $this->swapPrompt = null;
         $this->photo = null;
         $this->successMessage = null;
         $this->listMessage = null;
@@ -316,6 +329,12 @@ new class extends Component
             $photoPath = null;
             $this->photo = null;
             $this->confirmHighUse = false;
+            if (is_array($this->swapPrompt)) {
+                \App\Support\SwapPrompts::record((int) Auth::id(), $connection->id, $installation->id, 'online',
+                    (string) ($this->swapPrompt['typed'] ?? ''), (string) ($this->swapPrompt['suggested'] ?? ''), $this->currentReading,
+                    meterReadingId: $bill?->meter_reading_id);
+                $this->swapPrompt = null;
+            }
             if ($bill && ! Gate::allows('manage')) {
                 // Meter agents never see customers' money: only that the bill was made.
                 $this->successMessage = 'Reading saved and the '.$bill->billing_period->format('F Y').' bill issued.';
@@ -573,7 +592,14 @@ new class extends Component
                                 <label for="offline-notes" class="block text-sm font-medium">Notes (optional)</label>
                                 <textarea id="offline-notes" x-model="notes" rows="2" maxlength="1000" class="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2"></textarea>
                             </div>
-                            <p x-show="problem" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" role="alert" x-text="problem"></p>
+                            <div x-show="likelySwap" class="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert" data-swap-prompt>
+                                <p x-text="likelySwap?.message"></p>
+                                <div class="flex flex-wrap gap-2">
+                                    <button type="button" x-on:click="useSwap()" class="ba-tap-button rounded-lg bg-white px-3 font-semibold ring-1 ring-amber-300">Use <span x-text="likelySwap?.reading"></span></button>
+                                    <button type="button" x-on:click="keepTyped()" class="ba-tap-button rounded-lg bg-white px-3 ring-1 ring-amber-300">The dial says <span x-text="reading"></span></button>
+                                </div>
+                            </div>
+                            <p x-show="problem && !likelySwap" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" role="alert" x-text="problem"></p>
                             <div x-show="highUse" class="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
                                 <p x-text="highUse"></p>
                                 <label class="flex items-center gap-2 font-medium"><input type="checkbox" x-model="checked" /> I have checked the reading</label>
@@ -905,15 +931,42 @@ new class extends Component
     </div>
 
     {{-- Live check while typing: water used since the last bill, and a warning for unlikely numbers.
-         Advice only; the server still decides what can be saved. --}}
+         Advice only; the server still decides what can be saved. Keyed by meter and reading type: Alpine keeps an
+         element's state, so without it the next meter was checked against the last one's numbers. --}}
     <div
+        wire:key="live-check-{{ $selectedConnectionId }}-{{ $readingPurpose }}"
         x-data="{
             value: @js($currentReading),
             previous: {{ $previousReading !== null ? (float) $previousReading : 'null' }},
             typical: {{ $typicalUse !== null ? (float) $typicalUse : 'null' }},
             get used() { const v = parseFloat(this.value); return (isNaN(v) || this.previous === null) ? null : Math.round((v - this.previous) * 10000) / 10000; },
+            {{-- Two neighbouring digits swapped? Asked of the shared rules (belbur-rules, WebAssembly), the same rule as
+                 the nightly scan. Only a suggestion: the agent's figure stands unless they use the other. --}}
+            {{-- (Months covered are asked of the server only when a check runs: worked out on every render, they cost a query each time.) --}}
+            rule: { previous: @js($previousReading !== null ? (string) $previousReading : null), usual: @js($typicalUse !== null ? (string) $typicalUse : null), billing: @js($readingPurpose === 'BILLING'), months: null },
+            swap: null,
+            async askSwap() {
+                this.swap = null;
+                const rules = await (window.belburRulesReady ?? Promise.resolve(null));
+                if (!rules || this.rule.previous === null || !/^[0-9]{1,8}(\.[0-9]{1,4})?$/.test(String(this.value ?? '').trim())) return;
+                const typed = String(this.value).trim();
+                if (this.rule.usual === null) return; // no usual use: nothing to measure a swap by
+                if (this.rule.months === null) this.rule.months = this.rule.billing ? Number(await $wire.monthsThisBillCovers()) || 1 : 1;
+                const check = rules.checkReading({ reading: typed, previous_reading: this.rule.previous, usual_use: this.rule.usual, months: this.rule.months });
+                if (check.likely_swap && String(this.value).trim() === typed) {
+                    this.swap = check.likely_swap;
+                    $wire.swapPrompt = { typed, suggested: check.likely_swap.reading };
+                }
+            },
+            useSwap() {
+                const meant = this.swap.reading;
+                $wire.currentReading = meant;
+                this.value = meant;
+                this.swap = null;
+            },
         }"
-        x-on:input.window="if ($event.target.closest('[data-reading-input]')) value = $event.target.value"
+        x-init="askSwap()"
+        x-on:input.window="if ($event.target.closest('[data-reading-input]')) { value = $event.target.value; askSwap() }"
         x-show="used !== null"
         x-cloak
         aria-live="polite"
@@ -933,6 +986,10 @@ new class extends Component
         </p>
         @endunless
         <p x-show="used === 0" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">No water used since the last bill. Check the meter is working.</p>
+        <div x-show="swap" class="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900" role="alert" data-swap-prompt>
+            <p x-text="swap?.message"></p>
+            <button type="button" x-on:click="useSwap()" class="ba-tap-button rounded-lg bg-white px-3 font-semibold ring-1 ring-amber-300">Use <span x-text="swap?.reading"></span></button>
+        </div>
     </div>
 
     {{-- The photo is shrunk in the browser first (resources/js/app.js), so it uploads quickly over mobile data. --}}
