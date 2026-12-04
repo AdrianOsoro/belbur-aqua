@@ -16,13 +16,17 @@ use Illuminate\Support\Carbon;
  * @property string|null $plant_measure
  * @property bool $active
  * @property int|null $created_by
+ * @property string|null $wasreb_class how it counts in the WASREB report's O&M cost: null running cost, STAFF personnel, NOT_OM left out
  * @property Carbon $created_at
  */
 class ExpenseCategory extends Model
 {
     use LogsActivity;
 
-    protected $fillable = ['name', 'plant_measure', 'active', 'created_by'];
+    /** How a category can count in the WASREB report's operation and maintenance (O&M) cost (null: a running cost). */
+    public const WASREB_CLASSES = ['STAFF' => 'Staff costs (personnel)', 'NOT_OM' => 'Not O&M (assets bought, loan repayments)'];
+
+    protected $fillable = ['name', 'plant_measure', 'active', 'created_by', 'wasreb_class'];
 
     protected function casts(): array
     {
