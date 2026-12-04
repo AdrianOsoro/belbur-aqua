@@ -117,7 +117,7 @@ class TariffService
 
                 foreach ($brackets as $index => &$bracket) {
                     $bracket['min_consumption'] = $this->decimal((string) ($bracket['min_consumption'] ?? ''), 4, "brackets.{$index}.min_consumption");
-                    $bracket['max_consumption'] = ($bracket['max_consumption'] ?? '') === '' || $bracket['max_consumption'] === null
+                    $bracket['max_consumption'] = ($bracket['max_consumption'] ?? '') === ''
                         ? null : $this->decimal((string) $bracket['max_consumption'], 4, "brackets.{$index}.max_consumption");
                     $bracket['rate_per_m3'] = $this->decimal((string) ($bracket['rate_per_m3'] ?? ''), 2, "brackets.{$index}.rate_per_m3");
                 }
