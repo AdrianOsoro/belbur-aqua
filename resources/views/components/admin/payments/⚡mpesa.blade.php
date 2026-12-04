@@ -801,7 +801,7 @@ new #[Title('M-Pesa payments')] class extends Component
                     <thead><tr><th scope="col">Sent</th><th scope="col">Customer</th><th scope="col" class="text-right">Amount</th><th scope="col">Status</th><th scope="col">Result</th></tr></thead>
                     <tbody>
                         @forelse ($prompts as $prompt)
-                            @php([$promptLabel, $promptColor] = \App\Models\MpesaPrompt::LABELS[$prompt->status])
+                            @php([$promptLabel, $promptColor] = $prompt->label())
                             <tr wire:key="prompt-{{ $prompt->id }}" class="align-top">
                                 <td data-label="Sent" class="ba-stack-title tabular-nums">{{ $prompt->created_at->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}
                                     <span class="block text-xs font-normal text-zinc-500">{{ $prompt->requester?->name ?? 'Customer' }} · to {{ $prompt->phoneForDisplay() }}</span></td>
