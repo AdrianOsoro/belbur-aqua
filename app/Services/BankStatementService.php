@@ -180,9 +180,10 @@ class BankStatementService
             if (Decimal::compare((string) $record->amount, (string) $line->amount) !== 0) {
                 throw ValidationException::withMessages(['match' => $label.' is KES '.Decimal::format((string) $record->amount).' and the line KES '.Decimal::format((string) $line->amount).': only the same amount can be matched.']);
             }
-            // And money of the same days: any same-amount record from months away is not this line's.
+            // And money of about the same days: any same-amount record from months away is not this line's. The wider
+            // near-miss window, not match_days, so cash banked late (a long weekend, a holiday) can still be confirmed.
             $recordDay = $type === 'deposit' ? substr((string) $record->deposited_on, 0, 10) : $record->paid_at->timezone(BusinessDate::timezone())->toDateString();
-            $days = (int) config('bank.match_days', 3);
+            $days = max((int) config('bank.match_days', 3), (int) config('bank.near_miss_days', 10));
             $apart = (int) abs(CarbonImmutable::parse($recordDay)->diffInDays(CarbonImmutable::parse($line->posted_on->toDateString())));
             if ($apart > $days) {
                 throw ValidationException::withMessages(['match' => $label.' is dated '.CarbonImmutable::parse($recordDay)->format('j M Y').', '.$apart.' days from the line of '.$line->posted_on->format('j M Y')

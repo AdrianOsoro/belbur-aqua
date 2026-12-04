@@ -358,7 +358,7 @@ it('confirms only a record of the same days that no other line holds', function 
     [$a, $b] = [BankStatementLine::query()->where('reference', 'ZZ1')->sole(), BankStatementLine::query()->where('reference', 'ZZ2')->sole()];
 
     expect(fn () => $this->service->confirm($a->id, 'payment', $old->id, $this->admin))
-        ->toThrow(ValidationException::class, 'Payment '.$old->payment_number.' is dated 5 Nov 2026, 13 days from the line of 18 Nov 2026: only a record within 3 days of the line can be confirmed as its match.');
+        ->toThrow(ValidationException::class, 'Payment '.$old->payment_number.' is dated 5 Nov 2026, 13 days from the line of 18 Nov 2026: only a record within 10 days of the line can be confirmed as its match.');
     $this->service->confirm($a->id, 'payment', $near->id, $this->admin);
     expect(fn () => $this->service->confirm($b->id, 'payment', $near->id, $this->admin))->toThrow(ValidationException::class, 'is already matched to another statement line');
 });
@@ -431,4 +431,13 @@ it('takes a credit for interest only when it starts with the bank\'s interest wo
         ->and(collect($report['interest'])->pluck('amount')->all())->toBe(['41.10']);
     Livewire::test('admin.reports.bank-statement')->set('month', '2026-11')
         ->assertSee('Interest (1)')->assertSee('Credits taken for the bank\'s interest: the description starts with the bank\'s interest wording', false);
+});
+
+it('confirms a cash deposit banked a week after it was recorded', function () {
+    $depositId = app(CashDepositService::class)->record(Carbon::parse('2026-11-10'), '3500', 'SLIP-LATE', $this->admin, null, true);
+    $this->service->import($this->account, ($this->statement)([['18-11-2026', 'CASH DEPOSIT', 'LATE1', '3500.00']]), $this->admin);
+    $line = BankStatementLine::query()->where('reference', 'LATE1')->sole();
+
+    $this->service->confirm($line->id, 'deposit', $depositId, $this->admin);
+    expect($line->fresh()->cash_deposit_id)->toBe($depositId);
 });
