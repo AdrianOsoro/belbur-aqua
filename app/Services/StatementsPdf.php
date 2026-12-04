@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Customer;
 use App\Queries\BillingDocuments;
+use App\Sms\CustomerNotifications;
 use App\Support\BusinessDate;
 use App\Support\StatementPrintout;
 use App\Support\Typst;
@@ -47,6 +48,30 @@ final class StatementsPdf
     public function forCustomer(Customer $customer): string
     {
         return Typst::pdf('statements.typ', $this->data([$customer->id], 'Account statement · '.$customer->customer_number));
+    }
+
+    /**
+     * One customer's statement for their own statement link (StatementLinkController): the first name and the last
+     * digits of the phone only, as the page shows them, since anyone the link was forwarded to can open it.
+     */
+    public function forStatementLink(Customer $customer, ?string $phoneEnding): string
+    {
+        return Typst::pdf('statements.typ', $this->statementLinkData($customer, $phoneEnding));
+    }
+
+    /**
+     * What forStatementLink() lays out.
+     *
+     * @return array{title: string, as_at: string, statements: list<array<string, mixed>>}
+     */
+    public function statementLinkData(Customer $customer, ?string $phoneEnding): array
+    {
+        // Fixed labels only, no staff-typed adjustment references (StatementPrintout's $forStatementLink).
+        $statement = StatementPrintout::of($customer, $this->accounts->fullLedger($customer), $this->accounts->accountBalance($customer), forStatementLink: true);
+        $statement['customer_name'] = CustomerNotifications::firstName($customer);
+        $statement['phone'] = $phoneEnding !== null ? 'Phone ending '.$phoneEnding : null;
+
+        return ['title' => 'Account statement · '.$customer->customer_number, 'as_at' => BusinessDate::today()->format('j M Y'), 'statements' => [$statement]];
     }
 
     /** The statement of every customer billed in $month (optionally one zone), in the order the bills go out. */

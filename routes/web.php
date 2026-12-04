@@ -11,6 +11,7 @@ use App\Http\Controllers\ReadingPhotoController;
 use App\Http\Controllers\ReceiptVerifyController;
 use App\Http\Controllers\SmsDeliveryReportController;
 use App\Http\Controllers\SourceReadingPhotoController;
+use App\Http\Controllers\StatementLinkController;
 use App\Models\OfflineReading;
 use App\Models\TariffSchedule;
 use App\Queries\AdminOverview;
@@ -45,6 +46,13 @@ Route::withoutMiddleware([PreventRequestForgery::class])->group(function () {
 Route::get('/verify', ReceiptVerifyController::class)->name('receipts.verify')
     ->withoutMiddleware('web')->middleware('throttle:receipt-verify');
 
+// A customer's own statement, from the link in their bill text (StatementLinkController, StatementLinks): public, no
+// login, none of the web group (no session, no cookies), its own rate limit. A wrong or stopped link: the same 404.
+// Each with its own rate limit (AppServiceProvider): the PDF, which runs Typst, much tighter, per link.
+Route::withoutMiddleware('web')->group(function () {
+    Route::get('/s/{token}', [StatementLinkController::class, 'show'])->name('statement-links.show')->middleware('throttle:statement-link');
+    Route::get('/s/{token}/pdf', [StatementLinkController::class, 'pdf'])->name('statement-links.pdf')->middleware('throttle:statement-link-pdf');
+});
 // Safaricom's result for an M-Pesa prompt (App\Mpesa\PayPrompts): none of the web group (no session, cookies or
 // CSRF token), like /verify; the secret token in the URL and the prompt's own CheckoutRequestID guard it.
 Route::post('/mpesa/stk/{token}/callback', MpesaPromptCallbackController::class)->name('mpesa.stk.callback')

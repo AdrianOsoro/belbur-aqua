@@ -43,6 +43,7 @@ use App\Services\MeterPatternService;
 use App\Services\PaymentService;
 use App\Services\ReconnectionService;
 use App\Services\RecurringJobService;
+use App\Services\StatementLinks;
 use App\Services\WorkOrderService;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
@@ -944,6 +945,9 @@ Schedule::call(function () {
 })->dailyAt('03:00')->timezone(BusinessDate::timezone())->name('prune-expired-cache')->withoutOverlapping(60);
 Schedule::command('queue:prune-failed --hours=720')->dailyAt('03:10')->timezone(BusinessDate::timezone());
 Schedule::command('auth:clear-resets')->dailyAt('03:15')->timezone(BusinessDate::timezone());
+// Statement link openings older than 12 months (StatementLinks::VIEWS_KEPT_MONTHS): two rows for every opening otherwise.
+Schedule::call(fn () => app(StatementLinks::class)->pruneViews())->dailyAt('03:20')->timezone(BusinessDate::timezone())
+    ->name('prune-statement-link-views')->withoutOverlapping(60);
 
 // Receipts anyone can check (App\Support\ReceiptSignature): a new signing key, printed for .env and never
 // written anywhere by this command, so the secret only lives where the owner puts it.

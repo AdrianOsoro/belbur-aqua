@@ -42,7 +42,7 @@ return [
         // {reading}: "Meter 2310 read 1245 (last 1233), used 12 m3." or, for an estimate, "Meter 2310 was not read: estimated use 5.2 m3."
         // (An estimated bill once said the meter "read 44.41" when nobody had read it.) With nothing to pay, the "Pay by" sentence goes.
         'bill_issued' => 'Belbur Aqua: {name}, here is your {month} water bill{estimated}. {reading} '
-            .'Bill KES {bill}{paid}. {balance}. Pay by {due} to M-Pesa {pay}. Queries: {phone}',
+            .'Bill KES {bill}{paid}. {balance}. Pay by {due} to M-Pesa {pay}. Statement: {statement} Queries: {phone}',
         // {balance_text}: "You now owe KES 1,250.00", "Your account is fully paid" or "You have KES 500.00 credit".
         // {ref}: how it was paid and its reference, "M-Pesa UKS7Q2B9XZ" or "cash" ("ref Cash" read oddly).
         'payment_received' => 'Belbur Aqua: {name}, we received your payment of KES {amount} ({ref}, {date}). {balance_text}. Thank you.',
@@ -62,6 +62,16 @@ return [
         // {by}: when the customer goes on the disconnection list; {fee}: the reconnection fee.
         // The date is in the sentence that stays when no Paybill is set (the {pay} sentence is then removed).
         'disconnection_warning' => 'Belbur Aqua: {name}, KES {arrears} on your water account has been overdue since {since}. Pay to M-Pesa {pay} to keep your water on. If it is still unpaid on {by}, we disconnect, and reconnecting costs KES {fee}. Queries: {phone}',
+    ],
+
+    // Each customer's own statement link (/s/<token>, App\Services\StatementLinks) in the bill and receipt texts,
+    // through {statement}. Off by default: while off, the words around {statement} up to it (from the last full stop)
+    // are left out, so the texts read as before. A link is also left out of any text it would make cost an extra part
+    // (measured on 402 bills, 4 Dec 2026: most bill texts have room; 1-part receipts never do, so the receipt text has
+    // no {statement} by default). url: a shorter address for the links, e.g. https://bba.ke; empty: APP_URL.
+    'statement_links' => [
+        'enabled' => (bool) env('SMS_STATEMENT_LINKS', false),
+        'url' => (string) env('STATEMENT_LINK_URL', ''),
     ],
 
     // Customers texting in (Africa's Talking incoming-message callback): BAL replies with the balance.

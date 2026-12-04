@@ -47,6 +47,27 @@ final class BillingDocuments
         return $type === 'OPENING_BALANCE' ? 'Balance brought forward' : (self::ENTRY_LABELS[$type] ?? $type);
     }
 
+    /** Ledger entries the system writes itself, reference included; every other type is an account adjustment. */
+    private const SYSTEM_ENTRY_TYPES = ['BILL', 'PAYMENT', 'PAYMENT_REVERSAL', 'PAYMENT_TRANSFER', 'RECONNECTION_FEE', 'SERVICE_FEE'];
+
+    /**
+     * An entry as the customer's own statement link shows it (page and PDF), which anyone the link reaches can read:
+     * only a fixed label, never text staff typed. An adjustment of a kind without a label here is "Account adjustment".
+     */
+    public static function publicLabel(string $type): string
+    {
+        return isset(self::ENTRY_LABELS[$type]) ? self::customerLabel($type) : 'Account adjustment';
+    }
+
+    /**
+     * The reference the statement link shows: none for an account adjustment, whose reference staff type (it may
+     * hold a note or a name); the system's own for everything else, as on printed statements.
+     */
+    public static function publicReference(string $type, ?string $reference): ?string
+    {
+        return in_array($type, self::SYSTEM_ENTRY_TYPES, true) ? self::customerReference($reference) : null;
+    }
+
     /** The reference printed for customers: none for one the system made at cutover. */
     public static function customerReference(?string $reference): ?string
     {

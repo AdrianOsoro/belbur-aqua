@@ -16,6 +16,7 @@ use App\Queries\CollectionsWorklist;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
 use App\Services\MeterRereadService;
+use App\Services\StatementLinks;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\PaymentInstructions;
@@ -33,7 +34,7 @@ final class CustomerNotifications
     /** Customer texts are kept to 2 SMS parts (owner, 15 Nov 2026); Messenger::MAX_PARTS stays the hard limit. */
     public const TARGET_PARTS = 2;
 
-    public function __construct(private Messenger $messenger, private AccountService $accounts) {}
+    public function __construct(private Messenger $messenger, private AccountService $accounts, private StatementLinks $statementLinks) {}
 
     public function billIssued(Bill $bill): void
     {
@@ -369,10 +370,14 @@ final class CustomerNotifications
      * A message from its template in config/sms.php → templates. Every template can use {name},
      * {customer_number}, {balance}, {balance_text}, {pay} and {phone} (the business contact number).
      *
+     * {statement} is the customer's own statement link (StatementLinks), while that setting is on. It goes in only
+     * when it costs nothing: the text stays within 2 parts and has no more parts than without it.
+     *
      * @param  array<string, string>  $values
      * @param  bool  $nothingToPay  leave out the sentence saying how to pay
+     * @param  bool  $withLink  false once the link has been left out
      */
-    private function render(string $kind, Customer $customer, array $values, ?string $name = null, bool $nothingToPay = false): string
+    private function render(string $kind, Customer $customer, array $values, ?string $name = null, bool $nothingToPay = false, bool $withLink = true): string
     {
         $balance = $this->accounts->accountBalance($customer);
         $pay = PaymentInstructions::text($customer);
@@ -383,6 +388,14 @@ final class CustomerNotifications
             // The sentence goes from just after the previous full stop, so the space before the next one stays
             // ("…still unpaid.Unpaid bills…" ran two sentences together).
             $template = (string) preg_replace('/\s*[^.]*\{pay\}[^.]*\./', '', $template);
+        }
+        // Checked for length with a link of the real length; the customer's link is only looked up (or made) once
+        // it fits. Without one, the words before {statement} go with it, from the previous full stop ("Statement:"),
+        // so "Statement: Queries: ..." is never sent. A link ends no sentence with "." (phones took the dot into it).
+        $sampleLink = StatementLinks::url(str_repeat('0', StatementLinks::TOKEN_LENGTH));
+        $useLink = $withLink && StatementLinks::enabled() && str_contains($template, '{statement}');
+        if (! $useLink) {
+            $template = (string) preg_replace('/\s*[^.\n]*\{statement\}\.?/', '', $template);
         }
         $text = strtr($template, $values + [
             '{name}' => $name ?? self::firstName($customer),
@@ -397,6 +410,7 @@ final class CustomerNotifications
             },
             '{pay}' => $pay,
             '{phone}' => (string) config('billing.business.phone', ''),
+            '{statement}' => $sampleLink,
         ]);
 
         // Tidy what an empty setting leaves behind, e.g. "Queries: ." when no phone is configured.
@@ -404,11 +418,23 @@ final class CustomerNotifications
         // Over 2 SMS parts (a long name, large figures, a long account reference): the least needed words go
         // first, the "Queries" phone and then the name, so the amounts, how to pay and the due date stay.
         $fits = fn (string $body) => mb_strlen($plain = Messenger::plain($body, cut: false)) <= Messenger::MAX_LENGTH && MessageTemplate::parts($plain) <= self::TARGET_PARTS;
+        if ($useLink) {
+            // Only where it costs nothing: within 2 parts, and no more parts than the text without it (a 1-part receipt
+            // stays 1 part), with nothing else ("Queries", the name) given up for it.
+            $without = $this->render($kind, $customer, $values, $name, $nothingToPay, withLink: false);
+            $parts = fn (string $body): int => MessageTemplate::parts(Messenger::plain($body, cut: false));
+            $link = $fits($text) && $parts($text) <= $parts($without) ? $this->statementLinks->urlForText($customer) : null;
+            if ($link === null) {
+                return $without;
+            }
+            $text = str_replace($sampleLink, $link, $text);
+        }
         if (! $fits($text)) {
             $text = trim((string) preg_replace('/ ?Queries: ?[^\n]*$/m', '', $text));
         }
         if (! $fits($text) && $name === null) {
-            return $this->render($kind, $customer, $values, 'Customer');
+            // (Keeping "nothing to pay": dropping it brought "Pay by ... to M-Pesa" back under "TOTAL DUE KES 0.00".)
+            return $this->render($kind, $customer, $values, 'Customer', $nothingToPay, withLink: false);
         }
 
         return $text;

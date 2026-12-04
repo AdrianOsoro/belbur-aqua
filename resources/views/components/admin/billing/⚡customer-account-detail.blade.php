@@ -423,6 +423,7 @@ new class extends CustomerEditingComponent
                     <livewire:admin.customers.account-settlement :customer-id="$customer->id" :key="'account-settlement-'.$customer->id" />
                     <livewire:admin.customers.customer-collections :customer-id="$customer->id" :key="'customer-collections-'.$customer->id" />
                     <livewire:admin.customers.customer-notes :customer-id="$customer->id" :key="'customer-notes-'.$customer->id" />
+                    <livewire:admin.customers.statement-link :customer-id="$customer->id" :key="'statement-link-'.$customer->id" />
                     <section class="ba-card space-y-3 p-4" aria-labelledby="side-connections-heading">
                         <div class="flex items-center justify-between">
                             <h3 id="side-connections-heading" class="text-sm font-semibold text-zinc-900">Connections</h3>
