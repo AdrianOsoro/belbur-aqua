@@ -21,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property int $lines_read
  * @property int $lines_new
  * @property int $uploaded_by
+ * @property string|null $sha256 the file's SHA-256 (hex), to refuse the very same file twice
  * @property Carbon $created_at
  */
 class BankStatementImport extends Model

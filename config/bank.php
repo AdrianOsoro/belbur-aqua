@@ -16,4 +16,9 @@ return [
     // days with the same amount, or within match_days with an amount this many percent off (a short deposit).
     'near_miss_days' => 10,
     'near_miss_percent' => 10,
+
+    // A credit is taken for the bank's interest (and kept out of "On the statement, not recorded") only when its
+    // description starts with the bank's interest wording and it is under this many shillings. Anything larger
+    // is listed as an ordinary credit for someone to account for.
+    'interest_max' => 1000,
 ];

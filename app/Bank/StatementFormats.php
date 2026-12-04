@@ -2,6 +2,8 @@
 
 namespace App\Bank;
 
+use App\Support\Decimal;
+
 /**
  * The bank statement layouts the app recognises by their column names, and the words that mark a line as a bank
  * charge or interest.
@@ -45,8 +47,12 @@ final class StatementFormats
     /** Money out that is the bank's own charge or a tax on the account (shown apart from other money out). */
     public const CHARGE = '/\b(charges?|commission|fees?|excise\s*duty|stamp\s*duty|ledger\s*fee|maintenance|sms\s*alert|withholding\s*tax|w\/?tax|levy)\b/i';
 
-    /** Money in that is interest paid by the bank. */
-    public const INTEREST = '/\b(interest|int\.?\s*(?:cr|credit|paid))\b/i';
+    /**
+     * Money in that is interest paid by the bank: the bank's own wording at the very start of the narration
+     * ("INTEREST CREDIT", "INT CR", "Credit interest"). A transfer that only mentions interest somewhere ("RTGS
+     * J. OTIENO INTEREST ON LOAN") is a customer's money, not the bank's, so the word must lead.
+     */
+    public const INTEREST = '/^[^a-z0-9]*(interest|int\.?\s*(?:cr|credit|paid)|credit\s+interest)\b/i';
 
     /** A line that only states the balance the statement starts or ends with. */
     public const OPENING = '/\b(opening\s*balance|balance\s*b\/?f|brought\s*forward|balance\s*brought\s*forward)\b/i';
@@ -76,13 +82,25 @@ final class StatementFormats
         return $has('date') && $has('balance') && $has('description') && ($has('amount') || ($has('debit') && $has('credit')));
     }
 
-    /** The kind a line is: CREDIT, INTEREST, DEBIT or CHARGE. */
+    /**
+     * The kind a line is: CREDIT, INTEREST, DEBIT or CHARGE. Interest is kept out of "not recorded", so a line is
+     * only taken for interest when it reads like the bank's own entry and is small (under bank.interest_max): a
+     * large credit worded like interest stays an ordinary credit that someone has to account for.
+     */
     public static function kind(string $amount, string $description): string
     {
         if (str_starts_with($amount, '-')) {
             return preg_match(self::CHARGE, $description) === 1 ? 'CHARGE' : 'DEBIT';
         }
 
-        return preg_match(self::INTEREST, $description) === 1 ? 'INTEREST' : 'CREDIT';
+        return preg_match(self::INTEREST, $description) === 1 && Decimal::compare($amount, self::interestMax()) < 0 ? 'INTEREST' : 'CREDIT';
+    }
+
+    /** The most a credit can be and still be taken for the bank's interest (KES, config bank.interest_max). */
+    public static function interestMax(): string
+    {
+        $max = (string) config('bank.interest_max', '1000');
+
+        return is_numeric($max) ? $max : '1000';
     }
 }

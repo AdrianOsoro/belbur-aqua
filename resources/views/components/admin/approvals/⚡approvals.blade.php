@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
-/** Large write-offs, refunds and payment reversals waiting for the other administrator (see ApprovalService). */
+/** Large write-offs, refunds, payment reversals and bank payments recorded from a statement, waiting for the other administrator (see ApprovalService). */
 new class extends Component
 {
     /** The request the open dialog is about. */
@@ -67,7 +67,7 @@ new class extends Component
     /** @return array<string, mixed> */
     public function with(): array
     {
-        $relations = ['customer:id,name,customer_number', 'payment:id,payment_number,transaction_reference,payment_date', 'requester:id,name', 'decider:id,name'];
+        $relations = ['customer:id,name,customer_number', 'payment:id,payment_number,transaction_reference,payment_date', 'bankLine:id,bank_account_id,posted_on,description,reference', 'bankLine.account:id,name', 'requester:id,name', 'decider:id,name'];
 
         return [
             'pending' => ApprovalRequest::query()->with($relations)->where('status', ApprovalRequest::PENDING)->orderBy('id')->get(),
@@ -83,7 +83,7 @@ new class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Approvals" description="Large write-offs, refunds and payment reversals wait here until the other administrator approves them.">
+    <x-ui.page-header title="Approvals" description="Large write-offs, refunds, payment reversals and bank payments recorded from a statement wait here until the other administrator approves them.">
     </x-ui.page-header>
 
     <x-ui.notice variant="info">
@@ -109,6 +109,7 @@ new class extends Component
                             <td data-label="What">{{ $request->label() }}
                                 @if ($request->payment)<span class="block text-xs text-zinc-500">{{ $request->payment->payment_number }}{{ $request->payment->transaction_reference ? ' · '.$request->payment->transaction_reference : '' }}{{ ($to = $transferTo($request)) ? ' → '.$to : '' }}</span>@endif
                                 @if ($request->kind === 'REFUND')<span class="block text-xs text-zinc-500">{{ $request->payload['method'] ?? '' }}{{ ($request->payload['reference'] ?? '') !== '' ? ' · '.$request->payload['reference'] : '' }}</span>@endif
+                                @if ($request->kind === 'BANK_PAYMENT' && $request->bankLine)<span class="block text-xs text-zinc-500">{{ $request->bankLine->account?->name }} statement, {{ $request->bankLine->posted_on->format('j M Y') }} · reference {{ $request->payload['reference'] ?? '' }}</span>@endif
                             </td>
                             <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="$request->amount" /></td>
                             <td data-label="Reason" class="!whitespace-normal">{{ $request->reason }}</td>
@@ -153,6 +154,9 @@ new class extends Component
         @if ($selected)
             <p><strong>{{ $selected->label() }}</strong> of <x-ui.money :amount="$selected->amount" /> for {{ $selected->customer?->name }} ({{ $selected->customer?->customer_number }}), asked for by {{ $selected->requester?->name }}.</p>
             <p>Reason given: {{ $selected->reason }}</p>
+            @if ($selected->kind === 'BANK_PAYMENT' && $selected->bankLine)
+                <p>Statement line: {{ $selected->bankLine->account?->name }}, {{ $selected->bankLine->posted_on->format('j M Y') }}, {{ $selected->bankLine->description }}{{ $selected->bankLine->reference ? ' · '.$selected->bankLine->reference : '' }}. Bank reference to record: {{ $selected->payload['reference'] ?? '' }}.</p>
+            @endif
             <p>It is done at once, in your name, and shows on the customer's account.</p>
         @endif
     </x-ui.confirm>

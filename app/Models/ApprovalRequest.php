@@ -7,13 +7,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * A write-off, refund or payment reversal or move above the approval threshold, waiting for the other
- * administrator (see ApprovalService).
+ * A write-off, refund, payment reversal or move, or a bank payment recorded from a statement line, above the
+ * approval threshold, waiting for the other administrator (see ApprovalService).
  *
  * @property int $id
  * @property string $kind
  * @property int $customer_id
  * @property int|null $payment_id
+ * @property int|null $bank_statement_line_id
  * @property numeric-string $amount
  * @property array<string, mixed> $payload
  * @property string $reason
@@ -34,6 +35,7 @@ class ApprovalRequest extends Model
         'REFUND' => 'Refund credit',
         'REVERSAL' => 'Reverse a payment',
         'TRANSFER' => 'Move a payment to another customer',
+        'BANK_PAYMENT' => 'Record a bank payment from the statement',
     ];
 
     protected $guarded = ['id'];
@@ -53,6 +55,12 @@ class ApprovalRequest extends Model
     public function payment(): BelongsTo
     {
         return $this->belongsTo(Payment::class);
+    }
+
+    /** @return BelongsTo<BankStatementLine, $this> */
+    public function bankLine(): BelongsTo
+    {
+        return $this->belongsTo(BankStatementLine::class, 'bank_statement_line_id');
     }
 
     /** @return BelongsTo<User, $this> */

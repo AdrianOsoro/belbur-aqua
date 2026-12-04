@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ApprovalRequest;
+use App\Models\BankStatementLine;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\User;
@@ -16,7 +17,9 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Four eyes on large money movements (owner, 17 Nov 2026): a write-off, refund, payment reversal or payment move
- * of at least the approval threshold waits for the other administrator, who carries it out by approving it.
+ * of at least the approval threshold waits for the other administrator, who carries it out by approving it. So
+ * does recording a bank statement line as a customer's payment (BANK_PAYMENT, see BankStatementService): it puts
+ * money on an account with no slip or receipt behind it but the line.
  * With no other active administrator (or a threshold of 0) it goes through at once, as before, so the office
  * is never stuck.
  */
@@ -46,7 +49,7 @@ class ApprovalService
      *
      * @param  array<string, mixed>  $payload
      */
-    public function request(string $kind, Customer $customer, string $amount, string $reason, User $requester, array $payload = [], ?Payment $payment = null): ApprovalRequest
+    public function request(string $kind, Customer $customer, string $amount, string $reason, User $requester, array $payload = [], ?Payment $payment = null, ?BankStatementLine $bankLine = null): ApprovalRequest
     {
         $requester = Staff::admin($requester);
         $reason = trim($reason);
@@ -58,6 +61,8 @@ class ApprovalService
                 default => null,
             },
             'REVERSAL', 'TRANSFER' => mb_strlen($reason) < PaymentReversalService::MIN_REASON ? throw ValidationException::withMessages(['reason' => 'Say why (at least '.PaymentReversalService::MIN_REASON.' characters).']) : null,
+            // (Its reason is written by BankStatementService: the line's date and description.)
+            'BANK_PAYMENT' => $bankLine === null || $reason === '' ? throw new \InvalidArgumentException('A bank payment request needs its statement line and reason') : null,
             default => throw new \InvalidArgumentException('Unknown approval kind '.$kind),
         };
         if (in_array($kind, ['WRITE_OFF', 'REFUND'], true)) {
@@ -70,14 +75,19 @@ class ApprovalService
             }
         }
 
-        $already = fn () => ValidationException::withMessages(['reason' => 'This payment is already waiting for approval. See Approvals.']);
+        $already = fn () => $bankLine !== null
+            ? ValidationException::withMessages(['match' => 'This statement line is already waiting for approval to be recorded. See Approvals.'])
+            : ValidationException::withMessages(['reason' => 'This payment is already waiting for approval. See Approvals.']);
         if ($payment !== null && ApprovalRequest::query()->where('payment_id', $payment->id)->where('status', ApprovalRequest::PENDING)->exists()) {
+            throw $already();
+        }
+        if ($bankLine !== null && ApprovalRequest::query()->where('bank_statement_line_id', $bankLine->id)->where('status', ApprovalRequest::PENDING)->exists()) {
             throw $already();
         }
         try {
             // (In a savepoint: a request made at the same moment breaks the unique index without spoiling the caller's transaction.)
             $request = DB::transaction(fn () => ApprovalRequest::query()->create([
-                'kind' => $kind, 'customer_id' => $customer->id, 'payment_id' => $payment?->id, 'amount' => $amount,
+                'kind' => $kind, 'customer_id' => $customer->id, 'payment_id' => $payment?->id, 'bank_statement_line_id' => $bankLine?->id, 'amount' => $amount,
                 'payload' => $payload, 'reason' => $reason, 'requested_by' => $requester->id, 'status' => ApprovalRequest::PENDING,
             ]));
         } catch (UniqueConstraintViolationException) {
@@ -168,6 +178,11 @@ class ApprovalService
                 $this->reversals->reverse($payment, $approver, mb_substr($reason, 0, 500));
 
                 return 'Payment '.$payment->payment_number.' reversed.';
+            case 'BANK_PAYMENT':
+                // The line is locked and checked again: it may have been matched or recorded while this waited.
+                $recorded = app(BankStatementService::class)->recordApproved($request, $approver);
+
+                return 'Bank payment '.$recorded->payment_number.' recorded from the statement line.';
             default:
                 $payment = Payment::query()->findOrFail($request->payment_id);
                 $moved = $this->reversals->transfer($payment, Customer::query()->findOrFail((int) ($payload['to_customer_id'] ?? 0)), $approver, mb_substr($reason, 0, 500));

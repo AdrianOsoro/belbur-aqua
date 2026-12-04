@@ -12,6 +12,7 @@ use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -51,6 +52,21 @@ new class extends Component
     public string $customerNumber = '';
 
     public string $paymentReference = '';
+
+    /** Recording a line although recorded money of the same amount may be it (with why: a different payment). */
+    public bool $recordAnyway = false;
+
+    public string $differentReason = '';
+
+    /** The suggested match the open confirmation is about (set by reviewMatch, never from the browser). */
+    #[Locked]
+    public ?int $matchLineId = null;
+
+    #[Locked]
+    public string $matchType = '';
+
+    #[Locked]
+    public ?int $matchRecordId = null;
 
     public function boot(): void
     {
@@ -115,9 +131,22 @@ new class extends Component
         $this->import($service, $reader);
     }
 
-    public function confirmMatch(BankStatementService $service, int $lineId, string $type, int $recordId): void
+    /** Shows the line and the record side by side before a match is confirmed. */
+    public function reviewMatch(int $lineId, string $type, int $recordId): void
     {
-        $service->confirm($lineId, $type, $recordId, Auth::user());
+        $this->resetValidation();
+        [$this->matchLineId, $this->matchType, $this->matchRecordId] = [$lineId, $type === 'deposit' ? 'deposit' : 'payment', $recordId];
+        Flux::modal('confirm-match')->show();
+    }
+
+    public function confirmMatch(BankStatementService $service): void
+    {
+        if ($this->matchLineId === null || $this->matchRecordId === null) {
+            return;
+        }
+        $service->confirm($this->matchLineId, $this->matchType, $this->matchRecordId, Auth::user());
+        Flux::modal('confirm-match')->close();
+        $this->reset('matchLineId', 'matchType', 'matchRecordId');
         $this->dispatch('toast', message: 'Match confirmed.', type: 'success');
     }
 
@@ -132,6 +161,7 @@ new class extends Component
         $this->resetValidation();
         $line = \App\Models\BankStatementLine::query()->findOrFail($lineId);
         [$this->recordingLineId, $this->customerNumber, $this->paymentReference] = [$lineId, '', (string) $line->reference];
+        $this->reset('recordAnyway', 'differentReason');
     }
 
     /** Checks the customer and reference, then asks to confirm (it records money on a customer's account). */
@@ -142,6 +172,12 @@ new class extends Component
         if (trim($this->paymentReference) === '') {
             throw ValidationException::withMessages(['paymentReference' => 'Enter the bank reference for the payment.']);
         }
+        if ($this->recordAnyway && trim($this->differentReason) === '') {
+            throw ValidationException::withMessages(['differentReason' => 'Say why this is a different payment (at least '.BankStatementService::MIN_DIFFERENT_REASON.' characters).']);
+        }
+        if ($this->recordingLineId !== null) {
+            $service->reviewRecording($this->recordingLineId, $this->differentPayment());
+        }
         Flux::modal('record-bank-payment')->show();
     }
 
@@ -150,10 +186,17 @@ new class extends Component
         if ($this->recordingLineId === null) {
             return;
         }
-        $payment = $service->recordPayment($this->recordingLineId, $service->customer($this->customerNumber), $this->paymentReference, Auth::user());
+        $result = $service->recordPayment($this->recordingLineId, $service->customer($this->customerNumber), $this->paymentReference, Auth::user(), $this->differentPayment());
         Flux::modal('record-bank-payment')->close();
-        $this->reset('recordingLineId', 'customerNumber', 'paymentReference');
-        $this->dispatch('toast', message: 'Payment '.$payment->payment_number.' recorded.', type: 'success');
+        $this->reset('recordingLineId', 'customerNumber', 'paymentReference', 'recordAnyway', 'differentReason');
+        $result instanceof \App\Models\ApprovalRequest
+            ? $this->dispatch('toast', message: 'Sent to the other administrator to approve (see Approvals). The line is held for this payment until then.', type: 'success')
+            : $this->dispatch('toast', message: 'Payment '.$result->payment_number.' recorded.', type: 'success');
+    }
+
+    private function differentPayment(): ?string
+    {
+        return $this->recordAnyway ? $this->differentReason : null;
     }
 
     public function exportCsv(BankReconciliation $reconciliation): StreamedResponse
@@ -200,12 +243,24 @@ new class extends Component
     {
         [$from, $to] = $this->period();
         $recording = $this->recordingLineId !== null ? \App\Models\BankStatementLine::query()->find($this->recordingLineId) : null;
+        $report = $reconciliation->period($from, $to);
+        $matchLine = $this->matchLineId !== null ? \App\Models\BankStatementLine::query()->with('account:id,name')->find($this->matchLineId) : null;
 
         return [
             'accounts' => BankAccount::query()->orderBy('name')->get(['id', 'name', 'bank']),
             'imports' => BankStatementImport::query()->with('account:id,name')->latest('id')->limit(5)->get(),
-            'report' => $reconciliation->period($from, $to),
+            'report' => $report,
             'recording' => $recording,
+            // Recorded money of the same amount that may be the line being recorded (recording it would count it twice).
+            'sameMoney' => $recording !== null && $recording->payment_id === null && $recording->cash_deposit_id === null
+                ? (($same = app(BankStatementService::class)->sameMoney($recording)) !== null ? BankStatementService::sameMoneyNote($same) : null) : null,
+            // Lines held by a request waiting for the other administrator: line id => what is waiting.
+            'waiting' => \App\Models\ApprovalRequest::query()->with(['customer:id,customer_number,name', 'requester:id,name'])->where('status', \App\Models\ApprovalRequest::PENDING)
+                ->whereIn('bank_statement_line_id', array_column($report['not_recorded'], 'id'))->get()->keyBy('bank_statement_line_id'),
+            'needsApproval' => $recording !== null && app(\App\Services\ApprovalService::class)->needed((string) $recording->amount, Auth::user()),
+            'matchLine' => $matchLine,
+            'matchPayment' => $matchLine !== null && $this->matchType === 'payment' ? \App\Models\Payment::query()->with('customer:id,customer_number,name')->find($this->matchRecordId) : null,
+            'matchDeposit' => $matchLine !== null && $this->matchType === 'deposit' ? \Illuminate\Support\Facades\DB::table('cash_deposits')->where('id', $this->matchRecordId)->first() : null,
             'recordingCustomer' => $recording !== null && trim($this->customerNumber) !== '' ? rescue(fn () => app(BankStatementService::class)->customer($this->customerNumber), null, false) : null,
         ];
     }
@@ -271,7 +326,9 @@ new class extends Component
                 <summary class="cursor-pointer">Statements imported recently</summary>
                 <ul class="mt-2 space-y-1">
                     @foreach ($imports as $import)
-                        <li>{{ $import->account?->name }}: {{ $import->first_date->format('j M Y') }} to {{ $import->last_date->format('j M Y') }} · {{ StatementFormats::label($import->format) }} · {{ $import->lines_read }} lines, {{ $import->lines_new }} new · {{ $import->file_name }}</li>
+                        <li>{{ $import->account?->name }}: {{ $import->first_date->format('j M Y') }} to {{ $import->last_date->format('j M Y') }} · {{ StatementFormats::label($import->format) }} · {{ $import->lines_read }} lines, {{ $import->lines_new }} new · {{ $import->file_name }}
+                            @if ($import->sha256)<span class="block break-all font-mono text-xs text-zinc-500">File SHA-256: {{ $import->sha256 }}</span>@endif
+                        </li>
                     @endforeach
                 </ul>
             </details>
@@ -377,15 +434,30 @@ new class extends Component
                                     </td>
                                     <td data-label="Amount" class="text-right"><x-ui.money :amount="$line['amount']" /></td>
                                     <td data-label="Action">
-                                        @if ($recordingLineId === $line['id'])
+                                        @if ($waiting->has($line['id']))
+                                            <span class="text-xs text-zinc-600">Waiting for approval: {{ $waiting[$line['id']]->customer?->customer_number }}, asked by {{ $waiting[$line['id']]->requester?->name }}. See Approvals.</span>
+                                        @elseif ($recordingLineId === $line['id'])
+                                            @if ($sameMoney)
+                                                <x-ui.notice variant="warning">{{ $sameMoney }}</x-ui.notice>
+                                            @endif
                                             <form wire:submit="reviewPayment" class="flex flex-wrap items-end gap-2">
                                                 <flux:input wire:model="customerNumber" label="Customer number" size="sm" />
                                                 <flux:input wire:model="paymentReference" label="Bank reference" size="sm" />
+                                                @if ($sameMoney || $recordAnyway)
+                                                    <flux:checkbox wire:model.live="recordAnyway" label="Record anyway: this is a different payment" />
+                                                    @if ($recordAnyway)
+                                                        <flux:input wire:model="differentReason" label="Why it is a different payment" size="sm" />
+                                                    @endif
+                                                @endif
                                                 <flux:button type="submit" size="sm" variant="primary">Record payment</flux:button>
                                                 <flux:button type="button" size="sm" wire:click="$set('recordingLineId', null)">Cancel</flux:button>
                                             </form>
                                             @error('customerNumber') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
                                             @error('paymentReference') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                                            @error('differentReason') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                                            @unless ($sameMoney)
+                                                @error('sameMoney') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                                            @endunless
                                         @else
                                             <flux:button size="sm" wire:click="startRecording({{ $line['id'] }})">Record as a customer payment</flux:button>
                                         @endif
@@ -412,7 +484,7 @@ new class extends Component
                                     <td data-label="Recorded">{{ $pair['item']['label'] }} · {{ \Carbon\Carbon::parse($pair['item']['date'])->format('j M Y') }}</td>
                                     <td data-label="Amount" class="text-right"><x-ui.money :amount="$pair['line']['amount']" /></td>
                                     <td data-label="Why not certain" class="whitespace-normal">{{ $pair['note'] }}</td>
-                                    <td data-label="Action"><flux:button size="sm" wire:click="confirmMatch({{ $pair['line']['id'] }}, '{{ $pair['item']['type'] }}', {{ $pair['item']['id'] }})">Confirm match</flux:button></td>
+                                    <td data-label="Action"><flux:button size="sm" wire:click="reviewMatch({{ $pair['line']['id'] }}, '{{ $pair['item']['type'] }}', {{ $pair['item']['id'] }})">Confirm match</flux:button></td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -425,6 +497,9 @@ new class extends Component
             @if ($report[$key] !== [])
                 <section class="space-y-2">
                     <flux:heading level="2" size="lg">{{ $heading }} ({{ count($report[$key]) }})</flux:heading>
+                    @if ($key === 'interest')
+                        <flux:text>Credits taken for the bank's interest: the description starts with the bank's interest wording and the amount is under <x-ui.money :amount="StatementFormats::interestMax()" whole />. They are not matched to deposits or payments. Any other credit is listed under "On the statement, not recorded".</flux:text>
+                    @endif
                     <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
                         <table class="ba-table ba-table-stack w-full text-sm">
                             <thead><tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col" class="text-right">Amount</th>@if ($key !== 'interest')<th scope="col">Expense</th>@endif</tr></thead>
@@ -477,6 +552,24 @@ new class extends Component
         @if ($recording && $recordingCustomer)
             <p>Record <x-ui.money :amount="(string) $recording->amount" /> paid into the bank on {{ $recording->posted_on->format('j M Y') }} as a bank payment by {{ $recordingCustomer->customer_number }} {{ $recordingCustomer->name }}, reference {{ $paymentReference }}.</p>
             <p>It is applied to their account like any payment, and the line is marked as recorded.</p>
+            @if ($needsApproval)
+                <p>It is <x-ui.money :amount="(string) config('billing.approval_threshold', '5000')" whole /> or more, so it goes to the other administrator to approve first (see Approvals). Nothing is recorded until they do.</p>
+            @endif
+            @if ($recordAnyway && trim($differentReason) !== '')
+                <p>Recorded anyway as a different payment: {{ $differentReason }}</p>
+            @endif
+        @endif
+    </x-ui.confirm>
+
+    <x-ui.confirm name="confirm-match" title="Confirm this match?" action="confirmMatch" confirm-label="Confirm match">
+        @if ($matchLine)
+            <p>Statement line: {{ $matchLine->account?->name }}, {{ $matchLine->posted_on->format('j M Y') }}, <x-ui.money :amount="(string) $matchLine->amount" />, {{ $matchLine->description }}{{ $matchLine->reference ? ' · reference '.$matchLine->reference : '' }}.</p>
+            @if ($matchPayment)
+                <p>Recorded: bank payment {{ $matchPayment->payment_number }} by {{ $matchPayment->customer?->customer_number }} {{ $matchPayment->customer?->name }}, <x-ui.money :amount="(string) $matchPayment->amount" /> on {{ $matchPayment->paid_at->timezone(BusinessDate::timezone())->format('j M Y') }}, reference {{ $matchPayment->transaction_reference ?: '(none)' }}.</p>
+            @elseif ($matchDeposit)
+                <p>Recorded: cash deposit, slip {{ $matchDeposit->bank_reference }}, <x-ui.money :amount="(string) $matchDeposit->amount" /> on {{ \Carbon\Carbon::parse($matchDeposit->deposited_on)->format('j M Y') }}.</p>
+            @endif
+            <p>Confirm only if they are the same money. You can take it back later.</p>
         @endif
     </x-ui.confirm>
 </div>

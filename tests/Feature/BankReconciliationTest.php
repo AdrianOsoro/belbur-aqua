@@ -2,14 +2,19 @@
 
 use App\Bank\BankReconciliation;
 use App\Bank\BankStatementReader;
+use App\Bank\StatementFormats;
+use App\Models\Activity;
+use App\Models\ApprovalRequest;
 use App\Models\BankStatementLine;
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\User;
 use App\Queries\ReportWorkbooks;
+use App\Services\ApprovalService;
 use App\Services\BankStatementService;
 use App\Services\CashDepositService;
 use App\Services\ExpenseService;
+use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Support\Decimal;
 use App\Support\ReportXlsx;
@@ -255,8 +260,11 @@ it('confirms a suggested match from the page and takes it back', function () {
     $this->service->import($this->account, ($this->statement)([['18-11-2026', 'DIRECT DEPOSIT', 'ZZ99', '2000.00']]), $this->admin);
     $line = BankStatementLine::query()->sole();
 
+    // The payment's number, customer, date and reference are shown before the match is confirmed.
     Livewire::test('admin.reports.bank-statement')->set('month', '2026-11')->assertSee('To confirm (1)')
-        ->call('confirmMatch', $line->id, 'payment', $payment->id)->assertHasNoErrors()->assertDontSee('To confirm (1)')->assertSee('Take back')
+        ->call('reviewMatch', $line->id, 'payment', $payment->id)
+        ->assertSee('Recorded: bank payment '.$payment->payment_number.' by BK-4 Transfer Payer')->assertSee('on 18 Nov 2026, reference TRX-9')
+        ->call('confirmMatch')->assertHasNoErrors()->assertDontSee('To confirm (1)')->assertSee('Take back')
         ->call('unconfirm', $line->id)->assertSee('To confirm (1)');
 
     expect($line->fresh()->payment_id)->toBeNull();
@@ -284,4 +292,143 @@ it('offers the CSV\'s rows as an Excel workbook', function () {
     expect(ReportXlsx::workbook(ReportXlsx::spec($spec, $this->admin)))->toStartWith("PK\x03\x04");
     Livewire::test('admin.reports.bank-statement')->set('month', '2026-11')->assertSee('Download Excel')
         ->call('exportExcel')->assertFileDownloaded('bank-reconciliation-2026-11.xlsx');
+});
+
+it('sends recording a line at or above the approval threshold to the other administrator, holding the line until then', function () {
+    config(['billing.approval_threshold' => '1000.00']);
+    $other = User::factory()->create(['role' => 'ADMIN', 'active' => true, 'name' => 'Second Admin']);
+    $customer = Customer::create(['customer_number' => 'BK-5', 'name' => 'Large Payer', 'status' => 'ACTIVE']);
+    $this->service->import($this->account, ($this->statement)([['22-11-2026', 'RTGS FROM LARGE PAYER', 'FT55', '1500.00']]), $this->admin);
+    $line = BankStatementLine::query()->sole();
+
+    $request = $this->service->recordPayment($line->id, $customer, 'FT55', $this->admin);
+
+    expect($request)->toBeInstanceOf(ApprovalRequest::class)
+        ->and($request->only(['kind', 'status', 'customer_id', 'bank_statement_line_id', 'requested_by']))->toBe(['kind' => 'BANK_PAYMENT', 'status' => 'PENDING', 'customer_id' => $customer->id, 'bank_statement_line_id' => $line->id, 'requested_by' => $this->admin->id])
+        ->and(Payment::query()->count())->toBe(0);
+    // Held: no second request, no recording and no match while it waits.
+    expect(fn () => $this->service->recordPayment($line->id, $customer, 'FT55', $this->admin))->toThrow(ValidationException::class, 'Waiting for approval: Office Admin asked on')
+        ->and(fn () => $this->service->recordPayment($line->id, $customer, 'FT55', $other))->toThrow(ValidationException::class, 'Waiting for approval')
+        ->and(ApprovalRequest::query()->count())->toBe(1);
+    Livewire::test('admin.reports.bank-statement')->set('month', '2026-11')->assertSee('Waiting for approval: BK-5, asked by Office Admin. See Approvals.');
+    // The one who asked cannot approve it; the other administrator carries it out by approving.
+    expect(fn () => app(ApprovalService::class)->approve($request, $this->admin))->toThrow(ValidationException::class, 'the other administrator must approve it');
+    $done = app(ApprovalService::class)->approve($request, $other);
+    $payment = Payment::query()->sole();
+
+    expect($done->status)->toBe('APPROVED')->and($done->result)->toBe('Bank payment '.$payment->payment_number.' recorded from the statement line.')
+        ->and($payment->only(['method', 'transaction_reference', 'customer_id', 'recorded_by', 'operation_key']))->toBe(['method' => 'BANK', 'transaction_reference' => 'FT55', 'customer_id' => $customer->id, 'recorded_by' => $other->id, 'operation_key' => 'approval-'.$request->id])
+        ->and($line->fresh()->payment_id)->toBe($payment->id);
+});
+
+it('fails an approved bank payment whose line was matched meanwhile, and frees the line when a request is refused', function () {
+    config(['billing.approval_threshold' => '1000.00']);
+    $other = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
+    $customer = Customer::create(['customer_number' => 'BK-6', 'name' => 'Waiting Payer', 'status' => 'ACTIVE']);
+    $this->service->import($this->account, ($this->statement)([['20-11-2026', 'CASH DEPOSIT', '', '3000.00'], ['22-11-2026', 'RTGS FROM WAITING PAYER', 'FT66', '2500.00']]), $this->admin);
+    [$first, $second] = [BankStatementLine::query()->where('amount', '3000.00')->sole(), BankStatementLine::query()->where('amount', '2500.00')->sole()];
+
+    // Matched while the request waited (here straight in the table): approving re-checks the line, under lock.
+    $request = $this->service->recordPayment($first->id, $customer, 'DEP1', $this->admin);
+    $deposit = app(CashDepositService::class)->record(Carbon::parse('2026-11-20'), '3000', 'SLIP-1', $this->admin, null, true);
+    $first->update(['cash_deposit_id' => $deposit]);
+    $failed = app(ApprovalService::class)->approve($request, $other);
+    expect($failed->status)->toBe('FAILED')->and($failed->result)->toContain('already matched')->and(Payment::query()->count())->toBe(0);
+
+    // Refused: the line is free again, and with no other administrator it is recorded at once.
+    $request = $this->service->recordPayment($second->id, $customer, 'FT66', $this->admin);
+    app(ApprovalService::class)->reject($request, $other, 'Not this customer');
+    $other->update(['active' => false]);
+    $payment = $this->service->recordPayment($second->id, $customer, 'FT66', $this->admin);
+    expect($payment)->toBeInstanceOf(Payment::class)->and($second->fresh()->payment_id)->toBe($payment->id);
+
+    // A threshold of 0 switches second approval off.
+    $other->update(['active' => true]);
+    config(['billing.approval_threshold' => '0']);
+    $this->service->unconfirm($second->id, $this->admin);
+    app(PaymentReversalService::class)->reverse($payment, $this->admin, 'Recorded twice by mistake');
+    expect($this->service->recordPayment($second->id, $customer, 'FT66', $this->admin))->toBeInstanceOf(Payment::class);
+});
+
+it('confirms only a record of the same days that no other line holds', function () {
+    $customer = Customer::create(['customer_number' => 'BK-7', 'name' => 'Old Payer', 'status' => 'ACTIVE']);
+    $old = app(PaymentService::class)->recordAndAllocate($customer, null, '2000', 'BANK', Carbon::parse('2026-11-05 10:00', 'Africa/Nairobi'), $this->admin, 'TRX-OLD');
+    $near = app(PaymentService::class)->recordAndAllocate($customer, null, '2000', 'BANK', Carbon::parse('2026-11-17 10:00', 'Africa/Nairobi'), $this->admin, 'TRX-NEAR');
+    $this->service->import($this->account, ($this->statement)([['18-11-2026', 'DIRECT DEPOSIT', 'ZZ1', '2000.00'], ['19-11-2026', 'DIRECT DEPOSIT', 'ZZ2', '2000.00']]), $this->admin);
+    [$a, $b] = [BankStatementLine::query()->where('reference', 'ZZ1')->sole(), BankStatementLine::query()->where('reference', 'ZZ2')->sole()];
+
+    expect(fn () => $this->service->confirm($a->id, 'payment', $old->id, $this->admin))
+        ->toThrow(ValidationException::class, 'Payment '.$old->payment_number.' is dated 5 Nov 2026, 13 days from the line of 18 Nov 2026: only a record within 3 days of the line can be confirmed as its match.');
+    $this->service->confirm($a->id, 'payment', $near->id, $this->admin);
+    expect(fn () => $this->service->confirm($b->id, 'payment', $near->id, $this->admin))->toThrow(ValidationException::class, 'is already matched to another statement line');
+});
+
+it('will not record a line that recorded money may already be, unless staff say why it is a different payment', function () {
+    $customer = Customer::create(['customer_number' => 'BK-8', 'name' => 'Double Payer', 'status' => 'ACTIVE']);
+    $paid = app(PaymentService::class)->recordAndAllocate($customer, null, '2000', 'BANK', Carbon::parse('2026-11-18 10:00', 'Africa/Nairobi'), $this->admin, 'TRX-1');
+    $slip = app(CashDepositService::class)->record(Carbon::parse('2026-11-12'), '3000', 'SLIP-81', $this->admin, null, true);
+    $this->service->import($this->account, ($this->statement)([['18-11-2026', 'DIRECT DEPOSIT', 'ZZ99', '2000.00'], ['20-11-2026', 'CASH DEPOSIT', '', '3000.00']]), $this->admin);
+    [$suggested, $late] = [BankStatementLine::query()->where('amount', '2000.00')->sole(), BankStatementLine::query()->where('amount', '3000.00')->sole()];
+
+    // A suggested match of the same amount and days.
+    expect(fn () => $this->service->recordPayment($suggested->id, $customer, 'ZZ99', $this->admin))
+        ->toThrow(ValidationException::class, 'Check first: Bank payment '.$paid->payment_number.' (BK-8 Double Payer) of KES 2,000.00 on 18 Nov 2026 may be this same money: it is listed as this line\'s match.');
+    // A cash deposit of the same amount no line accounts for (8 days before the line).
+    expect(fn () => $this->service->recordPayment($late->id, $customer, 'DEP', $this->admin))
+        ->toThrow(ValidationException::class, 'Check first: Cash deposit SLIP-81 of KES 3,000.00 on 12 Nov 2026 may be this same money: no statement line accounts for it yet.');
+    expect(fn () => $this->service->recordPayment($late->id, $customer, 'DEP', $this->admin, 'other'))->toThrow(ValidationException::class, 'at least 10 characters')
+        ->and(Payment::query()->count())->toBe(1);
+
+    $payment = $this->service->recordPayment($late->id, $customer, 'DEP', $this->admin, 'Customer paid in cash at the branch, slip seen');
+    expect($payment->notes)->toContain('Recorded anyway as a different payment: Customer paid in cash at the branch, slip seen')
+        ->and(Activity::query()->where('action', 'bank line recorded anyway')->sole()->description)->toContain('Reason given: Customer paid in cash at the branch, slip seen');
+    expect($slip)->toBeInt();
+
+    // On the page: the possible duplicate is shown, and recording needs the box ticked and a reason.
+    $this->service->unconfirm($late->id, $this->admin);
+    app(PaymentReversalService::class)->reverse($payment, $this->admin, 'Testing the page again');
+    Livewire::test('admin.reports.bank-statement')->set('month', '2026-11')
+        ->call('startRecording', $late->id)->assertSee('Check first: Cash deposit SLIP-81')
+        ->set('customerNumber', 'BK-8')->set('paymentReference', 'DEP2')->call('reviewPayment')->assertHasErrors('sameMoney')
+        ->set('recordAnyway', true)->call('reviewPayment')->assertHasErrors('differentReason')
+        ->set('differentReason', 'A second payment the same week')->call('reviewPayment')->assertHasNoErrors()
+        ->assertSee('Recorded anyway as a different payment: A second payment the same week')
+        ->call('recordPayment')->assertHasNoErrors();
+    expect(Payment::query()->whereNull('reversed_at')->latest('id')->first()->notes)->toContain('A second payment the same week');
+});
+
+it('keeps each file\'s SHA-256 and refuses the very same file twice, but not a statement exported again', function () {
+    $import = $this->service->import($this->account, ($this->fixture)('equity'), $this->admin);
+
+    expect($import->sha256)->toBe(hash_file('sha256', BANK_FIXTURES.'equity.csv'));
+    expect(fn () => $this->service->import($this->account, ($this->fixture)('equity'), $this->admin))
+        ->toThrow(ValidationException::class, 'This exact file was already imported on 2 Dec 2026 into Equity current account (equity.csv), so nothing was imported again.');
+    // The same lines in another file (here: Windows line endings) still import, adding nothing twice.
+    $again = $this->service->import($this->account, ($this->upload)('equity.csv', str_replace("\n", "\r\n", (string) file_get_contents(BANK_FIXTURES.'equity.csv'))), $this->admin);
+    expect($again->lines_new)->toBe(0)->and(BankStatementLine::query()->count())->toBe(8);
+
+    Livewire::test('admin.reports.bank-statement')->assertSee('File SHA-256: '.$import->sha256)
+        ->set('statement', ($this->fixture)('equity'))->call('import')->assertHasErrors('statement');
+});
+
+it('takes a credit for interest only when it starts with the bank\'s interest wording and is small, and lists interest on its own', function () {
+    expect(StatementFormats::kind('41.10', 'INTEREST CREDIT'))->toBe('INTEREST')
+        ->and(StatementFormats::kind('12.00', 'Int Cr Nov 2026'))->toBe('INTEREST')
+        ->and(StatementFormats::kind('999.99', 'Credit interest'))->toBe('INTEREST')
+        ->and(StatementFormats::kind('1000.00', 'INTEREST CREDIT'))->toBe('CREDIT')
+        ->and(StatementFormats::kind('500.00', 'RTGS J OTIENO INTEREST ON LOAN'))->toBe('CREDIT')
+        ->and(StatementFormats::kind('-6.17', 'WITHHOLDING TAX ON INTEREST'))->toBe('CHARGE');
+    config(['bank.interest_max' => 5000]);
+    expect(StatementFormats::kind('4000.00', 'INTEREST CREDIT'))->toBe('INTEREST');
+    config(['bank.interest_max' => 1000]);
+
+    $this->service->import($this->account, ($this->statement)([
+        ['28-11-2026', 'RTGS J OTIENO INTEREST ON LOAN', 'FT9', '500.00'], ['29-11-2026', 'INTEREST CREDIT', '', '25000.00'], ['30-11-2026', 'INTEREST CREDIT', '', '41.10'],
+    ]), $this->admin);
+    $report = app(BankReconciliation::class)->period('2026-11-01', '2026-11-30');
+
+    expect(collect($report['not_recorded'])->pluck('amount')->all())->toBe(['500.00', '25000.00'])
+        ->and(collect($report['interest'])->pluck('amount')->all())->toBe(['41.10']);
+    Livewire::test('admin.reports.bank-statement')->set('month', '2026-11')
+        ->assertSee('Interest (1)')->assertSee('Credits taken for the bank\'s interest: the description starts with the bank\'s interest wording', false);
 });
