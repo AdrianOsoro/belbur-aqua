@@ -108,3 +108,20 @@ it('leaves re-reads to the admin when switched off', function () {
 
     expect(WorkOrder::query()->where('source', 'like', 'reread:bill:%')->count())->toBe(0);
 });
+
+it('leaves leaks to staff by default: the high bill is held for them, and the customer gets no leak text', function () {
+    // The owner's default (Dec 2026): staff decide first; the customer text is opt-in in Settings.
+    expect((require base_path('config/sms.php'))['send']['leak_alert'])->toBeFalse();
+    config(['sms.send.leak_alert' => false]);
+    ($this->meter)('7', 70);   // 40 m³ against a usual 10
+    $this->actingAs($this->admin);
+
+    $held = SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')->get();
+    expect($held)->toHaveCount(1);
+    $row = collect(app(BillTextInbox::class)->paginate()->items())->first();
+    expect($row)->not->toBeNull();
+
+    app(Messenger::class)->release($held);
+
+    expect(SmsMessage::query()->where('kind', 'leak_alert')->count())->toBe(0);
+});

@@ -83,7 +83,9 @@ return [
         'arrangement_agreed' => (bool) env('SMS_SEND_ARRANGEMENT_AGREED', true),
         'interruption_notice' => (bool) env('SMS_SEND_INTERRUPTION_NOTICE', true),
         'missed_reading' => (bool) env('SMS_SEND_MISSED_READING', true),
-        'leak_alert' => (bool) env('SMS_SEND_LEAK_ALERT', true),
+        // Off by default (owner, Dec 2026): staff decide first. A bill with use far above usual has its text held
+        // in Bill texts to approve with the reason (and ranked by bill-review when installed), so staff can call.
+        'leak_alert' => (bool) env('SMS_SEND_LEAK_ALERT', false),
         'supply_restored' => (bool) env('SMS_SEND_SUPPLY_RESTORED', true),
         'instalment_reminder' => (bool) env('SMS_SEND_INSTALMENT_REMINDER', true),
     ],
