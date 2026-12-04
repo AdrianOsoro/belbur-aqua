@@ -18,6 +18,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -44,12 +45,13 @@ beforeEach(function () {
         return $customer;
     };
     $this->alice = ($this->makeCustomer)('10427');
-    $this->token = str_repeat('s', 40);
+    $this->token = str_repeat('s', 40); // the C2B callbacks' token
+    $this->stkToken = str_repeat('k', 40); // the prompt results' own token
     $this->switchOn = function (): void {
         config([
             'mpesa.environment' => 'sandbox', 'mpesa.consumer_key' => 'sandbox-key', 'mpesa.consumer_secret' => 'sandbox-secret',
             'mpesa.c2b.callback_token' => $this->token, 'mpesa.c2b.auto_record' => true,
-            'mpesa.stk' => array_replace(config('mpesa.stk'), ['enabled' => true, 'shortcode' => SANDBOX_SHORTCODE, 'passkey' => SANDBOX_PASSKEY, 'callback_url' => null, 'allowed_ips' => []]),
+            'mpesa.stk' => array_replace(config('mpesa.stk'), ['enabled' => true, 'shortcode' => SANDBOX_SHORTCODE, 'passkey' => SANDBOX_PASSKEY, 'callback_token' => $this->stkToken, 'callback_url' => null, 'allowed_ips' => []]),
         ]);
     };
     $this->checkout = 'ws_CO_20112026090000123712345678';
@@ -71,7 +73,7 @@ beforeEach(function () {
     };
     $this->send = fn (string $amount = '800', ?Customer $customer = null): MpesaPrompt => app(PayPrompts::class)->send($customer ?? $this->alice, $amount, $this->admin);
     $this->callback = function (array $stkCallback, ?string $token = null) {
-        return $this->postJson(route('mpesa.stk.callback', ['token' => $token ?? $this->token]), ['Body' => ['stkCallback' => $stkCallback + ['MerchantRequestID' => '29115-34620561-1']]]);
+        return $this->postJson(route('mpesa.stk.callback', ['token' => $token ?? $this->stkToken]), ['Body' => ['stkCallback' => $stkCallback + ['MerchantRequestID' => '29115-34620561-1']]]);
     };
     $this->paid = fn (string $receipt = 'TKK7RT61SV', float|int $amount = 800, ?string $checkout = null): array => [
         'CheckoutRequestID' => $checkout ?? $this->checkout, 'ResultCode' => 0, 'ResultDesc' => 'The service request is processed successfully.',
@@ -84,7 +86,7 @@ beforeEach(function () {
 
 it('shows nothing and sends nothing without the Daraja settings', function () {
     // Switched on but no passkey: still off.
-    config(['mpesa.stk.enabled' => true, 'mpesa.consumer_key' => 'k', 'mpesa.consumer_secret' => 's', 'mpesa.c2b.callback_token' => $this->token]);
+    config(['mpesa.stk.enabled' => true, 'mpesa.consumer_key' => 'k', 'mpesa.consumer_secret' => 's', 'mpesa.stk.callback_token' => $this->stkToken]);
     Http::fake();
 
     expect(PayPrompts::available())->toBeFalse();
@@ -118,7 +120,7 @@ it('sends the prompt to the phone on file, for the balance, with the customer nu
             && $request['TransactionType'] === 'CustomerPayBillOnline' && $request['Amount'] === 800
             && $request['PartyA'] === '254712345678' && $request['PhoneNumber'] === '254712345678'
             && $request['AccountReference'] === '10427' && $request['TransactionDesc'] === 'Water bill'
-            && $request['CallBackURL'] === route('mpesa.stk.callback', ['token' => $this->token]);
+            && $request['CallBackURL'] === route('mpesa.stk.callback', ['token' => $this->stkToken]);
     });
 });
 
@@ -420,12 +422,16 @@ it('takes the query\'s answer: cancelled, or paid with the receipt still to come
     $this->travel(4)->minutes();
     $this->artisan('mpesa:check-prompts')->assertSuccessful();
     expect($paid->fresh())->status->toBe('PAID')->mpesa_transaction_id->toBeNull()->result_desc->toContain('recorded when the receipt arrives')
+        ->and($paid->fresh()->label())->toBe(['Paid, waiting for the M-Pesa receipt', 'amber'])
         ->and(Payment::query()->where('method', 'MPESA')->count())->toBe(0);
+    // Not shown as plainly "Paid" while no payment is linked.
+    Livewire::actingAs($this->admin)->test('admin.payments.mpesa')->assertSee('Paid, waiting for the M-Pesa receipt');
 
     // The callback with the receipt, late: still taken, and recorded.
     config(['mpesa.stk.allowed_ips' => ['127.0.0.1']]);
     ($this->callback)(($this->paid)('TKK7RT63CD', 800, 'ws_CO_SECOND'))->assertOk();
     expect($paid->fresh()->mpesa_receipt)->toBe('TKK7RT63CD')
+        ->and($paid->fresh()->label())->toBe(['Paid', 'green'])
         ->and(Payment::query()->where('transaction_reference', 'TKK7RT63CD')->count())->toBe(1);
 });
 
@@ -450,4 +456,132 @@ it('lets only administrators send prompts', function () {
     expect(fn () => app(PayPrompts::class)->send($this->alice, '800', $agent))->toThrow(AuthorizationException::class);
     Livewire::actingAs($agent)->test('admin.payments.mpesa-prompt', ['customerId' => $this->alice->id])->assertForbidden();
     expect(MpesaPrompt::count())->toBe(0);
+});
+
+it('takes prompt results only with their own token, never the C2B one', function () {
+    ($this->switchOn)();
+    ($this->fakeDaraja)();
+    ($this->send)();
+
+    // The C2B callbacks' token does not open the prompt result URL.
+    ($this->callback)(['CheckoutRequestID' => $this->checkout, 'ResultCode' => 1032, 'ResultDesc' => 'Request cancelled by user'], $this->token)->assertNotFound();
+    expect(MpesaPrompt::query()->sole()->status)->toBe('PENDING');
+
+    // Without a token of its own (or one too short to be a secret), prompts are off.
+    config(['mpesa.stk.callback_token' => null]);
+    expect(PayPrompts::available())->toBeFalse();
+    config(['mpesa.stk.callback_token' => str_repeat('k', 31)]);
+    expect(PayPrompts::available())->toBeFalse();
+    ($this->callback)(['CheckoutRequestID' => $this->checkout, 'ResultCode' => 1032], str_repeat('k', 31))->assertNotFound();
+});
+
+it('still takes the real "paid" result after a "cancelled" one posted first', function () {
+    // Results are not signed: a made-up "cancelled" sent first to a leaked URL must not shut out Safaricom's "paid".
+    ($this->switchOn)();
+    config(['mpesa.stk.allowed_ips' => ['127.0.0.1']]);
+    ($this->fakeDaraja)();
+    $prompt = ($this->send)();
+
+    ($this->callback)(['CheckoutRequestID' => $this->checkout, 'ResultCode' => 1032, 'ResultDesc' => 'Request cancelled by user'])->assertOk();
+    expect($prompt->fresh()->status)->toBe('CANCELLED');
+    ($this->callback)(($this->paid)())->assertOk();
+
+    expect($prompt->fresh())->status->toBe('PAID')->result_code->toBe('0')->mpesa_receipt->toBe('TKK7RT61SV')
+        ->and(Payment::query()->where('transaction_reference', 'TKK7RT61SV')->count())->toBe(1);
+});
+
+it('takes a "paid" result once, and a later "not paid" never undoes it', function () {
+    ($this->switchOn)();
+    config(['mpesa.stk.allowed_ips' => ['127.0.0.1']]);
+    ($this->fakeDaraja)();
+    $prompt = ($this->send)();
+
+    ($this->callback)(($this->paid)('TKK7RT61SV'))->assertOk();
+    // A second "paid" for the same prompt, even with another receipt, changes nothing.
+    ($this->callback)(($this->paid)('TKK7RT69ZZ'))->assertOk();
+    // Nor does a "cancelled" after it.
+    ($this->callback)(['CheckoutRequestID' => $this->checkout, 'ResultCode' => 1032, 'ResultDesc' => 'Request cancelled by user'])->assertOk();
+
+    expect($prompt->fresh())->status->toBe('PAID')->result_code->toBe('0')->mpesa_receipt->toBe('TKK7RT61SV')
+        ->and(MpesaTransaction::query()->pluck('trans_id')->all())->toBe(['TKK7RT61SV'])
+        ->and(Payment::query()->where('method', 'MPESA')->count())->toBe(1);
+});
+
+it('counts a prompt Safaricom gave no answer to, and warns staff it may still reach the phone', function () {
+    ($this->switchOn)();
+    // Read at request time (a second Http::fake for the same URL would never be used).
+    // First: connected, sent, and no answer within the timeout: Safaricom may have taken it.
+    $push = Http::failedConnection('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received');
+    Http::fake([
+        'sandbox.safaricom.co.ke/oauth/*' => Http::response(['access_token' => 'sandbox-token', 'expires_in' => '3599']),
+        'sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest' => function ($request) use (&$push) {
+            return $push($request);
+        },
+    ]);
+    $prompts = app(PayPrompts::class);
+
+    $prompt = ($this->send)();
+
+    expect($prompt->fresh())->status->toBe('FAILED')->unanswered_send->toBeTrue()->checkout_request_id->toBeNull()
+        ->result_desc->toBe(PayPrompts::UNANSWERED_SEND)
+        ->and($prompt->fresh()->label())->toBe(['No answer from M-Pesa', 'amber'])
+        ->and($prompts->sentToday($this->alice))->toBe(1)
+        ->and($prompts->refusal($this->alice))->toContain('less than 2 minutes ago');
+    Livewire::actingAs($this->admin)->test('admin.payments.mpesa-prompt', ['customerId' => $this->alice->id])
+        ->assertSee('the customer may still get this prompt on their phone. Check with them before sending another.');
+
+    // Never connected at all: certainly not sent, so it does not count.
+    $this->travel(3)->minutes();
+    $push = Http::failedConnection();
+    $notSent = ($this->send)();
+    expect($notSent->fresh())->status->toBe('FAILED')->unanswered_send->toBeFalse()->result_desc->toStartWith('Not sent: Could not reach M-Pesa')
+        ->and($prompts->sentToday($this->alice))->toBe(1);
+
+    // Two unanswered make three with one that was answered: the day's limit.
+    $this->travel(3)->minutes();
+    $push = fn () => Http::response(['errorMessage' => 'Gateway timeout'], 504);
+    expect(($this->send)()->fresh()->unanswered_send)->toBeTrue();
+    $this->travel(3)->minutes();
+    MpesaPrompt::query()->create(['customer_id' => $this->alice->id, 'amount' => '100.00', 'phone' => '254712345678', 'account_reference' => '10427', 'status' => 'CANCELLED', 'checkout_request_id' => 'ws_CO_X']);
+    expect($prompts->refusal($this->alice))->toBe('3 prompts have already been sent to this customer today. Try again tomorrow.');
+});
+
+it('treats a prompt left half-sent by a stopped server as one with no answer', function () {
+    ($this->switchOn)();
+    ($this->fakeDaraja)();
+    $prompt = MpesaPrompt::query()->create(['customer_id' => $this->alice->id, 'amount' => '800.00', 'phone' => '254712345678', 'account_reference' => '10427', 'status' => 'PENDING']);
+
+    $this->travel(11)->minutes();
+    $this->artisan('mpesa:check-prompts')->assertSuccessful();
+
+    expect($prompt->fresh())->status->toBe('FAILED')->unanswered_send->toBeTrue()
+        ->and(app(PayPrompts::class)->sentToday($this->alice))->toBe(1);
+});
+
+it('logs a refused result without the payer\'s details or anything unbounded', function () {
+    ($this->switchOn)();
+    config(['mpesa.c2b.enabled' => true]);
+    ($this->fakeDaraja)();
+    ($this->send)();
+    $logged = [];
+    Log::listen(function ($message) use (&$logged) {
+        $logged[] = [$message->message, $message->context];
+    });
+
+    // Malformed (a receipt that is not one), with the payer's phone number in it.
+    ($this->callback)(($this->paid)('bad'))->assertStatus(422);
+    // Unknown request, with a very long id.
+    ($this->callback)(['CheckoutRequestID' => str_repeat('A', 5000), 'ResultCode' => 1032])->assertNotFound();
+    // A C2B notification refused, with the payer's number and name.
+    $this->postJson(route('mpesa.c2b.confirmation', ['token' => $this->token]), [
+        'TransactionType' => 'Pay Bill', 'TransID' => str_repeat('T', 500), 'TransTime' => 'not a time', 'TransAmount' => '800.00',
+        'BusinessShortCode' => SANDBOX_SHORTCODE, 'BillRefNumber' => '10427', 'MSISDN' => '254712345678', 'FirstName' => 'PAYER',
+    ])->assertStatus(422);
+
+    expect($logged)->toHaveCount(3)
+        ->and($logged[0])->toBe(['Rejected M-Pesa prompt result.', ['checkout' => $this->checkout, 'result_code' => '0', 'errors' => ['payload']]])
+        ->and($logged[1])->toBe(['M-Pesa prompt result for a request this app did not send.', ['checkout' => str_repeat('A', 64), 'result_code' => '1032']])
+        ->and($logged[2][0])->toBe('Rejected M-Pesa notification.')
+        ->and($logged[2][1]['trans_id'])->toBe(str_repeat('T', 64))->and($logged[2][1]['bill_ref'])->toBe('10427')
+        ->and(json_encode($logged))->not->toContain('254712345678')->not->toContain('PAYER');
 });

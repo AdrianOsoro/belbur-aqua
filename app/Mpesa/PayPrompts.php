@@ -42,6 +42,9 @@ final class PayPrompts
 
     private const NO_ANSWER_CODES = ['1037', '1019'];
 
+    /** Shown to staff on a prompt Safaricom gave no answer to when it was sent. */
+    public const UNANSWERED_SEND = 'M-Pesa gave no answer when this was sent, so the customer may still get this prompt on their phone. Check with them before sending another.';
+
     public function __construct(private DarajaClient $daraja, private MpesaPayments $payments, private AccountService $accounts) {}
 
     /** Switched on and every setting present. Without them nothing about prompts is shown. */
@@ -50,13 +53,13 @@ final class PayPrompts
         return (bool) config('mpesa.stk.enabled')
             && filled(config('mpesa.consumer_key')) && filled(config('mpesa.consumer_secret'))
             && filled(config('mpesa.stk.passkey')) && preg_match('/\A\d{5,7}\z/', (string) config('mpesa.stk.shortcode')) === 1
-            && strlen((string) config('mpesa.c2b.callback_token')) >= 32;
+            && strlen((string) config('mpesa.stk.callback_token')) >= 32;
     }
 
     public function callbackUrl(): string
     {
         return filled(config('mpesa.stk.callback_url')) ? (string) config('mpesa.stk.callback_url')
-            : route('mpesa.stk.callback', ['token' => (string) config('mpesa.c2b.callback_token')]);
+            : route('mpesa.stk.callback', ['token' => (string) config('mpesa.stk.callback_token')]);
     }
 
     /** The customer's phone on file as Daraja takes it (2547XXXXXXXX), or null when it is not a Kenyan mobile. */
@@ -159,9 +162,15 @@ final class PayPrompts
         // Outside the transaction: the slot is held by the PENDING row while Safaricom answers.
         try {
             $reply = $this->daraja->stkPush($prompt->phone, $shillings, $prompt->account_reference, 'Water bill', $this->callbackUrl());
+        } catch (NoAnswerFromMpesa $exception) {
+            // Safaricom may have taken it, with no CheckoutRequestID to ask about it by: the phone may still show the
+            // prompt. It counts toward the day's limit (sentToday) and staff are warned, so the customer is not asked to
+            // pay twice. If they pay, the payment arrives by notification or statement under the customer number.
+            Log::warning('M-Pesa prompt sent, no answer.', ['prompt' => $prompt->id, 'error' => $exception->getMessage()]);
+            $prompt->update(['status' => MpesaPrompt::FAILED, 'unanswered_send' => true, 'result_desc' => self::UNANSWERED_SEND, 'resolved_at' => BusinessDate::instant(now())]);
+
+            return $prompt;
         } catch (Throwable $exception) {
-            // (If Safaricom took it but its answer was lost, the customer may still pay: that payment then arrives by
-            // notification or statement under the customer number, and is matched like any other.)
             Log::warning('M-Pesa prompt not sent.', ['prompt' => $prompt->id, 'error' => $exception->getMessage()]);
             $prompt->update(['status' => MpesaPrompt::FAILED, 'result_desc' => mb_substr('Not sent: '.$exception->getMessage(), 0, 500), 'resolved_at' => BusinessDate::instant(now())]);
 
@@ -198,10 +207,10 @@ final class PayPrompts
         if ($prompt === null) {
             throw new NotFoundHttpException('No prompt was sent with this CheckoutRequestID.');
         }
-        if ($prompt->callback_received_at !== null) {
+        $code = (string) $result['ResultCode'];
+        if (self::alreadyAnswered($prompt, $code)) {
             return $prompt; // a retry
         }
-        $code = (string) $result['ResultCode'];
         $paid = $code === '0' ? $this->paidDetails($result) : null;
         // Callbacks are not signed. Only a result from Safaricom's addresses (MPESA_STK_ALLOWED_IPS) is recorded with
         // nobody checking. Without the list, Safaricom's status query can confirm that the prompt was paid, but not the
@@ -224,23 +233,27 @@ final class PayPrompts
 
         return DB::transaction(function () use ($prompt, $code, $result, $paid, $fromAllowedAddress, $hold, $note): MpesaPrompt {
             $prompt = MpesaPrompt::query()->lockForUpdate()->findOrFail($prompt->id);
-            if ($prompt->callback_received_at !== null) {
+            if (self::alreadyAnswered($prompt, $code)) {
                 return $prompt; // the same retry at the same moment
+            }
+            if ($paid === null) {
+                // A late "not paid" never undoes a payment M-Pesa confirmed (by query or an earlier result).
+                if (in_array($prompt->status, [MpesaPrompt::PENDING, MpesaPrompt::TIMED_OUT], true)) {
+                    $prompt->fill([
+                        'callback_received_at' => BusinessDate::instant(now()),
+                        'result_code' => mb_substr($code, 0, 20),
+                        'result_desc' => mb_substr((string) ($result['ResultDesc'] ?? ''), 0, 500) ?: null,
+                        'status' => self::statusFor($code), 'resolved_at' => BusinessDate::instant(now()),
+                    ])->save();
+                }
+
+                return $prompt;
             }
             $prompt->fill([
                 'callback_received_at' => BusinessDate::instant(now()),
                 'result_code' => mb_substr($code, 0, 20),
                 'result_desc' => mb_substr((string) ($result['ResultDesc'] ?? ''), 0, 500) ?: null,
             ]);
-            if ($paid === null) {
-                // A late "not paid" never undoes a payment M-Pesa confirmed by query.
-                if (in_array($prompt->status, [MpesaPrompt::PENDING, MpesaPrompt::TIMED_OUT], true)) {
-                    $prompt->fill(['status' => self::statusFor($code), 'resolved_at' => BusinessDate::instant(now())]);
-                }
-                $prompt->save();
-
-                return $prompt;
-            }
             $hold = Decimal::compare($paid['amount'], (string) $prompt->amount) !== 0
                 ? 'The prompt asked for KES '.Decimal::format((string) $prompt->amount).', but M-Pesa reports KES '.Decimal::format($paid['amount']).' paid. Check the receipt before recording it.'
                 : $hold;
@@ -297,20 +310,39 @@ final class PayPrompts
             ->where(fn ($q) => $q->whereNull('last_queried_at')->orWhere('last_queried_at', '<', BusinessDate::instant(now()->subMinutes(2))))
             ->orderBy('id')->limit(50)->get();
         $prompts->each(fn (MpesaPrompt $prompt) => $this->check($prompt));
-        // Never sent to Safaricom (the server stopped between saving and sending): nothing will ever answer.
+        // No CheckoutRequestID saved (the server stopped while sending): nothing will ever answer, and none can be asked about.
         MpesaPrompt::query()->where('status', MpesaPrompt::PENDING)->whereNull('checkout_request_id')
             ->where('created_at', '<', BusinessDate::instant(now()->subMinutes(10)))
-            ->update(['status' => MpesaPrompt::FAILED, 'result_desc' => 'Not sent: no answer from M-Pesa when it was sent.', 'resolved_at' => BusinessDate::instant(now()), 'updated_at' => BusinessDate::instant(now())]);
+            // The server may have stopped while Safaricom was taking it, so it is treated as one that got no answer.
+            ->update(['status' => MpesaPrompt::FAILED, 'unanswered_send' => true, 'result_desc' => self::UNANSWERED_SEND, 'resolved_at' => BusinessDate::instant(now()), 'updated_at' => BusinessDate::instant(now())]);
 
         return $prompts->count();
     }
 
-    /** Prompts that reached Safaricom today (Kenyan day). One that was never sent touched no phone, so it does not count. */
+    /**
+     * Prompts that reached Safaricom today (Kenyan day), or may have: those it gave no answer to count too. One that
+     * Safaricom refused touched no phone, so it does not count.
+     */
     public function sentToday(Customer $customer): int
     {
         return MpesaPrompt::query()->where('customer_id', $customer->id)
             ->where('created_at', '>=', BusinessDate::instant(BusinessDate::today()))
-            ->where(fn ($q) => $q->whereNotNull('checkout_request_id')->orWhere('status', MpesaPrompt::PENDING))->count();
+            ->where(fn ($q) => $q->whereNotNull('checkout_request_id')->orWhere('status', MpesaPrompt::PENDING)->orWhere('unanswered_send', true))->count();
+    }
+
+    /**
+     * Whether a result for this prompt was already dealt with, so this one changes nothing (a retry). A paid result
+     * is dealt with exactly once (it has its payment). A "not paid" result after any earlier result changes nothing.
+     * But a paid result after an earlier "not paid" one is still taken: results are not signed, and a made-up
+     * "cancelled" posted first must not shut out Safaricom's real "paid" (a late "not paid" never undoes paid).
+     */
+    private static function alreadyAnswered(MpesaPrompt $prompt, string $code): bool
+    {
+        if ($prompt->mpesa_transaction_id !== null) {
+            return true;
+        }
+
+        return $prompt->callback_received_at !== null && ($code !== '0' || $prompt->result_code === '0');
     }
 
     private static function statusFor(string $code): string

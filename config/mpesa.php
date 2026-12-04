@@ -31,7 +31,10 @@ return [
         // The Paybill the prompt pays (BusinessShortCode and PartyB): the shortcode above unless set.
         'shortcode' => env('MPESA_STK_SHORTCODE', env('MPESA_SHORTCODE', env('BILLING_MPESA_PAYBILL'))),
         'passkey' => env('MPESA_STK_PASSKEY'),
-        // Where Safaricom posts the result. Empty: this site's /mpesa/stk/{MPESA_CALLBACK_TOKEN}/callback (APP_URL).
+        // A long random secret (32+ characters) in the result URL, its own so a leaked C2B URL cannot post prompt
+        // results and the other way round.
+        'callback_token' => env('MPESA_STK_CALLBACK_TOKEN'),
+        // Where Safaricom posts the result. Empty: this site's /mpesa/stk/{MPESA_STK_CALLBACK_TOKEN}/callback (APP_URL).
         'callback_url' => env('MPESA_STK_CALLBACK_URL'),
         // Optional: only accept results from these addresses. Daraja callbacks are not signed; Safaricom's advice is to
         // allow only its callback addresses (ask Daraja support for the current list). Only with the list set are paid

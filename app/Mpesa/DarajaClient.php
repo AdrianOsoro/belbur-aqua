@@ -3,6 +3,7 @@
 namespace App\Mpesa;
 
 use App\Support\BusinessDate;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -123,7 +124,20 @@ final class DarajaClient
      */
     private function stkPost(string $path, array $body, bool $errorsToo = false): array
     {
-        $response = Http::withToken($this->token())->acceptJson()->timeout(30)->post($this->baseUrl().$path, $body);
+        $token = $this->token(); // first: a failure here certainly sent nothing
+        try {
+            // A short connect timeout tells "never reached Safaricom" apart from "reached it, but no answer came back".
+            $response = Http::withToken($token)->acceptJson()->connectTimeout(10)->timeout(30)->post($this->baseUrl().$path, $body);
+        } catch (ConnectionException $exception) {
+            if (preg_match('/cURL error (6|7):|cURL error 28: (Connection|Resolving) timed out|cURL error 28: Failed to connect/', $exception->getMessage()) === 1) {
+                throw new RuntimeException('Could not reach M-Pesa: '.mb_substr($exception->getMessage(), 0, 200), previous: $exception);
+            }
+            throw new NoAnswerFromMpesa('No answer from M-Pesa: '.mb_substr($exception->getMessage(), 0, 200), previous: $exception);
+        }
+        if (in_array($response->status(), [502, 504], true)) {
+            // A gateway timeout: the request may have been passed on before the gateway gave up.
+            throw new NoAnswerFromMpesa('No answer from M-Pesa (HTTP '.$response->status().').');
+        }
         $json = $response->json();
         if (! is_array($json) || (! $response->successful() && ! $errorsToo)) {
             // Daraja's error replies name the fault in errorMessage ("Bad Request - Invalid PhoneNumber").

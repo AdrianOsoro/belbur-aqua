@@ -33,6 +33,9 @@ return new class extends Migration
             $table->timestampTz('last_queried_at')->nullable();
             $table->unsignedSmallInteger('query_attempts')->default(0);
             $table->timestampTz('resolved_at')->nullable();
+            // Safaricom gave no answer when it was sent (timeout, dropped connection): it may still have reached the
+            // phone, so it counts toward the day's limit and staff are warned before sending another.
+            $table->boolean('unanswered_send')->default(false);
             $table->timestampsTz();
 
             $table->index(['customer_id', 'created_at']);

@@ -31,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $last_queried_at
  * @property int $query_attempts
  * @property Carbon|null $resolved_at
+ * @property bool $unanswered_send
  * @property Carbon $created_at
  */
 class MpesaPrompt extends Model
@@ -66,6 +67,7 @@ class MpesaPrompt extends Model
             'callback_received_at' => 'datetime',
             'last_queried_at' => 'datetime',
             'resolved_at' => 'datetime',
+            'unanswered_send' => 'boolean',
         ];
     }
 
@@ -85,6 +87,24 @@ class MpesaPrompt extends Model
     public function transaction(): BelongsTo
     {
         return $this->belongsTo(MpesaTransaction::class, 'mpesa_transaction_id');
+    }
+
+    /**
+     * Staff-facing label and badge colour of this prompt. Paid by Safaricom's status query alone, the payment is not
+     * recorded until its receipt arrives, so it does not say just "Paid" until a payment is linked.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public function label(): array
+    {
+        if ($this->status === self::PAID && $this->mpesa_transaction_id === null) {
+            return ['Paid, waiting for the M-Pesa receipt', 'amber'];
+        }
+        if ($this->status === self::FAILED && $this->unanswered_send) {
+            return ['No answer from M-Pesa', 'amber'];
+        }
+
+        return self::LABELS[$this->status];
     }
 
     /** The number as staff read it: 0712 345 678. */

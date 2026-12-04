@@ -70,6 +70,8 @@ new class extends Component
             'refusal' => PayPrompts::available() ? $prompts->refusal($customer) : null,
             'recent' => $recent,
             'waiting' => $recent->contains('status', MpesaPrompt::PENDING),
+            // The latest prompt, when Safaricom gave no answer to it in the last hour (staff are about to send another).
+            'unanswered' => ($latest = $recent->first()) !== null && $latest->unanswered_send && $latest->created_at->greaterThan(now()->subHour()) ? $latest : null,
         ];
     }
 };
@@ -91,6 +93,10 @@ new class extends Component
                     <div class="text-zinc-600">{{ $phone !== null ? 'To the phone on file: 0'.substr($phone, 3) : 'No Kenyan mobile number on file' }}</div>
                 </div>
 
+                {{-- The last prompt got no answer from Safaricom: it may still reach the phone, and a second one could be paid too. --}}
+                @if ($unanswered !== null)
+                    <x-ui.notice variant="warning">{{ \App\Mpesa\PayPrompts::UNANSWERED_SEND }}</x-ui.notice>
+                @endif
                 @if ($refusal !== null)
                     <x-ui.notice variant="warning">{{ $refusal }}</x-ui.notice>
                 @else
@@ -116,7 +122,7 @@ new class extends Component
                         <h3 class="text-sm font-semibold text-zinc-900">Prompts sent</h3>
                         <ul class="divide-y divide-line rounded-lg border border-line text-sm">
                             @foreach ($recent as $prompt)
-                                @php([$label, $color] = MpesaPrompt::LABELS[$prompt->status])
+                                @php([$label, $color] = $prompt->label())
                                 <li class="flex flex-wrap items-center justify-between gap-2 p-2" wire:key="prompt-{{ $prompt->id }}">
                                     <div class="min-w-0">
                                         <span class="font-medium text-zinc-900"><x-ui.money :amount="(string) $prompt->amount" /></span>
@@ -129,7 +135,7 @@ new class extends Component
                                                 default => 'waiting on the M-Pesa payments page to be recorded',
                                             } }}.</span>
                                         @elseif ($prompt->result_desc)
-                                            <span class="block text-xs text-zinc-600">{{ $prompt->result_desc }}</span>
+                                            <span @class(['block text-xs', 'font-medium text-amber-800' => $prompt->unanswered_send, 'text-zinc-600' => ! $prompt->unanswered_send])>{{ $prompt->result_desc }}</span>
                                         @endif
                                     </div>
                                     <div class="flex items-center gap-2">

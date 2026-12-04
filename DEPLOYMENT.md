@@ -383,6 +383,8 @@ MPESA_ALLOWED_IPS=...
 
 Matched payments are recorded automatically (*Settings → Automation*) **only when `MPESA_ALLOWED_IPS` is set**. With the URL token alone, anyone who saw the callback URL could post a payment that clears a debt and reconnects the water; until the list is set, matched payments wait on *M-Pesa payments* for an administrator.
 
+`MPESA_ALLOWED_IPS` and `MPESA_STK_ALLOWED_IPS` are matched against the address that connects to PHP (`REMOTE_ADDR`), never a forwarded header a caller could fake. That works with nginx on the same server passing requests straight to PHP. With a load balancer, CDN or other proxy in front, every call arrives from the proxy's address, so Safaricom's addresses never match and every callback is refused. **Never add the proxy's address to the list**: anyone on the internet could then post through the proxy and pass the check. With a proxy in front, leave the lists empty (payments then wait for an administrator) until the proxy itself is limited to Safaricom's addresses for these URLs.
+
 ```sh
 php artisan config:cache
 php artisan mpesa:register-urls      # tells Safaricom where to send each payment
@@ -391,7 +393,7 @@ php artisan mpesa:system-user        # the account automatic payments are record
 
 Then clear `BILLING_MPESA_ACCOUNT` so bills tell customers to use their customer number.
 
-**M-Pesa prompts (optional, off until set up).** With a Paybill of Belbur's own, staff can send a customer an "enter your M-Pesa PIN" prompt from the customer's page (*Send M-Pesa prompt*): Safaricom's M-Pesa Express, also called STK push or Lipa na M-Pesa Online. It goes only to the phone on file, for the balance (rounded up to whole shillings) or a smaller whole amount, with the customer number as the account. One prompt waits at a time per customer, at most `MPESA_STK_PER_CUSTOMER_PER_DAY` (3) a day, and not two within 2 minutes (M-Pesa refuses that itself). When the customer pays, Safaricom posts the result to `/mpesa/stk/<MPESA_CALLBACK_TOKEN>/callback` (no session; only results for prompts the app sent, each taken once) and the payment is filed and recorded like any other M-Pesa payment, under its receipt number, so the same receipt in a C2B notification or a statement is never recorded twice. *M-Pesa payments → Prompts sent* lists every prompt and what became of it. Prompts with no result are asked about every 2 minutes (`mpesa:check-prompts`, from 3 minutes after sending) and marked *No answer* after an hour.
+**M-Pesa prompts (optional, off until set up).** With a Paybill of Belbur's own, staff can send a customer an "enter your M-Pesa PIN" prompt from the customer's page (*Send M-Pesa prompt*): Safaricom's M-Pesa Express, also called STK push or Lipa na M-Pesa Online. It goes only to the phone on file, for the balance (rounded up to whole shillings) or a smaller whole amount, with the customer number as the account. One prompt waits at a time per customer, at most `MPESA_STK_PER_CUSTOMER_PER_DAY` (3) a day, and not two within 2 minutes (M-Pesa refuses that itself). When the customer pays, Safaricom posts the result to `/mpesa/stk/<MPESA_STK_CALLBACK_TOKEN>/callback` (no session; only results for prompts the app sent, each taken once) and the payment is filed and recorded like any other M-Pesa payment, under its receipt number, so the same receipt in a C2B notification or a statement is never recorded twice. *M-Pesa payments → Prompts sent* lists every prompt and what became of it. Prompts with no result are asked about every 2 minutes (`mpesa:check-prompts`, from 3 minutes after sending) and marked *No answer* after an hour. If Safaricom gives no answer when a prompt is sent (a timeout), the phone may still show it: it counts toward the day's limit, and the customer's page warns staff before they send another, so staff do not ask the customer to pay twice. A prompt Safaricom's status query says was paid shows *Paid, waiting for the M-Pesa receipt* until Safaricom's result with the receipt reaches the app; if it never does, the payment is recorded when the receipt arrives by notification or statement, under the customer number, and the prompt keeps that label.
 
 It does **not** work with KCB's Paybill (522533): Safaricom gives the M-Pesa Express passkey only to the owner of the shortcode, after approving the Daraja app for it (*Go Live* on developer.safaricom.co.ke, by the Paybill's M-Pesa business administrator). Then:
 
@@ -400,7 +402,7 @@ MPESA_ENVIRONMENT=production
 MPESA_SHORTCODE=<Belbur's own Paybill>
 MPESA_CONSUMER_KEY=...           # the production Daraja app
 MPESA_CONSUMER_SECRET=...
-MPESA_CALLBACK_TOKEN=...         # the same secret as the C2B URLs, 32+ characters
+MPESA_STK_CALLBACK_TOKEN=...     # its own random secret, 32+ characters, not the C2B one
 MPESA_STK_ENABLED=true
 MPESA_STK_PASSKEY=...            # emailed by Safaricom after go-live
 # MPESA_STK_ALLOWED_IPS=...      # Safaricom's callback addresses; defaults to MPESA_ALLOWED_IPS
