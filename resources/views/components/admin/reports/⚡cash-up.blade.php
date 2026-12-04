@@ -221,6 +221,7 @@ new class extends Component
         </form>
         {{-- The fields show their own errors; only the date (not a field here) needs one. --}}
         <flux:error name="depositDate" />
+        <flux:text>To check deposits against the bank's own record, import the statement on <a class="underline" href="{{ route('admin.reports.finance', ['tab' => 'bank']) }}" wire:navigate>Bank statement</a>.</flux:text>
     </section>
 
     <section class="space-y-2 border-t pt-4">

@@ -2,10 +2,12 @@
 
 namespace App\Queries;
 
+use App\Bank\BankReconciliation;
 use App\Models\ExpenseCategory;
 use App\Models\WasrebFigure;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 
 /**
@@ -154,6 +156,31 @@ final class ReportWorkbooks
             'sheets' => [['name' => 'Accounts '.$month->format('M Y'), 'columns' => [
                 ['header' => 'Date', 'type' => 'date'], self::text('Item'), self::money('Amount'),
             ], 'rows' => $rows]],
+        ];
+    }
+
+    /**
+     * A period's bank reconciliation (Financial reports → Bank statement), as its CSV.
+     *
+     * @param  array<string, mixed>  $report  from App\Bank\BankReconciliation::period()
+     * @return array{title: string, period: string, about: list<string>, sheets: list<array<string, mixed>>}
+     */
+    public function bankReconciliation(array $report): array
+    {
+        $period = CarbonImmutable::parse($report['from'])->format('j M Y').' to '.CarbonImmutable::parse($report['to'])->format('j M Y');
+
+        return [
+            'title' => 'Bank reconciliation, '.$period,
+            'period' => $period,
+            'about' => [
+                'Imported bank statements held against the cash deposits and bank payments recorded in the app, by statement date and recorded date.',
+                'Statement amounts: money in positive, money out negative. "Recorded, not on the statement" is worth a look: a deposit missing or short at the bank, or a slip typed wrongly.',
+                'Not totalled: the sections overlap (a matched row has both amounts).',
+            ],
+            'sheets' => [['name' => 'Bank reconciliation', 'columns' => [
+                self::text('Section'), ['header' => 'Statement date', 'type' => 'date'], self::text('Account'), self::text('Statement description'), self::text('Statement reference'), self::money('Statement amount'),
+                self::text('Recorded'), ['header' => 'Recorded date', 'type' => 'date'], self::text('Recorded reference'), self::money('Recorded amount'), self::text('Note'),
+            ], 'rows' => BankReconciliation::rows($report)]],
         ];
     }
 
