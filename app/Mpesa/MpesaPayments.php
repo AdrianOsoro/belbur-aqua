@@ -434,6 +434,40 @@ final class MpesaPayments
     }
 
     /**
+     * A payment made from a prompt this app sent (M-Pesa Express, App\Mpesa\PayPrompts): filed and recorded exactly
+     * like a payment notification, under its receipt. The same receipt arriving again (Safaricom's C2B notification,
+     * a statement upload) is recognised by trans_id and never recorded twice, whichever comes first.
+     *
+     * @param  bool  $record  whether a matched payment may be recorded straight away (the caller trusts the result)
+     * @param  string|null  $holdNote  set: filed, but held for an administrator with this note
+     * @param  string|null  $note  set: a matched payment that is not recorded straight away waits with this note
+     * @param  array<string, mixed>  $raw
+     */
+    public function receivePromptPayment(string $receipt, string $amount, CarbonImmutable $paidAt, string $account, ?string $payer, array $raw, bool $record, ?string $holdNote = null, ?string $note = null): MpesaTransaction
+    {
+        $existing = MpesaTransaction::query()->where('trans_id', $receipt)->first();
+        if ($existing !== null) {
+            return $this->flagConflictingAmount($existing, $amount, 'M-Pesa prompt result');
+        }
+        try {
+            $transaction = DB::transaction(fn () => $this->file('STK', $receipt, $amount, $paidAt, $account, $payer, $raw));
+        } catch (UniqueConstraintViolationException) {
+            return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // the C2B notification at the same moment
+        }
+        if ($holdNote !== null && $transaction->status === MpesaTransaction::MATCHED) {
+            $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => $holdNote]);
+        }
+        $system = $record && config('mpesa.c2b.auto_record') ? $this->systemUser() : null;
+        if ($transaction->status === MpesaTransaction::MATCHED && $system !== null) {
+            $transaction = $this->record($transaction, Customer::query()->findOrFail($transaction->customer_id), $system);
+        } elseif ($note !== null && $transaction->status === MpesaTransaction::MATCHED) {
+            $transaction->update(['note' => $note]);
+        }
+
+        return $transaction;
+    }
+
+    /**
      * Likely customers for a payment nobody could match: the payer's phone number first, then
      * customers whose name appears in the payer details. Suggestions only; never recorded automatically.
      *
@@ -715,7 +749,9 @@ final class MpesaPayments
                 $transaction->paid_at,
                 $actor,
                 $transaction->trans_id,
-                notes: trim('M-Pesa '.($transaction->source === 'C2B' ? 'payment notification' : 'statement').($transaction->payer ? ' · '.$transaction->payer : '').($transaction->account_reference ? ' · account '.$transaction->account_reference : '')),
+                notes: trim('M-Pesa '.match ($transaction->source) {
+                    'C2B' => 'payment notification', 'STK' => 'prompt sent from the app', default => 'statement'
+                }.($transaction->payer ? ' · '.$transaction->payer : '').($transaction->account_reference ? ' · account '.$transaction->account_reference : '')),
                 // The rest is keyed by how many payments the receipt ever had (a count that only grows): keyed by the
                 // live total, a rest after a reversal reused an earlier key and replayed that payment.
                 operationKey: $this->operationKey('mpesa:'.$transaction->trans_id.(($ever = self::paymentsEver($transaction->trans_id)) > 0 ? ':rest-after-'.$ever : '')),

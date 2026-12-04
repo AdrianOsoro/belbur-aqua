@@ -28,7 +28,12 @@ class MpesaCallbackController extends Controller
         try {
             $payments->receiveNotification($request->all());
         } catch (ValidationException $exception) {
-            Log::warning('Rejected M-Pesa notification.', ['payload' => $request->all()]);
+            // Never the payload: it holds the payer's phone number and name. Only bounded identifiers to find it by.
+            $short = fn (mixed $value): ?string => is_scalar($value) ? mb_substr((string) $value, 0, 64) : null;
+            Log::warning('Rejected M-Pesa notification.', [
+                'trans_id' => $short($request->input('TransID')), 'bill_ref' => $short($request->input('BillRefNumber')),
+                'errors' => array_keys($exception->errors()),
+            ]);
 
             return response()->json(['ResultCode' => 'C2B00016', 'ResultDesc' => 'Rejected'], 422);
         }
