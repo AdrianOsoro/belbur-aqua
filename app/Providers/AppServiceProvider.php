@@ -88,11 +88,25 @@ class AppServiceProvider extends ServiceProvider
 
         // Calls from outside services, each counted on its own (routes/web.php).
         // receipt-verify: the public receipt check (a person scanning receipts one by one never comes near it).
-        // statement-link: customers' own statement links (a customer opens theirs a few times; a guesser gets 20 a minute
-        // at 62^11 tokens).
-        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30, 'receipt-verify' => 60, 'statement-link' => 20] as $name => $perMinute) {
+        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30, 'receipt-verify' => 60] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)->by($name.'|'.$request->ip()));
         }
+        // Customers' own statement links (StatementLinkController). Many customers can share one address (a mobile
+        // carrier's NAT), so one customer opening theirs counts against the address and their own link, not against the
+        // others behind it. An address still gets at most 60 tries a minute in all: a guesser needs about 10^17 of them
+        // for an even chance at 62^11 tokens.
+        $statementToken = fn (Request $request): string => hash('sha256', (string) $request->route('token'));
+        RateLimiter::for('statement-link', fn (Request $request) => [
+            Limit::perMinute(60)->by('ip|'.$request->ip()),
+            Limit::perMinute(20)->by('ip-token|'.$request->ip().'|'.$statementToken($request)),
+        ]);
+        // The PDF runs the ledger and Typst: 3 a minute per link, whoever asks (the same PDF is kept for 2 minutes
+        // anyway); the overall cap on PDFs made is counted in the controller, for real links only, so guessers cannot
+        // use it up.
+        RateLimiter::for('statement-link-pdf', fn (Request $request) => [
+            Limit::perMinute(60)->by('ip|'.$request->ip()),
+            Limit::perMinute(3)->by('token|'.$statementToken($request)),
+        ]);
 
         // Business details, collection rules and message wording changed on Administration → Settings.
         Settings::flushDefaults();

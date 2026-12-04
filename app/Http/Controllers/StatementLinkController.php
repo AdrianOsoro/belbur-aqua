@@ -13,8 +13,10 @@ use App\Support\BusinessDate;
 use App\Support\PaymentInstructions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /**
  * A customer's own statement, opened from the link in their bill text (/s/<token>, StatementLinks): public, no login.
@@ -37,7 +39,7 @@ class StatementLinkController extends Controller
         if ($link === null) {
             return $this->notFound();
         }
-        $this->links->recordView($link, $request->ip(), 'page');
+        $this->links->recordView($link, $request->ip(), 'page', $request->userAgent());
         $customer = $link->customer()->firstOrFail();
 
         $statement = $documents->statement($customer);
@@ -65,24 +67,46 @@ class StatementLinkController extends Controller
         ]));
     }
 
-    /** The full statement as a PDF (made on the server by Typst), when Typst is installed. */
-    public function pdf(Request $request, string $token, StatementsPdf $pdf): Response|BinaryFileResponse
+    /**
+     * The full statement as a PDF (made on the server by Typst), when Typst is installed. The same PDF is kept for
+     * 2 minutes (per link and balance, so a new payment or bill shows at once), and at most 60 are made a minute in all.
+     */
+    public function pdf(Request $request, string $token, StatementsPdf $pdf, AccountService $accounts): Response
     {
         $link = $this->links->find($token);
         if ($link === null || ! $pdf->installed()) {
             return $this->notFound();
         }
-        $this->links->recordView($link, $request->ip(), 'pdf');
+        $this->links->recordView($link, $request->ip(), 'pdf', $request->userAgent());
         $customer = $link->customer()->firstOrFail();
 
-        $response = response()->download($pdf->forStatementLink($customer, self::phoneEnding($customer)),
-            'statement-'.Str::slug((string) $customer->customer_number).'.pdf', ['Content-Type' => 'application/pdf'])->deleteFileAfterSend();
-        foreach (self::HEADERS as $name => $value) {
-            $response->headers->set($name, $value);
+        $key = 'statement-link-pdf:'.$link->id.':'.$accounts->accountBalance($customer);
+        $bytes = Cache::get($key);
+        if (! is_string($bytes) || ($bytes = base64_decode($bytes, true)) === false) {
+            // Counted only when Typst runs for a real link: a guesser's wrong tokens never use it up.
+            if (RateLimiter::tooManyAttempts('statement-link-pdf-made', self::PDFS_PER_MINUTE)) {
+                return $this->secured(response('Many statements are being made right now. Please try again in a minute.', 429,
+                    ['Content-Type' => 'text/plain; charset=UTF-8', 'Retry-After' => '60']));
+            }
+            RateLimiter::hit('statement-link-pdf-made', 60);
+            $path = $pdf->forStatementLink($customer, self::phoneEnding($customer));
+            try {
+                $bytes = (string) file_get_contents($path);
+            } finally {
+                @unlink($path);
+            }
+            // Base64: the cache may be a database text column, which takes no raw bytes.
+            Cache::put($key, base64_encode($bytes), now()->addMinutes(2));
         }
 
-        return $response;
+        return $this->secured(response($bytes, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => HeaderUtils::makeDisposition(HeaderUtils::DISPOSITION_ATTACHMENT, 'statement-'.Str::slug((string) $customer->customer_number).'.pdf'),
+        ]));
     }
+
+    /** PDFs made from statement links in one minute, all links together: the server's share for Typst. */
+    private const PDFS_PER_MINUTE = 60;
 
     /** The last three digits of the customer's phone, for them to recognise; never the whole number. */
     public static function phoneEnding(Customer $customer): ?string

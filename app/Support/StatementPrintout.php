@@ -14,18 +14,23 @@ final class StatementPrintout
 {
     /**
      * @param  iterable<array{date: string, type: string, reference: string|null, connection: string|null, debit: string, credit: string, balance: string}>  $ledger  AccountService::fullLedger
+     * @param  bool  $forStatementLink  for the customer's own statement link (BillingDocuments::publicLabel/publicReference)
      * @return array{customer_name: string, customer_number: string, phone: string|null, balance: string, balance_word: string, entries: list<array{date: string, entry: string, connection: string|null, reference: string|null, charged: string|null, paid: string|null, balance: string}>}
      */
-    public static function of(Customer $customer, iterable $ledger, string $accountBalance): array
+    public static function of(Customer $customer, iterable $ledger, string $accountBalance, bool $forStatementLink = false): array
     {
+        // The customer's own link (anyone it reaches can read it): fixed labels and no staff-typed adjustment reference.
+        $label = $forStatementLink ? BillingDocuments::publicLabel(...) : BillingDocuments::customerLabel(...);
+        $reference = $forStatementLink ? BillingDocuments::publicReference(...)
+            : fn (string $type, ?string $reference): ?string => BillingDocuments::customerReference($reference);
         $money = fn (string $amount): string => 'KES '.Decimal::format($amount);
         $entries = [];
         foreach ($ledger as $entry) {
             $entries[] = [
                 'date' => Carbon::parse($entry['date'])->format('j M Y'),
-                'entry' => BillingDocuments::customerLabel($entry['type']),
+                'entry' => $label($entry['type']),
                 'connection' => $entry['connection'],
-                'reference' => BillingDocuments::customerReference($entry['reference'] ?? null),
+                'reference' => $reference($entry['type'], $entry['reference'] ?? null),
                 'charged' => Decimal::compare($entry['debit'], '0') > 0 ? $money($entry['debit']) : null,
                 'paid' => Decimal::compare($entry['credit'], '0') > 0 ? $money($entry['credit']) : null,
                 'balance' => Decimal::compare($entry['balance'], '0') < 0 ? $money(ltrim($entry['balance'], '-')).' credit' : $money($entry['balance']),

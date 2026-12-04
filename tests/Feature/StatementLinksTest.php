@@ -10,6 +10,8 @@ use App\Models\StatementLink;
 use App\Models\StatementLinkView;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Queries\BillingDocuments;
+use App\Services\AccountAdjustmentService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use App\Services\StatementLinks;
@@ -19,6 +21,7 @@ use App\Sms\MessageTemplate;
 use App\Sms\Messenger;
 use App\Support\Settings;
 use Carbon\Carbon;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
@@ -237,8 +240,19 @@ it('offers the PDF only when Typst is installed, with the first name and the pho
     expect($response->headers->get('content-type'))->toBe('application/pdf')
         ->and($response->headers->get('Cache-Control'))->toContain('no-store')
         ->and($response->headers->getCookies())->toBe([])
-        ->and(file_get_contents($response->getFile()->getPathname()))->toStartWith('%PDF')
+        ->and($response->headers->get('Content-Disposition'))->toContain('attachment')->toContain('.pdf')
+        ->and($response->getContent())->toStartWith('%PDF')
         ->and(StatementLinkView::query()->where('what', 'pdf')->count())->toBe(1);
+
+    // Kept for 2 minutes: asked again (from anywhere), Typst does not run again, until the balance changes.
+    $made = RateLimiter::attempts('statement-link-pdf-made');
+    expect($this->get('/s/'.$token.'/pdf', ['REMOTE_ADDR' => '197.248.10.21'])->assertOk()->getContent())->toBe($response->getContent())
+        ->and(RateLimiter::attempts('statement-link-pdf-made'))->toBe($made);
+    app(PaymentService::class)->recordAndAllocate($mary, null, '100.00', 'CASH', now(), $this->admin);
+    $this->travel(61)->seconds(); // (3 PDFs a minute per link)
+    $made = RateLimiter::attempts('statement-link-pdf-made');
+    $this->get('/s/'.$token.'/pdf', ['REMOTE_ADDR' => '197.248.10.22'])->assertOk();
+    expect(RateLimiter::attempts('statement-link-pdf-made'))->toBe($made + 1);
 });
 
 it('logs each opening with the time and a keyed hash of the address, never the address', function () {
@@ -299,11 +313,86 @@ it('limits how often one address can try links, right or wrong', function () {
     ($this->customer)('1', 'Mary Wanjiku', [12]);
     $token = StatementLink::query()->sole()->token;
 
-    foreach (range(1, 19) as $n) {
+    foreach (range(1, 59) as $n) {
         $this->get('/s/Wrong'.str_pad((string) $n, 6, '0', STR_PAD_LEFT))->assertNotFound();
     }
     $this->get('/s/'.$token)->assertOk();
     $this->get('/s/'.$token)->assertTooManyRequests();
+    $this->get('/s/Wrong999999')->assertTooManyRequests();
+});
+
+it('limits each link on its own address, so customers behind one address do not block each other', function () {
+    config(['sms.statement_links.enabled' => true]);
+    ($this->customer)('1', 'Mary Wanjiku', [12]);
+    ($this->customer)('2', 'Peter Otieno', [7]);
+    [$mary, $peter] = StatementLink::query()->orderBy('id')->pluck('token')->all();
+    $carrier = ['REMOTE_ADDR' => '105.160.1.1']; // a mobile carrier's NAT: many phones, one address
+
+    foreach (range(1, 20) as $n) {
+        $this->get('/s/'.$mary, $carrier)->assertOk();
+    }
+    $this->get('/s/'.$mary, $carrier)->assertTooManyRequests();
+    $this->get('/s/'.$peter, $carrier)->assertOk();
+    $this->get('/s/'.$mary, ['REMOTE_ADDR' => '197.248.10.20'])->assertOk();
+});
+
+it('limits the PDF to 3 a minute per link, from any address', function () {
+    // Without Typst every answer is "not found", but each is counted all the same.
+    config(['sms.statement_links.enabled' => true, 'billing.typst_binary' => '/nonexistent/typst']);
+    ($this->customer)('1', 'Mary Wanjiku', [12]);
+    ($this->customer)('2', 'Peter Otieno', [7]);
+    [$mary, $peter] = StatementLink::query()->orderBy('id')->pluck('token')->all();
+
+    foreach (['197.248.10.1', '197.248.10.2', '197.248.10.3'] as $ip) {
+        $this->get('/s/'.$mary.'/pdf', ['REMOTE_ADDR' => $ip])->assertNotFound();
+    }
+    $this->get('/s/'.$mary.'/pdf', ['REMOTE_ADDR' => '197.248.10.4'])->assertTooManyRequests();
+    $this->get('/s/'.$peter.'/pdf', ['REMOTE_ADDR' => '197.248.10.4'])->assertNotFound();
+    $this->get('/s/'.$mary, ['REMOTE_ADDR' => '197.248.10.4'])->assertOk(); // the page is counted apart
+});
+
+it('makes at most 60 statement PDFs a minute in all', function () {
+    config(['sms.statement_links.enabled' => true]);
+    ($this->customer)('1', 'Mary Wanjiku', [12]);
+    $token = StatementLink::query()->sole()->token;
+    $typst = getenv('TYPST_BINARY');
+    if ($typst === false || ! is_executable($typst)) {
+        $this->markTestSkipped('TYPST_BINARY is not set to an installed Typst.');
+    }
+    config(['billing.typst_binary' => $typst]);
+    foreach (range(1, 60) as $n) {
+        RateLimiter::hit('statement-link-pdf-made', 60);
+    }
+
+    $this->get('/s/'.$token.'/pdf')->assertTooManyRequests()->assertSee('Many statements are being made right now. Please try again in a minute.')
+        ->assertHeader('Retry-After', '60');
+});
+
+it('does not count link previews and robots as openings, and keeps openings for 12 months', function () {
+    config(['sms.statement_links.enabled' => true]);
+    ($this->customer)('1', 'Mary Wanjiku', [12]);
+    $link = StatementLink::query()->sole();
+
+    foreach (['WhatsApp/2.23.20.0 A', 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)', 'Twitterbot/1.0',
+        'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)', 'TelegramBot (like TwitterBot)',
+        'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'Mozilla/5.0 (compatible; bingbot/2.0)',
+        'SomeCrawler/1.0', 'Link Preview Fetcher'] as $robot) {
+        $this->get('/s/'.$link->token, ['HTTP_USER_AGENT' => $robot])->assertOk();
+    }
+    expect(StatementLinkView::query()->count())->toBe(0)->and($link->fresh()->opens)->toBe(0);
+
+    // A customer's phone, including one whose make ends in "bot".
+    $this->get('/s/'.$link->token, ['HTTP_USER_AGENT' => 'Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 Chrome/119.0 Mobile Safari/537.36'])->assertOk();
+    expect(StatementLinkView::query()->count())->toBe(1)->and($link->fresh()->opens)->toBe(1);
+
+    // The nightly housekeeping deletes openings older than 12 months, and only those.
+    StatementLinkView::query()->create(['statement_link_id' => $link->id, 'viewed_at' => now()->subMonths(13), 'ip_hash' => 'x', 'what' => 'page']);
+    StatementLinkView::query()->create(['statement_link_id' => $link->id, 'viewed_at' => now()->subMonths(11), 'ip_hash' => 'x', 'what' => 'page']);
+    $event = collect(app(Schedule::class)->events())->first(fn ($event) => $event->description === 'prune-statement-link-views');
+    expect($event)->not->toBeNull();
+    $event->run(app());
+    expect(StatementLinkView::query()->count())->toBe(2)
+        ->and(StatementLinkView::query()->where('viewed_at', '<', now()->subMonths(12))->exists())->toBeFalse();
 });
 
 it('makes tokens of 11 letters and digits that do not repeat', function () {
@@ -354,4 +443,27 @@ it('accepts {statement} in the bill and receipt texts only', function () {
 
     expect(fn () => Settings::save(['sms.templates.overdue_reminder' => 'Belbur Aqua: {name}, pay. {statement}'], $this->admin))
         ->toThrow(ValidationException::class);
+});
+
+it('shows adjustments by a fixed name only, never what staff typed, on the page and the PDF', function () {
+    config(['sms.statement_links.enabled' => true]);
+    $mary = ($this->customer)('1', 'Mary Wanjiku', [12]);
+    $adjustments = app(AccountAdjustmentService::class);
+    $adjustments->record($mary, 'DEBIT_ADJUSTMENT', '50.00', now(), $this->admin, 'Meter tampering fine per Otieno', reference: 'Fine - neighbour complained');
+    $adjustments->record($mary, 'CREDIT_ADJUSTMENT', '20.00', now(), $this->admin, 'Goodwill', reference: 'Per Office Wanjiru', category: 'WRITE_OFF');
+    $token = StatementLink::query()->sole()->token;
+
+    $this->get('/s/'.$token)->assertOk()->assertSee('Debit adjustment')->assertSee('Debt written off')
+        ->assertDontSee('neighbour')->assertDontSee('Office Wanjiru')->assertDontSee('Otieno')->assertDontSee('tampering');
+    $pdf = json_encode(app(StatementsPdf::class)->statementLinkData($mary, '001'));
+    expect($pdf)->toContain('Debit adjustment')->toContain('Debt written off')->not->toContain('neighbour')->not->toContain('Office Wanjiru');
+
+    // A kind of adjustment with no customer name yet is "Account adjustment", never its code.
+    expect(BillingDocuments::publicLabel('SOMETHING_NEW'))->toBe('Account adjustment')
+        ->and(BillingDocuments::publicReference('SOMETHING_NEW', 'typed by staff'))->toBeNull()
+        ->and(BillingDocuments::publicReference('PAYMENT', 'UKS7Q2B9XZ'))->toBe('UKS7Q2B9XZ');
+
+    // The staff statement still shows the reference.
+    $staff = json_encode(app(StatementsPdf::class)->data([$mary->id], 'Statement'));
+    expect($staff)->toContain('Fine - neighbour complained');
 });

@@ -146,13 +146,38 @@ class StatementLinks
         return $link->phone === self::phoneKey($customer->phone);
     }
 
-    /** Record one opening: when, a keyed hash of the address, and what was opened. */
-    public function recordView(StatementLink $link, ?string $ip, string $what): void
+    /**
+     * Record one opening: when, a keyed hash of the address, and what was opened. Not when a link preview or another
+     * robot fetched it (WhatsApp, Facebook, Telegram and the like fetch every link sent in a chat): that is no customer
+     * opening it.
+     */
+    public function recordView(StatementLink $link, ?string $ip, string $what, ?string $userAgent = null): void
     {
+        if (self::isRobot($userAgent)) {
+            return;
+        }
         $now = BusinessDate::instant(now());
         StatementLinkView::query()->create(['statement_link_id' => $link->id, 'viewed_at' => $now, 'ip_hash' => self::ipHash($ip), 'what' => $what]);
         // A query update: not the activity log, and no read-modify-write race on the count.
         StatementLink::query()->whereKey($link->id)->update(['last_opened_at' => $now, 'opens' => DB::raw('opens + 1')]);
+    }
+
+    /**
+     * A link preview or crawler, by its user agent: the common ones by name, the rest by "bot" as a word or before a
+     * version ("bingbot/2.0"; not a phone named "Cubot"), "crawler", "spider" or "preview".
+     */
+    public static function isRobot(?string $userAgent): bool
+    {
+        return $userAgent !== null && preg_match('/WhatsApp|facebookexternalhit|facebot|Twitterbot|Slackbot|TelegramBot|Googlebot|Discordbot|LinkedInBot|SkypeUriPreview|\bbot\b|[a-z]bot\/|crawler|spider|preview/i', $userAgent) === 1;
+    }
+
+    /** Openings kept this long, for staff to see a link is used; older ones are deleted (statement-links:prune-views). */
+    public const VIEWS_KEPT_MONTHS = 12;
+
+    /** Delete openings older than VIEWS_KEPT_MONTHS. Returns how many. */
+    public function pruneViews(): int
+    {
+        return StatementLinkView::query()->where('viewed_at', '<', BusinessDate::instant(now()->subMonths(self::VIEWS_KEPT_MONTHS)))->delete();
     }
 
     /** The same address gives the same hash (so repeat visits and many places show), but the address is not kept. */

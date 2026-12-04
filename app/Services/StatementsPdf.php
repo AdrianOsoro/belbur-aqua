@@ -66,13 +66,12 @@ final class StatementsPdf
      */
     public function statementLinkData(Customer $customer, ?string $phoneEnding): array
     {
-        $data = $this->data([$customer->id], 'Account statement · '.$customer->customer_number);
-        foreach (array_keys($data['statements']) as $index) {
-            $data['statements'][$index]['customer_name'] = CustomerNotifications::firstName($customer);
-            $data['statements'][$index]['phone'] = $phoneEnding !== null ? 'Phone ending '.$phoneEnding : null;
-        }
+        // Fixed labels only, no staff-typed adjustment references (StatementPrintout's $forStatementLink).
+        $statement = StatementPrintout::of($customer, $this->accounts->fullLedger($customer), $this->accounts->accountBalance($customer), forStatementLink: true);
+        $statement['customer_name'] = CustomerNotifications::firstName($customer);
+        $statement['phone'] = $phoneEnding !== null ? 'Phone ending '.$phoneEnding : null;
 
-        return $data;
+        return ['title' => 'Account statement · '.$customer->customer_number, 'as_at' => BusinessDate::today()->format('j M Y'), 'statements' => [$statement]];
     }
 
     /** The statement of every customer billed in $month (optionally one zone), in the order the bills go out. */

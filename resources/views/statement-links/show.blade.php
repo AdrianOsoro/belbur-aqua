@@ -101,10 +101,10 @@
                     <thead><tr><th>Date</th><th>Entry</th><th>Reference</th><th class="num">Charged</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead>
                     <tbody>
                         @foreach ($entries as $entry)
-                            @php($reference = \App\Queries\BillingDocuments::customerReference($entry['reference'] ?? null))
+                            @php($reference = \App\Queries\BillingDocuments::publicReference($entry['type'], $entry['reference'] ?? null))
                             <tr>
                                 <td data-label="Date" class="whitespace-nowrap"><strong>{{ \Illuminate\Support\Carbon::parse($entry['date'])->format('j M Y') }}</strong></td>
-                                <td data-label="Entry">{{ \App\Queries\BillingDocuments::customerLabel($entry['type']) }}</td>
+                                <td data-label="Entry">{{ \App\Queries\BillingDocuments::publicLabel($entry['type']) }}</td>
                                 <td data-label="Reference">{{ $reference ?? '-' }}</td>
                                 <td class="num" data-label="Charged">
                                     @if (\App\Support\Decimal::compare($entry['debit'], '0') > 0)
