@@ -76,7 +76,7 @@ composer audit
 
 | Document | What it covers |
 |---|---|
-| [DEPLOYMENT.md](DEPLOYMENT.md) | The production server (AWS EC2, Ubuntu), setup, backups and restore checks, going live |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | The production server (AWS Lightsail or EC2, Ubuntu), setup, backups and restore checks, going live |
 | [FINANCIAL-SAFETY.md](FINANCIAL-SAFETY.md) | Money arithmetic, locking, idempotency, authorization and errors |
 | [TESTING.md](TESTING.md) | Test databases, browser tests and CI |
 | [AUTOMATION.md](AUTOMATION.md) | What runs on its own (reading round, billing, reminders, reconnections) and the rules it follows |
