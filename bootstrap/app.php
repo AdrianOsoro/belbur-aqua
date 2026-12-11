@@ -22,6 +22,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // '*' trusts any caller's X-Forwarded-For; one server behind nginx should use 127.0.0.1.
         $middleware->replace(TrustProxies::class, App\Http\Middleware\TrustProxies::class);
 
+        // Only answer for APP_URL's host (and its subdomains). Without this, a request with a made-up Host header
+        // gets password-reset mails whose link points at that host, handing the reset token to whoever runs it.
+        // Laravel skips the check in local and testing.
+        $middleware->trustHosts();
+
         $middleware->web(append: [
             KeepOutOfSearchEngines::class,
             EnsureUserIsActive::class,

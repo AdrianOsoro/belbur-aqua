@@ -933,7 +933,9 @@ Schedule::command('collections:field-list')->dailyAt('09:30')->timezone(Business
 
 // Knowing when something breaks (App\Support\SystemHealth): heartbeats from the scheduler and the queue
 // worker, and a text to the staff alert phones (at most once a day for the same problems).
-Schedule::call(fn () => SystemHealth::beat('scheduler'))->everyFiveMinutes()->name('scheduler-heartbeat');
+// Even in maintenance mode: a long deploy (backup, npm build) otherwise left the scheduler looking stopped and
+// made deploy.sh's /up check fail after the site came back.
+Schedule::call(fn () => SystemHealth::beat('scheduler'))->everyFiveMinutes()->name('scheduler-heartbeat')->evenInMaintenanceMode();
 Schedule::job(new QueueHeartbeat)->everyFiveMinutes();
 Schedule::command('system:alert')->hourly()->between('7:00', '21:00')->timezone(BusinessDate::timezone())->withoutOverlapping(50);
 

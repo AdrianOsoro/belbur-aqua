@@ -3,6 +3,7 @@
 use App\Models\Customer;
 use App\Services\AccountService;
 use App\Support\Decimal;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -16,6 +17,7 @@ new class extends Component
 
     use WithPagination;
 
+    #[Locked]
     public int $customerId;
 
     /** @return array<string, mixed> */
