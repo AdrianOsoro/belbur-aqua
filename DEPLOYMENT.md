@@ -37,7 +37,7 @@ One fixed monthly price (the 2 GB plan: $12 a month in December 2026) that inclu
 
 More choice (Cape Town `af-south-1`, the closest AWS region to Kenya) at roughly twice the monthly cost for the same size.
 
-- **Type:** `t3.small` or `t4g.small` (2 GB, Graviton, about 20% cheaper; everything here runs on ARM); `t3.medium` beyond ~10,000 customers.
+- **Type:** `t3.small` (2 GB); `t3.medium` beyond ~10,000 customers. Not the ARM (Graviton) `t4g` types: the Rust tools and Typst are installed as x86_64 binaries and `deploy/fetch-rust-tools.sh` and `deploy/fetch-typst.sh` stop on any other machine.
 - **Storage:** 30 GB gp3 EBS, encrypted.
 - **Security group:** inbound 443 and 80 from anywhere; 22 only from your office IP. No database port open.
 - **Elastic IP** so the address survives a restart; point your domain's A record at it.
@@ -177,6 +177,7 @@ map $request_uri $belbur_loggable {
 
 server {
     listen 80;
+    listen [::]:80;
     server_name billing.example.co.ke;
     root /var/www/belbur-aqua/public;
     index index.php;
@@ -310,7 +311,7 @@ The restore check does **not** restore as the `postgres` superuser. The checksum
 
 **5. Try it now** rather than waiting for the night: `sudo -u belbur /opt/belbur-backup/belbur-backup.sh`, then `sudo /opt/belbur-backup/belbur-restore-check.sh`. Both appear on *Administration → Backups*. Failures also go to `/var/log/belbur-backup.log` and the system log (`journalctl -t belbur-backup`).
 
-**Restoring for real** (after data loss): stop the queue worker and put the app in maintenance mode, download the dump (`aws s3 cp s3://your-backup-bucket/db/<yyyy>/<mm>/belbur-<stamp>.dump .`), check it with `sha256sum -c`, restore into a new database (`sudo -u postgres createdb belbur_aqua_restored && sudo -u postgres pg_restore --no-owner -d belbur_aqua_restored belbur-<stamp>.dump`), check it, then point `DB_DATABASE` at it. Payments that arrived after the backup are still in the M-Pesa statement: import it to bring them back.
+**Restoring for real** (after data loss): stop the queue worker and put the app in maintenance mode, download the dump (`aws s3 cp s3://your-backup-bucket/db/<yyyy>/<mm>/belbur-<stamp>.dump .`), check it with `sha256sum -c`, restore into a new database owned by the app's role (`sudo -u postgres createdb -O belbur belbur_aqua_restored && sudo -u postgres pg_restore --no-owner --role=belbur -d belbur_aqua_restored belbur-<stamp>.dump`; without `-O` and `--role` every table belongs to `postgres` and the app gets *permission denied*), check it, point `DB_DATABASE` at it and run `php artisan config:cache`. On a new server, also bring back the files (meter photos, imports): `aws s3 sync s3://your-backup-bucket/files/ /var/www/belbur-aqua/storage/app/private/`, then give them to the app's user as in §4. Payments that arrived after the backup are still in the M-Pesa statement: import it to bring them back.
 
 Also keep a **whole-server copy** daily, for when the server itself is lost: on Lightsail, *automatic snapshots* (§1, the last 7 kept); on EC2, **EBS snapshots** via Amazon Data Lifecycle Manager, kept 14 days. To recover, create a new instance from the snapshot and move the static IP (Elastic IP) to it; then restore the newest nightly dump if the snapshot is older. With **Amazon RDS** instead of local PostgreSQL, RDS makes the database backups; keep the restore check, pointed at a snapshot restored to a scratch instance.
 
@@ -337,7 +338,7 @@ Once, as root, let `belbur` stop and start the worker (`sudo visudo -f /etc/sudo
 belbur ALL=(root) NOPASSWD: /usr/bin/supervisorctl stop belbur-queue, /usr/bin/supervisorctl start belbur-queue
 ```
 
-Deploy outside 01:30–02:30 (backup and data health scan) and 08:30–09:45 (the morning texts). While the site is down, text delivery reports and M-Pesa callbacks get 503 and are sent again by the provider.
+Deploy outside 01:30–02:30 (backup and data health scan) and 08:30–09:45 (the morning texts). While the site is down, text delivery reports and M-Pesa callbacks get 503. Don't count on Safaricom or Africa's Talking sending them again: after a deploy, import the day's M-Pesa statement so any payment that arrived meanwhile is recorded.
 
 ## 10. After every deploy, check
 
