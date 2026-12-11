@@ -87,6 +87,7 @@ as_postgres createdb --owner="$RESTORE_USER" "$SCRATCH_DB"
 # pg_trgm and btree_gist are "trusted" extensions, so the database owner may create them. plpgsql is built
 # in and owned by the superuser: its entries are left out, or a non-superuser restore stops on them.
 as_restorer pg_restore -l "$work/backup.dump" | grep -vE ' (EXTENSION|COMMENT) - (EXTENSION )?plpgsql' >"$work/restore.list"
+chown "$RESTORE_USER" "$work/restore.list"   # written by root under umask 077; pg_restore reads it as that user
 as_restorer pg_restore --no-owner --no-privileges --exit-on-error -L "$work/restore.list" -d "$SCRATCH_DB" "$work/backup.dump"
 
 step="comparing the restored data with the live database"
