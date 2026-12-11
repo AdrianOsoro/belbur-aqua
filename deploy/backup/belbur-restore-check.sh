@@ -21,6 +21,10 @@ source "$CONFIG"
 : "${BACKUP_BUCKET:?set BACKUP_BUCKET in $CONFIG}" "${DB_NAME:?set DB_NAME in $CONFIG}"
 SCRATCH_DB=belbur_restore_check
 RESTORE_USER=belbur_restore
+# ledger-seal, copied here by root (DEPLOYMENT.md §8), and the seals known not to match for a good reason (the
+# database was restored from a backup): "YYYY-MM-DD <root>" a line.
+SEAL_CHECKER=/opt/belbur-backup/ledger-seal
+SEALS_ACCEPTED=/etc/belbur-seals-accepted
 # Rows the live database had this long before the backup started must all be in the backup.
 # (A transaction still open when the dump began may commit just after, so recent rows are left out.)
 MARGIN_MINUTES=10
@@ -151,8 +155,25 @@ while read -r hash path; do
     files_hashed=$((files_hashed + 1))
 done < <(shuf -n 20 "$work/files.sha256")
 
+# The nightly seals of the money records against the copies the backups made of them, which this server cannot
+# delete: a night removed from the live database, or rewritten in it, no longer matches (ledger-seal verify). Run
+# from a root-owned copy and as the unprivileged login: the app's own bin/ can be changed by the app's user.
+seals="Nightly seals not checked: $SEAL_CHECKER is not installed."
+if [ -x "$SEAL_CHECKER" ]; then
+    step="checking the nightly seals of the money records"
+    sql "$DB_NAME" "SELECT json_build_object('format', 1, 'days', COALESCE(json_agg(json_build_object('sealed_on', sealed_on, 'root', root, 'changes', changes) ORDER BY sealed_on), '[]'::json)) FROM ledger_seal_days" > "$work/nights.json"
+    aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix seals/ --query 'Contents[].Key' --output text | tr '\t' '\n' > "$work/seals.txt"
+    sed -nE 's|^seals/([0-9]{4}-[0-9]{2}-[0-9]{2})-([0-9a-f]{64})$|\1 \2|p' "$work/seals.txt" > "$work/copies.txt"
+    cat "$SEALS_ACCEPTED" > "$work/accepted.txt" 2>/dev/null || : > "$work/accepted.txt"
+    chown "$RESTORE_USER" "$work/nights.json" "$work/copies.txt" "$work/accepted.txt"
+    if ! seals=$(as_restorer "$SEAL_CHECKER" verify "$work/nights.json" "$work/copies.txt" "$work/accepted.txt" 2>&1); then
+        step="checking the nightly seals of the money records: $(head -c 800 <<< "$seals" | tr '\n' ' ')"
+        false
+    fi
+fi
+
 trap - ERR
 counts=$(IFS=,; echo "${summary[*]}")
-detail="Restored $(basename "$key") (taken $taken): ${counts//,/, }. Newest payment: $latest_payment. Money adds up; $photos_checked newest meter photos found in the file backup; all $files_listed files in its manifest are in S3 and $files_hashed sampled files match their checksums."
+detail="Restored $(basename "$key") (taken $taken): ${counts//,/, }. Newest payment: $latest_payment. Money adds up; $photos_checked newest meter photos found in the file backup; all $files_listed files in its manifest are in S3 and $files_hashed sampled files match their checksums. $seals"
 echo "$(date -u +%FT%TZ) restore check OK: $detail"
 report OK "s3://$BACKUP_BUCKET/$key" "$detail"
