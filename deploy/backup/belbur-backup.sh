@@ -65,6 +65,21 @@ key="db/$(date -u +%Y/%m)/$name"
 aws s3 cp "$dump" "s3://$BACKUP_BUCKET/$key" --only-show-errors
 aws s3 cp "$dump.sha256" "s3://$BACKUP_BUCKET/$key.sha256" --only-show-errors
 
+step="copying the nightly seals to S3"
+# One small object a night, named by its date and root (ledger-seal): this server cannot delete or rename
+# one, so a night removed or rewritten in the database later no longer matches its copy (belbur-restore-check.sh).
+# list-objects-v2, not `s3 ls`, which fails when there are none yet.
+seal_copies="$LOCAL_DIR/seal-copies.txt"
+aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix seals/ --query 'Contents[].Key' --output text \
+    | tr '\t' '\n' | LC_ALL=C sort > "$seal_copies"
+psql --no-password -XAtq -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+    -c "SELECT 'seals/' || sealed_on || '-' || root FROM ledger_seal_days" | LC_ALL=C sort > "$seal_copies.wanted"
+LC_ALL=C comm -13 "$seal_copies" "$seal_copies.wanted" > "$seal_copies.new"
+while IFS= read -r seal; do
+    printf '%s\n' "$seal" | aws s3 cp - "s3://$BACKUP_BUCKET/$seal" --only-show-errors
+done < "$seal_copies.new"
+rm -f "$seal_copies" "$seal_copies.wanted" "$seal_copies.new"
+
 step="listing meter photos and import files with their checksums"
 # The manifest says which files this backup should have, so the weekly restore check can prove they are all
 # in S3 and unchanged (review item 14). Made before the upload: a file it lists is uploaded below.
