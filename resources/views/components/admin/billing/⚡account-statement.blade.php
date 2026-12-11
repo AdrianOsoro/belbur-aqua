@@ -23,6 +23,7 @@ new class extends Component
 
     use WithPagination;
 
+    #[Locked]
     public int $customerId;
 
     /**

@@ -4,6 +4,7 @@ use App\Models\Customer;
 use App\Services\AccountService;
 use App\Support\Decimal;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 new class extends Component
@@ -14,6 +15,7 @@ new class extends Component
         abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
     }
 
+    #[Locked]
     public int $customerId;
 
     /** Re-render the summary whenever an account adjustment is recorded. */

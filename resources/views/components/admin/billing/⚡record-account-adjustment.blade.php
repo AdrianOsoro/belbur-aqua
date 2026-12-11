@@ -22,6 +22,7 @@ new class extends Component
     #[Locked]
     public string $operationKey;
 
+    #[Locked]
     public int $customerId;
 
     public string $type = 'DEBIT_ADJUSTMENT';

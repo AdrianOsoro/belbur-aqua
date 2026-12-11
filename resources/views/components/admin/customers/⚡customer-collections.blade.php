@@ -21,6 +21,7 @@ use Livewire\Component;
  */
 new class extends Component
 {
+    #[Locked]
     public int $customerId;
 
     public string $planTotal = '';
