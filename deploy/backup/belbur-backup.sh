@@ -83,8 +83,8 @@ awk -F'\t' -v new="$listing.new" -v reused="$listing.reused" '
     { print > new }
 ' "$hash_cache" "$listing"
 touch "$listing.new" "$listing.reused"
-while IFS=$'\t' read -r path size mtime; do
-    printf '%s\t%s\t%s\t%s\n' "$path" "$size" "$mtime" "$(sha256sum -- "$FILES_DIR/$path" | cut -c1-64)"
+while IFS=$'\t' read -r path file_size mtime; do   # (not `size`: that is the dump's, reported at the end)
+    printf '%s\t%s\t%s\t%s\n' "$path" "$file_size" "$mtime" "$(sha256sum -- "$FILES_DIR/$path" | cut -c1-64)"
 done < "$listing.new" > "$listing.hashed"
 LC_ALL=C sort "$listing.reused" "$listing.hashed" > "$hash_cache.partial"
 mv "$hash_cache.partial" "$hash_cache"
