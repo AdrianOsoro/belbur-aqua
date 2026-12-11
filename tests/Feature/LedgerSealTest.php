@@ -91,6 +91,22 @@ it('finds a record changed directly in the database, and says so in the text and
         ->and(app(DataHealth::class)->get('ledger_changed_outside_app')->query()->pluck('reference')->all())->toBe(['bill:'.$this->bill->id]);
 });
 
+// ledger-seal reports a change once, so the latest night alone would drop it after a day.
+it('keeps showing a change made outside the app for 30 days, not only until the next seal', function () {
+    $seal = fn (string $on, array $findings) => DB::table('ledger_seal_days')->insert(['sealed_on' => $on, 'root' => str_repeat('a', 64),
+        'fingerprint' => 'AAAA-AAAA', 'changes' => '{}', 'findings' => json_encode($findings), 'records' => 1, 'chain_ok' => true, 'created_at' => now()]);
+    $shown = fn () => app(DataHealth::class)->get('ledger_changed_outside_app')->query()->pluck('reference')->all();
+    $seal('2026-11-12', [['key' => 'payment:7', 'kind' => 'changed', 'sealed_on' => '2026-11-01']]);
+    $seal('2026-11-13', []);
+
+    $this->travelTo(Carbon::parse('2026-11-14 09:00', 'Africa/Nairobi'));
+    expect($shown())->toBe(['payment:7']);
+    $this->travelTo(Carbon::parse('2026-12-11 09:00', 'Africa/Nairobi'));
+    expect($shown())->toBe(['payment:7']);
+    $this->travelTo(Carbon::parse('2026-12-12 09:00', 'Africa/Nairobi'));
+    expect($shown())->toBe([]);
+});
+
 it('finds a rewritten history, and the text says so', function () {
     ($this->binary)();
     ($this->night)('2026-11-12 23:30');
