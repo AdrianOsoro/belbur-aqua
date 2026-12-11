@@ -1,6 +1,6 @@
-# Deploying Belbur Aqua on AWS EC2 (Ubuntu)
+# Deploying Belbur Aqua on AWS (Lightsail or EC2, Ubuntu)
 
-A single Ubuntu 24.04 EC2 instance running nginx, PHP-FPM, PostgreSQL, a queue worker and the Laravel scheduler. Commands assume a deploy user called `belbur` and the app in `/var/www/belbur-aqua`.
+A single Ubuntu 24.04 server on **Amazon Lightsail** (the plan chosen for go-live) or **EC2**, running nginx, PHP-FPM, PostgreSQL, a queue worker and the Laravel scheduler. Commands assume a deploy user called `belbur` and the app in `/var/www/belbur-aqua`.
 
 ## What the app needs to run
 
@@ -14,10 +14,30 @@ A single Ubuntu 24.04 EC2 instance running nginx, PHP-FPM, PostgreSQL, a queue w
 
 If the queue worker or the scheduler is not running, nothing breaks loudly: imports stay queued, messages are not sent and the data health page goes stale. Check both after every deploy (section 10).
 
-## 1. Instance
+## 1. Server
 
 - **Image: Ubuntu 24.04 LTS**, chosen explicitly. Newer images (26.04) are offered as the default, but PHP 8.4 comes from the `ondrej/php` PPA (§2), which had no packages for 26.04 in November 2026; 26.04's own PHP is 8.5, which CI does not test. Check the PPA lists your release before choosing another.
-- **Type:** `t3.small` (2 GB) is enough for a few thousand customers; use `t3.medium` beyond ~10,000 or if PostgreSQL runs on the same box with heavy reports.
+- **Size:** 2 GB of memory is enough for a few thousand customers (300 customers use a small fraction of it); use 4 GB beyond ~10,000 or for heavy reports. The swap file in §2 is still needed.
+
+Everything else from §2 on is the same on both. Only this section, the backup credentials and the whole-server copies (§8) differ.
+
+### Lightsail (chosen for go-live)
+
+One fixed monthly price (the 2 GB plan: $12 a month in December 2026) that includes the disk, a static IP and 3 TB of data transfer.
+
+- **Create the instance:** platform **Linux**, **OS Only**, **Ubuntu 24** (24.04 LTS); networking **dual-stack** (IPv4 and IPv6); the **2 GB** general-purpose plan. **Region: Mumbai (`ap-south-1`)**, the nearest Lightsail region to Kenya (Lightsail has no Cape Town region). Under the SSH key pair choose **Upload key** (your own public key) or **Create custom key**; you sign in as `ubuntu`.
+- **Disk:** the plan's 60 GB system disk. Lightsail documents encryption at rest for *attached* disks and for snapshots ("encrypted at rest by default, using keys that Lightsail manages"), but not for the system disk. The S3 backups are encrypted (§8). If the live database must be encrypted at rest too, attach a Lightsail disk (*Storage → Create disk*, same Availability Zone) and keep PostgreSQL's data directory and `storage/app/private` on it.
+- **Static IP:** in the left menu, **Networking → Create static IP**, choosing the instance to attach it to (free while attached), so the address survives a stop and start. Point your domain's A record at it. Delete a static IP you stop using: an unattached one is charged.
+- **Firewall** (the instance's **Networking** tab): an OS-only instance starts with SSH 22 and HTTP 80 open to everyone, on both the **IPv4** and the **IPv6** firewall (they are separate lists). On **each**: add **HTTPS** 443, and edit SSH to **Restrict to IP address** with your office IP (IPv6 takes a CIDR range; or delete the IPv6 SSH rule). No database port. When restricting SSH, tick **Allow Lightsail browser SSH/RDP** only if you want to sign in from the Lightsail console.
+- **Automatic snapshots:** the instance's **Snapshots** tab → **Automatic snapshots** → on (daily; the latest seven are kept; $0.05 per GB-month). An attached disk is included in the instance's snapshots. This is the whole-server copy of §8.
+- **Bigger later:** take a snapshot, choose **Create new instance** from it on a larger plan (never a smaller one), then detach the static IP from the old instance and attach it to the new one. Snapshots can also be exported to EC2 in the same region (**Export to Amazon EC2**).
+- **The CPU is burstable:** fine for this app's short busy moments (a billing run, a PDF batch). If the **Metrics** tab's **CPU utilization** graph stays in the *burstable zone* for long periods, the instance runs out of burst capacity and slows to the *sustainable zone*: move to the next plan.
+
+### EC2 (alternative)
+
+More choice (Cape Town `af-south-1`, the closest AWS region to Kenya) at roughly twice the monthly cost for the same size.
+
+- **Type:** `t3.small` or `t4g.small` (2 GB, Graviton, about 20% cheaper; everything here runs on ARM); `t3.medium` beyond ~10,000 customers.
 - **Storage:** 30 GB gp3 EBS, encrypted.
 - **Security group:** inbound 443 and 80 from anywhere; 22 only from your office IP. No database port open.
 - **Elastic IP** so the address survives a restart; point your domain's A record at it.
@@ -248,7 +268,7 @@ Financial records must be recoverable. The backup is two shell scripts in `deplo
 | `belbur-backup.sh`: `pg_dump` of the database, checked and checksummed, plus meter photos and import files with a manifest of their checksums | nightly 01:30 | S3 bucket; last 3 nights also in `/var/backups/belbur` |
 | `belbur-restore-check.sh`: newest backup downloaded from S3, restored into a scratch database, row counts compared with the live database, its money checked (no payment or bill allocated beyond its amount), the 20 newest meter photos it refers to looked up in the file backup, every file in the backup's manifest looked up in S3, and 20 of them, chosen at random, downloaded and checked against their checksums | Sundays 03:30 | nothing kept; the scratch database is deleted |
 
-**1. S3 bucket.** Create a private bucket in the instance's region with *Block all public access*, *Versioning* on, default encryption (SSE-S3), and two lifecycle rules. **Prefix `db/`** (the nightly database dumps): expire current versions after 90 days and noncurrent versions after 30. **Prefix `files/`** (meter photos and import files): expire noncurrent versions after 30 days only, never current ones. The backup never deletes a photo (`aws s3 sync` without `--delete`) and the weekly restore check fails if any file its manifest lists is missing, so a bucket-wide 90-day expiry would delete photos that are still needed and fail that check every week. Give the instance's IAM role only this (no `s3:DeleteObject`, so a compromised server cannot erase the backups; versioning keeps anything overwritten):
+**1. S3 bucket.** Create a private bucket in the server's region (Mumbai, `ap-south-1`, for Lightsail) with *Block all public access*, *Versioning* on, default encryption (SSE-S3), and two lifecycle rules. **Prefix `db/`** (the nightly database dumps): expire current versions after 90 days and noncurrent versions after 30. **Prefix `files/`** (meter photos and import files): expire noncurrent versions after 30 days only, never current ones. The backup never deletes a photo (`aws s3 sync` without `--delete`) and the weekly restore check fails if any file its manifest lists is missing, so a bucket-wide 90-day expiry would delete photos that are still needed and fail that check every week. Use a regular S3 bucket, not a Lightsail bucket: the lifecycle rules and the IAM policy below are S3 features, and Lightsail buckets are a separate, deliberately minimal service. Give the server only this (no `s3:DeleteObject`, so a compromised server cannot erase the backups; versioning keeps anything overwritten):
 
 ```json
 {"Version": "2012-10-17", "Statement": [
@@ -256,6 +276,11 @@ Financial records must be recoverable. The backup is two shell scripts in `deplo
   {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::your-backup-bucket"}
 ]}
 ```
+
+How the server gets it:
+
+- **Lightsail:** an instance cannot take an EC2-style IAM role for your own S3 buckets (Lightsail's instance-to-bucket access covers only Lightsail buckets), so create an **IAM user** called `belbur-backup` with no console access, attach only the policy above, and create one access key (*Security credentials → Create access key → Application running outside AWS*). Put it in `/etc/belbur-backup.env` (step 3) as the three `export AWS_…` lines `backup.env.example` shows. That file is readable by root and `belbur` only. Delete the key and make a new one if the server is ever compromised or rebuilt.
+- **EC2:** attach the policy to the instance's **IAM role**; no key is stored on the server.
 
 **2. Read-only database role.** The backup never uses the app's password:
 
@@ -279,7 +304,7 @@ printf '/var/log/belbur-backup.log {\n  weekly\n  rotate 8\n  compress\n  missin
 
 Re-run the `install` lines for the scripts after a release that changes them.
 
-The restore check does **not** restore as the `postgres` superuser. The checksum is stored in the same bucket as the dump, so it only catches damage, not a dump replaced on purpose. The script therefore creates a system account and database role called `belbur_restore` with no special rights the first time it runs. That role owns the scratch database, restores the dump into it and counts the rows. A doctored dump then cannot run commands on the server. Anyone with the instance's S3 write access could still plant a bad backup, so keep that IAM role limited to the instance.
+The restore check does **not** restore as the `postgres` superuser. The checksum is stored in the same bucket as the dump, so it only catches damage, not a dump replaced on purpose. The script therefore creates a system account and database role called `belbur_restore` with no special rights the first time it runs. That role owns the scratch database, restores the dump into it and counts the rows. A doctored dump then cannot run commands on the server. Anyone with the server's S3 write access could still plant a bad backup, so use those credentials (the IAM user's key, or the instance role) for this server only.
 
 **4. Reporting.** Put a random secret of at least 32 characters (`openssl rand -hex 32`) in the app's `.env` as `BACKUP_REPORT_TOKEN`, run `php artisan config:cache`, and set `BACKUP_REPORT_URL=https://<your site>/backups/report/<that secret>` in `/etc/belbur-backup.env`.
 
@@ -287,7 +312,7 @@ The restore check does **not** restore as the `postgres` superuser. The checksum
 
 **Restoring for real** (after data loss): stop the queue worker and put the app in maintenance mode, download the dump (`aws s3 cp s3://your-backup-bucket/db/<yyyy>/<mm>/belbur-<stamp>.dump .`), check it with `sha256sum -c`, restore into a new database (`sudo -u postgres createdb belbur_aqua_restored && sudo -u postgres pg_restore --no-owner -d belbur_aqua_restored belbur-<stamp>.dump`), check it, then point `DB_DATABASE` at it. Payments that arrived after the backup are still in the M-Pesa statement: import it to bring them back.
 
-Also keep **EBS snapshots** of the volume daily via Amazon Data Lifecycle Manager, kept 14 days (a whole-server copy, for when the instance itself is lost). With **Amazon RDS** instead of local PostgreSQL, RDS makes the database backups; keep the restore check, pointed at a snapshot restored to a scratch instance.
+Also keep a **whole-server copy** daily, for when the server itself is lost: on Lightsail, *automatic snapshots* (§1, the last 7 kept); on EC2, **EBS snapshots** via Amazon Data Lifecycle Manager, kept 14 days. To recover, create a new instance from the snapshot and move the static IP (Elastic IP) to it; then restore the newest nightly dump if the snapshot is older. With **Amazon RDS** instead of local PostgreSQL, RDS makes the database backups; keep the restore check, pointed at a snapshot restored to a scratch instance.
 
 `storage/app/private` holds meter photos (`reading-photos`) and the original customer import files (`customer-imports`); both are only in this directory and the backups.
 
@@ -475,8 +500,10 @@ Staff who forget their password use **Forgot password?** on the sign-in page; th
 **With the domain's DNS in Route 53, one command does steps 1 to 3** (from a computer with the AWS CLI signed in as an administrator, `aws configure`):
 
 ```sh
-deploy/ses-setup.sh billing.example.co.ke --request-production
+AWS_REGION=ap-south-1 deploy/ses-setup.sh billing.example.co.ke --request-production   # Lightsail in Mumbai
 ```
+
+Without `AWS_REGION` it uses Ireland (`eu-west-1`); on EC2 use the server's region if SES is offered there.
 
 It creates the SES identity, adds the DKIM, MAIL FROM, SPF and DMARC records, waits for SES to verify the domain, creates an IAM user that may only send from it, and writes the `.env` lines (with the SMTP password) to `ses-smtp.env`, readable by you only and never committed. Copy them to the server's `.env`, run `php artisan config:cache`, delete the file, then do step 4. Run it again if verification is still pending: it picks up where it left off. By hand instead:
 
@@ -495,7 +522,7 @@ The other sections say how to do each step; this is the order, and what to do if
 **The week before**
 
 - [ ] Server built (§1–7). `/up` answers 200 once the cron line (§7) has run for a few minutes; until then it is 500, by design.
-- [ ] Backups tested by hand (§8, step 5): both runs show on *Administration → Backups*. EBS snapshots on.
+- [ ] Backups tested by hand (§8, step 5): both runs show on *Administration → Backups*. Daily snapshots on (Lightsail automatic snapshots, or EBS snapshots on EC2).
 - [ ] Outside uptime monitor on `/up` (§14). Staff alert phones set.
 - [ ] Each administrator has two-factor sign-in on and recovery codes saved (§15). Email works (§16, `mail:test`).
 - [ ] KCB has confirmed the till and the `#CUS…` reference, and a small test payment with it went through (§12).
