@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\DB;
  * Bills and tariffs as the bill checker (belbur-aqua-rust, crates/bill-checker) reads them, so it can work out
  * every bill again on its own and report any that BillingService::calculateForTariff() would not have made.
  *
- * Only what the calculation uses, and identifiers: no names, phone numbers or payments. Numbers are the
+ * Only what the calculation uses, and identifiers: no names or phone numbers, and of payments only the amounts
+ * that were on a reversed bill. Numbers are the
  * stored decimal strings ("12.0000", "150.00"), never floats, so nothing is rounded on the way out.
  *
  * Format 4 (format 3 had no levies; format 2 had no band_mode, minimum_charge, water_bands or minimum_top_up:
@@ -29,10 +30,16 @@ use Illuminate\Support\Facades\DB;
  *               levies ([{name, percent, amount}] or null), levies_total, total_charges,
  *               months_covered, issued_on, due_date, revised, previous_billing_period}],
  *    "connections": [{id, connected_at, first_meter: {installed_at, initial_reading_on, created_on}|null,
- *                     status_events: [{kind, date}]}]}
+ *                     status_events: [{kind, date}]}],
+ *    "reversals": [{id, bill_id, connection_id, meter_installation_id, billing_period, previous_reading, reading_value,
+ *                   bill: {the kept bill, as in bills}, paid: [amounts], released_amount}]}
  *
  * The connection history is what BillingService::monthsCovered() works from: the previous billing reading, the
  * first billable month (firstBillableMonth) and the months disconnected throughout.
+ *
+ * reversals: readings taken back with their bills (ReadingReversalService), so the checker can say when a bill still
+ * counts from one, or a reversed bill is back, and work each reversal out again: the kept bill, and the money it gave back. Optional, like each bill's meter_installation_id: a checker older
+ * than 0.5.0 ignores both, so the format stays 4.
  *
  * tariff_category is the connection's category now: a connection moved to another category after it was
  * billed shows up as "a different tariff was in force", which is worth a look but not necessarily wrong.
@@ -104,7 +111,8 @@ final class BillCheckExport
             ->selectRaw('EXISTS (SELECT 1 FROM bill_revisions v WHERE v.bill_id = bills.id) AS revised')
             // The connection's latest billing reading before this bill's month, on any of its meters (monthsCovered).
             ->selectRaw("(SELECT MAX(pr.billing_period) FROM meter_readings pr JOIN meter_installations pi ON pi.id = pr.meter_installation_id
-                WHERE pi.connection_id = bills.connection_id AND pr.reading_purpose = 'BILLING' AND pr.billing_period < bills.billing_period) AS previous_billing_period");
+                WHERE pi.connection_id = bills.connection_id AND pr.reading_purpose = 'BILLING' AND pr.billing_period < bills.billing_period) AS previous_billing_period")
+            ->selectRaw('(SELECT r.meter_installation_id FROM meter_readings r WHERE r.id = bills.meter_reading_id) AS meter_installation_id');
         if ($period !== null) {
             $query->whereBetween('bills.billing_period', [$period->copy()->startOfMonth()->toDateString(), $period->copy()->endOfMonth()->toDateString()]);
         }
@@ -114,6 +122,7 @@ final class BillCheckExport
                 'id' => (int) $bill->id,
                 'bill_number' => (string) $bill->bill_number,
                 'connection_id' => (int) $bill->connection_id,
+                'meter_installation_id' => $bill->meter_installation_id === null ? null : (int) $bill->meter_installation_id,
                 'tariff_category' => (string) $bill->tariff_category,
                 'billing_period' => self::date($bill->billing_period),
                 'tariff_schedule_id' => (int) $bill->tariff_schedule_id,
@@ -164,9 +173,37 @@ final class BillCheckExport
                 $first = false;
             }
         }
-        fwrite($stream, "\n]}\n");
+        fwrite($stream, "\n],\"reversals\":".json_encode($this->reversals(), $flags)."}\n");
 
         return $count;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function reversals(): array
+    {
+        return array_values(DB::table('reading_reversals as r')->join('connections as c', 'c.id', '=', 'r.connection_id')
+            ->whereNotNull('r.bill_id')->orderBy('r.id')
+            ->get(['r.id', 'r.bill_id', 'r.connection_id', 'r.meter_installation_id', 'r.billing_period', 'r.reading_value', 'r.released_amount', 'r.snapshot', 'c.tariff_category'])
+            ->map(function (object $row): array {
+                $kept = json_decode((string) $row->snapshot, true, flags: JSON_THROW_ON_ERROR);
+                $bill = $kept['bill'];
+                $lines = fn (?string $json): ?array => $json === null ? null : json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+
+                return [
+                    'id' => (int) $row->id, 'bill_id' => (int) $row->bill_id, 'connection_id' => (int) $row->connection_id,
+                    'meter_installation_id' => (int) $row->meter_installation_id, 'billing_period' => self::date($row->billing_period),
+                    'previous_reading' => (string) $bill['previous_reading'], 'reading_value' => (string) $row->reading_value,
+                    'bill' => [
+                        'id' => (int) $bill['id'], 'bill_number' => (string) $bill['bill_number'], 'tariff_category' => (string) $row->tariff_category,
+                        'billing_period' => self::date($bill['billing_period']), 'tariff_schedule_id' => (int) $bill['tariff_schedule_id'],
+                        ...array_intersect_key($bill, array_flip(['previous_reading', 'current_reading', 'consumption', 'rate_per_m3', 'consumption_charge',
+                            'standing_fee', 'minimum_top_up', 'levies_total', 'total_charges'])),
+                        'water_bands' => $lines($bill['water_bands']), 'levies' => $lines($bill['levies']), 'months_covered' => (int) $bill['months_covered'],
+                    ],
+                    'paid' => array_column($kept['payment_allocations'], 'amount'),
+                    'released_amount' => (string) $row->released_amount,
+                ];
+            })->all());
     }
 
     /**

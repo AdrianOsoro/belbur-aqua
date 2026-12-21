@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Support\BusinessDate;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -16,6 +17,10 @@ use Illuminate\Support\Facades\DB;
  * Format 1: {"format": 1, "sealed_on", "days": [{sealed_on, root, changes}], "records": [{key, fields}],
  * "explained": [key]}. "explained": the bills corrected through a bill revision since the last seal (the app's own
  * trail for a change to a bill's charges).
+ *
+ * A bill whose reading was reversed (ReadingReversalService) is still exported, from the copy kept in
+ * reading_reversals: the same facts give the same fingerprint, so a reversal is not reported as a bill deleted
+ * outside the app, and the kept copy stays under the seal too. A bill removed any other way is still reported.
  */
 final class LedgerExport
 {
@@ -53,12 +58,35 @@ final class LedgerExport
                 fwrite($stream, ($count++ === 0 ? '' : ',').json_encode(['key' => $kind.':'.$row->id, 'fields' => $values], $flags));
             }
         }
+        foreach ($this->reversedBills()->select(['id', 'bill_id', 'snapshot'])->lazyById(500) as $reversal) {
+            $bill = (array) (json_decode((string) $reversal->snapshot, true, flags: JSON_THROW_ON_ERROR)['bill'] ?? []);
+            $values = [];
+            foreach (self::BILL_FIELDS as $field) {
+                $values[$field] = isset($bill[$field]) ? (string) $bill[$field] : null;
+            }
+            fwrite($stream, ($count++ === 0 ? '' : ',').json_encode(['key' => 'bill:'.$reversal->bill_id, 'fields' => $values], $flags));
+        }
         // The app's own trail: bills corrected (a bill revision) since the last seal was made.
         $explained = $last === null ? [] : DB::table('bill_revisions')->where('created_at', '>', $last->created_at)
             ->distinct()->orderBy('bill_id')->pluck('bill_id')->map(fn ($id): string => 'bill:'.$id)->all();
+        // (Corrected and then reversed since the last seal: its revisions went with it.)
+        if ($last !== null) {
+            foreach ($this->reversedBills()->where('reversed_at', '>', $last->created_at)
+                ->whereRaw("EXISTS (SELECT 1 FROM jsonb_array_elements(snapshot->'bill_revisions') v WHERE (v->>'created_at')::timestamp AT TIME ZONE 'UTC' > ?)", [$last->created_at])
+                ->orderBy('bill_id')->pluck('bill_id') as $id) {
+                $explained[] = 'bill:'.$id;
+            }
+        }
         fwrite($stream, '],"explained":'.json_encode($explained, $flags).'}');
 
         return $count;
+    }
+
+    /** Reversed bills. (Not one put back in the bills table by hand: that row is exported as it is, and compared.) */
+    private function reversedBills(): Builder
+    {
+        return DB::table('reading_reversals')->whereNotNull('bill_id')
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('bills')->whereColumn('bills.id', 'reading_reversals.bill_id'));
     }
 
     /** Tonight in Nairobi: the business day being sealed. */
