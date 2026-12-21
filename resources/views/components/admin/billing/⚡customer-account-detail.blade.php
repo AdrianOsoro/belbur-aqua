@@ -204,20 +204,20 @@ new class extends CustomerEditingComponent
                     @if ($zones !== '')<div><dt class="sr-only">Zone</dt><dd><flux:icon name="map-pin" variant="micro" class="inline size-4 text-zinc-400" /> {{ $zones }}</dd></div>@endif
                     </dl>
                     <p class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-medium {{ $waterTone }}"><flux:icon name="beaker" variant="micro" class="size-4" aria-hidden="true" />{{ $waterText }}</p>
+                {{-- What to tell a customer on the phone; copied in one click. Both ways when there are two Paybills. --}}
+                @foreach (\App\Support\PaymentInstructions::ways($customer) as $way)
                 @php
-                    $payTo = \App\Support\PaymentInstructions::text($customer);
+                    $payTo = 'Paybill '.$way['paybill'].', Account '.$way['account'];
                 @endphp
-                {{-- What to tell a customer on the phone; copied in one click. --}}
-                @if ($payTo !== '')
                 <div class="inline-flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-3 py-1.5 text-sm text-accent-strong"
                     x-data="{ copied: false }">
                     <flux:icon name="device-phone-mobile" variant="micro" class="size-4" />
-                    <span>Pays to <strong class="font-semibold">{{ $payTo }}</strong></span>
+                    <span>{{ $loop->first ? 'Pays to' : 'or to' }} <strong class="font-semibold">{{ $payTo }}</strong></span>
                     <button type="button" class="ba-tap text-xs font-medium underline"
                         x-on:click="navigator.clipboard?.writeText(@js($payTo)); copied = true; setTimeout(() => copied = false, 1500)"
                         x-text="copied ? 'Copied' : 'Copy'">Copy</button>
                 </div>
-                @endif
+                @endforeach
                     <details class="group text-sm">
                         <summary class="ba-touch-link inline-flex cursor-pointer list-none items-center gap-1 font-medium text-zinc-600 hover:text-zinc-900 [&::-webkit-details-marker]:hidden">More details <flux:icon name="chevron-down" variant="micro" class="size-4 transition group-open:rotate-180" /></summary>
                         <dl class="mt-2 grid gap-x-5 gap-y-1 text-zinc-600 sm:grid-cols-2">

@@ -4,20 +4,50 @@ namespace App\Support;
 
 use App\Models\Customer;
 use App\Mpesa\AccountMatcher;
+use App\Mpesa\Paybills;
 
 /**
  * How a customer pays, for bills and text messages. Belbur collects through KCB's Paybill into one
  * account (BILLING_MPESA_ACCOUNT), followed by "#" and the customer's number so the payment can be matched
  * (8104670#10427); without an account, the customer's own number is the account (a Paybill of Belbur's own).
+ * A second Paybill, Belbur's own, can be offered beside it (App\Mpesa\Paybills).
  */
 final class PaymentInstructions
 {
-    public static function paybill(): string
+    /**
+     * Every way this customer can pay, the one to name first at the front. Two when Belbur's own Paybill is offered
+     * beside the collection account's.
+     *
+     * @return list<array{paybill: string, account: string, recommended: bool}>
+     */
+    public static function ways(Customer $customer): array
     {
-        return trim((string) config('billing.business.mpesa_paybill', ''));
+        $ways = [];
+        if (Paybills::main() !== '') {
+            $ways[] = ['paybill' => Paybills::main(), 'account' => self::collectionAccount($customer), 'recommended' => false];
+        }
+        if (Paybills::own() !== '') {
+            $first = $ways !== [] && (bool) config('billing.business.mpesa_own_first', false);
+            $own = ['paybill' => Paybills::own(), 'account' => (string) $customer->customer_number, 'recommended' => $first];
+            $ways = $first ? [$own, ...$ways] : [...$ways, $own];
+        }
+
+        return $ways;
     }
 
+    /** The Paybill to name where there is room for one (texts). */
+    public static function paybill(): string
+    {
+        return Paybills::own() !== '' && (Paybills::main() === '' || (bool) config('billing.business.mpesa_own_first', false)) ? Paybills::own() : Paybills::main();
+    }
+
+    /** The account number that goes with paybill(). */
     public static function account(Customer $customer): string
+    {
+        return self::ways($customer)[0]['account'] ?? self::collectionAccount($customer);
+    }
+
+    private static function collectionAccount(Customer $customer): string
     {
         $fixed = trim((string) config('billing.business.mpesa_account', ''));
         if ($fixed === '') {

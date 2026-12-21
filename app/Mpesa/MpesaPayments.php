@@ -47,27 +47,29 @@ final class MpesaPayments
     ) {}
 
     /** Read a statement and file each money-in row as matched, needing review, or already recorded. Nothing is paid yet. */
-    public function stageStatement(UploadedFile $file, User $actor): MpesaImport
+    public function stageStatement(UploadedFile $file, User $actor, ?string $paybill = null): MpesaImport
     {
         $actor = Staff::admin($actor);
+        $paybill = Paybills::forStatement($paybill);
         $extension = strtolower($file->getClientOriginalExtension());
         if (! in_array($extension, ['csv', 'txt'], true) || $file->getSize() > (int) config('mpesa.statement.max_file_kb', 5120) * 1024) {
             throw ValidationException::withMessages(['statement' => 'Upload the statement as a CSV file of at most 5 MB (in Excel: File → Save As → CSV).']);
         }
         $statement = $this->reader->read((string) $file->getRealPath(), (int) config('mpesa.statement.max_rows', 10000));
+        Paybills::refuseWrongStatement($paybill, array_column($statement['rows'], 'receipt'));
 
         // Two administrators reading the same new statement at once: the second is told, not shown a server error.
         try {
-            return $this->stageRows($file, $actor, $statement);
+            return $this->stageRows($file, $actor, $statement, $paybill);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['statement' => 'This statement was just read by someone else. Refresh the page to see it.']);
         }
     }
 
     /** @param  array<string, mixed>  $statement */
-    private function stageRows(UploadedFile $file, User $actor, array $statement): MpesaImport
+    private function stageRows(UploadedFile $file, User $actor, array $statement, ?string $paybill): MpesaImport
     {
-        return DB::transaction(function () use ($file, $actor, $statement) {
+        return DB::transaction(function () use ($file, $actor, $statement, $paybill) {
             // Every receipt the statement touches, locked first and in one order: two statements read at once with
             // the same receipts in opposite order deadlocked, and a reversal changed a receipt being assigned.
             /** @var list<array{receipt: string}> $statementRows */
@@ -84,6 +86,10 @@ final class MpesaPayments
             foreach ($statement['rows'] as $row) {
                 if (($seen = MpesaTransaction::query()->where('trans_id', $row['receipt'])->first()) !== null) {
                     $this->flagConflictingAmount($seen, $row['amount'], 'statement');
+                    // Not known before, or an earlier statement was read under the wrong Paybill: this one corrects it.
+                    if ($seen->paybill === null || $seen->source === 'STATEMENT') {
+                        $this->paidTo($seen, $paybill);
+                    }
                     // Matched by an earlier reading of a statement but never recorded: offered again with this one
                     // (re-reading said "nothing left to record" while they waited unrecorded).
                     if ($seen->fresh()?->status === MpesaTransaction::MATCHED && $seen->source === 'STATEMENT') {
@@ -96,7 +102,7 @@ final class MpesaPayments
 
                     continue;
                 }
-                $transaction = $this->file('STATEMENT', $row['receipt'], $row['amount'], $row['paid_at'], $row['account'], $row['payer'], $row['raw'], $import->id, $row['row']);
+                $transaction = $this->file('STATEMENT', $row['receipt'], $row['amount'], $row['paid_at'], $row['account'], $row['payer'], $row['raw'], $import->id, $row['row'], $paybill);
                 $summary[$transaction->status]++;
             }
             // Receipts the statement shows M-Pesa reversed: set aside if not recorded yet, flagged if already recorded.
@@ -121,7 +127,7 @@ final class MpesaPayments
                 // statement not read yet): remembered all the same, or the code could be recorded later.
                 if ($rows->isEmpty()) {
                     $summary['reversed']++;
-                    MpesaTransaction::query()->create(['source' => 'STATEMENT', 'import_id' => $import->id, 'source_row' => $reversal['row'], 'trans_id' => $reversal['receipt'],
+                    MpesaTransaction::query()->create(['source' => 'STATEMENT', 'import_id' => $import->id, 'source_row' => $reversal['row'], 'trans_id' => $reversal['receipt'], 'paybill' => $paybill,
                         // (Amount unknown when the statement shows none: a token amount, since a row needs one.)
                         // The M-Pesa money recorded, else the line's amount, else what other methods hold under it.
                         'amount' => Decimal::compare($live, '0') > 0 ? $live : ($reversal['amount'] ?? (($held = Decimal::normalize((string) Payment::query()->whereNull('reversed_at')
@@ -134,7 +140,7 @@ final class MpesaPayments
                     $reversedButRecorded[] = $reversal['receipt'];
                 }
             }
-            $import->update(['summary' => $summary + ['reversed_but_recorded' => $reversedButRecorded, 'skipped' => $statement['skipped'], 'columns' => $statement['columns']]]);
+            $import->update(['summary' => $summary + ['reversed_but_recorded' => $reversedButRecorded, 'paybill' => $paybill, 'skipped' => $statement['skipped'], 'columns' => $statement['columns']]]);
 
             return $import;
         });
@@ -414,14 +420,17 @@ final class MpesaPayments
             || Decimal::compare($amount, PaymentService::MAX_AMOUNT) > 0 || $time === false) {
             throw ValidationException::withMessages(['payload' => 'Not a valid M-Pesa payment notification.']);
         }
+        $paybill = Paybills::number($payload['BusinessShortCode'] ?? null) ?? Paybills::number(config('mpesa.shortcode'));
         $existing = MpesaTransaction::query()->where('trans_id', $receipt)->first();
         if ($existing !== null) {
+            $this->paidTo($existing, $paybill);
+
             return $this->flagConflictingAmount($existing, $amount, 'payment notification');
         }
         $payer = trim(implode(' ', array_filter([$payload['FirstName'] ?? null, $payload['MiddleName'] ?? null, $payload['LastName'] ?? null]))).(filled($payload['MSISDN'] ?? null) ? ' ('.$payload['MSISDN'].')' : '');
         try {
             $transaction = DB::transaction(fn () => $this->file('C2B', $receipt, $amount, $time,
-                isset($payload['BillRefNumber']) ? mb_substr((string) $payload['BillRefNumber'], 0, 100) : null, mb_substr($payer, 0, 150), $payload));
+                isset($payload['BillRefNumber']) ? mb_substr((string) $payload['BillRefNumber'], 0, 100) : null, mb_substr($payer, 0, 150), $payload, paybill: $paybill));
         } catch (UniqueConstraintViolationException) {
             return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // Safaricom retried at the same moment
         }
@@ -445,12 +454,15 @@ final class MpesaPayments
      */
     public function receivePromptPayment(string $receipt, string $amount, CarbonImmutable $paidAt, string $account, ?string $payer, array $raw, bool $record, ?string $holdNote = null, ?string $note = null): MpesaTransaction
     {
+        $paybill = Paybills::number(config('mpesa.stk.shortcode'));
         $existing = MpesaTransaction::query()->where('trans_id', $receipt)->first();
         if ($existing !== null) {
+            $this->paidTo($existing, $paybill);
+
             return $this->flagConflictingAmount($existing, $amount, 'M-Pesa prompt result');
         }
         try {
-            $transaction = DB::transaction(fn () => $this->file('STK', $receipt, $amount, $paidAt, $account, $payer, $raw));
+            $transaction = DB::transaction(fn () => $this->file('STK', $receipt, $amount, $paidAt, $account, $payer, $raw, paybill: $paybill));
         } catch (UniqueConstraintViolationException) {
             return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // the C2B notification at the same moment
         }
@@ -553,8 +565,16 @@ final class MpesaPayments
         return $user->active ? $user : null;
     }
 
+    /** Remember which Paybill a receipt seen before was paid to. */
+    private function paidTo(MpesaTransaction $transaction, ?string $paybill): void
+    {
+        if ($paybill !== null && $transaction->paybill !== $paybill) {
+            $transaction->update(['paybill' => $paybill]);
+        }
+    }
+
     /** @param  array<string, mixed>|null  $raw */
-    private function file(string $source, string $receipt, string $amount, CarbonImmutable $paidAt, ?string $account, ?string $payer, ?array $raw, ?int $importId = null, ?int $row = null): MpesaTransaction
+    private function file(string $source, string $receipt, string $amount, CarbonImmutable $paidAt, ?string $account, ?string $payer, ?array $raw, ?int $importId = null, ?int $row = null, ?string $paybill = null): MpesaTransaction
     {
         // A payment that was reversed no longer holds the receipt (as in PaymentService): its money must be
         // matched again, not hidden as "already recorded". Repeats of the same receipt are caught earlier, by trans_id.
@@ -593,7 +613,7 @@ final class MpesaPayments
         }
 
         return MpesaTransaction::query()->create([
-            'source' => $source, 'import_id' => $importId, 'source_row' => $row, 'trans_id' => $receipt,
+            'source' => $source, 'import_id' => $importId, 'source_row' => $row, 'trans_id' => $receipt, 'paybill' => $paybill,
             'amount' => $amount, 'paid_at' => $paidAt->utc(), 'account_reference' => $account, 'payer' => $payer, 'payer_key' => $payerKey, 'raw' => $raw,
             'status' => match (true) {
                 $mismatch, $wrongHolder, $otherMethod !== null => MpesaTransaction::NEEDS_REVIEW,

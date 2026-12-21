@@ -77,6 +77,11 @@ return [
         // KCB documents "<till>#<reference>" for Paybill 522533 (ke.kcbgroup.com, Lipa Karo guide); confirm with
         // KCB that the reference reaches the statement, and turn off if a payment with it is ever refused.
         'mpesa_account_reference' => (bool) env('BILLING_MPESA_ACCOUNT_REFERENCE', true),
+        // Optional second Paybill, Belbur's own, offered beside the one above: customers may use either. The account there
+        // is the customer number. Bills show both; texts name one (the first), to stay short.
+        'mpesa_own_paybill' => env('BILLING_MPESA_OWN_PAYBILL', ''),
+        // Put Belbur's own first: marked "recommended" on bills, and the one named in texts.
+        'mpesa_own_first' => (bool) env('BILLING_MPESA_OWN_FIRST', false),
         // Shown on printed bills, receipts and statements.
         'kra_pin' => env('BILLING_KRA_PIN', ''),
         'slogan' => env('BILLING_SLOGAN', ''),

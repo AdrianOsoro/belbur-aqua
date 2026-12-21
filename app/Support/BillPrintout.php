@@ -31,7 +31,7 @@ final class BillPrintout
         $nothingToPay = Decimal::compare($totalToPay, '0') === 0;
         $estimated = (bool) $bill->meterReading?->is_estimated;
         $months = (int) $bill->months_covered;
-        $pay = PaymentInstructions::text($customer);
+        $ways = PaymentInstructions::ways($customer);
 
         return [
             'bill_number' => $bill->bill_number,
@@ -101,8 +101,12 @@ final class BillPrintout
                 && ! $nothingToPay && $bill->early_discount_by->toDateString() >= BusinessDate::today()->toDateString()
                 ? 'Pay this bill in full by '.$bill->early_discount_by->format('j M Y').' and get '.$money((string) $bill->early_discount_amount).' off (a discount on the water charge, credited to your account).'
                 : null,
-            'paybill' => $pay !== '' ? PaymentInstructions::paybill() : null,
-            'account' => $pay !== '' ? PaymentInstructions::account($customer) : null,
+            'paybill' => $ways[0]['paybill'] ?? null,
+            'account' => $ways[0]['account'] ?? null,
+            'paybill_recommended' => $ways[0]['recommended'] ?? false,
+            // The second Paybill, when customers are offered two; null otherwise.
+            'other_paybill' => $ways[1]['paybill'] ?? null,
+            'other_account' => $ways[1]['account'] ?? null,
         ];
     }
 }

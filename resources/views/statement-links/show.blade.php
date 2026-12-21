@@ -39,14 +39,18 @@
             </div>
         </section>
 
-        @if ($paybill !== '')
+        @if ($ways !== [])
             <section class="card pay" aria-labelledby="pay-heading">
                 <h2 id="pay-heading">How to pay</h2>
                 <p>M-Pesa: Lipa na M-Pesa, Pay Bill.</p>
-                <dl>
-                    <dt>Business number</dt><dd>{{ $paybill }}</dd>
-                    <dt>Account number</dt><dd>{{ $account }}</dd>
-                </dl>
+                @if (count($ways) > 1)<p>Use either of these. Both go to your account.</p>@endif
+                @foreach ($ways as $way)
+                    @if ($way['recommended'])<p><strong>Recommended</strong></p>@elseif (! $loop->first)<p><strong>Or</strong></p>@endif
+                    <dl>
+                        <dt>Business number</dt><dd>{{ $way['paybill'] }}</dd>
+                        <dt>Account number</dt><dd>{{ $way['account'] }}</dd>
+                    </dl>
+                @endforeach
             </section>
         @endif
 

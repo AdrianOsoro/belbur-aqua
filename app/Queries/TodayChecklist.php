@@ -17,6 +17,7 @@ use App\Sms\SmsGateway;
 use App\Support\BackupStatus;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\PaymentInstructions;
 use App\Support\ReadingRound;
 use App\Support\SystemHealth;
 use Carbon\CarbonImmutable;
@@ -89,7 +90,7 @@ final class TodayChecklist
 
         // Texts tell customers how to pay and whom to call: with these unset they read "please pay via M-Pesa  to
         // avoid disconnection" (Settings, Business details).
-        $missing = array_keys(array_filter(['the M-Pesa Paybill' => config('billing.business.mpesa_paybill'), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
+        $missing = array_keys(array_filter(['the M-Pesa Paybill' => PaymentInstructions::paybill(), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
         $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(' and ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
 
         // Connections with no tariff for this month: every reading for them is refused, and before this the gap

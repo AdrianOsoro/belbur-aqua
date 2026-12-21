@@ -76,6 +76,6 @@
             <div style="margin-top: 8px"><strong>{{ $p['early_discount'] }}</strong></div>
         @endif
         @if ($p['paybill'] !== null)
-            <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ $p['paybill'] }}</strong>, Account <strong>{{ $p['account'] }}</strong>. Your customer number is <strong>{{ $p['customer_number'] }}</strong>.</div>
+            <div style="margin-top: 8px">Pay by M-Pesa: Paybill <strong>{{ $p['paybill'] }}</strong>, Account <strong>{{ $p['account'] }}</strong>{{ $p['paybill_recommended'] ? ' (recommended)' : '' }}@if ($p['other_paybill'] !== null), or Paybill <strong>{{ $p['other_paybill'] }}</strong>, Account <strong>{{ $p['other_account'] }}</strong>@endif. Your customer number is <strong>{{ $p['customer_number'] }}</strong>.</div>
         @endif
     </div>
