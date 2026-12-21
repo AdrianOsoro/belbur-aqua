@@ -553,6 +553,7 @@ The other sections say how to do each step; this is the order, and what to do if
 | --- | --- |
 | The import created the wrong customers, before any reading or payment is recorded | Restore the backup from step 3 (§8, *Restoring for real*), fix the file, import again. |
 | One customer's opening reading or balance is wrong | *Correct* on the checklist while no reading depends on it; afterwards *Reading Corrections*, or an account adjustment for the balance. |
+| A reading was recorded by mistake (a demonstration, the wrong meter) | *Reading Corrections*, open the reading, *Reverse this reading*. Its bill goes, a text still waiting is not sent, and the month can be read again. Never delete it in the database. |
 | Many first bills are far too high | *Pause all texts* (Settings → Text messages) before anything is sent. Find the cause (usually opening readings), correct the readings: each bill and its waiting text are updated. Then send. |
 | A text went out with wrong figures | Correct the bill: the customer is texted the corrected figures once. |
 | The site or the queue stops | §14: System health says which; `sudo supervisorctl status belbur-queue`, `php artisan schedule:list`. |

@@ -4,6 +4,7 @@ use App\Queries\MeterReadings;
 use Illuminate\Auth\Access\AuthorizationException;
 use App\Models\MeterReading;
 use App\Services\MeterReadingCorrectionService;
+use App\Services\ReadingReversalService;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
@@ -104,6 +105,10 @@ new class extends Component
 
         $this->reason = '';
 
+        $this->reversal = [];
+
+        $this->reversalReason = '';
+
         $this->successMessage = '';
 
         $this->errorMessage = '';
@@ -119,6 +124,10 @@ new class extends Component
         $this->correctedValue = '';
 
         $this->reason = '';
+
+        $this->reversal = [];
+
+        $this->reversalReason = '';
 
         $this->successMessage = '';
 
@@ -299,6 +308,74 @@ new class extends Component
     }
 
 
+    public string $reversalReason = '';
+
+    /**
+     * What reversing would do, as shown on its confirmation (ReadingReversalService::preview()); empty until asked.
+     *
+     * @var array<string, mixed>
+     */
+    #[\Livewire\Attributes\Locked]
+    public array $reversal = [];
+
+    /** Work out what reversing the reading would do, and ask; or say why it cannot be reversed. */
+    public function reviewReversal(ReadingReversalService $service): void
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+        $this->resetValidation();
+        $this->reversal = [];
+        $reading = $this->readingId === null ? null : MeterReading::query()->find($this->readingId);
+        if ($reading === null) {
+            $this->readingId = null;
+            $this->errorMessage = 'This reading is no longer there: someone else may have reversed it.';
+
+            return;
+        }
+        $preview = $service->preview($reading);
+        if ($preview['refused'] !== null) {
+            $this->errorMessage = 'This reading cannot be reversed. '.$preview['refused'];
+
+            return;
+        }
+        $this->reversal = $preview;
+        Flux::modal('confirm-reversal')->show();
+    }
+
+    public function reverseReading(ReadingReversalService $service): void
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+        // Said in the dialog, which stays open: only the reason is missing.
+        $this->validate(['reversalReason' => ['required', 'string', 'min:'.ReadingReversalService::MIN_REASON, 'max:'.ReadingReversalService::MAX_REASON]],
+            ['reversalReason.*' => 'Say why the reading is being reversed ('.ReadingReversalService::MIN_REASON.' to '.ReadingReversalService::MAX_REASON.' characters).']);
+        $reading = $this->readingId === null ? null : MeterReading::query()->find($this->readingId);
+        try {
+            if ($reading === null || $this->reversal === []) {
+                throw ValidationException::withMessages(['reversal' => 'This reading is no longer there: someone else may have reversed it. Nothing was changed.']);
+            }
+            $done = $service->reverse($reading, Auth::user(), $this->reversalReason, (string) $this->reversal['state']);
+            $this->successMessage = 'Reading '.\App\Support\Decimal::quantity((string) $done->reading_value).' for '.$done->customer->name.' reversed.'
+                .($done->bill_number === null ? ' It was a check reading, so no bill changed.' : ' '.$done->bill_number.' of KES '.\App\Support\Decimal::format((string) $done->total_charges).' was removed, and '.$done->billing_period->format('F Y').' can be read again.')
+                .(\App\Support\Decimal::compare((string) $done->released_amount, '0') > 0 ? ' KES '.\App\Support\Decimal::format((string) $done->released_amount).' paid on it went back to the account.' : '')
+                .($done->customer_texted ? ' The customer was already texted about this bill: tell them it no longer stands.' : '');
+            $this->readingId = null;
+            $this->fromBillTexts = false;
+            $this->search = '';
+            $this->resetPage();
+        } catch (ValidationException $exception) {
+            $this->errorMessage = (string) collect($exception->errors())->flatten()->first();
+        } catch (AuthorizationException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            report($exception);
+            $this->errorMessage = 'Unable to reverse the reading. Nothing was changed: please try again or contact support.';
+        }
+        $this->reversal = [];
+        $this->reversalReason = '';
+        Flux::modal('confirm-reversal')->close();
+    }
+
     /** @return array<string, mixed> */
     public function with(MeterReadings $readings): array
     {
@@ -315,6 +392,9 @@ new class extends Component
             ),
             'selectedReading' => $selected = $this->readingId === null ? null : $readings->forCorrection($this->readingId),
             'previousValue' => $selected !== null ? $this->previousValue($selected) : null,
+            // The latest few, under the list: where a reading that is "missing" went.
+            'reversals' => $selected !== null ? collect() : \App\Models\ReadingReversal::query()->with(['customer:id,name', 'connection:id,connection_number', 'reversedBy:id,name'])
+                ->latest('id')->limit(10)->get()->makeHidden('snapshot'),
             'usualUse' => $selected?->bill !== null ? app(\App\Queries\BillTextInbox::class)->usualUse($selected->bill) : null,
             // Readings in a closed month cannot be corrected until the month is reopened.
             'closedMonths' => \App\Models\BillingPeriod::query()->where('status', 'CLOSED')->pluck('period')
@@ -327,7 +407,7 @@ new class extends Component
 
 <div class="space-y-8">
 
-    <x-ui.page-header title="Meter reading corrections" description="Correct a submitted meter reading. The original value and every correction are kept in its history." />
+    <x-ui.page-header title="Meter reading corrections" description="Correct a submitted meter reading, or reverse one that should not have been recorded. The original and every change are kept." />
 
 
     @if ($successMessage)
@@ -480,6 +560,47 @@ new class extends Component
                 </div>
             </form>
             @endunless
+
+            @unless ($monthClosed)
+                {{-- Not another menu item: the same reading, for when no correct value exists. --}}
+                <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
+                    <flux:text class="max-w-xl">Recorded by mistake, such as a demonstration, the wrong meter or the wrong month? Reverse it{{ $isBillingReading ? ' and its bill' : '' }} instead of correcting it.</flux:text>
+                    <flux:button type="button" icon="arrow-uturn-left" wire:click="reviewReversal" wire:loading.attr="disabled" wire:target="reviewReversal">Reverse this reading</flux:button>
+                </div>
+            @endunless
+
+            <x-ui.confirm name="confirm-reversal" title="Reverse this reading?" action="reverseReading" confirmLabel="Reverse reading" danger>
+                @if ($reversal !== [])
+                    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                        <dt class="text-zinc-500">Customer</dt><dd class="font-medium text-zinc-900">{{ $installation->connection->customer->name }}</dd>
+                        <dt class="text-zinc-500">Reading</dt><dd class="tabular-nums">{{ $reversal['value'] }} m³{{ $reversal['month'] !== null ? ' for '.$reversal['month'] : ' (check only)' }}</dd>
+                        @if ($reversal['bill_number'] !== null)
+                            <dt class="text-zinc-500">Bill removed</dt><dd>{{ $reversal['bill_number'] }}, <x-ui.money :amount="$reversal['total']" /></dd>
+                        @endif
+                    </dl>
+                    @if ($reversal['bill_number'] === null)
+                        <p>This is a check reading. No bill or payment changes.</p>
+                    @else
+                        <p>{{ $reversal['month'] }} will be unread again, so the right reading can be recorded.</p>
+                        @if (\App\Support\Decimal::compare($reversal['paid'], '0') > 0)
+                            <p><strong><x-ui.money :amount="$reversal['paid']" /> was paid on this bill.</strong> It goes to the customer's other unpaid charges, oldest first; what is left stays as credit.</p>
+                        @endif
+                        @if ($reversal['texted'])
+                            <p class="font-medium text-amber-800">The customer has already been texted about this bill. No text is sent about the reversal: tell them yourself.</p>
+                        @elseif ($reversal['waiting_texts'] > 0)
+                            <p>The customer's text about this bill has not gone out, and will not be sent.</p>
+                        @endif
+                        @if ($reversal['lowered_estimates'] !== [])
+                            <p>This reading had lowered the estimated bill for {{ implode(' and ', $reversal['lowered_estimates']) }}. That stays as it is: the next reading bills the difference.</p>
+                        @endif
+                    @endif
+                    {{-- (A field, not the label shorthand: the dialog shows the error itself, and it would be said twice.) --}}
+                    <flux:field>
+                        <flux:label>Reason for reversing</flux:label>
+                        <flux:textarea wire:model="reversalReason" placeholder="e.g. Recorded during a demonstration" rows="3" required />
+                    </flux:field>
+                @endif
+            </x-ui.confirm>
 
             @php
                 $isMonitoring = ($selectedReading->reading_purpose ?? 'BILLING') === 'MONITORING';
@@ -664,6 +785,29 @@ new class extends Component
                 {{ $readings->links() }}
             </div>
         </div>
+
+        @if ($reversals->isNotEmpty())
+            <details class="rounded-xl border border-zinc-200 bg-white shadow-sm">
+                <summary class="cursor-pointer p-5 text-sm font-medium text-zinc-900">Recently reversed readings</summary>
+                <div class="overflow-x-auto border-t">
+                    <table class="ba-table ba-table-stack w-full text-sm">
+                        <caption class="sr-only">The latest reversed readings, newest first</caption>
+                        <thead><tr><th scope="col">Reversed</th><th scope="col">Customer</th><th scope="col" class="text-right">Reading (m³)</th><th scope="col">Bill removed</th><th scope="col">Reason</th></tr></thead>
+                        <tbody>
+                            @foreach ($reversals as $reversed)
+                                <tr wire:key="reversal-{{ $reversed->id }}">
+                                    <td data-label="Reversed">{{ $reversed->reversed_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}<small>by {{ $reversed->reversedBy?->name ?? 'Unknown' }}</small></td>
+                                    <td data-label="Customer" class="!whitespace-normal">{{ $reversed->customer?->name }}<small>{{ $reversed->connection?->connection_number }}</small></td>
+                                    <td data-label="Reading (m³)" class="text-right"><span class="tabular-nums">{{ \App\Support\Decimal::quantity((string) $reversed->reading_value) }}</span><small>{{ $reversed->bill_number === null ? 'Check only' : $reversed->billing_period->format('M Y') }}</small></td>
+                                    <td data-label="Bill removed">@if ($reversed->bill_number !== null){{ $reversed->bill_number }}<small><x-ui.money :amount="(string) $reversed->total_charges" /></small>@else<span class="text-zinc-500">No bill</span>@endif</td>
+                                    <td data-label="Reason" class="!whitespace-normal">{{ $reversed->reason }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+        @endif
 
     @endif
 

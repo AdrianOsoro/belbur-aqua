@@ -46,6 +46,20 @@ Payments are never reduced. Excess allocations are released newest first, retain
 
 Before/after bill snapshots are linked to the reading correction in `bill_revisions`. Old corrections predate these snapshots.
 
+## Reversed readings
+
+A reading that should never have been recorded (a demonstration, the wrong meter, the wrong month) is **reversed** on the same *Meter reading corrections* screen (`ReadingReversalService`, administrators only, with a reason). A mistyped reading is corrected instead: a correction always leaves a bill with its standing fee, and the month counted as read.
+
+The reading and its bill are **moved, whole, into `reading_reversals`** (the `snapshot` column: the reading, bill, corrections, bill revisions, and payment allocations with their history). They are not marked in place: over 350 queries read `bills` and `meter_readings`, and each would have had to leave reversed rows out. Afterwards the month can be read again from the same starting reading. A new bill for the month carries the same bill number, because the number is made from the month and connection.
+
+- **Payments** are never changed. What was allocated to the bill is released and applied like any credit: oldest unpaid charge first, the rest stays as credit.
+- **Texts** about the bill that have not gone out are skipped. If one had reached the customer the screen says so: no text is sent about a reversal, the office tells them. While one is being sent the reversal is refused.
+- **Refused** when a later month is billed on the connection, the month is closed, the meter was replaced or retired, the connection is closed, or the bill earned an early payment discount.
+- **An estimate the reading had lowered** stays lowered; the next reading bills the difference.
+- **The nightly seal** (`ledger-seal`) still covers the bill, exported from the kept copy, so a reversal is not reported as a change outside the app and a changed copy is.
+- **bill-checker** (0.5.0 or later) reports a reversed bill that is back, or a bill that still counts from a reversed reading, on Data health. It also works every reversed bill out again from the kept copy, and checks that the money given back is exactly what was paid on it.
+- Like a correction, a reversal does not wait for a second administrator. It shows in the activity log and on the customer's page.
+
 ## Billing run and month close
 
 **Billing run** (`/admin/billing/run`) shows, for a month, the bills issued and every active installed connection still missing its billing reading (linked to Record Reading). An administrator can **close** the month (a reason is required while readings are missing) and **reopen** it with a reason; `billing_period_events` keeps every close/reopen. A closed month accepts no new bill and no reading correction that would revise one of its bills (a correction revises its own bill and the following one, so both months must be open). Differences discovered after closing belong in an account adjustment in an open month. Bill writers share-lock the month's `billing_periods` row and close/reopen update-lock it, so a reading cannot be billed into a month while it closes. Missing readings are listed, not estimated automatically. **Reading day:** a month's round counts as done from `billing.reading_cutoff_day` (default the 25th; Settings → Collections and billing; `App\Support\ReadingRound`). Before it, *Estimate all missing* and *Close month* are refused by the services, not only hidden, so hundreds of meters cannot be billed on estimates before they are read; a single connection can still be estimated deliberately. Closing compares calendar months, not instants (an instant comparison of UTC and Nairobi midnights once made the current month uncloseable).
