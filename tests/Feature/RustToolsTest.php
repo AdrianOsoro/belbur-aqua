@@ -26,7 +26,7 @@ beforeEach(function () {
 afterEach(fn () => File::deleteDirectory($this->dir));
 
 it('reads the pinned versions', function () {
-    expect(RustTools::pinned())->toMatchArray(['statement-reader' => '0.1.1', 'bill-checker' => '0.5.0', 'collection-priority' => '0.1.1'])
+    expect(RustTools::pinned())->toMatchArray(['statement-reader' => '0.1.2', 'bill-checker' => '0.5.0', 'collection-priority' => '0.1.1'])
         ->and(RustTools::pinned())->not->toHaveKey('load-test');
 });
 
