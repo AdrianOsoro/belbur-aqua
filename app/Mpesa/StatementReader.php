@@ -191,11 +191,38 @@ final class StatementReader implements ReadsStatements
         if (str_contains($value, '/')) {
             return null;
         }
+        if (! $this->writesOutADay($value)) {
+            return null;
+        }
         try {
             return CarbonImmutable::parse($value, $zone);
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /**
+     * Whether a value names a whole day of this century. The free-form parser fills in whatever is missing from
+     * the clock: "x" and "10:00" were read as now, "2026-11" as the 1st, and "05-11-26" as 2005.
+     */
+    private function writesOutADay(string $value): bool
+    {
+        $forms = [
+            '\d{4}-\d{2}-\d{2}(?!\d)', // 2026-11-05, 2026-11-05T10:00:00Z
+            '\d{8}\z', // 20261105
+            '\d{1,2}[.-]\d{1,2}[.-]\d{4}(?!\d)', // 05.11.2026, 05-11-2026 02:00 PM
+            '(?:[a-z]+,? )?\d{1,2}[ -][a-z]{3,9}[ -](?:\d{4}|\d{2})(?![\d:])', // 5 Nov 2026, 05-Nov-26, Thursday, 5 November 2026
+            '[a-z]{3,9} \d{1,2},? \d{4}(?!\d)', // Nov 5, 2026
+            '[a-z]{3} [a-z]{3} +\d{1,2} [\d:]+ \d{4}\z', // Thu Nov 5 10:00:00 2026
+        ];
+        $parts = date_parse($value);
+
+        return preg_match('/\A(?:'.implode('|', $forms).')/i', $value) === 1
+            // A warning is a day that does not exist (30 February) or a time past midnight.
+            && $parts['error_count'] === 0 && $parts['warning_count'] === 0
+            && is_int($parts['year']) && $parts['year'] >= 2000 && $parts['year'] <= 2099
+            // "2026-11-05x": a stray letter is read as a military time zone.
+            && (strlen($parts['tz_abbr'] ?? '') !== 1 || $parts['tz_abbr'] === 'Z');
     }
 
     /** The M-Pesa code inside a description such as "MPS 254712345678 UGB82AX6B1 JANE DOE"; '' if none. */
