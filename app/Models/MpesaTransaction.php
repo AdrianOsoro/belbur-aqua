@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon $paid_at
  * @property string|null $account_reference
  * @property string|null $payer
+ * @property string|null $paybill the Paybill it was paid to; null when not known (before two were possible)
  * @property string $status
  * @property int|null $customer_id
  * @property int|null $payment_id

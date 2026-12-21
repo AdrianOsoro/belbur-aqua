@@ -68,3 +68,22 @@ it('is for administrators only', function () {
     $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($agent)->get(route('admin.billing.run.bills.pdf', ['month' => '2026-11']))->assertForbidden();
 });
+
+it('prints both ways to pay when a second Paybill is offered, in the browser and in the PDF', function () {
+    config(['billing.business.mpesa_account' => '8104670', 'billing.business.mpesa_own_paybill' => '600123']);
+    $bill = fn (): array => app(BillsPdf::class)->data(CarbonImmutable::parse('2026-11-01'), null)['bills'][0];
+    $page = fn (): string => (string) preg_replace('/\s+/', ' ', strip_tags((string) $this->actingAs($this->admin)->get(route('admin.billing.run.bills.print', ['month' => '2026-11']))->assertOk()->getContent()));
+
+    expect($bill())->toMatchArray(['paybill' => '522533', 'account' => '8104670#PDF2', 'paybill_recommended' => false, 'other_paybill' => '600123', 'other_account' => 'PDF-2'])
+        ->and($page())->toContain('Paybill 522533, Account 8104670#PDF2, or Paybill 600123, Account PDF-2. Your customer number is PDF-2.');
+    config(['billing.business.mpesa_own_first' => true]);
+    expect($page())->toContain('Paybill 600123, Account PDF-2 (recommended), or Paybill 522533, Account 8104670#PDF2. Your customer number is PDF-2.');
+
+    $typst = getenv('TYPST_BINARY');
+    if ($typst !== false && is_executable($typst)) {
+        config(['billing.typst_binary' => $typst]);
+        $this->actingAs($this->admin)->get(route('admin.billing.run.bills.pdf', ['month' => '2026-11']))->assertOk();
+        config(['billing.business.mpesa_paybill' => '', 'billing.business.mpesa_own_paybill' => '']); // no Paybill at all
+        $this->actingAs($this->admin)->get(route('admin.billing.run.bills.pdf', ['month' => '2026-11']))->assertOk();
+    }
+});

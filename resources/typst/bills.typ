@@ -69,7 +69,7 @@
       #v(4pt) *#bill.early_discount*
     ]
     #if bill.paybill != none [
-      #v(4pt) Pay by M-Pesa: Paybill *#bill.paybill*, Account *#bill.account*. Your customer number is *#bill.customer_number*.
+      #v(4pt) Pay by M-Pesa: Paybill *#bill.paybill*, Account *#bill.account*#if bill.paybill_recommended [ (recommended)]#if bill.other_paybill != none [, or Paybill *#bill.other_paybill*, Account *#bill.other_account*]. Your customer number is *#bill.customer_number*.
     ]
   ])
 }

@@ -41,6 +41,10 @@ final class Settings
         'billing.business.slogan' => ['group' => 'business', 'label' => 'Slogan', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:150']],
         'billing.business.mpesa_paybill' => ['group' => 'business', 'label' => 'M-Pesa Paybill', 'type' => 'text', 'rules' => ['nullable', 'regex:/^[0-9]{5,7}$/'], 'help' => 'Printed on bills and used as {pay} in texts.'],
         'billing.business.mpesa_account' => ['group' => 'business', 'label' => 'M-Pesa account number', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:30'], 'help' => 'Leave empty when customers pay with their own customer number as the account.'],
+        'billing.business.mpesa_own_paybill' => ['group' => 'business', 'label' => 'Second Paybill (Belbur\'s own, optional)', 'type' => 'text', 'rules' => ['nullable', 'regex:/^[0-9]{5,7}$/'],
+            'help' => 'Customers can then pay to either Paybill, and bills show both. The account number there is the customer number. Enter it only once Safaricom has approved it and a test payment has arrived.'],
+        'billing.business.mpesa_own_first' => ['group' => 'business', 'label' => 'Recommend the second Paybill', 'type' => 'boolean', 'rules' => ['boolean'],
+            'help' => 'Bills list it first, marked as recommended, and texts name it instead of the other one. Only matters while a second Paybill is entered.'],
 
         'billing.collections.reminder_after_days' => ['group' => 'collections', 'label' => 'Send a reminder when a bill is overdue by (days)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:90']],
         'billing.collections.disconnect_after_days' => ['group' => 'collections', 'label' => 'Due for disconnection when arrears are overdue by (days)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:7', 'max:365']],

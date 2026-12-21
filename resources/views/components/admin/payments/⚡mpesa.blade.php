@@ -4,6 +4,7 @@ use App\Models\Customer;
 use App\Models\MpesaImport;
 use App\Models\MpesaTransaction;
 use App\Mpesa\MpesaPayments;
+use App\Mpesa\Paybills;
 use App\Queries\CustomerDirectory;
 use App\Services\FuzzyMatchService;
 use App\Services\PaymentService;
@@ -23,6 +24,9 @@ new #[Title('M-Pesa payments')] class extends Component
 
     /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
     public $statement = null;
+
+    /** Which Paybill the statement is for, asked only when customers are offered two. */
+    public string $paybill = '';
 
     #[Locked]
     public ?int $importId = null;
@@ -69,7 +73,7 @@ new #[Title('M-Pesa payments')] class extends Component
     public function readStatement(MpesaPayments $mpesa): void
     {
         $this->validate(['statement' => ['required', 'file', 'max:5120']], ['statement.required' => 'Choose the statement file.']);
-        $import = $mpesa->stageStatement($this->statement, Auth::user());
+        $import = $mpesa->stageStatement($this->statement, Auth::user(), $this->paybill);
         $this->reset('statement', 'hold');
         $this->importId = $import->id;
     }
@@ -446,6 +450,8 @@ new #[Title('M-Pesa payments')] class extends Component
             'chosen' => $chosen,
             'charges' => $chosen ? $payments->eligibleCharges($chosen, includeServiceFees: true)->limit(50)->get() : collect(),
             'automatic' => config('mpesa.c2b.enabled'),
+            // How many customers use each Paybill, while two are offered.
+            'paybills' => Paybills::two() ? Paybills::received(now()->subDays(30)) : [],
             'autoRecord' => config('mpesa.c2b.auto_record') && $mpesa->systemUser() !== null,
             'mpesa' => $mpesa,
             // M-Pesa prompts sent from customers' pages (App\Mpesa\PayPrompts), shown while prompts are on or any were sent.
@@ -474,11 +480,23 @@ new #[Title('M-Pesa payments')] class extends Component
         @endif
     </x-ui.notice>
 
+    @if ($paybills !== [])
+        <section class="space-y-3" aria-labelledby="paybills-heading">
+            <flux:heading level="2" id="paybills-heading" size="lg">Recorded by Paybill, last 30 days</flux:heading>
+            <div class="grid gap-4 sm:grid-cols-2">
+                @foreach ($paybills as $number => $got)
+                    <x-ui.stat :label="'Paybill '.Paybills::label((string) $number)" :hint="number_format($got['payments']).' '.Str::plural('payment', $got['payments']).' from '.number_format($got['customers']).' '.Str::plural('customer', $got['customers'])"><x-ui.money :amount="$got['total']" /></x-ui.stat>
+                @endforeach
+            </div>
+        </section>
+    @endif
+
     {{-- 1. Upload --}}
     @if (! $import)
         <form wire:submit="readStatement" class="space-y-3 rounded-xl border p-5">
             <flux:heading level="2" size="lg">Upload a Paybill statement</flux:heading>
             <flux:text>Download the statement of the collection account (KCB, or the M-Pesa portal) for the period and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Each payment is matched by the account reference the payer typed (e.g. 8104670#10427) or their phone number; the rest wait below with suggested customers. Payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
+            <x-ui.paybill-choice />
             <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />
             <flux:button type="submit" variant="primary" icon="arrow-up-tray">Read statement</flux:button>
             <p wire:loading wire:target="statement,readStatement" class="text-sm text-zinc-500">Reading…</p>
@@ -491,6 +509,7 @@ new #[Title('M-Pesa payments')] class extends Component
                     <flux:heading level="2" id="statement-heading" size="lg">{{ $import->file_name }}</flux:heading>
                     @php($s = $import->summary ?? [])
                     <flux:text class="mt-1">
+                        @if ($paybills !== [] && ! empty($s['paybill']))Paybill {{ $s['paybill'] }} · @endif
                         {{ number_format($s['rows'] ?? 0) }} payments received ·
                         <strong>{{ number_format($s['MATCHED'] ?? 0) }} matched</strong> ·
                         {{ number_format($s['NEEDS_REVIEW'] ?? 0) }} need attention ·
@@ -595,7 +614,7 @@ new #[Title('M-Pesa payments')] class extends Component
                     @forelse ($queue as $row)
                         <tr wire:key="queue-{{ $row->id }}" class="align-top">
                             <td data-label="Receipt" class="ba-stack-title tabular-nums">{{ $row->trans_id }}
-                                <span class="block text-xs font-normal text-zinc-500">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ match ($row->source) { 'C2B' => 'Safaricom', 'STK' => 'M-Pesa prompt', default => 'Statement' } }}</span></td>
+                                <span class="block text-xs font-normal text-zinc-500">{{ $row->paid_at->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ match ($row->source) { 'C2B' => 'Safaricom', 'STK' => 'M-Pesa prompt', default => 'Statement' } }}{{ $paybills !== [] && $row->paybill !== null ? ' · Paybill '.$row->paybill : '' }}</span></td>
                             <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $row->amount" /></td>
                             <td data-label="Account typed · payer" class="whitespace-normal!"><div>{{ $row->account_reference ?? '—' }}<div class="text-xs text-zinc-500">{{ $row->payer }}</div></div></td>
                             <td data-label="Why" class="whitespace-normal! text-zinc-600 md:w-1/2"><div class="min-w-0">

@@ -28,9 +28,12 @@ use Illuminate\Validation\ValidationException;
  * - **reversed, still recorded**: M-Pesa took the money back, the payment still counts;
  * - **recorded without a code**: M-Pesa payments that cannot be checked at all.
  *
+ * With two Paybills, M-Pesa payments known to have been paid to the other one are left out, and the report says how
+ * many: they are on that Paybill's statement, never on this one. A payment whose Paybill is not known stays in.
+ *
  * Only for the days the statement covers. Reads only: nothing is recorded or changed.
  *
- * @phpstan-type Reconciliation array{from: string, to: string, statement_total: string, recorded_total: string, statement_count: int, recorded_count: int, not_on_statement: list<array{payment_id: int, payment_number: string, customer_id: int, reference: string, amount: string, paid_at: string}>, not_recorded: list<array{receipt: string, amount: string, paid_at: string, payer: string|null, account: string|null}>, amounts_differ: list<array{receipt: string, statement: string, recorded: string, payment_ids: list<int>}>, reversed_but_recorded: list<array{receipt: string, recorded: string, payment_ids: list<int>}>, without_code: list<array{payment_id: int, payment_number: string, customer_id: int, amount: string, paid_at: string}>, overlaps?: list<array<string,mixed>>, review_receipts?: list<array<string,mixed>>, ranges?: list<array{string,string}>}
+ * @phpstan-type Reconciliation array{from: string, to: string, statement_total: string, recorded_total: string, statement_count: int, recorded_count: int, not_on_statement: list<array{payment_id: int, payment_number: string, customer_id: int, reference: string, amount: string, paid_at: string}>, not_recorded: list<array{receipt: string, amount: string, paid_at: string, payer: string|null, account: string|null}>, amounts_differ: list<array{receipt: string, statement: string, recorded: string, payment_ids: list<int>}>, reversed_but_recorded: list<array{receipt: string, recorded: string, payment_ids: list<int>}>, without_code: list<array{payment_id: int, payment_number: string, customer_id: int, amount: string, paid_at: string}>, overlaps?: list<array<string,mixed>>, review_receipts?: list<array<string,mixed>>, ranges?: list<array{string,string}>, paybill?: string|null, other_paybills?: list<array{paybill: string, count: int, total: string}>}
  */
 final class StatementReconciliation
 {
@@ -39,9 +42,9 @@ final class StatementReconciliation
     /**
      * @return Reconciliation
      */
-    public function reconcile(UploadedFile $file, User $actor): array
+    public function reconcile(UploadedFile $file, User $actor, ?string $paybill = null): array
     {
-        return $this->reconcileUploads([$file], $actor);
+        return $this->reconcileUploads([$file], $actor, $paybill);
     }
 
     private function uploadPath(UploadedFile $file): string
@@ -54,18 +57,20 @@ final class StatementReconciliation
     }
 
     /** @return Reconciliation */
-    public function reconcilePair(UploadedFile $first, UploadedFile $second, User $actor): array
+    public function reconcilePair(UploadedFile $first, UploadedFile $second, User $actor, ?string $paybill = null): array
     {
-        return $this->reconcileUploads([$first, $second], $actor);
+        return $this->reconcileUploads([$first, $second], $actor, $paybill);
     }
 
     /**
      * @param  non-empty-list<UploadedFile>  $files
      * @return Reconciliation
      */
-    private function reconcileUploads(array $files, User $actor): array
+    private function reconcileUploads(array $files, User $actor, ?string $paybill): array
     {
         Staff::admin($actor);
+        $paybill = Paybills::forStatement($paybill);
+        $wrongPaybill = null;
         $paths = array_map($this->uploadPath(...), $files);
         try {
             $statements = [];
@@ -73,14 +78,20 @@ final class StatementReconciliation
                 $statement = $this->reader->read($path, (int) config('mpesa.statement.max_rows', 10000));
                 $statements[] = ['rows' => $statement['rows'], 'reversals' => $statement['reversals']];
             }
+            try {
+                Paybills::refuseWrongStatement($paybill, array_merge(...array_map(fn (array $statement): array => array_column($statement['rows'], 'receipt'), $statements)));
+            } catch (ValidationException $wrongPaybill) {
+                throw $wrongPaybill;
+            }
             if (count($paths) === 1) {
-                return $this->compare($statements[0]['rows'], $statements[0]['reversals'], $paths[0]);
+                return $this->compare($statements[0]['rows'], $statements[0]['reversals'], $paths[0], paybill: $paybill);
             }
             $pair = new OverlappingStatements($paths, $statements);
 
-            return $this->compare($pair->rows, $pair->reversals, $paths[0], $pair);
+            return $this->compare($pair->rows, $pair->reversals, $paths[0], $pair, $paybill);
         } catch (ValidationException $rejected) {
-            if (config('mpesa.statement.reconciliation') === 'compare') {
+            // (Not a statement of the wrong Paybill: the Rust tool reads the file only, and would be marked as disagreeing.)
+            if ($rejected !== $wrongPaybill && config('mpesa.statement.reconciliation') === 'compare') {
                 app(RustReconciliation::class)->compareRejection($paths, $rejected);
             }
             throw $rejected;
@@ -92,7 +103,7 @@ final class StatementReconciliation
      * @param  list<array{receipt: string, amount: string|null}>  $reversals
      * @return Reconciliation
      */
-    public function compare(array $rows, array $reversals, ?string $path = null, ?OverlappingStatements $pair = null): array
+    public function compare(array $rows, array $reversals, ?string $path = null, ?OverlappingStatements $pair = null, ?string $paybill = null): array
     {
         $zone = BusinessDate::timezone();
         $ranges = $pair->ranges ?? [];
@@ -128,6 +139,7 @@ final class StatementReconciliation
             })->get();
         $conflicts = $pair->conflicts ?? [];
         $codes = array_keys($received + $reversed + $conflicts);
+        [$inPeriod, $elsewhere] = $this->withoutOtherPaybills($inPeriod, array_map('strval', $codes), $paybill);
         $byCode = Payment::query()->whereNull('reversed_at')
             // Written the same way as code() below: no spaces anywhere, capitals.
             ->whereIn(DB::raw("UPPER(REGEXP_REPLACE(transaction_reference, '\\s+', '', 'g'))"), $codes)->get();
@@ -140,7 +152,7 @@ final class StatementReconciliation
         $mode = config('mpesa.statement.reconciliation', 'php');
         if ($path !== null && in_array($mode, ['compare', 'rust'], true)) {
             $byId = $payments->keyBy('id');
-            $inPeriodIds = array_fill_keys($inPeriod->modelKeys(), true);
+            $inPeriodIds = array_fill_keys($inPeriod->pluck('id')->all(), true);
             $known = $received + $reversed + $conflicts;
             $aliases = [];
             $ledger = [];
@@ -157,7 +169,7 @@ final class StatementReconciliation
                 $rust = $tool->report($path, ['format' => $pair === null ? 1 : 2, 'ranges' => $ranges, 'from' => $from, 'to' => $to, 'codes' => array_map('strval', $codes),
                     'payments' => $ledger, 'ignored' => array_map('strval', $setAside->keys()->all())], $byId, $rows, $pair);
                 if ($mode === 'rust') {
-                    return $rust;
+                    return $rust + $elsewhere;
                 }
             } catch (\Throwable $failure) {
                 Log::warning('Statement reconciliation used PHP.', ['reason' => $failure::class]);
@@ -172,7 +184,31 @@ final class StatementReconciliation
             }
         }
 
-        return $php;
+        return $php + $elsewhere;
+    }
+
+    /**
+     * Take out the payments known to have been paid to another Paybill, unless this statement names their code (then
+     * the statement is right). Done here, before the figures are worked out, so PHP and the Rust tool get the same list.
+     *
+     * @param  Collection<int, Payment>  $inPeriod
+     * @param  list<string>  $codes
+     * @return array{Collection<int, Payment>, array{paybill: string|null, other_paybills: list<array{paybill: string, count: int, total: string}>}}
+     */
+    private function withoutOtherPaybills(Collection $inPeriod, array $codes, ?string $paybill): array
+    {
+        if ($paybill === null) {
+            return [$inPeriod, ['paybill' => null, 'other_paybills' => []]];
+        }
+        $onStatement = array_fill_keys($codes, true);
+        $asked = $inPeriod->map(fn (Payment $p) => self::code((string) $p->transaction_reference))->filter(fn (string $code) => $code !== '' && ! isset($onStatement[$code]))->unique()->values();
+        $known = MpesaTransaction::query()->whereIn('trans_id', $asked)->whereNotNull('paybill')->where('paybill', '!=', $paybill)->pluck('paybill', 'trans_id');
+        [$left, $kept] = $inPeriod->partition(fn (Payment $p) => $known->has(self::code((string) $p->transaction_reference)));
+        $others = array_values($left->groupBy(fn (Payment $p) => (string) $known[self::code((string) $p->transaction_reference)])->sortKeys()
+            ->map(fn (Collection $payments, int|string $other) => ['paybill' => (string) $other, 'count' => $payments->count(),
+                'total' => $payments->reduce(fn (string $sum, Payment $p) => Decimal::add($sum, (string) $p->amount), '0.00')])->all());
+
+        return [$kept->values(), ['paybill' => $paybill, 'other_paybills' => $others]];
     }
 
     /**

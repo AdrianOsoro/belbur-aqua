@@ -467,3 +467,12 @@ it('shows adjustments by a fixed name only, never what staff typed, on the page 
     $staff = json_encode(app(StatementsPdf::class)->data([$mary->id], 'Statement'));
     expect($staff)->toContain('Fine - neighbour complained');
 });
+
+it('shows both ways to pay on the statement link when a second Paybill is offered', function () {
+    config(['sms.statement_links.enabled' => true]);
+    $mary = ($this->customer)('1', 'Mary Wanjiku');
+    $url = '/s/'.($this->tokenIn)(($this->billText)($mary));
+    $this->get($url)->assertOk()->assertSee('522533')->assertDontSee('Use either of these');
+    config(['billing.business.mpesa_own_paybill' => '600123', 'billing.business.mpesa_own_first' => true]);
+    $this->get($url)->assertOk()->assertSee('Use either of these')->assertSeeInOrder(['Recommended', '600123', (string) $mary->customer_number, 'Or', '522533', '8104670#'.$mary->customer_number]);
+});

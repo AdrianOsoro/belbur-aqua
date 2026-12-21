@@ -22,6 +22,9 @@ new #[Title('Check a statement')] class extends Component
     /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
     public $secondStatement = null;
 
+    /** Which Paybill the statement is for, asked only when customers are offered two. */
+    public string $paybill = '';
+
     /** @var array<string, mixed>|null */
     public ?array $report = null;
 
@@ -33,9 +36,10 @@ new #[Title('Check a statement')] class extends Component
     public function check(StatementReconciliation $reconciliation): void
     {
         $this->validate(['statement' => ['required', 'file', 'max:5120'], 'secondStatement' => ['nullable', 'file', 'max:5120']], ['statement.required' => 'Choose the statement (CSV) to check.']);
+        $this->report = null; // (a refused statement left the last one's figures on screen)
         $this->report = $this->secondStatement
-            ? $reconciliation->reconcilePair($this->statement, $this->secondStatement, Auth::user())
-            : $reconciliation->reconcile($this->statement, Auth::user());
+            ? $reconciliation->reconcilePair($this->statement, $this->secondStatement, Auth::user(), $this->paybill)
+            : $reconciliation->reconcile($this->statement, Auth::user(), $this->paybill);
         $this->secondStatement = null;
         $this->statement = null;
     }
@@ -46,8 +50,9 @@ new #[Title('Check a statement')] class extends Component
     <x-ui.page-header title="Check a statement" description="Hold a bank or M-Pesa statement against what is recorded, both ways: money the statement shows that was never recorded, and M-Pesa payments recorded that the statement never received. Nothing is changed here." />
 
     <form wire:submit="check" class="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-4">
+        <x-ui.paybill-choice />
         <flux:input type="file" wire:model="statement" label="Statement (CSV, as for M-Pesa payments)" accept=".csv,.txt" />
-        <flux:input type="file" wire:model="secondStatement" label="Second statement (optional)" accept=".csv,.txt" />
+        <flux:input type="file" wire:model="secondStatement" :label="\App\Mpesa\Paybills::two() ? 'Second statement (optional, same Paybill)' : 'Second statement (optional)'" accept=".csv,.txt" />
         <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="statement,secondStatement,check">Check it</flux:button>
         @error('secondStatement') <p class="w-full text-sm text-red-700">{{ $message }}</p> @enderror
         @error('statement') <p class="w-full text-sm text-red-700">{{ $message }}</p> @enderror
@@ -70,8 +75,11 @@ new #[Title('Check a statement')] class extends Component
                 <x-ui.stat :label="isset($report['overlaps']) ? 'Received, counting shared receipts once (conflicting amounts excluded)' : 'Received, by the statement'" :hint="$report['statement_count'].' receipts'"><x-ui.money :amount="$report['statement_total']" /></x-ui.stat>
                 <x-ui.stat label="Recorded as M-Pesa, those days" :hint="$report['recorded_count'].' payments'"><x-ui.money :amount="$report['recorded_total']" /></x-ui.stat>
             </div>
+            @foreach ($report['other_paybills'] ?? [] as $other)
+                <x-ui.notice variant="info">Left out: {{ number_format($other['count']) }} {{ Str::plural('payment', $other['count']) }} (<x-ui.money :amount="$other['total']" />) recorded on those days but paid to Paybill {{ $other['paybill'] }}. Check {{ $other['count'] === 1 ? 'it' : 'them' }} against that Paybill's statement.</x-ui.notice>
+            @endforeach
             @if ($ok)
-                <x-ui.notice>Everything matches: every receipt is recorded, and every M-Pesa payment recorded those days is on the statement.</x-ui.notice>
+                <x-ui.notice>Everything matches: every receipt is recorded, and every M-Pesa payment recorded those days is on the statement{{ empty($report['other_paybills']) ? '' : ', apart from those left out above' }}.</x-ui.notice>
             @endif
         </section>
 
@@ -115,7 +123,7 @@ new #[Title('Check a statement')] class extends Component
             @if ($report[$key] !== [])
                 <section aria-labelledby="{{ $key }}-heading" class="space-y-2">
                     <h2 id="{{ $key }}-heading" class="text-lg font-semibold">{{ $heading }} ({{ count($report[$key]) }})</h2>
-                    <p class="text-sm text-zinc-600">{{ $explain }}</p>
+                    <p class="text-sm text-zinc-600">{{ $explain }}@if ($key === 'not_on_statement' && \App\Mpesa\Paybills::two()) They may also have been paid to the other Paybill: read its statement on the M-Pesa payments page, then check this one again.@endif</p>
                     <ul class="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm">
                         @foreach ($report[$key] as $item)
                             <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
