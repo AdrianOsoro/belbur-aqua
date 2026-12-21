@@ -26,7 +26,7 @@ beforeEach(function () {
 afterEach(fn () => File::deleteDirectory($this->dir));
 
 it('reads the pinned versions', function () {
-    expect(RustTools::pinned())->toMatchArray(['statement-reader' => '0.1.1', 'bill-checker' => '0.4.1', 'collection-priority' => '0.1.1'])
+    expect(RustTools::pinned())->toMatchArray(['statement-reader' => '0.1.1', 'bill-checker' => '0.5.0', 'collection-priority' => '0.1.1'])
         ->and(RustTools::pinned())->not->toHaveKey('load-test');
 });
 
@@ -43,13 +43,13 @@ it('shows each tool installed or not, its version against the pinned one, its mo
     }
 
     $tools = collect(RustTools::all())->keyBy('tool');
-    expect($tools['bill-checker'])->toMatchArray(['installed' => true, 'version' => '0.1.0', 'pinned' => '0.4.1'])
+    expect($tools['bill-checker'])->toMatchArray(['installed' => true, 'version' => '0.1.0', 'pinned' => '0.5.0'])
         ->and($tools['meter-patterns']['installed'])->toBeFalse()
         ->and($tools['statement-reader'])->toMatchArray(['mode' => 'compare', 'agreed' => 12, 'disagreed' => 0]);
 
     Livewire::actingAs($this->admin)->test('admin.system.system-health')
         ->assertSee('Rust tools')
-        ->assertSee('The app expects 0.4.1: run deploy/fetch-rust-tools.sh bill-checker.')
+        ->assertSee('The app expects 0.5.0: run deploy/fetch-rust-tools.sh bill-checker.')
         ->assertSee('Bill check: 0 findings.')
         ->assertSeeText('12 agreed, 0 disagreed with PHP in the last 30 days.')
         ->assertSee('Ready to switch to rust.')
