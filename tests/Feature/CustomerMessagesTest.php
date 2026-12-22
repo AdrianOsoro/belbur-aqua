@@ -65,7 +65,7 @@ it('texts the customer when a bill is issued, logging it while no provider is se
     $message = SmsMessage::query()->sole();
     expect($message->kind)->toBe('bill_issued')->and($message->subject)->toBe('bill:'.$bill->id)
         ->and($message->phone)->toBe('+254712345678')->and($message->status)->toBe('LOGGED')
-        ->and($message->body)->toBe('Belbur Aqua: Texted, here is your October 2026 water bill. Meter SMS-M-1 read 10 (last 0), used 10 m3. Bill KES 600.00. '
+        ->and($message->body)->toBe('Belbur Aqua: Texted (customer no. SMS-1), here is your October 2026 water bill. Meter SMS-M-1 read 10 (last 0), used 10 m3. Bill KES 600.00. '
             .'TOTAL DUE KES 600.00. Pay by 5 Nov 2026 to M-Pesa Paybill 522533, Account 8104670#SMS1. Queries: 0720000000')
         // Plain characters only, and 2 parts (owner, 15 Nov 2026), not the 3 the old wording took.
         ->and(MessageTemplate::parts($message->body))->toBe((int) ceil(mb_strlen($message->body) / 153))
@@ -133,7 +133,7 @@ it('reminds once about recently overdue bills and warns customers due for discon
     // but together they are over 30 days overdue and above KES 1,000: one warning this month.
     expect(SmsMessage::query()->where('kind', 'overdue_reminder')->pluck('subject')->all())->toBe(['bill:'.$october->id])
         ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)
-        ->toBe('Belbur Aqua: Texted, KES 4,300.00 on your water account has been overdue since 5 Sep 2026. Pay to M-Pesa Paybill 522533, Account 8104670#SMS8 to keep your water on. If it is still unpaid on 21 Nov 2026, we disconnect, and reconnecting costs KES 1,000.00. Queries: 0720000000');
+        ->toBe('Belbur Aqua: Texted (customer no. SMS-8), KES 4,300.00 on your water account has been overdue since 5 Sep 2026. Pay to M-Pesa Paybill 522533, Account 8104670#SMS8 to keep your water on. If it is still unpaid on 21 Nov 2026, we disconnect, and reconnecting costs KES 1,000.00. Queries: 0720000000');
 });
 
 it('lists customers due for disconnection and every message for administrators', function () {

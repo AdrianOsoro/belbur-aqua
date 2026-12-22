@@ -398,7 +398,8 @@ final class CustomerNotifications
             $template = (string) preg_replace('/\s*[^.\n]*\{statement\}\.?/', '', $template);
         }
         $text = strtr($template, $values + [
-            '{name}' => $name ?? self::firstName($customer),
+            // The number only beside the Paybill account it explains: receipts and notices stay 1 SMS part.
+            '{name}' => str_contains($template, '{pay}') ? self::addressee($customer, $name) : ($name ?? self::firstName($customer)),
             '{customer_number}' => (string) $customer->customer_number,
             // A customer in credit read "New balance: KES -6,084.31": say it in words.
             '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
@@ -446,6 +447,21 @@ final class CustomerNotifications
         $plain = Decimal::normalize($value, 2);
 
         return str_contains($plain, '.') ? rtrim(rtrim($plain, '0'), '.') : $plain;
+    }
+
+    /**
+     * Who a text that says how to pay is to: "Mary (customer no. 10231)". The number is the one after the "#" in the
+     * Paybill account, so customers see what it is (client, 23 Dec 2026: "8104670#10231" alone was confusing). Where the name is dropped
+     * to keep a text short ($name 'Customer'), the number stays: "Customer no. 10231".
+     */
+    private static function addressee(Customer $customer, ?string $name): string
+    {
+        $number = trim((string) $customer->customer_number);
+        if ($number === '') {
+            return $name ?? self::firstName($customer);
+        }
+
+        return $name === 'Customer' ? 'Customer no. '.$number : ($name ?? self::firstName($customer)).' (customer no. '.$number.')';
     }
 
     /** The first word of the customer's name ("Mary" for "Mary Wanjiku Kamau"), as texts address them. */
