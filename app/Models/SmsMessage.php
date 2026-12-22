@@ -76,6 +76,8 @@ class SmsMessage extends Model
         'interruption_notice' => 'Supply interruption',
         'supply_restored' => 'Supply restored',
         'self_service' => 'Reply to a customer text',
+        // php artisan sms:check --send-test: one text to a staff test phone, to see the account really sends.
+        'test' => 'Test text (sms:check)',
     ];
 
     protected $guarded = ['id'];

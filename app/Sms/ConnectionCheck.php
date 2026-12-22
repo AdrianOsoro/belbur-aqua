@@ -2,11 +2,16 @@
 
 namespace App\Sms;
 
+use App\Jobs\SendSms;
+use App\Models\SmsMessage;
+use App\Support\BusinessDate;
+use Illuminate\Support\Str;
+
 /**
  * What `php artisan sms:check` reports: whether texts will really go out, and through which Africa's Talking account,
  * without sending any. The username and API key are proved by reading the account's credit (the user data API).
  * The API key and the callback secret are never shown, unless asked for the callback addresses to paste into the
- * Africa's Talking dashboard.
+ * Africa's Talking dashboard. With --send-test it sends one text, to a staff test phone only.
  */
 final class ConnectionCheck
 {
@@ -43,8 +48,11 @@ final class ConnectionCheck
         }
         $this->line('ok', 'API key', 'Set (not shown).');
         $this->line($from === '' && ! $this->gateway->sandbox() ? 'warn' : 'ok', 'Sender ID', $from !== ''
-            ? $from.($this->gateway->sandbox() ? ' (the sandbox accepts any; the live account only one registered to it)' : '')
-            : 'None: texts go out under Africa\'s Talking\'s shared sender, and customers who blocked promotional texts are not reached. Set AFRICASTALKING_FROM to the registered sender ID.');
+            // The sandbox refuses a sender ID registered only on the live account (InvalidSenderId).
+            ? $from.($this->gateway->sandbox() ? ' (the sandbox accepts only a sender ID created in the sandbox: if a test text fails with InvalidSenderId, leave AFRICASTALKING_FROM empty there)' : '')
+            : ($this->gateway->sandbox()
+                ? 'None: right for the sandbox. On the live account, set AFRICASTALKING_FROM to the registered sender ID.'
+                : 'None: texts go out under Africa\'s Talking\'s shared sender, and customers who blocked promotional texts are not reached. Set AFRICASTALKING_FROM to the registered sender ID.'));
 
         $account = $this->gateway->account();
         if ($account['ok']) {
@@ -61,6 +69,53 @@ final class ConnectionCheck
         $this->callbacks($showCallbacks);
 
         return $ok;
+    }
+
+    /**
+     * One short text to a staff test phone, through the same steps as every text (recorded on Messages, test mode,
+     * pause, daily limit, delivery report), to see the account really sends. Only to a phone on the test list
+     * (SMS_TEST_NUMBERS, Settings → Text messages), and only once the account check passed.
+     *
+     * @return bool it was handed to Africa's Talking
+     */
+    public function sendTest(string $typed): bool
+    {
+        $phone = PhoneNumber::kenyan($typed);
+        if ($phone === null) {
+            $this->line('fail', 'Test text', 'Not sent: "'.$typed.'" is not a Kenyan mobile number (07…, 01… or +254…).');
+
+            return false;
+        }
+        if (! in_array($phone, SendingControls::testNumbers(), true)) {
+            $this->line('fail', 'Test text', 'Not sent: '.self::masked($phone).' is not a staff test phone. Add it to SMS_TEST_NUMBERS (or Settings → Text messages) first.');
+
+            return false;
+        }
+        $now = BusinessDate::now();
+        $message = SmsMessage::query()->create([
+            'kind' => 'test', 'subject' => 'check:'.$now->format('YmdHis').':'.$phone, 'phone' => $phone, 'status' => SmsMessage::QUEUED,
+            'body' => Messenger::plain('Belbur Aqua test text, '.$now->format('j M Y H:i').'. The text messages work. No action needed.'),
+        ]);
+        SendSms::dispatchSync($message->id);
+        $message->refresh();
+        // A temporary fault: run here, nothing tries again later, so it is not left saying it will.
+        if ($message->status === SmsMessage::QUEUED) {
+            $message->update(['status' => SmsMessage::FAILED, 'error' => Str::replaceEnd(' Trying again shortly.', '', (string) $message->error).' Run sms:check --send-test again.']);
+        }
+
+        $to = self::masked($phone);
+        [$level, $found] = match ($message->status) {
+            SmsMessage::SENT => ['ok', 'Sent to '.$to.': Africa\'s Talking took it ('.$message->provider_message_id.'). '
+                .($this->gateway instanceof AfricasTalkingGateway && $this->gateway->sandbox() ? 'It shows in the sandbox simulator for that number.' : 'It should arrive in a moment.')
+                .' Messages shows it as Delivered once the delivery report comes back.'],
+            SmsMessage::LOGGED => ['warn', 'Not sent to '.$to.', only recorded: '.($message->error ?? 'texts are only logged.')],
+            SmsMessage::PAUSED => ['warn', 'Not sent to '.$to.': '.$message->error],
+            SmsMessage::UNCONFIRMED => ['warn', 'Maybe sent to '.$to.': '.$message->error],
+            default => ['fail', 'Not sent to '.$to.': '.($message->error ?? $message->status)],
+        };
+        $this->line($level, 'Test text', $found);
+
+        return $message->status === SmsMessage::SENT;
     }
 
     /** The safety switches as they stand (Settings → Text messages or .env). */

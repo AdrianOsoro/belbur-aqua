@@ -384,7 +384,8 @@ final class Messenger
 
     /**
      * Failed texts worth trying again together: recent, not staff alerts (one about a stopped worker two days
-     * ago is no news now), not numbers the network refuses for good.
+     * ago is no news now) nor test texts (sms:check --send-test, sent again by running it again), not numbers the
+     * network refuses for good.
      *
      * @return Builder<SmsMessage>
      */
@@ -394,7 +395,7 @@ final class Messenger
         // the field visit slipped. The per-row "Try again" is still there for a deliberate retry.)
         // (Nor a failed re-send of one the gateway had already taken: it may have reached the customer, so sending it
         // again is the deliberate per-row choice, not the bulk button's.)
-        return SmsMessage::query()->where('kind', '!=', 'system_alert')->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
+        return SmsMessage::query()->whereNotIn('kind', ['system_alert', 'test'])->whereNotNull('phone')->where('updated_at', '>=', now()->subDays($days))
             ->where(fn ($q) => self::whereRetryableUnreached($q));
     }
 
@@ -762,7 +763,7 @@ final class Messenger
     private function tooOld(SmsMessage $message, string $from, ?ServiceInterruption $interruption): ?string
     {
         // A text that waited (paused, or failed and sent again) is only worth sending while it is still news.
-        $maxAgeHours = ['self_service' => str_starts_with((string) $message->subject, 'opt:') ? null : 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72][$message->kind] ?? null;
+        $maxAgeHours = ['self_service' => str_starts_with((string) $message->subject, 'opt:') ? null : 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72, 'test' => 1][$message->kind] ?? null;
         if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
             return 'Not sent: out of date, it waited more than '.($maxAgeHours < 24 ? $maxAgeHours.' '.($maxAgeHours === 1 ? 'hour' : 'hours') : ($maxAgeHours / 24).' days').'.';
         }

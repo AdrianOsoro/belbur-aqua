@@ -48,7 +48,12 @@ final class AfricasTalkingGateway implements SmsGateway
 
         $recipient = $response->json('SMSMessageData.Recipients.0');
         if (! $response->successful() || ! is_array($recipient)) {
-            return ['status' => 'FAILED', 'error' => 'Africa\'s Talking replied '.$status.': '.self::short((string) ($response->json('SMSMessageData.Message') ?? $response->body()))];
+            // The whole request refused (no recipient in the answer), e.g. "InvalidSenderId": in plain words when known,
+            // with the code kept for checks that look for it, as for one recipient below.
+            $said = self::short((string) ($response->json('SMSMessageData.Message') ?? $response->body()));
+            $explained = SmsDeliveryReportController::explain($said);
+
+            return ['status' => 'FAILED', 'error' => $explained === $said ? 'Africa\'s Talking replied '.$status.': '.$said : ucfirst($explained).' ('.$said.')'];
         }
         $recipientStatus = (string) ($recipient['status'] ?? 'Rejected');
         // Status codes 100 (Processed), 101 (Sent) and 102 (Queued) all mean accepted: marking "Processed" or

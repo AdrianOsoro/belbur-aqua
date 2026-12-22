@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\SmsMessage;
+use App\Sms\Messenger;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -116,4 +118,103 @@ it('gives the callback addresses with the secret only when asked', function () {
 
     config(['sms.inbound_token' => 'short']);
     $this->artisan('sms:check')->expectsOutputToContain('SMS_INBOUND_TOKEN is not set')->assertSuccessful();
+});
+
+/*
+ * --send-test: one text to a staff test phone, through the same steps as every text, only once the account answers.
+ */
+
+function smsCheckSendFake(array $recipient, int $status = 201): void
+{
+    Http::fake([
+        'api.sandbox.africastalking.com/version1/user*' => Http::response(['UserData' => ['balance' => 'KES 10.0000']]),
+        'api.sandbox.africastalking.com/version1/messaging' => Http::response(['SMSMessageData' => ['Message' => 'Sent to 1/1', 'Recipients' => [$recipient + ['number' => '+254712345678']]]], $status),
+    ]);
+}
+
+it('sends one test text to a staff test phone, recorded like any text', function () {
+    smsCheckSendFake(['status' => 'Success', 'statusCode' => 101, 'messageId' => 'ATXid_test']);
+
+    $this->artisan('sms:check --send-test=0712345678')
+        ->expectsOutputToContain('Sent to +254712•••678: Africa\'s Talking took it (ATXid_test). It shows in the sandbox simulator for that number.')
+        ->expectsOutputToContain('Texts can go out. One test text was sent.')
+        ->assertExitCode(0);
+
+    $message = SmsMessage::query()->sole();
+    expect($message)->kind->toBe('test')->status->toBe(SmsMessage::SENT)->phone->toBe('+254712345678')->customer_id->toBeNull()
+        ->and($message->body)->toContain('Belbur Aqua test text');
+    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/version1/messaging') && $request['to'] === '+254712345678'
+        && $request['from'] === 'BELBUR' && $request['username'] === 'sandbox');
+});
+
+it('sends a test text only to a staff test phone, and only a Kenyan one', function (string $phone, string $says) {
+    smsCheckSendFake(['status' => 'Success', 'messageId' => 'x']);
+
+    $this->artisan('sms:check --send-test='.$phone)->expectsOutputToContain($says)->assertExitCode(1);
+
+    expect(SmsMessage::query()->count())->toBe(0);
+    Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'messaging'));
+})->with([
+    'not a test phone' => ['0722000111', 'is not a staff test phone. Add it to SMS_TEST_NUMBERS'],
+    'not a Kenyan mobile' => ['0412345678', 'is not a Kenyan mobile number'],
+]);
+
+it('sends no test text through an account that does not answer', function () {
+    Http::fake(['*' => Http::response('The supplied authentication is invalid', 401)]);
+
+    $this->artisan('sms:check --send-test=0712345678')->expectsOutputToContain('Texts cannot go out')->assertExitCode(1);
+
+    expect(SmsMessage::query()->count())->toBe(0);
+    Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'messaging'));
+});
+
+it('keeps to the pause, and says so', function () {
+    config(['sms.paused' => true]);
+    smsCheckSendFake(['status' => 'Success', 'messageId' => 'x']);
+
+    $this->artisan('sms:check --send-test=0712345678')
+        ->expectsOutputToContain('Not sent to +254712•••678: Held: sending is paused')
+        ->expectsOutputToContain('the test text did not go out')
+        ->assertExitCode(1);
+    expect(SmsMessage::query()->sole()->status)->toBe(SmsMessage::PAUSED);
+    Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'messaging'));
+});
+
+it('says why Africa\'s Talking refused the test text', function () {
+    smsCheckSendFake(['status' => 'InsufficientBalance', 'statusCode' => 405]);
+
+    $this->artisan('sms:check --send-test=0712345678')->expectsOutputToContain('Not sent to +254712•••678: Not enough SMS credit (InsufficientBalance)')->assertExitCode(1);
+});
+
+it('does not leave a test text promising a retry that never comes', function () {
+    Http::fake([
+        'api.sandbox.africastalking.com/version1/user*' => Http::response(['UserData' => ['balance' => 'KES 10.0000']]),
+        'api.sandbox.africastalking.com/version1/messaging' => Http::response('busy', 503),
+    ]);
+
+    $this->artisan('sms:check --send-test=0712345678')->expectsOutputToContain('Run sms:check --send-test again.')->assertExitCode(1);
+
+    $message = SmsMessage::query()->sole();
+    expect($message->status)->toBe(SmsMessage::FAILED)->and($message->error)->not->toContain('Trying again shortly');
+    expect(Messenger::retryableFailed()->count())->toBe(0);
+});
+
+it('needs no sender ID in the sandbox', function () {
+    config(['sms.africastalking.from' => null]);
+    Http::fake(['*' => Http::response(['UserData' => ['balance' => 'KES 10.0000']])]);
+
+    $this->artisan('sms:check')->expectsOutputToContain('None: right for the sandbox.')->assertSuccessful();
+});
+
+it('says in plain words when Africa\'s Talking refuses the sender ID', function () {
+    // As the sandbox answered for a sender ID registered only on the live account.
+    Http::fake([
+        'api.sandbox.africastalking.com/version1/user*' => Http::response(['UserData' => ['balance' => 'KES -861.4000']]),
+        'api.sandbox.africastalking.com/version1/messaging' => Http::response(['SMSMessageData' => ['Message' => 'InvalidSenderId', 'Recipients' => []]], 201),
+    ]);
+
+    $this->artisan('sms:check --send-test=0712345678')
+        ->expectsOutputToContain('the sandbox accepts only a sender ID created in the sandbox')
+        ->expectsOutputToContain('Not sent to +254712•••678: The sender ID is not set up on Africa\'s Talking (check the sender ID in settings) (InvalidSenderId)')
+        ->assertExitCode(1);
 });
