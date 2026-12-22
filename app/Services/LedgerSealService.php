@@ -8,10 +8,10 @@ use App\Queries\LedgerExport;
 use App\Sms\Messenger;
 use App\Sms\PhoneNumber;
 use App\Support\BusinessDate;
+use App\Support\RustTool;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
@@ -28,12 +28,17 @@ final class LedgerSealService
 
     public function binary(): string
     {
-        return (string) config('data-health.ledger_seal_binary');
+        return $this->tool()->binary;
     }
 
     public function installed(): bool
     {
-        return is_file($this->binary()) && is_executable($this->binary());
+        return $this->tool()->installed();
+    }
+
+    private function tool(): RustTool
+    {
+        return RustTool::configured('ledger-seal', 'data-health.ledger_seal_binary');
     }
 
     /** @return array{fingerprint: string, findings: int, chain_ok: bool, texted: int}|null null: already sealed tonight */
@@ -43,24 +48,7 @@ final class LedgerSealService
         if (DB::table('ledger_seal_days')->where('sealed_on', $tonight)->exists()) {
             return null;
         }
-        $path = tempnam(sys_get_temp_dir(), 'ledger-');
-        try {
-            $stream = $path === false ? false : fopen($path, 'wb');
-            if ($stream === false) {
-                throw new RuntimeException('Could not write the ledger export.');
-            }
-            $this->export->write($stream, $tonight);
-            fclose($stream);
-            $result = Process::timeout(600)->run([$this->binary(), '--json', $path]);
-        } finally {
-            if ($path !== false) {
-                @unlink($path);
-            }
-        }
-        $report = json_decode($result->output(), true);
-        if (! in_array($result->exitCode(), [0, 1], true) || ! is_array($report)) {
-            throw new RuntimeException('ledger-seal failed (exit '.$result->exitCode().'): '.mb_substr(trim($result->errorOutput()), 0, 500));
-        }
+        $report = $this->tool()->reportOnFile(fn ($stream) => $this->export->write($stream, $tonight), 600);
         $day = $this->validated($report, $tonight);
         DB::table('ledger_seal_days')->insert([
             'sealed_on' => $tonight, 'root' => $day['root'], 'fingerprint' => $day['fingerprint'],

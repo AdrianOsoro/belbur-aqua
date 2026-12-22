@@ -5,10 +5,10 @@ namespace App\Services;
 use App\Models\MpesaTransaction;
 use App\Queries\FuzzyMatchExport;
 use App\Support\BusinessDate;
+use App\Support\RustTool;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
@@ -29,12 +29,17 @@ final class FuzzyMatchService
 
     public function binary(): string
     {
-        return (string) config('mpesa.fuzzy_match_binary');
+        return $this->tool()->binary;
     }
 
     public function installed(): bool
     {
-        return is_file($this->binary()) && is_executable($this->binary());
+        return $this->tool()->installed();
+    }
+
+    private function tool(): RustTool
+    {
+        return RustTool::configured('fuzzy-match', 'mpesa.fuzzy_match_binary');
     }
 
     /** @return array{suggestions: int, many_fit: int, duplicates: int}|null what was kept, or null when fuzzy-match is not installed */
@@ -43,26 +48,7 @@ final class FuzzyMatchService
         if (! $this->installed()) {
             return null;
         }
-        $path = tempnam(sys_get_temp_dir(), 'fuzzy-match-');
-        try {
-            $stream = $path === false ? false : fopen($path, 'wb');
-            if ($stream === false) {
-                throw new RuntimeException('Could not write the export for fuzzy-match to a temporary file.');
-            }
-            $this->export->write($stream);
-            fclose($stream);
-            $result = Process::timeout(300)->run([$this->binary(), '--json', $path]);
-        } finally {
-            // It holds names and phone numbers: never left behind.
-            if ($path !== false) {
-                @unlink($path);
-            }
-        }
-        // Exit 1 means something was found, not a failure.
-        $report = json_decode($result->output(), true);
-        if (! in_array($result->exitCode(), [0, 1], true) || ! is_array($report)) {
-            throw new RuntimeException('fuzzy-match failed (exit '.$result->exitCode().'): '.mb_substr(trim($result->errorOutput()), 0, 500));
-        }
+        $report = $this->tool()->reportOnFile(fn ($stream) => $this->export->write($stream), 300);
 
         return $this->keep($report);
     }

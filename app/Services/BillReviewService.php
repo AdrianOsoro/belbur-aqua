@@ -6,10 +6,10 @@ use App\Queries\BillReviewExport;
 use App\Support\Automation;
 use App\Support\BusinessDate;
 use App\Support\ReadingRound;
+use App\Support\RustTool;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
@@ -28,12 +28,17 @@ final class BillReviewService
 
     public function binary(): string
     {
-        return (string) config('billing.bill_review_binary');
+        return $this->tool()->binary;
     }
 
     public function installed(): bool
     {
-        return is_file($this->binary()) && is_executable($this->binary());
+        return $this->tool()->installed();
+    }
+
+    private function tool(): RustTool
+    {
+        return RustTool::configured('bill-review', 'billing.bill_review_binary');
     }
 
     /**
@@ -58,13 +63,9 @@ final class BillReviewService
             return null;
         }
         $export = $this->export->export($period);
-        $result = Process::timeout(120)->input(json_encode($export, JSON_THROW_ON_ERROR))->run([$this->binary(), '--json', '-']);
-        // Exit 1 means bills to check, not failure.
-        if (! in_array($result->exitCode(), [0, 1], true)) {
-            throw new RuntimeException('bill-review failed (exit '.$result->exitCode().'): '.mb_substr(trim($result->errorOutput()), 0, 500));
-        }
-        $report = json_decode($result->output(), true);
-        $this->keep($export, is_array($report) ? $report : null);
+        // Output that is not a report is refused by keep(), in its words, and the last review is kept.
+        $report = $this->tool()->reportOrNullOnInput($export, 120);
+        $this->keep($export, $report);
 
         return ['reviewed' => count($export['bills']), 'flagged' => (int) ($report['flagged'] ?? 0), 'listed' => count($report['bills'] ?? [])];
     }
