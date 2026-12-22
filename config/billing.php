@@ -102,6 +102,12 @@ return [
     // nightly (billing:check-estimates), for the data health page. Optional: without it, nothing is checked.
     'estimate_checker_binary' => env('ESTIMATE_CHECKER_BINARY', base_path('bin/estimate-checker')),
 
+    // allocation-checker (belbur-aqua-rust): replays every customer's payments and the order they were spread over
+    // the charges, nightly (billing:check-allocations), for the data health page. Optional. It checks customers
+    // whose money is all from this instant (UTC) on: the order rule as it is now came in on 28 Nov 2026.
+    'allocation_checker_binary' => env('ALLOCATION_CHECKER_BINARY', base_path('bin/allocation-checker')),
+    'allocation_check_since' => env('BILLING_ALLOCATION_CHECK_SINCE', '2026-11-29T00:00:00Z'),
+
     // collection-priority (belbur-aqua-rust): who to call first among the customers due for disconnection,
     // with the reasons, each morning (collections:prioritise). Optional: without it, the list is by amount.
     'collection_priority_binary' => env('COLLECTION_PRIORITY_BINARY', base_path('bin/collection-priority')),
