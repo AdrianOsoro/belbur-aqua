@@ -22,6 +22,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\DarajaClient;
 use App\Mpesa\PayPrompts;
+use App\Queries\AllocationCheckExport;
 use App\Queries\BillCheckExport;
 use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
@@ -30,6 +31,7 @@ use App\Queries\MeterHealthExport;
 use App\Queries\MeterHistoryExport;
 use App\Queries\StaffActionsExport;
 use App\Queries\TodayChecklist;
+use App\Services\AllocationCheckService;
 use App\Services\AuditPatternService;
 use App\Services\BillCheckService;
 use App\Services\BillingPeriodService;
@@ -319,6 +321,37 @@ Artisan::command('billing:check-estimates', function (EstimateCheckService $chec
 
     return 0;
 })->purpose('Have estimate-checker work every estimated reading out again and keep what it finds for the data health page');
+
+// Every customer's payments replayed by allocation-checker from belbur-aqua-rust: allocations whose history does not
+// add up, anything that held more than it should, oldest-first steps the order would not have made. Only reads.
+Artisan::command('billing:check-allocations', function (AllocationCheckService $checker) {
+    if (! $checker->installed()) {
+        $this->info('allocation-checker is not installed at '.$checker->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('billing:check-allocations', function () use ($checker) {
+        $result = $checker->run() ?? ['customers' => 0, 'steps' => 0, 'found' => 0, 'skipped' => 0];
+        $this->info($summary = 'Allocation check: '.$result['customers'].' customers, '.$result['steps'].' oldest-first steps, '.$result['found'].' to look at, '.$result['skipped'].' customers not checked.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Have allocation-checker replay every customer\'s payments and keep what it finds for the data health page');
+
+// The payments and allocations allocation-checker reads, to run it by hand: php artisan billing:export-allocations > allocations.json
+Artisan::command('billing:export-allocations', function (AllocationCheckExport $export) {
+    $stream = fopen('php://stdout', 'wb');
+    if ($stream === false) {
+        $this->error('Could not write to standard output.');
+
+        return 1;
+    }
+    $export->write($stream);
+
+    return 0;
+})->purpose('Write the payments and allocations allocation-checker reads (ids and amounts, no names) to standard output');
 
 // The history estimate-checker reads, to run it by hand: php artisan billing:export-estimates > estimates.json
 Artisan::command('billing:export-estimates', function (EstimateCheckExport $export) {
@@ -950,6 +983,7 @@ Schedule::command('meters:health')->dailyAt('01:35')->timezone(BusinessDate::tim
 Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('billing:check-estimates')->dailyAt('01:55')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
+Schedule::command('billing:check-allocations')->dailyAt('01:57')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
