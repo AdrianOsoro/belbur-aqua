@@ -22,9 +22,7 @@ final class AfricasTalkingGateway implements SmsGateway
 
     public function send(string $phone, string $message): array
     {
-        $url = $this->sandbox
-            ? 'https://api.sandbox.africastalking.com/version1/messaging'
-            : 'https://api.africastalking.com/version1/messaging';
+        $url = $this->url('messaging');
         try {
             // A short connect timeout tells "never reached them" (safe to retry) apart from
             // "reached them but the answer never came back" (the text may have gone out).
@@ -71,18 +69,48 @@ final class AfricasTalkingGateway implements SmsGateway
     /** Account credit from the user data API, e.g. "KES 1234.5000" → "1234.50". */
     public function balance(): ?string
     {
-        $url = $this->sandbox ? 'https://api.sandbox.africastalking.com/version1/user' : 'https://api.africastalking.com/version1/user';
+        return $this->account()['balance'] ?? null;
+    }
+
+    /**
+     * Reads the account (the user data API) without sending anything: proves the username and API key work.
+     * On failure, says why in words, telling a refused key apart from not reaching Africa's Talking at all.
+     *
+     * @return array{ok: true, balance: string, currency: string}|array{ok: false, error: string}
+     */
+    public function account(): array
+    {
         try {
-            $response = Http::acceptJson()->timeout(10)->withHeaders(['apiKey' => $this->apiKey])->get($url, ['username' => $this->username]);
-        } catch (Throwable) {
-            return null;
+            $response = Http::acceptJson()->connectTimeout(5)->timeout(10)->withHeaders(['apiKey' => $this->apiKey])->get($this->url('user'), ['username' => $this->username]);
+        } catch (Throwable $exception) {
+            return ['ok' => false, 'error' => 'Could not reach Africa\'s Talking: '.self::short($exception->getMessage())];
+        }
+        $status = $response->status();
+        if ($status === 401 || $status === 403) {
+            return ['ok' => false, 'error' => 'Africa\'s Talking refused the username and API key (HTTP '.$status.'): '.self::short($response->body())];
         }
         $balance = (string) $response->json('UserData.balance', '');
-        if (! $response->successful() || preg_match('/(-?\d+(?:\.\d+)?)/', $balance, $match) !== 1) {
-            return null;
+        if (! $response->successful() || preg_match('/([A-Z]{3})?\s*(-?\d+(?:\.\d+)?)/', $balance, $match) !== 1) {
+            return ['ok' => false, 'error' => 'Africa\'s Talking replied HTTP '.$status.': '.self::short($response->body())];
         }
 
-        return number_format((float) $match[1], 2, '.', '');
+        return ['ok' => true, 'balance' => number_format((float) $match[2], 2, '.', ''), 'currency' => $match[1] !== '' ? $match[1] : 'KES'];
+    }
+
+    /** Where the calls go: the sandbox or the live API. */
+    public function host(): string
+    {
+        return $this->sandbox ? 'api.sandbox.africastalking.com' : 'api.africastalking.com';
+    }
+
+    public function sandbox(): bool
+    {
+        return $this->sandbox;
+    }
+
+    private function url(string $path): string
+    {
+        return 'https://'.$this->host().'/version1/'.$path;
     }
 
     /**
