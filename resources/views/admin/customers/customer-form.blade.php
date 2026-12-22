@@ -4,7 +4,7 @@
         <div>
             <flux:heading level="2" size="lg">{{ $editingCustomerId ? 'Edit customer details' : 'Add customer' }}</flux:heading>
             <flux:text class="mt-1">
-                {{ $editingCustomerId ? 'Connections, zones and addresses are changed under Connections and meters.' : 'A customer number is given automatically. Add their water connection and meter afterwards on their page.' }}
+                {{ $editingCustomerId ? 'Connections, zones and addresses are changed under Connections and meters.' : 'A customer number is given automatically.' }}
             </flux:text>
         </div>
 
@@ -17,6 +17,30 @@
                 <flux:checkbox class="mt-2" wire:model="confirmDuplicate" label="Add a new customer anyway" />
             </x-ui.notice>
         @enderror
+
+        @unless ($editingCustomerId)
+            @php($formZones = \App\Models\Zone::names())
+            <fieldset class="space-y-3 rounded-lg border border-line p-3">
+                <legend class="px-1 text-sm font-medium">Water connection</legend>
+                <flux:text class="text-xs">Fill in now if the meter is installed, or leave empty and add it later on the customer's page.</flux:text>
+                @if ($formZones !== [])
+                    <flux:select wire:model="newConnection.zone" label="Zone" description="Add zones on Settings → Zones.">
+                        <flux:select.option value="">No zone</flux:select.option>
+                        @foreach ($formZones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
+                    </flux:select>
+                @else
+                    <flux:input wire:model="newConnection.zone" label="Zone" placeholder="e.g. Zone A" />
+                @endif
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <flux:input wire:model="newConnection.meterNumber" label="Meter number" placeholder="e.g. 25061608" autocomplete="off" />
+                    <flux:input wire:model="newConnection.initialReading" label="First meter reading" type="number" min="0" step="0.0001"
+                        description="What the meter shows today." />
+                </div>
+                <flux:input wire:model="newConnection.connectedAt" type="date" label="Connection date" />
+                <flux:input wire:model="newConnection.address" label="Directions or landmark"
+                    description="Shown to the meter reader, e.g. blue gate opposite the church." />
+            </fieldset>
+        @endunless
 
         <details class="rounded-lg border border-line p-3" @if ($details['id_number'] || $details['alt_phone'] || $details['email'] || $details['landlord_name']) open @endif>
             <summary class="cursor-pointer text-sm font-medium">More details (optional)</summary>
@@ -40,10 +64,13 @@
             </div>
         </details>
 
-        <flux:radio.group wire:model="status" label="Status" variant="segmented">
-            <flux:radio value="ACTIVE" label="Active" />
-            <flux:radio value="INACTIVE" label="Inactive" />
-        </flux:radio.group>
+        {{-- A new customer is active: the choice only matters when editing. --}}
+        @if ($editingCustomerId)
+            <flux:radio.group wire:model="status" label="Status" variant="segmented">
+                <flux:radio value="ACTIVE" label="Active" />
+                <flux:radio value="INACTIVE" label="Inactive" />
+            </flux:radio.group>
+        @endif
 
         <flux:checkbox wire:model="smsOptOut" label="Does not want announcements"
             description="Group messages skip this customer. Bills and receipts are still texted." />
