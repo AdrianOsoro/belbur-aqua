@@ -48,6 +48,33 @@
         <env name="BILLING_RECONNECTION_AUTOMATIC" value="false" force="true"/>
         <env name="BILLING_AUTO_FIELD_AFTER_DAYS" value="0" force="true"/>
         <env name="SMS_BILL_REVIEW_FLAGGED_ONLY" value="false" force="true"/>
+        <!-- Text messages: the defaults of config/sms.php, whatever a local .env holds. Tests never reach Africa's Talking
+             (log driver, no key; a test that sends builds its own gateway against faked HTTP), and a developer's test
+             mode, pause, limit or switched-off kinds in .env do not change what the tests see. -->
+        <env name="SMS_DRIVER" value="log" force="true"/>
+        <env name="AFRICASTALKING_USERNAME" value="sandbox" force="true"/>
+        <env name="AFRICASTALKING_API_KEY" value="(null)" force="true"/>
+        <env name="AFRICASTALKING_FROM" value="(null)" force="true"/>
+        <env name="AFRICASTALKING_SANDBOX" value="true" force="true"/>
+        <env name="SMS_PAUSED" value="false" force="true"/>
+        <env name="SMS_DAILY_LIMIT" value="0" force="true"/>
+        <env name="SMS_TEST_MODE" value="false" force="true"/>
+        <env name="SMS_TEST_NUMBERS" value="" force="true"/>
+        <env name="SMS_BILL_REVIEW" value="true" force="true"/>
+        <env name="SMS_INBOUND_TOKEN" value="(null)" force="true"/>
+        <env name="SMS_LOW_BALANCE" value="500" force="true"/>
+        <env name="SMS_PRICE_PER_PART" value="(null)" force="true"/>
+        <env name="SMS_STATEMENT_LINKS" value="false" force="true"/>
+        <env name="SMS_SEND_BILL_ISSUED" value="true" force="true"/>
+        <env name="SMS_SEND_PAYMENT_RECEIVED" value="true" force="true"/>
+        <env name="SMS_SEND_OVERDUE_REMINDER" value="true" force="true"/>
+        <env name="SMS_SEND_DISCONNECTION_WARNING" value="true" force="true"/>
+        <env name="SMS_SEND_ARRANGEMENT_AGREED" value="true" force="true"/>
+        <env name="SMS_SEND_INTERRUPTION_NOTICE" value="true" force="true"/>
+        <env name="SMS_SEND_MISSED_READING" value="true" force="true"/>
+        <env name="SMS_SEND_LEAK_ALERT" value="false" force="true"/>
+        <env name="SMS_SEND_SUPPLY_RESTORED" value="true" force="true"/>
+        <env name="SMS_SEND_INSTALMENT_REMINDER" value="true" force="true"/>
         <env name="MPESA_C2B_AUTO_RECORD" value="false" force="true"/>
         <env name="BILLING_ESTIMATE_AUTO_AFTER_DAYS" value="0" force="true"/>
         <env name="BILLING_AUTO_CLOSE_AFTER_DAYS" value="0" force="true"/>
