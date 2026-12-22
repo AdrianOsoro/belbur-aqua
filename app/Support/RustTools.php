@@ -19,6 +19,7 @@ final class RustTools
         'statement-reader' => ['purpose' => 'Reads M-Pesa and bank statements', 'binary' => 'mpesa.statement.rust_binary', 'mode' => 'mpesa.statement.reader', 'automation' => null, 'compares' => true],
         'customer-import-normalizer' => ['purpose' => 'Checks customer import rows', 'binary' => 'customer-imports.rust_normalizer_binary', 'mode' => 'customer-imports.normalizer', 'automation' => null, 'compares' => true],
         'bill-checker' => ['purpose' => 'Works every bill out again, nightly', 'binary' => 'billing.bill_checker_binary', 'mode' => null, 'automation' => 'billing:check', 'compares' => false],
+        'estimate-checker' => ['purpose' => 'Works every estimated reading out again, nightly', 'binary' => 'billing.estimate_checker_binary', 'mode' => null, 'automation' => 'billing:check-estimates', 'compares' => false],
         'meter-patterns' => ['purpose' => 'Finds patterns in meter histories, nightly', 'binary' => 'data-health.meter_patterns_binary', 'mode' => null, 'automation' => 'meters:find-patterns', 'compares' => false],
         'fuzzy-match' => ['purpose' => 'Suggests whose unmatched payments are, and finds likely duplicate customers, hourly', 'binary' => 'mpesa.fuzzy_match_binary', 'mode' => null, 'automation' => 'mpesa:find-likely-matches', 'compares' => false],
         'meter-health' => ['purpose' => 'Scores meters for replacement, nightly', 'binary' => 'data-health.meter_health_binary', 'mode' => null, 'automation' => 'meters:health', 'compares' => false],

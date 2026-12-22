@@ -35,6 +35,9 @@ return [
         'zone_adjustment' => (bool) env('BILLING_ESTIMATE_ZONE_ADJUSTMENT', true),
         'zone_min_meters' => (int) env('BILLING_ESTIMATE_ZONE_MIN_METERS', 10),
         'zone_max_change' => (int) env('BILLING_ESTIMATE_ZONE_MAX_CHANGE', 30),
+        // estimate-checker checks the estimates made from this instant (UTC) on: the rules as they are now came in
+        // with the zone adjustment (merged 3 Dec 2026, 01:12 UTC), and older estimates were made under earlier ones.
+        'check_since' => env('BILLING_ESTIMATE_CHECK_SINCE', '2026-12-04T00:00:00Z'),
     ],
     // Close a finished month this many days after the reading day, automatically, once every meter is billed and
     // no bill text waits for review. 0 leaves it to the administrator (Billing run → Close month).
@@ -94,6 +97,10 @@ return [
     // bill-checker (belbur-aqua-rust): works every bill out again on its own, nightly (billing:check), for the
     // data health page. Optional: without it, nothing is checked.
     'bill_checker_binary' => env('BILL_CHECKER_BINARY', base_path('bin/bill-checker')),
+
+    // estimate-checker (belbur-aqua-rust): works every estimated reading out again from the meter's history,
+    // nightly (billing:check-estimates), for the data health page. Optional: without it, nothing is checked.
+    'estimate_checker_binary' => env('ESTIMATE_CHECKER_BINARY', base_path('bin/estimate-checker')),
 
     // collection-priority (belbur-aqua-rust): who to call first among the customers due for disconnection,
     // with the reasons, each morning (collections:prioritise). Optional: without it, the list is by amount.

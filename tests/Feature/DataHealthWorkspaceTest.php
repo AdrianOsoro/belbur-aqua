@@ -66,7 +66,7 @@ it('shows the stored scan: issues to look at, guidance, and passing integrity fo
         ->assertSee('Customers without a phone number')
         ->assertSee('What to do:')
         ->assertSee('WS-CON-1')
-        ->assertSee('All 14 integrity checks passed')
+        ->assertSee('All 15 integrity checks passed')
         ->assertDontSee('system integrity problem');
 });
 

@@ -4,6 +4,7 @@
 statement-reader 0.1.2
 customer-import-normalizer 0.1.1
 bill-checker 0.5.0
+estimate-checker 0.1.0
 meter-patterns 0.2.2
 collection-priority 0.1.1
 statement-reconciler 0.2.2
