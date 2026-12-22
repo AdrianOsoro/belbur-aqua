@@ -34,7 +34,7 @@ return [
     // part of the message hold 70 characters instead of 160, roughly doubling the cost. Each is written to
     // fit 2 SMS parts (306 characters) with long figures; CustomerNotifications drops "Queries" and then the
     // name when a text would still run over (owner, 15 Nov 2026: every customer text in 2 parts).
-    // {name} is the customer's first name. {pay} is "Paybill 522533, Account 8104670#CUS0042"
+    // {name} is the customer's first name; in a text with {pay}, with their number: "Mary (customer no. 10231)". {pay} is "Paybill 522533, Account 8104670#CUS0042"
     // (config/billing.php → business).
     'templates' => [
         // Every text opens "Belbur Aqua: {name}," so customers learn to trust that opening (fake M-Pesa payment

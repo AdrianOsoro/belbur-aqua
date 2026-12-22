@@ -57,6 +57,9 @@ beforeEach(function () {
         return $customer;
     };
     $this->billText = fn (Customer $customer) => SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'bill_issued')->latest('id')->firstOrFail()->body;
+    // A shorter bill wording, for tests about the link itself: the real one, with the customer number beside the
+    // name, has no room for it once there are arrears (see "measures the real templates").
+    $this->shortBill = 'Belbur Aqua: {name}, your {month} water bill: KES {bill}. {balance}. Pay by {due} to M-Pesa {pay}. Statement: {statement} Queries: {phone}';
     $this->tokenIn = function (string $body): ?string {
         return preg_match('#/s/([A-Za-z0-9]+)#', $body, $m) === 1 ? $m[1] : null;
     };
@@ -75,6 +78,7 @@ it('leaves the link and the words before it out of the bill text while the setti
 
 it('puts the customer\'s own link in the bill text when on, made once and kept as a hash and an encrypted copy', function () {
     config(['sms.statement_links.enabled' => true]);
+    config(['sms.templates.bill_issued' => $this->shortBill]);
     $mary = ($this->customer)('1', 'Mary Wanjiku');
 
     $body = ($this->billText)($mary);
@@ -94,6 +98,7 @@ it('puts the customer\'s own link in the bill text when on, made once and kept a
 
 it('uses the shorter address when one is set', function () {
     config(['sms.statement_links.enabled' => true, 'sms.statement_links.url' => 'https://bba.ke/']);
+    config(['sms.templates.bill_issued' => $this->shortBill]);
     $mary = ($this->customer)('1', 'Mary Wanjiku');
 
     $token = StatementLink::query()->sole()->token;
@@ -127,21 +132,22 @@ it('leaves the link out, first, when the text would not fit in 2 parts with it, 
     $body = ($this->billText)($mary);
     expect($body)->not->toContain('/s/')->not->toContain('Statement')
         // Nothing else was given up for it: the name and the Queries phone stay.
-        ->toStartWith('Belbur Aqua: Mary,')->toContain('Queries: 0711 000 000')
+        ->toStartWith('Belbur Aqua: Mary (customer no. '.$mary->customer_number.'),')->toContain('Queries: 0711 000 000')
         ->and(MessageTemplate::parts(Messenger::plain($body, false)))->toBeLessThanOrEqual(CustomerNotifications::TARGET_PARTS)
         ->and(StatementLink::query()->count())->toBe(0);
 });
 
-it('measures the real templates: the link fits both in 2 parts with long figures', function () {
+it('measures the real templates: a bill with arrears keeps the customer number and goes without the link', function () {
+    // The customer number beside the name (client, 23 Dec 2026) took the room the link had: the link is what goes,
+    // never a third part, the number or the Queries phone.
     config(['sms.statement_links.enabled' => true, 'app.url' => 'https://belburaqua.co.ke']);
     $mary = ($this->customer)('1', 'Mary Wanjiku');
     $withLink = ($this->billText)($mary);
     config(['sms.statement_links.enabled' => false]);
     $without = app(CustomerNotifications::class)->billBody($mary->connections()->first()->bills()->latest('id')->first());
 
-    // "Statement: https://belburaqua.co.ke/s/XXXXXXXXXXX " is 50 characters.
-    expect(mb_strlen($withLink) - mb_strlen($without))->toBe(50)
-        ->and(MessageTemplate::parts($withLink))->toBe(2)->and(MessageTemplate::parts($without))->toBe(2);
+    expect($withLink)->toBe($without)->toContain('Mary (customer no. '.$mary->customer_number.')')->toContain('Queries: 0711 000 000')
+        ->and(MessageTemplate::parts($without))->toBe(2);
 });
 
 it('gives no link in texts once staff turn it off, and a new one after the phone number changes', function () {
@@ -470,6 +476,7 @@ it('shows adjustments by a fixed name only, never what staff typed, on the page 
 
 it('shows both ways to pay on the statement link when a second Paybill is offered', function () {
     config(['sms.statement_links.enabled' => true]);
+    config(['sms.templates.bill_issued' => $this->shortBill]);
     $mary = ($this->customer)('1', 'Mary Wanjiku');
     $url = '/s/'.($this->tokenIn)(($this->billText)($mary));
     $this->get($url)->assertOk()->assertSee('522533')->assertDontSee('Use either of these');
