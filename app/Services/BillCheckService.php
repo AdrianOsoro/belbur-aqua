@@ -4,8 +4,8 @@ namespace App\Services;
 
 use App\Queries\BillCheckExport;
 use App\Support\BusinessDate;
+use App\Support\RustTool;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
@@ -21,12 +21,17 @@ final class BillCheckService
 
     public function binary(): string
     {
-        return (string) config('billing.bill_checker_binary');
+        return $this->tool()->binary;
     }
 
     public function installed(): bool
     {
-        return is_file($this->binary()) && is_executable($this->binary());
+        return $this->tool()->installed();
+    }
+
+    private function tool(): RustTool
+    {
+        return RustTool::configured('bill-checker', 'billing.bill_checker_binary');
     }
 
     /** @return int|null findings kept, or null when bill-checker is not installed */
@@ -35,24 +40,9 @@ final class BillCheckService
         if (! $this->installed()) {
             return null;
         }
-        $path = tempnam(sys_get_temp_dir(), 'bill-check-');
-        try {
-            $stream = $path === false ? false : fopen($path, 'wb');
-            if ($stream === false) {
-                throw new RuntimeException('Could not write the bills for bill-checker to a temporary file.');
-            }
-            $this->export->write($stream, null);
-            fclose($stream);
-            $result = Process::timeout(600)->run([$this->binary(), '--json', $path]);
-        } finally {
-            if ($path !== false) {
-                @unlink($path);
-            }
-        }
-        // Exit 1 means findings, not failure.
-        $report = json_decode($result->output(), true);
-        if (! in_array($result->exitCode(), [0, 1], true) || ! is_array($report) || ! is_array($report['findings'] ?? null)) {
-            throw new RuntimeException('bill-checker failed (exit '.$result->exitCode().'): '.mb_substr(trim($result->errorOutput()), 0, 500));
+        $report = $this->tool()->reportOnFile(fn ($stream) => $this->export->write($stream, null), 600);
+        if (! is_array($report['findings'] ?? null)) {
+            throw new RuntimeException('bill-checker gave a report this app cannot read.');
         }
 
         // (A checker older than 0.5.0 does not look at reversals.)

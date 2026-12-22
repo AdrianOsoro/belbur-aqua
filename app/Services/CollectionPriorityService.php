@@ -4,9 +4,9 @@ namespace App\Services;
 
 use App\Queries\CollectionsWorklist;
 use App\Support\BusinessDate;
+use App\Support\RustTool;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
@@ -21,12 +21,17 @@ final class CollectionPriorityService
 
     public function binary(): string
     {
-        return (string) config('billing.collection_priority_binary');
+        return $this->tool()->binary;
     }
 
     public function installed(): bool
     {
-        return is_file($this->binary()) && is_executable($this->binary());
+        return $this->tool()->installed();
+    }
+
+    private function tool(): RustTool
+    {
+        return RustTool::configured('collection-priority', 'billing.collection_priority_binary');
     }
 
     /** @return array{format: int, today: string, customers: list<array<string, mixed>>} */
@@ -81,10 +86,9 @@ final class CollectionPriorityService
         if (! $this->installed()) {
             return null;
         }
-        $result = Process::timeout(300)->input(json_encode($this->export(), JSON_THROW_ON_ERROR))->run([$this->binary(), '--json', '-']);
-        $report = json_decode($result->output(), true);
-        if (! $result->successful() || ! is_array($report) || ! is_array($report['priorities'] ?? null)) {
-            throw new RuntimeException('collection-priority failed (exit '.$result->exitCode().'): '.mb_substr(trim($result->errorOutput()), 0, 500));
+        $report = $this->tool()->reportOnInput($this->export(), 300);
+        if (! is_array($report['priorities'] ?? null)) {
+            throw new RuntimeException('collection-priority gave a report this app cannot read.');
         }
 
         return $this->keep(array_values($report['priorities']));

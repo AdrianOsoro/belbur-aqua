@@ -44,6 +44,11 @@ PostgreSQL. Before every PR:
 - Measure before optimising, and say what you measured in the PR.
 
 ## Rust tools (belbur-aqua-rust)
+**Owner's choice (22 Dec 2026): no wholesale port to Rust.** The app stays Laravel. New features put their logic
+in a Rust tool where it fits (calculations, matching, scoring, checks on money), and the Laravel side is the glue:
+the export, the page, the schedule, the table the findings go in. A feature that is mostly screens and forms stays
+PHP. Over time the Rust side grows and a later port gets smaller.
+
 Every Rust tool is **optional and off by default**; the app works the same without it.
 - A config entry for its binary (default `bin/<tool>`). Where it replaces PHP, a mode: `php` (default), `compare`
   (PHP's answer is used; Rust's is compared and disagreements recorded with `RustTools::recordComparison`, which
@@ -52,6 +57,18 @@ Every Rust tool is **optional and off by default**; the app works the same witho
   checksums. **A PR that pins a new version merges after that version's tag exists.**
 - Tests needing a binary read it from an env var (`METER_PATTERNS_BINARY`, ...) and skip without it.
 - Exports sent to a tool carry references (connection and meter numbers), never names or phone numbers.
+- Run a report tool through `App\Support\RustTool` (`reportOnFile` or `reportOnInput`): it holds the tool
+  contract (exit 0 nothing found, 1 something found, anything else a failure with its stderr) and removes the
+  export's temporary file whatever happens. The service then checks every field of the report before keeping
+  anything, and a report it cannot read changes nothing. (Eight services each had their own copy of the running,
+  and the copies had drifted.)
+
+Adding a tool touches, as `bill-review` did: a config entry for its binary; its line in
+`deploy/rust-tools.versions` and in `App\Support\RustTools` (System health); an export in `app/Queries` (format
+number, ids not names); a service that runs it with `RustTool` and keeps the findings; a migration for the
+findings table; an Artisan command run through `Automation::run` and scheduled in `routes/console.php`; where it
+shows (a page, a data health check); its paragraph in DEPLOYMENT.md; and tests: the report checks against made-up
+reports, and one against the real binary from `<TOOL>_BINARY` that skips without it (CI installs the pinned tools).
 
 ## PRs
 Title says what changed for the business. Body: **Why**, **What**, **Tests** (what ran, how many passed). Say what
