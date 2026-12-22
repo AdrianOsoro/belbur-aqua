@@ -49,6 +49,7 @@ use App\Services\ReconnectionService;
 use App\Services\RecurringJobService;
 use App\Services\StatementLinks;
 use App\Services\WorkOrderService;
+use App\Sms\ConnectionCheck;
 use App\Sms\CustomerNotifications;
 use App\Sms\Messenger;
 use App\Sms\PhoneNumber;
@@ -72,6 +73,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Str;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 
 // Go-live: the live billing workbook in, the customer import file and a reconciliation report out (both in private
 // storage: they hold names and balances). The workbook itself is only read. See CUSTOMER-IMPORT.md.
@@ -726,6 +728,19 @@ Artisan::command('sms:recover', function () {
 // Texts that failed for a reason worth trying again (no SMS credit, a gateway fault): tried again each morning, before
 // the reminders, by the same rules as Messages → "Try failed texts again" (never a number refused for good, nor one
 // that may already have reached the customer; each is checked again before it goes).
+// Whether texts really go out, and through which Africa's Talking account, without sending any: run it after setting
+// the account in .env (DEPLOYMENT.md, text messages). Exit 1 when texts cannot go out.
+Artisan::command('sms:check {--show-callbacks : Show the delivery-report and incoming-text addresses in full, secret included, to paste into the Africa\'s Talking dashboard}', function (ConnectionCheck $check) {
+    $ok = $check->run((bool) $this->option('show-callbacks'));
+    foreach ($check->lines as [$level, $what, $found]) {
+        $this->line(sprintf('%s %-17s %s', ['ok' => '<info>✓</info>', 'warn' => '<comment>!</comment>', 'fail' => '<error>✗</error>'][$level], $what, OutputFormatter::escape($found)));
+    }
+    $this->newLine();
+    $ok ? $this->info('Texts can go out. Nothing was sent.') : $this->error('Texts cannot go out through Africa\'s Talking yet. Nothing was sent.');
+
+    return $ok ? 0 : 1;
+})->purpose('Check the Africa\'s Talking account and text-message settings without sending anything');
+
 Artisan::command('sms:retry-failed', function (Messenger $messenger) {
     Automation::run('sms:retry-failed', function () use ($messenger) {
         // Not while sending is paused or the day's limit is reached: as the button, they would only be parked.
