@@ -728,17 +728,29 @@ Artisan::command('sms:recover', function () {
 // Texts that failed for a reason worth trying again (no SMS credit, a gateway fault): tried again each morning, before
 // the reminders, by the same rules as Messages → "Try failed texts again" (never a number refused for good, nor one
 // that may already have reached the customer; each is checked again before it goes).
-// Whether texts really go out, and through which Africa's Talking account, without sending any: run it after setting
-// the account in .env (DEPLOYMENT.md, text messages). Exit 1 when texts cannot go out.
-Artisan::command('sms:check {--show-callbacks : Show the delivery-report and incoming-text addresses in full, secret included, to paste into the Africa\'s Talking dashboard}', function (ConnectionCheck $check) {
+// Whether texts really go out, and through which Africa's Talking account, without sending any (--send-test sends one
+// to a staff test phone): run it after setting the account in .env (DEPLOYMENT.md, text messages). Exit 1 when texts
+// cannot go out, or the test text did not.
+Artisan::command('sms:check {--show-callbacks : Show the delivery-report and incoming-text addresses in full, secret included, to paste into the Africa\'s Talking dashboard} {--send-test= : Also send one short text to this staff test phone (one listed in SMS_TEST_NUMBERS)}', function (ConnectionCheck $check) {
     $ok = $check->run((bool) $this->option('show-callbacks'));
+    $test = $this->option('send-test');
+    $sent = null;
+    if (is_string($test) && $test !== '') {
+        // Only through an account that answered: otherwise the text could only fail, and say less than the check.
+        $sent = $ok && $check->sendTest($test);
+    }
     foreach ($check->lines as [$level, $what, $found]) {
         $this->line(sprintf('%s %-17s %s', ['ok' => '<info>✓</info>', 'warn' => '<comment>!</comment>', 'fail' => '<error>✗</error>'][$level], $what, OutputFormatter::escape($found)));
     }
     $this->newLine();
-    $ok ? $this->info('Texts can go out. Nothing was sent.') : $this->error('Texts cannot go out through Africa\'s Talking yet. Nothing was sent.');
+    match (true) {
+        ! $ok => $this->error('Texts cannot go out through Africa\'s Talking yet. Nothing was sent.'),
+        $sent === null => $this->info('Texts can go out. Nothing was sent.'),
+        $sent => $this->info('Texts can go out. One test text was sent.'),
+        default => $this->error('The account answers, but the test text did not go out (above).'),
+    };
 
-    return $ok ? 0 : 1;
+    return $ok && $sent !== false ? 0 : 1;
 })->purpose('Check the Africa\'s Talking account and text-message settings without sending anything');
 
 Artisan::command('sms:retry-failed', function (Messenger $messenger) {
