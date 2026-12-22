@@ -31,6 +31,7 @@ final class DataHealth
         Integrity\MonitoringReadingWithBill::class,
         Integrity\BillReadingMismatch::class,
         Integrity\BillCheckerFindings::class,
+        Integrity\EstimateCheckerFindings::class,
         Integrity\BillingBaselineMismatch::class,
         Integrity\BillOverallocated::class,
         Integrity\PaymentOverallocated::class,

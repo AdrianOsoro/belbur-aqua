@@ -25,6 +25,7 @@ use App\Mpesa\PayPrompts;
 use App\Queries\BillCheckExport;
 use App\Queries\BillingRun;
 use App\Queries\CollectionsWorklist;
+use App\Queries\EstimateCheckExport;
 use App\Queries\MeterHealthExport;
 use App\Queries\MeterHistoryExport;
 use App\Queries\StaffActionsExport;
@@ -35,6 +36,7 @@ use App\Services\BillingPeriodService;
 use App\Services\BillReviewService;
 use App\Services\CollectionAgreementService;
 use App\Services\CollectionPriorityService;
+use App\Services\EstimateCheckService;
 use App\Services\EstimationService;
 use App\Services\FuzzyMatchService;
 use App\Services\LedgerSealService;
@@ -299,6 +301,37 @@ Artisan::command('billing:check', function (BillCheckService $checker) {
 
     return 0;
 })->purpose('Have bill-checker work every bill out again and keep what it finds for the data health page');
+
+// Every estimated reading worked out again by estimate-checker from belbur-aqua-rust (the premises, runs of
+// estimates, days the water was off, the zone's month), kept for the data health page. Only reads; optional.
+Artisan::command('billing:check-estimates', function (EstimateCheckService $checker) {
+    if (! $checker->installed()) {
+        $this->info('estimate-checker is not installed at '.$checker->binary().': nothing to do.');
+
+        return 0;
+    }
+    Automation::run('billing:check-estimates', function () use ($checker) {
+        $result = $checker->run() ?? ['checked' => 0, 'found' => 0, 'skipped' => 0];
+        $this->info($summary = 'Estimate check: '.$result['checked'].' checked, '.$result['found'].' to look at, '.$result['skipped'].' changed since and not checked.');
+
+        return $summary;
+    });
+
+    return 0;
+})->purpose('Have estimate-checker work every estimated reading out again and keep what it finds for the data health page');
+
+// The history estimate-checker reads, to run it by hand: php artisan billing:export-estimates > estimates.json
+Artisan::command('billing:export-estimates', function (EstimateCheckExport $export) {
+    $stream = fopen('php://stdout', 'wb');
+    if ($stream === false) {
+        $this->error('Could not write to standard output.');
+
+        return 1;
+    }
+    $export->write($stream);
+
+    return 0;
+})->purpose('Write the meter history estimate-checker reads (ids and readings, no names) to standard output');
 
 // Data for a load test (belbur-aqua-rust, crates/load-test): meter agents with a known password and customers
 // LT-0001… with a fitted meter, on a throwaway copy of the app. Refuses to run in production.
@@ -916,6 +949,7 @@ Schedule::command('mpesa:find-likely-matches')->dailyAt('01:40')->timezone(Busin
 Schedule::command('meters:health')->dailyAt('01:35')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('meters:find-patterns')->dailyAt('01:45')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('billing:check')->dailyAt('01:50')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
+Schedule::command('billing:check-estimates')->dailyAt('01:55')->timezone(BusinessDate::timezone())->withoutOverlapping(60);
 Schedule::command('data-health:scan')->dailyAt('02:00')->timezone(BusinessDate::timezone())->withoutOverlapping(180);
 // Plans first (a broken plan's customer is reminded the same morning), then the 09:00 texts, then the field
 // list (counted from the warning: before the texts, a "7 days after the warning" job came on day 8).
