@@ -40,11 +40,12 @@
                 <flux:select.option value="CREDIT">In credit</flux:select.option>
                 <flux:select.option value="CLEAR">Settled</flux:select.option>
             </flux:select>
-            <flux:select wire:model.live="connectionFilter" label="Water" size="sm">
-                <flux:select.option value="ALL">Any connection</flux:select.option>
-                <flux:select.option value="ACTIVE">Connected</flux:select.option>
-                <flux:select.option value="DISCONNECTED">Disconnected</flux:select.option>
-                <flux:select.option value="PENDING">Pending</flux:select.option>
+            {{-- "Water" alone read as an amount of water used; this is whether the supply is on. --}}
+            <flux:select wire:model.live="connectionFilter" label="Water supply" size="sm">
+                <flux:select.option value="ALL">On or off</flux:select.option>
+                <flux:select.option value="ACTIVE">On (connected)</flux:select.option>
+                <flux:select.option value="DISCONNECTED">Off (disconnected)</flux:select.option>
+                <flux:select.option value="PENDING">Waiting to be connected</flux:select.option>
             </flux:select>
             @if ($zoneOptions !== [])
                 <flux:select wire:model.live="zone" label="Zone" size="sm">
@@ -98,7 +99,7 @@
                     <th scope="col">Customer</th>
                     <th scope="col" class="hidden md:table-cell">Phone</th>
                     <th scope="col" class="hidden lg:table-cell">Zone</th>
-                    <th scope="col" class="hidden sm:table-cell">Water</th>
+                    <th scope="col" class="hidden sm:table-cell">Water supply</th>
                     <th scope="col" class="hidden lg:table-cell">Last payment</th>
                     <th scope="col" class="text-right">Balance</th>
                 </tr>
@@ -133,7 +134,7 @@
                                     <small class="block text-zinc-500">{{ $customer->customer_number }}</small>
                                     {{-- (md:hidden! : admin.css's ".ba-table small { display: block }" beat md:hidden, so desktop showed the phone twice.) --}}
                                     @if ($customer->phone)<small class="block text-zinc-500 md:hidden!">{{ $customer->phone }}</small>@endif
-                                    {{-- The Water column is hidden on phones: show anything other than connected here. --}}
+                                    {{-- The Water supply column is hidden on phones: show anything other than connected here. --}}
                                     @if ($water !== 'ACTIVE')
                                         <span class="mt-1 inline-block sm:hidden">@if ($water)<x-ui.status-badge :status="$water" />@else<small class="text-zinc-500">No connection</small>@endif</span>
                                     @endif

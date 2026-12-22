@@ -132,8 +132,11 @@ new class extends CustomerEditingComponent
         $this->forgetStats();
         // A new customer goes straight on to their water connection and meter (administrators, 19 Nov 2026: adding
         // a customer and then hunting for the Connections tab felt like two separate jobs).
+        // Set up with its connection in the same form, it only needs showing.
         if ($customer->wasRecentlyCreated) {
-            $this->redirectRoute('admin.billing.accounts.show', ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection', 'new' => 1], navigate: true);
+            $this->redirectRoute('admin.billing.accounts.show', $customer->connections()->exists()
+                ? ['customer' => $customer->id, 'tab' => 'connections']
+                : ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection', 'new' => 1], navigate: true);
         }
     }
 

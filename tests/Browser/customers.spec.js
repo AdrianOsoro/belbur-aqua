@@ -19,15 +19,15 @@ for (const entry of ['fresh load', 'wire:navigate away and back']) {
 
         for (let update = 0; update < 2; update++) {
             for (const [status, key] of [['ACTIVE', 'owing'], ['DISCONNECTED', 'credit']]) {
-                await changeFilter(page, 'Water', 'connectionFilter', status);
+                await changeFilter(page, 'Water supply', 'connectionFilter', status);
                 await expect(customerRows(page)).toHaveCount(1);
                 await expect(customerRows(page).first()).toContainText(fixtures.customers[key].number);
             }
-            await changeFilter(page, 'Water', 'connectionFilter', 'PENDING');
+            await changeFilter(page, 'Water supply', 'connectionFilter', 'PENDING');
             await expect(customerRows(page)).toHaveCount(2);
             await expect(customerRows(page).filter({ hasText: fixtures.customers.clear.number })).toHaveCount(1);
             await expect(customerRows(page).filter({ hasText: fixtures.customers.fee.number })).toHaveCount(1);
-            await changeFilter(page, 'Water', 'connectionFilter', 'ALL');
+            await changeFilter(page, 'Water supply', 'connectionFilter', 'ALL');
             await expect(customerRows(page)).toHaveCount(fixtures.activeCount);
 
             // Owing includes the unpaid new-service fee, which is part of the account balance.

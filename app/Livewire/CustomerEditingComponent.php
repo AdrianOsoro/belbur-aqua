@@ -3,9 +3,12 @@
 namespace App\Livewire;
 
 use App\Models\Customer;
+use App\Models\Meter;
 use App\Services\CustomerConnectionLifecycleService;
 use App\Sms\PhoneNumber;
+use App\Support\BusinessDate;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
@@ -45,6 +48,15 @@ abstract class CustomerEditingComponent extends Component
      */
     public array $details = ['kind' => 'PERSON', 'id_number' => '', 'kra_pin' => '', 'alt_phone' => '', 'email' => '', 'landlord_name' => '', 'landlord_phone' => ''];
 
+    /**
+     * A new customer's water connection, set up in the same form (optional). Staff looked for the zone on the
+     * add-customer form and did not find it: it belongs to the connection, which was a second form after this one.
+     * Keys match CustomerConnectionLifecycleService::createConnectionWithMeter().
+     *
+     * @var array{zone: string, address: string, connectedAt: string, meterNumber: string, initialReading: string}
+     */
+    public array $newConnection = ['zone' => '', 'address' => '', 'connectedAt' => '', 'meterNumber' => '', 'initialReading' => '0'];
+
     public bool $showDeactivateConfirmation = false;
 
     public ?int $deactivatingCustomerId = null;
@@ -54,6 +66,7 @@ abstract class CustomerEditingComponent extends Component
     public function createCustomer(): void
     {
         $this->resetForm();
+        $this->newConnection['connectedAt'] = BusinessDate::today()->toDateString();
         $this->showForm = true;
         $this->actionError = null;
     }
@@ -97,6 +110,7 @@ abstract class CustomerEditingComponent extends Component
         ]);
 
         $editing = $this->editingCustomerId !== null;
+        $connection = $editing ? null : $this->validatedNewConnection();
         // Saved by someone else since this form opened: saving it would put back what they changed (a corrected
         // phone was lost when a second admin saved only a new name).
         if ($editing && Customer::query()->whereKey($this->editingCustomerId)->first()?->updated_at?->toIso8601ZuluString('microsecond') !== $this->editingVersion) {
@@ -106,17 +120,73 @@ abstract class CustomerEditingComponent extends Component
         }
         // Someone already on file with the same name and phone: most likely the same person. Added again, they
         // got a second account, and payment search showed two of them with the same phone.
-        $customer = app(CustomerConnectionLifecycleService::class)->saveCustomer($this->editingCustomerId, [
+        $attributes = [
             'name' => trim($validated['name']),
             // Kept as 0712345678 however it was typed: "+254 712 345 678" was shown as typed beside everyone's 07….
             'phone' => PhoneNumber::forStorage($validated['phone']),
             'status' => $validated['status'],
             'sms_opt_out' => $this->smsOptOut,
         ] + array_merge(array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details),
-            ['alt_phone' => PhoneNumber::forStorage($this->details['alt_phone'] ?? null), 'landlord_phone' => PhoneNumber::forStorage($this->details['landlord_phone'] ?? null)]), Auth::user(), $editing ? $this->editingVersion : null, refuseTwin: ! $editing && ! $this->confirmDuplicate);
+            ['alt_phone' => PhoneNumber::forStorage($this->details['alt_phone'] ?? null), 'landlord_phone' => PhoneNumber::forStorage($this->details['landlord_phone'] ?? null)]);
+        $lifecycle = app(CustomerConnectionLifecycleService::class);
+        // Customer and connection together or not at all: a meter number already in use must not leave a customer
+        // behind without the connection the form showed as part of them.
+        try {
+            $customer = DB::transaction(function () use ($lifecycle, $attributes, $editing, $connection) {
+                $customer = $lifecycle->saveCustomer($this->editingCustomerId, $attributes, Auth::user(), $editing ? $this->editingVersion : null, refuseTwin: ! $editing && ! $this->confirmDuplicate);
+                if ($connection !== null) {
+                    $lifecycle->createConnectionWithMeter($customer->id, $connection, Auth::user());
+                }
+
+                return $customer;
+            });
+        } catch (ValidationException $exception) {
+            // The connection's checks name its own fields (connectedAt): show them under this form's fields.
+            $errors = [];
+            foreach ($exception->errors() as $field => $messages) {
+                $errors[array_key_exists($field, $this->newConnection) ? 'newConnection.'.$field : $field] = $messages;
+            }
+            throw ValidationException::withMessages($errors);
+        }
 
         $this->resetForm();
-        $this->announceCustomerChange($customer, $editing ? 'Customer details saved.' : "{$customer->name} added as {$customer->customer_number}.");
+        $this->announceCustomerChange($customer, $editing ? 'Customer details saved.' : "{$customer->name} added as {$customer->customer_number}".($connection !== null ? ' with meter '.trim($connection['meterNumber']) : '').'.');
+    }
+
+    /**
+     * The new customer's connection, or null when the form's connection section was left empty (added later on
+     * the customer's page). A zone or directions without a meter number are refused: they belong to a connection.
+     *
+     * @return array{connectedAt: string, zone: string|null, address: string|null, meterNumber: string, initialReading: string}|null
+     */
+    private function validatedNewConnection(): ?array
+    {
+        $this->newConnection = array_map(fn ($value) => trim((string) $value), $this->newConnection);
+        $started = $this->newConnection['meterNumber'] !== '' || $this->newConnection['zone'] !== '' || $this->newConnection['address'] !== '';
+        if (! $started) {
+            return null;
+        }
+        $this->validate([
+            'newConnection.meterNumber' => ['required', 'string', 'max:50', Meter::installableRule()],
+            'newConnection.zone' => ['nullable', 'string', 'max:100'],
+            'newConnection.address' => ['nullable', 'string', 'max:255'],
+            'newConnection.connectedAt' => ['required', 'date'],
+            'newConnection.initialReading' => ['required', 'numeric', 'min:0'],
+        ], [
+            'newConnection.meterNumber.required' => 'Add the meter number, or clear the zone and directions to set up the connection later.',
+            'newConnection.meterNumber.unique' => 'This meter is already installed at another connection.',
+        ], [
+            'newConnection.meterNumber' => 'meter number', 'newConnection.zone' => 'zone', 'newConnection.address' => 'directions',
+            'newConnection.connectedAt' => 'connection date', 'newConnection.initialReading' => 'first meter reading',
+        ]);
+
+        return [
+            'connectedAt' => $this->newConnection['connectedAt'],
+            'zone' => $this->newConnection['zone'] !== '' ? $this->newConnection['zone'] : null,
+            'address' => $this->newConnection['address'] !== '' ? $this->newConnection['address'] : null,
+            'meterNumber' => $this->newConnection['meterNumber'],
+            'initialReading' => $this->newConnection['initialReading'],
+        ];
     }
 
     public function cancelForm(): void
@@ -194,6 +264,7 @@ abstract class CustomerEditingComponent extends Component
         $this->status = 'ACTIVE';
         $this->smsOptOut = false;
         $this->details = ['kind' => 'PERSON', 'id_number' => '', 'kra_pin' => '', 'alt_phone' => '', 'email' => '', 'landlord_name' => '', 'landlord_phone' => ''];
+        $this->newConnection = ['zone' => '', 'address' => '', 'connectedAt' => '', 'meterNumber' => '', 'initialReading' => '0'];
         $this->resetValidation();
     }
 }
