@@ -608,6 +608,36 @@ The other sections say how to do each step; this is the order, and what to do if
 | A text went out with wrong figures | Correct the bill: the customer is texted the corrected figures once. |
 | The site or the queue stops | §14: System health says which; `sudo supervisorctl status belbur-queue`, `php artisan schedule:list`. |
 
+**Importing the customers again**
+
+When the app has fallen behind the Google Sheet (owner, 23 Dec 2026: from go-live the Sheet's readings and
+payments were not recorded in the app as well), clear the customer data and import it again from the Sheet.
+Staff and their sign-in, settings, zones, tariffs, plant meters, expenses, cash deposits, the activity log and
+the texts already sent all stay. Customers, connections, meters, balances, readings, bills, payments, statement
+imports, plans and notes go, with what the nightly checks found about them, and the nightly ledger seal starts
+again. A text not sent yet is marked skipped, so it never goes out.
+
+1. **Agree the cut-off** with the client: the Sheet is complete up to and including that day. Payments after it
+   come in from the KCB statement.
+2. **Prepare and check the workbook on your own computer**, as on the day (step 2): `php artisan go-live:prepare`.
+3. **Turn off texts to customers** while it runs: *Pause all texts* (Settings → Text messages).
+4. **Back up** on the server, `sudo -u belbur /opt/belbur-backup/belbur-backup.sh`, and check it shows on
+   *Administration → Backups*. The reset refuses unless a backup finished in the last hour.
+5. **See what goes**, then clear it (`--by` is your administrator email, recorded in the activity log):
+
+   ```bash
+   sudo -u belbur php artisan customers:reset --by=you@example.com
+   sudo -u belbur php artisan customers:reset --by=you@example.com --force --confirm="RESET 147 CUSTOMERS"
+   ```
+
+   The first only lists what would be cleared; the second must name the number of customers now. It is one
+   transaction: if anything fails, nothing is cleared.
+6. **Import and confirm** as on the day: steps 4 and 5 (*Customer import*, then the go-live checklist with the
+   control total).
+7. **Unpause texts** once the checklist is done. Import the KCB statement from the cut-off on.
+
+If the import goes wrong, restore the backup from step 4 (§8, *Restoring for real*) and start again.
+
 **M-Pesa statement reconciliation.** Set `MPESA_RECONCILIATION=compare` after installing the pinned
 `statement-reconciler`. PHP serves the report and System health counts agreements and disagreements.
 The log records differing field paths. After reviewing real comparisons, select `rust` to use its report.
