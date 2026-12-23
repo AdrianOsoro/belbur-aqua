@@ -638,6 +638,22 @@ again. A text not sent yet is marked skipped, so it never goes out.
 
 If the import goes wrong, restore the backup from step 4 (§8, *Restoring for real*) and start again.
 
+**Running beside the Sheet**
+
+While the Google Sheet stays the master record, compare the two after the import and then every week:
+
+```bash
+# On the server: each customer's balance, latest reading, meter, phone and status (no names)
+ssh ubuntu@<server> 'sudo -u belbur php /var/www/belbur-aqua/artisan customers:snapshot' > app-snapshot.csv
+# On the computer holding the workbook (it never goes to the server)
+php artisan sheet:compare "<workbook>.xlsx" --app=app-snapshot.csv
+```
+
+It reads the Sheet as `go-live:prepare` does, prints a count of each kind of difference and writes
+`sheet-vs-app.csv` (private: names and balances) with a note on each. Balances within KES 5 agree (the Sheet
+rounds each month). *Go-live not finished* means a customer's opening balance was never confirmed on the
+checklist, so the app has none: confirm it there. Delete the snapshot and the report when done.
+
 **M-Pesa statement reconciliation.** Set `MPESA_RECONCILIATION=compare` after installing the pinned
 `statement-reconciler`. PHP serves the report and System health counts agreements and disagreements.
 The log records differing field paths. After reviewing real comparisons, select `rust` to use its report.
