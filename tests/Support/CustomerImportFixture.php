@@ -5,6 +5,7 @@ namespace Tests\Support;
 use App\Imports\Customers\Readers\CustomerSourceReader;
 use DateTimeInterface;
 use Illuminate\Http\UploadedFile;
+use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Writer;
@@ -52,12 +53,9 @@ final class CustomerImportFixture
             $writer->addRow(Row::fromValues($headers));
             foreach ($rows as $row) {
                 $sheetRow = Row::fromValues(self::values($row, $headers));
-                foreach ($sheetRow->getCells() as $cell) {
-                    if ($cell->getValue() instanceof DateTimeInterface) {
-                        $cell->setStyle((new Style)->setFormat('yyyy-mm-dd hh:mm:ss'));
-                    }
-                }
-                $writer->addRow($sheetRow);
+                // (OpenSpout 5: rows and cells are read-only; a styled cell is a new cell.)
+                $writer->addRow($sheetRow->withCells(array_map(fn (Cell $cell): Cell => $cell->getValue() instanceof DateTimeInterface
+                    ? $cell->withStyle((new Style)->withFormat('yyyy-mm-dd hh:mm:ss')) : $cell, $sheetRow->cells)));
             }
         } finally {
             $writer->close();
