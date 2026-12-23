@@ -25,6 +25,7 @@ use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /** Records a customer message and queues it for sending once the surrounding transaction commits. */
@@ -491,6 +492,14 @@ final class Messenger
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING])->whereNull('edited_at')->exists();
     }
 
+    /** What the activity log calls a waiting text an administrator sends on its way, by where it waited. */
+    private const RELEASED_ACTIONS = [
+        SmsMessage::HELD => 'text approved',
+        SmsMessage::LOGGED => 'logged text sent',
+        SmsMessage::FAILED => 'text sent again',
+        SmsMessage::PAUSED => 'paused text sent',
+    ];
+
     private function sendWaiting(SmsMessage $message, string $from): bool
     {
         $waiting = fn () => SmsMessage::query()->whereKey($message->id)->where('status', $from);
@@ -567,6 +576,12 @@ final class Messenger
         }
         if ($released === 1) {
             SendSms::dispatch($message->id);
+            // Who sent it on its way: an administrator's approval, "Try again" or "Send paused texts". (A bill text
+            // recorded in test week went out by hand on 23 Dec 2026 with no name against it.) Not the morning run.
+            if (($by = Auth::user()) instanceof User) {
+                ActivityLog::record(self::RELEASED_ACTIONS[$from] ?? 'text sent', $message, [], (SmsMessage::KINDS[$message->kind] ?? 'A')
+                    .' text to '.($message->customer->name ?? $message->phone ?? 'staff').': sent by '.$by->name.'.');
+            }
         }
 
         return $released === 1;
