@@ -65,7 +65,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab && echo 'vm.swappines
 
 **PHP.** Customer imports go up to 5 MB and meter photos up to 8 MB. In `/etc/php/8.4/fpm/php.ini` set `upload_max_filesize = 10M`, `post_max_size = 12M`, `memory_limit = 256M`. In `/etc/php/8.4/fpm/pool.d/www.conf` set `user = belbur` and `group = www-data` (keep `listen.owner = www-data`), `pm.max_children = 4` and `request_terminate_timeout = 310`. The web app then runs as the same user as the queue worker and the scheduler: otherwise whichever writes the day's log file first locks the other out of it, and errors are lost. Then `sudo systemctl restart php8.4-fpm`.
 
-**PostgreSQL** on a 2 GB server: in `/etc/postgresql/16/main/postgresql.conf` (your version number) set `shared_buffers = 256MB` and `log_min_duration_statement = 500ms` (slow queries go to the PostgreSQL log), then `sudo systemctl restart postgresql`.
+**PostgreSQL** on a 2 GB server: in `/etc/postgresql/16/main/postgresql.conf` (your version number) set `shared_buffers = 256MB` and `log_min_duration_statement = 500ms` (slow queries go to the PostgreSQL log), then `sudo systemctl restart postgresql`. Also turn off JIT compilation: `sudo -u postgres psql -c "ALTER SYSTEM SET jit = off" -c "SELECT pg_reload_conf()"`. The app's queries are small, but PostgreSQL overestimates a month series (`generate_series`) and compiled the water-balance query every time: 300 ms on the server, of which running it took 7 ms (the Water, Money flow and Plant pages).
 
 ## 3. PostgreSQL
 
@@ -191,6 +191,15 @@ server {
     add_header Strict-Transport-Security "max-age=31536000" always;
 
     location / { try_files $uri $uri/ /index.php?$query_string; }
+    # Vite's built files carry a hash in their names, so a new build is a new name: browsers may keep them a year.
+    # (An add_header here replaces the server's, so the security headers are repeated.)
+    location ^~ /build/ {
+        try_files $uri =404;
+        access_log off;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+    }
     location ~ \.php$ {
         include snippets/fastcgi-php.conf;
         fastcgi_pass unix:/run/php/php8.4-fpm.sock;
@@ -200,6 +209,18 @@ server {
     }
     location ~ /\.(?!well-known) { deny all; }
 }
+```
+
+`/etc/nginx/conf.d/belbur-compression.conf` compresses more than HTML: Ubuntu's nginx turns `gzip` on for
+`text/html` only, so the stylesheet (about 440 KB, 45 KB compressed) and the Livewire and Flux scripts went
+out in full, a slow first page on a phone connection:
+
+```nginx
+gzip_vary on;
+gzip_proxied any;
+gzip_comp_level 5;
+gzip_min_length 1024;
+gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml;
 ```
 
 ```sh
@@ -475,7 +496,7 @@ php artisan config:cache
 
 ## 13. Text messages
 
-**Checking the account.** After setting the Africa's Talking details in `.env`, run `php artisan sms:check`. It sends nothing: it reads the account's credit to prove the username and API key work (or says why not: key refused, Africa's Talking not reached, a sandbox username on the live API), and lists the sender ID, test mode with its staff phones, the pause switch, the daily limit, and the callback addresses. The API key is never shown; `php artisan sms:check --show-callbacks` gives the callback addresses in full, secret included, to paste into the Africa's Talking dashboard. Exit 1 when texts cannot go out. To see a real text arrive, `php artisan sms:check --send-test=07…` sends one short text to that phone, only if it is a staff test phone (`SMS_TEST_NUMBERS`) and the account answered; it is recorded on Messages as *Test text (sms:check)* and keeps to test mode, the pause and the daily limit. For development, the Africa's Talking sandbox works the same way: `AFRICASTALKING_USERNAME=sandbox`, the sandbox app's API key, and texts appear in the sandbox simulator instead of on phones.
+**Checking the account.** After setting the Africa's Talking details in `.env`, run `php artisan sms:check`. It sends nothing: it reads the account's credit to prove the username and API key work (or says why not: key refused, Africa's Talking not reached, a sandbox username on the live API), and lists the sender ID, test mode with its staff phones, the pause switch, the daily limit, and the callback addresses. The API key is never shown; `php artisan sms:check --show-callbacks` gives the callback addresses in full, secret included, to paste into the Africa's Talking dashboard. Exit 1 when texts cannot go out. **One API key at a time:** generating a key in the Africa's Talking dashboard cancels the one before it at once, so every place that sends with the old key (this server and any other tool on the same account) stops with HTTP 401 until it gets the new one. A key that reads the balance can still be refused for sending, so a passing check is confirmed with one test text. To see a real text arrive, `php artisan sms:check --send-test=07…` sends one short text to that phone, only if it is a staff test phone (`SMS_TEST_NUMBERS`) and the account answered; it is recorded on Messages as *Test text (sms:check)* and keeps to test mode, the pause and the daily limit. For development, the Africa's Talking sandbox works the same way: `AFRICASTALKING_USERNAME=sandbox`, the sandbox app's API key, and texts appear in the sandbox simulator instead of on phones.
 
 **Going live safely.** Before adding the Africa's Talking key, turn on *Test mode* on Settings → Text messages and list the staff phones (or set `SMS_TEST_MODE=true` and `SMS_TEST_NUMBERS=0712 345 678, 0722 000 111`). Real texts then go only to those phones and every customer text is recorded as *Logged*. Check a bill text, a receipt, `BAL`, `STOP` and the delivery reports, then turn test mode off. Set *Most texts to send in one day* (`SMS_DAILY_LIMIT`) a little above a billing run's size, so a mistake cannot text everyone twice; texts over it wait as *Paused*. *Pause all texts* (`SMS_PAUSED`) stops everything at once; paused texts are sent with *Send paused texts* on Messages once it is off.
 

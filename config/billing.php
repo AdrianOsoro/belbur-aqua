@@ -79,6 +79,8 @@ return [
         // Add "#" and the customer's number to that account (8104670#CUS0042), so each payment says who paid.
         // KCB documents "<till>#<reference>" for Paybill 522533 (ke.kcbgroup.com, Lipa Karo guide); confirm with
         // KCB that the reference reaches the statement, and turn off if a payment with it is ever refused.
+        // Off, customers type the account alone; imports then match by the payer's phone and earlier payments,
+        // and staff choose the rest (a "#number" a customer still types is matched all the same).
         'mpesa_account_reference' => (bool) env('BILLING_MPESA_ACCOUNT_REFERENCE', true),
         // Optional second Paybill, Belbur's own, offered beside the one above: customers may use either. The account there
         // is the customer number. Bills show both; texts name one (the first), to stay short.
