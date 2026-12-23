@@ -20,9 +20,4 @@ enum AdjustmentType: string
             self::CreditAdjustment => 'Credit: customer owes less',
         };
     }
-
-    public function isDebit(): bool
-    {
-        return $this !== self::CreditAdjustment;
-    }
 }

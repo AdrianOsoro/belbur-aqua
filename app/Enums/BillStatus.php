@@ -34,10 +34,4 @@ enum BillStatus: string
             self::Void => 'zinc',
         };
     }
-
-    /** @return list<string> */
-    public static function openValues(): array
-    {
-        return array_map(fn (self $status) => $status->value, self::OPEN);
-    }
 }
