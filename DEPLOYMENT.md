@@ -65,7 +65,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab && echo 'vm.swappines
 
 **PHP.** Customer imports go up to 5 MB and meter photos up to 8 MB. In `/etc/php/8.4/fpm/php.ini` set `upload_max_filesize = 10M`, `post_max_size = 12M`, `memory_limit = 256M`. In `/etc/php/8.4/fpm/pool.d/www.conf` set `user = belbur` and `group = www-data` (keep `listen.owner = www-data`), `pm.max_children = 4` and `request_terminate_timeout = 310`. The web app then runs as the same user as the queue worker and the scheduler: otherwise whichever writes the day's log file first locks the other out of it, and errors are lost. Then `sudo systemctl restart php8.4-fpm`.
 
-**PostgreSQL** on a 2 GB server: in `/etc/postgresql/16/main/postgresql.conf` (your version number) set `shared_buffers = 256MB` and `log_min_duration_statement = 500ms` (slow queries go to the PostgreSQL log), then `sudo systemctl restart postgresql`.
+**PostgreSQL** on a 2 GB server: in `/etc/postgresql/16/main/postgresql.conf` (your version number) set `shared_buffers = 256MB` and `log_min_duration_statement = 500ms` (slow queries go to the PostgreSQL log), then `sudo systemctl restart postgresql`. Also turn off JIT compilation: `sudo -u postgres psql -c "ALTER SYSTEM SET jit = off" -c "SELECT pg_reload_conf()"`. The app's queries are small, but PostgreSQL overestimates a month series (`generate_series`) and compiled the water-balance query every time: 300 ms on the server, of which running it took 7 ms (the Water, Money flow and Plant pages).
 
 ## 3. PostgreSQL
 
