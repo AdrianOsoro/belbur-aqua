@@ -242,7 +242,7 @@ final class GoLivePreparation
                 foreach ($sheet->getRowIterator() as $number => $row) {
                     // A formula cell's last calculated value (Google Sheets exports helper formulas, e.g. the
                     // CustomerID on Payments_Log), not the formula text.
-                    $cells = array_map(fn (Cell $cell): mixed => $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell->getValue(), $row->getCells());
+                    $cells = array_map(fn (Cell $cell): mixed => $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell->getValue(), $row->cells);
                     if ($headers === null) {
                         if (in_array('CustomerID', $cells, true)) {
                             $headers = array_map(fn ($cell): string => is_string($cell) ? trim($cell) : '', $cells);
