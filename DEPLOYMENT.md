@@ -223,6 +223,24 @@ gzip_min_length 1024;
 gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml;
 ```
 
+Brotli, beside gzip, makes them 5–15% smaller again for every browser that asks for it (all current ones):
+`sudo apt install libnginx-mod-http-brotli-filter`, then `/etc/nginx/conf.d/belbur-brotli.conf`:
+
+```nginx
+brotli on;
+brotli_comp_level 5;
+brotli_min_length 1024;
+brotli_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml;
+```
+
+`/etc/nginx/conf.d/belbur-connections.conf` keeps a connection open between clicks (nginx closes it after
+75 s by default, and the next click then waits for a new TCP and TLS handshake, two more trips to the server):
+
+```nginx
+keepalive_timeout 300s;
+ssl_session_timeout 1d;
+```
+
 ```sh
 sudo ln -s /etc/nginx/sites-available/belbur-aqua /etc/nginx/sites-enabled/ && sudo rm /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
