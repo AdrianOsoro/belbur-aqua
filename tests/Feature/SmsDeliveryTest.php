@@ -42,6 +42,27 @@ it('lists texts that did not arrive and warns when the SMS credit is low', funct
         ->and($items['sms-failed']['rows'][0]['label'])->toBe('Delivery');
 });
 
+it('leaves the credit check out of the overview, which does not show it', function () {
+    Http::fake(['*/version1/user*' => Http::response(['UserData' => ['balance' => 'KES 120.5000']])]);
+    app()->instance(SmsGateway::class, new AfricasTalkingGateway('belbur', 'key', null, false));
+
+    expect(collect(app(TodayChecklist::class)->forOverview())->pluck('key'))->not->toContain('sms-credit');
+    Http::assertNothingSent();
+});
+
+it('asks for the credit again only after a while, also when the check failed', function () {
+    Http::fake(['*/version1/user*' => Http::response(['errorMessage' => 'The supplied authentication is invalid'], 401)]);
+    app()->instance(SmsGateway::class, new AfricasTalkingGateway('belbur', 'key', null, false));
+
+    app(TodayChecklist::class)->items();
+    app(TodayChecklist::class)->items();
+    Http::assertSentCount(1);
+
+    $this->travel(6)->minutes();
+    app(TodayChecklist::class)->items();
+    Http::assertSentCount(2);
+});
+
 it('shows no credit warning without a provider', function () {
     expect(collect(app(TodayChecklist::class)->items())->pluck('key'))->not->toContain('sms-credit');
 });

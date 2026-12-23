@@ -54,15 +54,17 @@ final class TodayChecklist
      */
     public function forOverview(?int $missingReadings = null): array
     {
-        return array_values(array_filter($this->items($missingReadings),
+        return array_values(array_filter($this->items($missingReadings, overview: true),
             fn (array $item): bool => ! in_array($item['key'], self::NOT_ON_OVERVIEW, true) && ! str_starts_with($item['key'], 'system-')));
     }
 
     /**
      * @param  int|null  $missingReadings  this month's unread meters, when the caller already has the billing-run summary
+     * @param  bool  $overview  for the overview, which leaves out NOT_ON_OVERVIEW: the SMS credit (a call to Africa's
+     *                          Talking, over a second) and the cash sums are then not worked out at all
      * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
      */
-    public function items(?int $missingReadings = null): array
+    public function items(?int $missingReadings = null, bool $overview = false): array
     {
         $today = BusinessDate::today();
         $month = $today->startOfMonth();
@@ -113,7 +115,7 @@ final class TodayChecklist
         }
 
         // Texts: credit running out, and texts that did not reach the customer this week.
-        $credit = Cache::remember('sms-credit', 1800, fn () => app(SmsGateway::class)->balance());
+        $credit = $overview ? null : self::smsCredit();
         $add('sms-credit', $credit !== null && Decimal::compare($credit, (string) config('sms.low_balance', '500')) < 0, 'red', 'exclamation-triangle',
             'SMS credit is low: KES '.Decimal::format((string) $credit).' left. Top up Africa\'s Talking before texts stop.', 'Messages', route('admin.messages.index'));
         $failed = SmsMessage::query()->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->count();
@@ -201,11 +203,11 @@ final class TodayChecklist
             // Opens the oldest: Billing run then lists the others, each with a button to open it.
             'Billing run', route('admin.billing.run', ['month' => $oldest?->format('Y-m')]));
 
-        $cash = Decimal::subtract(Decimal::subtract(
+        $cash = $overview ? '0' : Decimal::subtract(Decimal::subtract(
             (string) DB::table('payments')->whereNull('reversed_at')->where('method', 'CASH')->sum('amount'),
             (string) DB::table('cash_deposits')->sum('amount'),
         ), (string) DB::table('account_adjustments')->where('category', 'REFUND')->where('refund_method', 'CASH')->sum('amount'));
-        $add('cash', Decimal::compare($cash, '5000') >= 0, 'blue', 'banknotes', 'KES '.Decimal::format($cash).' cash received is not recorded as banked.', 'Cash-up', route('admin.reports.finance', ['tab' => 'cashup']));
+        $add('cash', ! $overview && Decimal::compare($cash, '5000') >= 0, 'blue', 'banknotes', 'KES '.Decimal::format($cash).' cash received is not recorded as banked.', 'Cash-up', route('admin.reports.finance', ['tab' => 'cashup']));
 
         // Numbers that do not work: reminders, warnings and receipts cannot reach these customers until corrected.
         $badPhones = DB::table('customers')->where('status', 'ACTIVE')->whereIn('id', CustomerDirectory::failedPhones())->count();
@@ -223,6 +225,23 @@ final class TodayChecklist
         usort($items, fn ($a, $b) => $order[$a['tone']] <=> $order[$b['tone']]);
 
         return $items;
+    }
+
+    /**
+     * The SMS credit, asked of Africa's Talking at most every 30 minutes. No answer (no provider, a refused key,
+     * Africa's Talking not reached) is kept for 5 minutes: Cache::remember keeps no null, so a failing check was
+     * asked again, and waited for, on every page that showed the list.
+     */
+    private static function smsCredit(): ?string
+    {
+        $cached = Cache::get('sms-credit:v2');
+        if (is_array($cached)) {
+            return $cached['balance'];
+        }
+        $balance = app(SmsGateway::class)->balance();
+        Cache::put('sms-credit:v2', ['balance' => $balance], $balance === null ? 300 : 1800);
+
+        return $balance;
     }
 
     /**
