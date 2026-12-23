@@ -72,10 +72,11 @@ export async function wireNavigate(page, link, pathname, heading) {
     const before = await page.evaluate(() => ({ ...window.__browserTest }));
     const renderedLink = await link.evaluate(element => element.outerHTML);
 
+    // wire:navigate, or a modifier of it such as wire:navigate.hover (the menu loads a page while the pointer rests on it).
     expect(
-        await link.getAttribute('wire:navigate'),
+        await link.evaluate(element => element.getAttributeNames().some(name => name === 'wire:navigate' || name.startsWith('wire:navigate.'))),
         `Expected wire:navigate on this rendered link:\n${renderedLink}`
-    ).not.toBeNull();
+    ).toBe(true);
 
     await link.click();
     await expect(page).toHaveURL(`${baseURL}${pathname}`);
