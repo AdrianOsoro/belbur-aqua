@@ -54,3 +54,6 @@ ses-smtp.env
 
 # The Rust tools, installed by deploy/fetch-rust-tools.sh and Typst by deploy/fetch-typst.sh (not built here).
 /bin/
+
+# The commit before the last deploy, written by deploy/deploy.sh for rolling back.
+/.previous-release
