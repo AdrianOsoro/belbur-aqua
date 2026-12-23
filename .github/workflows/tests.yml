@@ -121,18 +121,14 @@ jobs:
       - name: Check PHP types in Livewire components
         run: php tools/phpstan/compile-components.php && vendor/bin/phpstan analyse -c phpstan-components.neon --memory-limit=512M
 
-      # Every pinned Rust tool (deploy/rust-tools.versions; belbur-aqua-rust is a private repo), so the tests that
-      # run the real tools (statement reader parity, meter patterns, bill checker, collection priority, import
-      # normaliser, statement reconciler) run here instead of skipping. Needs the RUST_RELEASES_TOKEN secret: a
-      # fine-grained token with read access to that repo's contents. Without it those tests are skipped.
+      # Every pinned Rust tool (deploy/rust-tools.versions), checksum-checked, so the tests that run the real tools
+      # (statement reader parity, meter patterns, bill checker, collection priority, import normaliser, statement
+      # reconciler, receipt verify, ...) run here instead of skipping. belbur-aqua-rust is public, so the workflow's
+      # own token can download its releases; RUST_RELEASES_TOKEN, if set, is used instead (should it go private again).
       - name: Install the pinned Rust tools
         env:
-          GH_TOKEN: ${{ secrets.RUST_RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.RUST_RELEASES_TOKEN || github.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::RUST_RELEASES_TOKEN is not set: the tests that run the Rust tools will be skipped."
-            exit 0
-          fi
           deploy/fetch-rust-tools.sh
           # Each test reads its tool's path from <TOOL>_BINARY (meter-patterns → METER_PATTERNS_BINARY).
           for tool in $(awk '!/^#/ && NF == 2 { print $1 }' deploy/rust-tools.versions); do

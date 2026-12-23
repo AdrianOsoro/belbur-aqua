@@ -10,8 +10,8 @@
 # version in bin/<tool>.version. Nothing is replaced if any check fails. Nothing uses a tool until it is switched
 # on (see each tool's setting in DEPLOYMENT.md).
 #
-# The repository is private: the GitHub CLI must be signed in (`gh auth login`), or GH_TOKEN set to a token
-# that can read it. RUST_TOOLS_DIR overrides where they go (default: bin/ in the app).
+# The GitHub CLI downloads the releases: signed in (`gh auth login`), or with GH_TOKEN set (in CI, the workflow's
+# own token: the repository is public). RUST_TOOLS_DIR overrides where they go (default: bin/ in the app).
 set -Eeuo pipefail
 
 APP_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
