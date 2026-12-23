@@ -27,8 +27,7 @@ use Illuminate\Support\Carbon;
  */
 class Bill extends Model
 {
-    /** Statuses of a bill that still owes money; matches the bills_unpaid_due_date_idx partial index. */
-    /** BillStatus::OPEN as strings, for queries. */
+    /** BillStatus::OPEN as strings, for queries: a bill that still owes money (matches the bills_unpaid_due_date_idx partial index). */
     public const OPEN_STATUSES = [BillStatus::Unpaid->value, BillStatus::PartiallyPaid->value];
 
     protected $fillable = [

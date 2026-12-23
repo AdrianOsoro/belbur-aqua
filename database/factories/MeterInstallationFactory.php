@@ -26,9 +26,4 @@ class MeterInstallationFactory extends Factory
             'created_by' => User::factory()->state(['role' => 'ADMIN']),
         ];
     }
-
-    public function startingAt(string $reading): static
-    {
-        return $this->state(fn () => ['initial_reading' => $reading]);
-    }
 }
