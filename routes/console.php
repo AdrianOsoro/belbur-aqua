@@ -2,7 +2,9 @@
 
 use App\Health\Checks\Integrity\CreditNotApplied;
 use App\Health\DataHealthScanner;
+use App\Imports\Customers\AppSnapshot;
 use App\Imports\Customers\GoLivePreparation;
+use App\Imports\Customers\SheetComparison;
 use App\Jobs\QueueHeartbeat;
 use App\Jobs\RunCustomerImport;
 use App\Jobs\RunDataHealthScan;
@@ -138,6 +140,84 @@ Artisan::command('go-live:prepare {workbook : The live billing workbook (.xlsx)}
 
     return 0;
 })->purpose('Prepare the go-live customer import from the live billing workbook: latest readings, reconciled balances');
+
+// The app beside the Google Sheet while the two run side by side (DEPLOYMENT.md §17, "Running beside the Sheet"):
+// customers:snapshot on the server, sheet:compare on the computer holding the workbook (it never goes to the server).
+Artisan::command('customers:snapshot {--output= : File to write (default: standard output)}', function (AppSnapshot $snapshot) {
+    $path = $this->option('output');
+    $path = is_string($path) && $path !== '' ? $path : null;
+    $stream = $path === null ? STDOUT : @fopen($path, 'wb');
+    if ($stream === false) {
+        $this->error('Cannot write to '.$path.'.');
+
+        return 1;
+    }
+    $snapshot->write($stream);
+    if ($path !== null) {
+        fclose($stream);
+        chmod($path, 0600);
+        $this->info('Wrote the app\'s figures for each customer to '.$path.'. Compare them with: php artisan sheet:compare <workbook> --app='.$path);
+    }
+
+    return 0;
+})->purpose('Each customer\'s balance, latest reading, meter, phone and status in the app, for sheet:compare');
+
+Artisan::command('sheet:compare {workbook : The live billing workbook (.xlsx)} {--app= : An app snapshot from the server (customers:snapshot); default: this copy of the app} {--out= : Folder for the report (default: storage/app/private/sheet-compare/<time>)}', function (GoLivePreparation $preparation, SheetComparison $comparison, AppSnapshot $snapshot) {
+    $workbook = $this->argument('workbook');
+    if (! is_string($workbook) || ! is_file($workbook) || ! is_readable($workbook)) {
+        $this->error('No readable workbook at '.(is_string($workbook) ? $workbook : '(none)').'.');
+
+        return 1;
+    }
+    $appFile = $this->option('app');
+    try {
+        $sheet = $preparation->fromWorkbook($workbook);
+        $app = is_string($appFile) && $appFile !== '' ? AppSnapshot::read($appFile) : $snapshot->rows();
+    } catch (Throwable $e) {
+        $this->error('Could not compare: '.$e->getMessage());
+
+        return 1;
+    }
+    $result = $comparison->compare($sheet, $app);
+    $out = $this->option('out');
+    $folder = is_string($out) && $out !== '' ? $out : storage_path('app/private/sheet-compare/'.BusinessDate::now()->format('Ymd-His'));
+    if (! is_dir($folder) && ! mkdir($folder, 0700, true)) {
+        $this->error('Could not create '.$folder.'.');
+
+        return 1;
+    }
+    $file = $folder.'/sheet-vs-app.csv';
+    $handle = fopen($file, 'wb');
+    if ($handle === false) {
+        $this->error('Could not write '.$file.'.');
+
+        return 1;
+    }
+    try {
+        fputcsv($handle, SheetComparison::HEADERS, ',', '"', '');
+        foreach ($result['differences'] as $row) {
+            Csv::row($handle, array_values($row)); // opened in Excel: a cell starting "=" stays text
+        }
+    } finally {
+        fclose($handle);
+    }
+    chmod($file, 0600);
+
+    $s = $result['summary'];
+    $this->table(['', 'Customers'], [
+        ['In the Sheet', $s['customers_in_sheet']],
+        ['In the app', $s['customers_in_app']],
+        ['The same in both', $s['matching']],
+        ...array_map(fn (string $kind, int $n): array => ['  '.$kind, $n], array_keys($s['by_kind']), array_values($s['by_kind'])),
+    ]);
+    $gap = Decimal::subtract($s['app_total'], $s['sheet_total']);
+    $this->line('Owed in total: Sheet KES '.Decimal::format($s['sheet_total']).', app KES '.Decimal::format($s['app_total']).' (difference '.Decimal::format($gap).').');
+    $result['differences'] === []
+        ? $this->info('The Sheet and the app agree for every customer.')
+        : $this->info('Each difference, with what to check: '.$file.' (it holds names and balances: keep it private).');
+
+    return 0;
+})->purpose('Compare the live billing workbook with the app customer by customer: balances, readings, meters, phones');
 
 // Patterns across meters' months (swapped digits, sustained drops, steady climbs) with meter-patterns from
 // belbur-aqua-rust, kept for the data health page. Runs before the nightly scan; optional (see config/data-health.php).
