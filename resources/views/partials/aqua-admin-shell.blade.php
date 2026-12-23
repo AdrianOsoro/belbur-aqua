@@ -59,7 +59,7 @@
     <aside class="ba-sidebar" id="ba-sidebar">
 
         {{-- BRAND --}}
-        <a class="ba-brand" href="{{ route('dashboard') }}" wire:navigate>
+        <a class="ba-brand" href="{{ route('dashboard') }}" wire:navigate.hover>
             <img src="{{ asset('images/brand/logo-reversed.png') }}" alt="Belbur Aqua Limited" width="188" height="51" class="ba-brand-logo">
         </a>
 
@@ -83,7 +83,7 @@
                         @php
                             $isActive = request()->routeIs(...$item['active']);
                         @endphp
-                        <a href="{{ route($navDestinations[$item['route']] ?? $item['route']) }}" wire:navigate
+                        <a href="{{ route($navDestinations[$item['route']] ?? $item['route']) }}" wire:navigate.hover
                             class="ba-navitem {{ $isActive ? 'is-active' : '' }}"
                             @isset($item['tabs']) title="{{ collect($item['tabs'])->pluck('label')->join(', ') }}" @endisset
                             @if ($isActive) aria-current="page" @endif>
@@ -105,7 +105,7 @@
 
             <a
                 href="{{ route('profile.edit') }}"
-                wire:navigate
+                wire:navigate.hover
             >
                 <span class="ba-avatar">
                     {{ auth()->user()->initials() }}
@@ -165,7 +165,7 @@
                     {{-- Pages grouped under one menu item switch here, in the header, so the page keeps the full width. --}}
                     <nav class="ba-section-tabs" aria-label="{{ $current['group'] ?? 'Section' }} pages">
                         @foreach ($sectionTabs as $tab)
-                            <a href="{{ route($tab['route']) }}" wire:navigate @class(['ba-section-tab', 'is-active' => $tab['active']]) @if ($tab['active']) aria-current="page" @endif>{{ $tab['label'] }}@if ($tabCounts[$tab['route']] ?? 0)<em class="ba-section-count" title="{{ $tabCounts[$tab['route']] }} waiting">{{ $tabCounts[$tab['route']] > 99 ? '99+' : $tabCounts[$tab['route']] }}<span class="sr-only"> waiting</span></em>@endif</a>
+                            <a href="{{ route($tab['route']) }}" wire:navigate.hover @class(['ba-section-tab', 'is-active' => $tab['active']]) @if ($tab['active']) aria-current="page" @endif>{{ $tab['label'] }}@if ($tabCounts[$tab['route']] ?? 0)<em class="ba-section-count" title="{{ $tabCounts[$tab['route']] }} waiting">{{ $tabCounts[$tab['route']] > 99 ? '99+' : $tabCounts[$tab['route']] }}<span class="sr-only"> waiting</span></em>@endif</a>
                         @endforeach
                     </nav>
                 @endif
