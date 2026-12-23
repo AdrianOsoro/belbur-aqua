@@ -20,6 +20,7 @@ enum SkipReason: string
     case WarnedRecently = 'warned_recently';
     case PaidOrProtected = 'paid_or_protected';
     case SkippedByStaff = 'skipped_by_staff';
+    case OpeningBalanceUnconfirmed = 'opening_balance_unconfirmed';
     case Other = 'other';
 
     /**
@@ -29,6 +30,8 @@ enum SkipReason: string
     public const RETRYABLE = [
         self::NoPhone, self::OutOfDate, self::NoLongerOwes, self::NoLongerDue, self::KindSwitchedOff,
         self::HasWarning, self::WarnedRecently, self::PaidOrProtected,
+        // (Due again once the go-live checklist confirms the balance: the morning run queues it then.)
+        self::OpeningBalanceUnconfirmed,
     ];
 
     /** Error-text prefixes, checked in order (the first match wins); anything else is Other. */
@@ -42,6 +45,7 @@ enum SkipReason: string
         'Not sent: the customer was already warned recently' => self::WarnedRecently,
         'Not sent: the bill is paid, or the customer is on a plan or hold' => self::PaidOrProtected,
         'Not sent: skipped by ' => self::SkippedByStaff,
+        'Not sent: the opening balance is not confirmed' => self::OpeningBalanceUnconfirmed,
     ];
 
     /** The reason for a skip with this error text. */

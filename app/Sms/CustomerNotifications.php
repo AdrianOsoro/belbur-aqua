@@ -13,6 +13,7 @@ use App\Models\SmsMessage;
 use App\Models\User;
 use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
+use App\Queries\UnconfirmedOpeningBalances;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
 use App\Services\MeterRereadService;
@@ -404,9 +405,12 @@ final class CustomerNotifications
             // A customer in credit read "New balance: KES -6,084.31": say it in words.
             '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
             // The balance as a sentence: "KES 0.00 (credit KES 600.00)" gave a customer in credit two amounts.
-            '{balance_text}' => match (Decimal::compare($balance, '0')) {
-                1 => 'You now owe KES '.Decimal::format($balance),
-                -1 => 'You have KES '.Decimal::format(ltrim($balance, '-')).' credit',
+            '{balance_text}' => match (true) {
+                // The app has no opening balance for this customer yet (go-live not finished): a figure would be
+                // wrong, and three customers in credit would have been told they owe. The receipt still goes.
+                str_contains($template, '{balance_text}') && UnconfirmedOpeningBalances::has($customer->id) => 'Your account balance is being updated',
+                Decimal::compare($balance, '0') > 0 => 'You now owe KES '.Decimal::format($balance),
+                Decimal::compare($balance, '0') < 0 => 'You have KES '.Decimal::format(ltrim($balance, '-')).' credit',
                 default => 'Your account is fully paid',
             },
             '{pay}' => $pay,
