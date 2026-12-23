@@ -225,7 +225,7 @@ final class BankReconciliation
                 }
                 $difference = Decimal::subtract($line['amount'], $item['amount']);
                 $off = ltrim($difference, '-');
-                if (Decimal::compare($difference, '0') === 0 && $gap <= $nearDays) {
+                if (Decimal::compare($difference, '0') === 0) { // (lines further than $nearDays were skipped above)
                     $score = [1, $gap];
                     $note = 'A line of the same amount '.$gap.' days away ('.CarbonImmutable::parse($line['posted_on'])->format('j M').')';
                 } elseif ($gap <= $days && Decimal::compare(Decimal::multiply($off, '100'), Decimal::multiply($item['amount'], $nearPercent)) <= 0) {

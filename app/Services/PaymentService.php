@@ -657,7 +657,8 @@ class PaymentService
                     'operation_payload_hash' => $operationKey === null ? null : $hash,
                     'reference_shared' => $shared,
                 ]);
-                if ($target !== null && $column !== null) {
+                // lockTarget() gives a target with its column, so there is a column whenever there is a target.
+                if ($target !== null) {
                     $this->allocateToTarget($payment, $target, $column, $recordedBy, $allocationReason);
                 }
                 // A receipt set aside as "not a customer payment", now confirmed as this customer's: the M-Pesa page
