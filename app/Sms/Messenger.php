@@ -16,6 +16,7 @@ use App\Models\SmsMessage;
 use App\Models\User;
 use App\Queries\BillTextInbox;
 use App\Queries\CollectionsWorklist;
+use App\Queries\UnconfirmedOpeningBalances;
 use App\Services\AccountService;
 use App\Services\CollectionAgreementService;
 use App\Services\MeterRereadService;
@@ -440,6 +441,9 @@ final class Messenger
 
             return false;
         }
+        if ($this->billTextWaitsForBalance($message, SmsMessage::QUEUED)) {
+            return false;
+        }
         if (($reason = $this->outOfDate($message, SmsMessage::QUEUED)) !== null) {
             $queued()->update(SmsMessage::skipped($reason) + ['updated_at' => now()]);
 
@@ -492,6 +496,29 @@ final class Messenger
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING])->whereNull('edited_at')->exists();
     }
 
+    /**
+     * Texts that quote what the customer owes or has paid towards: not sent while the customer's opening balance is
+     * unconfirmed (UnconfirmedOpeningBalances), as the figure would be wrong. A receipt still goes, without the
+     * balance (CustomerNotifications); a bill text waits on Bill texts; the others are skipped and come again.
+     */
+    public const BALANCE_KINDS = ['bill_issued', 'overdue_reminder', 'disconnection_warning', 'instalment_reminder', 'arrangement_agreed'];
+
+    public const OPENING_BALANCE_UNCONFIRMED = 'Not sent: the opening balance is not confirmed on the go-live checklist, so the balance in this text would be wrong. Confirm it there.';
+
+    public const BILL_TEXT_WAITS_FOR_BALANCE = 'Waiting: this customer\'s opening balance is not confirmed on the go-live checklist, so the total due would be wrong. Confirm it there, then send.';
+
+    /** A bill text sent on its way for a customer whose opening balance is unconfirmed: back to Bill texts. */
+    private function billTextWaitsForBalance(SmsMessage $message, string $from): bool
+    {
+        if ($message->kind !== 'bill_issued' || ! UnconfirmedOpeningBalances::has($message->customer_id)) {
+            return false;
+        }
+        $this->backForReview += SmsMessage::query()->whereKey($message->id)->where('status', $from)
+            ->update(['status' => SmsMessage::HELD, 'error' => self::BILL_TEXT_WAITS_FOR_BALANCE, 'updated_at' => now()]);
+
+        return true;
+    }
+
     /** What the activity log calls a waiting text an administrator sends on its way, by where it waited. */
     private const RELEASED_ACTIONS = [
         SmsMessage::HELD => 'text approved',
@@ -503,6 +530,9 @@ final class Messenger
     private function sendWaiting(SmsMessage $message, string $from): bool
     {
         $waiting = fn () => SmsMessage::query()->whereKey($message->id)->where('status', $from);
+        if ($this->billTextWaitsForBalance($message, $from)) {
+            return false;
+        }
         if ($this->originalOnItsWay($message)) {
             $this->backForReview += $waiting()->update(['status' => SmsMessage::HELD, 'error' => self::WAITING_ON_ORIGINAL, 'updated_at' => now()]);
 
@@ -601,6 +631,8 @@ final class Messenger
             ? ServiceInterruption::query()->find((int) $m[1]) : null;
 
         return $this->noLongerForThisCustomer($message, $customer, $from)
+            ?? (in_array($message->kind, self::BALANCE_KINDS, true) && $message->kind !== 'bill_issued' && UnconfirmedOpeningBalances::has($message->customer_id)
+                ? self::OPENING_BALANCE_UNCONFIRMED : null)
             ?? ($message->kind === 'bill_issued' ? $this->billTextOutOfDate($message) : null)
             ?? ($message->kind === 'payment_received' ? $this->receiptOutOfDate($message) : null)
             ?? $this->kindSwitchedOff($message, $from)

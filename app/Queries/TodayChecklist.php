@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Models\Customer;
 use App\Models\MissedReading;
 use App\Models\MpesaTransaction;
 use App\Models\OfflineReading;
@@ -94,6 +95,16 @@ final class TodayChecklist
         // avoid disconnection" (Settings, Business details).
         $missing = array_keys(array_filter(['the M-Pesa Paybill' => PaymentInstructions::paybill(), 'the business phone' => config('billing.business.phone')], fn ($value) => blank($value)));
         $add('business-details', $missing !== [], 'red', 'exclamation-triangle', 'Bills and texts are missing '.implode(' and ', $missing).'. Customers would not know how to pay or whom to call.', 'Settings', route('admin.settings.index'));
+
+        // Imported customers whose opening balance the go-live checklist never confirmed: the app has none, so their
+        // balances are wrong (24 Dec 2026: nine for four days, seen only on Data health). Texts about money wait.
+        $unconfirmed = UnconfirmedOpeningBalances::query()->count();
+        $add('opening-balances', $unconfirmed > 0, 'red', 'exclamation-triangle',
+            $unconfirmed.' imported '.($unconfirmed === 1 ? 'customer\'s opening balance is' : 'customers\' opening balances are').' not confirmed, so '
+            .($unconfirmed === 1 ? 'its balance is' : 'their balances are').' wrong. Bills, reminders and receipts do not quote a balance to them until it is.',
+            'Go-live checklist', route('admin.customers.cutover'),
+            fn () => UnconfirmedOpeningBalances::query()->orderBy('name')->limit(self::ROWS)->get(['id', 'name', 'customer_number'])
+                ->map(fn (Customer $c) => ['label' => $c->name, 'detail' => 'Customer '.$c->customer_number, 'url' => route('admin.billing.accounts.show', ['customer' => $c->id])])->all());
 
         // Connections with no tariff for this month: every reading for them is refused, and before this the gap
         // showed only on Tariffs and the Billing run (19 Nov 2026: a database left with no tariff at all).
