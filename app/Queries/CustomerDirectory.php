@@ -178,7 +178,7 @@ final class CustomerDirectory
     {
         return DB::table('sms_messages as m')->select('m.customer_id')
             ->join('customers as c', 'c.id', '=', 'm.customer_id')
-            ->whereRaw('m.id = (SELECT MAX(x.id) FROM sms_messages x WHERE x.customer_id = m.customer_id AND x.phone IS NOT NULL)')
+            ->whereRaw('m.id = (SELECT MAX(x.id) FROM sms_messages x WHERE x.customer_id = m.customer_id AND x.phone IS NOT NULL AND x.copy_of_id IS NULL)')
             ->whereRaw("RIGHT(REGEXP_REPLACE(m.phone, '[^0-9]', '', 'g'), 9) = RIGHT(REGEXP_REPLACE(COALESCE(c.phone, ''), '[^0-9]', '', 'g'), 9)")
             ->where('m.status', SmsMessage::FAILED)
             ->whereNot(fn ($q) => Messenger::whereRetryableFailure($q, 'm.error', 'm.status'));

@@ -193,6 +193,7 @@ new #[Title('New message')] class extends Component
         <flux:text>
             @if ($count)
                 <strong>{{ number_format($count['recipients']) }} {{ \Illuminate\Support\Str::plural('customer', $count['recipients']) }}</strong> will receive it.
+                @if (($count['second_phones'] ?? 0) > 0) {{ number_format($count['second_phones']) }} of them also get it on their second phone. @endif
                 @if ($count['without_phone'] > 0) {{ number_format($count['without_phone']) }} more have no usable mobile number. @endif
                 Customers who stopped announcements are left out.
             @elseif ($countError)

@@ -54,19 +54,22 @@ final class MessageAudience
     }
 
     /**
-     * How many would receive it, and how many are left out for having no usable mobile number.
+     * How many would receive it, how many are left out for having no usable mobile number, and how many of those
+     * receiving it also get it on a second phone (one more text each).
      *
      * @param  array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>}  $options
-     * @return array{recipients: int, without_phone: int}
+     * @return array{recipients: int, without_phone: int, second_phones: int}
      */
     public function count(string $audience, array $options = []): array
     {
         $ids = $this->query($audience, $options);
         // The same rule as sending (PhoneNumber::kenyan): a landline or a short number was counted and then skipped.
-        $phones = DB::table('customers')->whereIn('id', $ids)->pluck('phone');
-        $reachable = $phones->filter(fn (?string $phone) => PhoneNumber::kenyan($phone) !== null)->count();
+        $customers = DB::table('customers')->whereIn('id', $ids)->get(['phone', 'alt_phone']);
+        $reachable = $customers->filter(fn (object $c) => PhoneNumber::kenyan($c->phone) !== null);
+        // (The same rule as Messenger::queueSecondPhone.)
+        $second = $reachable->filter(fn (object $c) => ($alt = PhoneNumber::kenyan($c->alt_phone)) !== null && $alt !== PhoneNumber::kenyan($c->phone))->count();
 
-        return ['recipients' => $reachable, 'without_phone' => $phones->count() - $reachable];
+        return ['recipients' => $reachable->count(), 'without_phone' => $customers->count() - $reachable->count(), 'second_phones' => $second];
     }
 
     /** @param  array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>}  $options */

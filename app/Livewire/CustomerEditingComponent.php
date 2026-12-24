@@ -93,7 +93,7 @@ abstract class CustomerEditingComponent extends Component
     {
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:150'],
-            'phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s()-]*$/'],
+            'phone' => ['nullable', 'string', 'max:40', 'regex:/^[0-9+\s(),;\/-]*$/'],
             'status' => ['required', Rule::in(['ACTIVE', 'INACTIVE'])],
             'details.kind' => ['required', Rule::in(['PERSON', 'BUSINESS', 'INSTITUTION'])],
             'details.id_number' => ['nullable', 'string', 'max:30'],
@@ -108,6 +108,22 @@ abstract class CustomerEditingComponent extends Component
             'details.alt_phone' => 'other phone', 'details.email' => 'email', 'details.landlord_name' => 'landlord\'s name',
             'details.landlord_phone' => 'landlord\'s phone',
         ]);
+
+        // Two numbers typed in Phone ("0728718748 0740383614"): the first is the phone, the second the second phone, and
+        // texts go to both. Kept together, neither was a number the app could text, so the customer got none.
+        $typed = PhoneNumber::list((string) ($validated['phone'] ?? ''));
+        if (count($typed) > 1) {
+            $second = PhoneNumber::kenyan($this->details['alt_phone'] ?? null);
+            if (count($typed) > 2 || ($second !== null && $second !== $typed[1])) {
+                $this->addError('phone', count($typed) > 2
+                    ? 'Enter at most two numbers: one here and one in Second phone.'
+                    : 'Second phone already has a number. Put one number here, or clear Second phone first.');
+
+                return;
+            }
+            $validated['phone'] = $this->phone = '0'.substr($typed[0], 4);
+            $this->details['alt_phone'] = '0'.substr($typed[1], 4);
+        }
 
         $editing = $this->editingCustomerId !== null;
         $connection = $editing ? null : $this->validatedNewConnection();

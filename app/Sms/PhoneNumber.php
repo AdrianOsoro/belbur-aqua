@@ -34,7 +34,7 @@ final class PhoneNumber
     }
 
     /**
-     * Every Kenyan mobile in a typed list, as +2547…: separated by commas, semicolons or new lines, or by
+     * Every Kenyan mobile in a typed list, as +2547…: separated by commas, semicolons, slashes or new lines, or by
      * spaces between whole numbers ("0712 345 678" is one number written with spaces).
      *
      * @return list<string>
@@ -42,7 +42,7 @@ final class PhoneNumber
     public static function list(string $typed): array
     {
         $phones = [];
-        foreach (preg_split('/[,;\r\n]+/', $typed) ?: [] as $chunk) {
+        foreach (preg_split('~[,;/\r\n]+~', $typed) ?: [] as $chunk) {
             $whole = self::kenyan(trim($chunk));
             foreach ($whole !== null ? [$whole] : array_map(self::kenyan(...), preg_split('/\s+/', trim($chunk)) ?: []) as $phone) {
                 if ($phone !== null) {

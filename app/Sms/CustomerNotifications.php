@@ -246,7 +246,7 @@ final class CustomerNotifications
         $resumed = DB::table('customers')->where('customers.id', $customer->id)->selectRaw(CollectionsWorklist::RESUMED_SQL.' AS r', CollectionsWorklist::resumedBindings())->value('r');
         // (An attempt that could not reach them, no mobile number, counts too while it stands: it starts the field
         // countdown, and a new attempt every day would restart it.)
-        $recent = SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
+        $recent = SmsMessage::query()->where('customer_id', $customer->id)->whereNull('copy_of_id')->where('kind', 'disconnection_warning')
             // (Only while the phone is the one that attempt was for: a number added or corrected since got no warning
             // for a month.)
             // (... or one waiting under the pause or daily limit: it goes when sending resumes, and a new one was
