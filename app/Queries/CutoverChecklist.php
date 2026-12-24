@@ -42,6 +42,76 @@ final class CutoverChecklist
      */
     public const READING_MAX_AGE_DAYS = 35;
 
+    /**
+     * Imported customers the import created without a connection (no meter number in the Sheet, a placeholder such
+     * as "00", or a meter on two rows) and who still have none, with what the import file said, to add it on the
+     * checklist. 24 Dec 2026: five were left so, shown only as "No meter installed", and once their balance was
+     * confirmed they left the list altogether. Keyed by customer id.
+     *
+     * @return array<int, array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string}>
+     */
+    public function withoutMeter(): array
+    {
+        if ($this->withoutMeter !== null) {
+            return $this->withoutMeter;
+        }
+        $results = CustomerImportResult::query()->whereNull('connection_id')->where('outcome', CustomerImportResult::CREATED)
+            ->whereHas('customer', fn (Builder $query) => $query->whereNotNull('legacy_customer_id')->whereDoesntHave('connections'))
+            ->orderBy('id')->get(['customer_id', 'batch_id', 'source_row', 'messages']);
+        $rows = $results->isEmpty() ? collect() : CustomerImportRow::query()
+            ->where(function (Builder $query) use ($results): void {
+                foreach ($results as $result) {
+                    $query->orWhere(fn (Builder $q) => $q->where('batch_id', $result->batch_id)->where('source_row', $result->source_row));
+                }
+            })->get(['batch_id', 'source_row', 'normalized_values'])->keyBy(fn (CustomerImportRow $row): string => $row->batch_id.'#'.$row->source_row);
+
+        $found = [];
+        foreach ($results as $result) {
+            $row = $rows->get($result->batch_id.'#'.$result->source_row);
+            $values = $row instanceof CustomerImportRow ? $row->normalized_values : [];
+            $meter = trim((string) ($values['MeterNo'] ?? ''));
+            // "00", "0000": a placeholder, not a meter. Left blank for the real number.
+            $placeholder = $meter !== '' && preg_match('/[1-9A-Za-z]/', $meter) !== 1 ? $meter : null;
+            $found[(int) $result->customer_id] = [
+                // Disconnected in the Sheet: usually a former occupant whose meter is on the new one's row.
+                'active' => strtoupper((string) ($values['Status'] ?? 'ACTIVE')) === 'ACTIVE',
+                'meter' => $placeholder === null ? $meter : '',
+                'placeholder' => $placeholder,
+                'shared' => str_contains(json_encode($result->messages, JSON_THROW_ON_ERROR), 'appears on 2 rows')
+                    || str_contains(json_encode($result->messages, JSON_THROW_ON_ERROR), 'rows in this file'),
+                'reading' => (string) ($values['OpeningReading'] ?? ''),
+                'read_on' => (string) ($values['OpeningReadingDate'] ?? ''),
+                'connected_at' => (string) ($values['ConnectionDate'] ?? ''),
+                'zone' => (string) ($values['Zone'] ?? ''),
+            ];
+        }
+
+        return $this->withoutMeter = $found;
+    }
+
+    /** @var array<int, array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string}>|null */
+    private ?array $withoutMeter = null;
+
+    /**
+     * What the checklist says about an imported customer with no meter yet.
+     *
+     * @param  array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string}  $info
+     */
+    public static function withoutMeterReason(array $info): string
+    {
+        if (! $info['active']) {
+            return 'Disconnected in the Sheet, so no meter was added'.($info['shared'] ? ': its meter number is on another customer\'s row too.' : '.')
+                .' Add one only if it is connected.';
+        }
+
+        return 'No meter yet: '.match (true) {
+            $info['placeholder'] !== null => 'the Sheet\'s meter number is "'.$info['placeholder'].'". Enter the real one.',
+            $info['shared'] => 'meter '.$info['meter'].' is on another customer\'s row in the Sheet too. Add it here if it is this customer\'s.',
+            $info['meter'] === '' => 'no meter number in the Sheet. Enter it.',
+            default => 'check the meter number and add it.',
+        };
+    }
+
     /** Whether an opening reading taken on $date (Y-m-d) is too old to confirm as it stands without a reason. */
     public static function readingTooOld(?string $date): bool
     {
@@ -72,6 +142,7 @@ final class CutoverChecklist
                     ->where('cutover_events.type', CutoverEvent::OPENING_READING))->count(),
             'balances_confirmed' => CutoverEvent::query()->where('type', CutoverEvent::OPENING_BALANCE)
                 ->whereIn('customer_id', (clone $imported)->select('id'))->count(),
+            'meters_to_add' => count(array_filter($this->withoutMeter(), fn (array $info): bool => $info['active'])),
         ];
     }
 
@@ -93,7 +164,8 @@ final class CutoverChecklist
         };
         $customers = Customer::query()->whereNotNull('legacy_customer_id')
             ->with(['connections.meterInstallations' => fn ($query) => $imported($query)->with('meter')->withExists('readings')])
-            ->withExists(['connections as has_replacement_meter' => fn ($query) => $query->whereHas('meterInstallations', fn ($q) => $q->whereNotNull('removed_at'))]);
+            ->withExists(['connections as has_replacement_meter' => fn ($query) => $query->whereHas('meterInstallations', fn ($q) => $q->whereNotNull('removed_at'))])
+            ->withExists('connections as has_connection');
         if ($show === 'attention') {
             // Keep review()'s order: missing balances first, then the largest amounts.
             $ids = array_map('intval', $attentionIds);
@@ -108,8 +180,10 @@ final class CutoverChecklist
                 ->orWhere('customer_number', 'ilike', $like)->orWhere('legacy_customer_id', 'ilike', $like));
         }
         if ($show === 'pending') {
+            $meterless = array_keys(array_filter($this->withoutMeter(), fn (array $info): bool => $info['active']));
             $customers->where(fn (Builder $query) => $query
-                ->whereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_BALANCE))
+                ->whereIn('id', $meterless === [] ? [0] : $meterless)
+                ->orWhereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_BALANCE))
                 ->orWhereHas('connections.meterInstallations', fn ($query) => $imported($query)
                     ->whereDoesntHave('cutoverEvents', fn ($query) => $query->where('type', CutoverEvent::OPENING_READING))));
         }
@@ -232,6 +306,13 @@ final class CutoverChecklist
         // A customer needing attention is confirmed by hand, so none of its steps go in the batch.
         $balances = array_diff_key($balances, $attention);
         $readings = array_filter($readings, fn (array $reading): bool => ! isset($attention[$reading['customer_id']]));
+        // After that: a meter still to add is no reason to hold back the customer's matching balance.
+        foreach ($this->withoutMeter() as $customerId => $info) {
+            if ($info['active']) {
+                $attention[$customerId][] = self::withoutMeterReason($info);
+                $sortKey[$customerId] ??= null;
+            }
+        }
 
         // Missing amounts first (they need a decision), then the largest balances (comparing against zero
         // only split them into zero and non-zero, so the rest came out in customer order).
