@@ -270,7 +270,7 @@ new #[Title('Messages')] class extends Component
                         <td data-label="Customer" class="!whitespace-normal">
                             @if ($message->customer)
                                 <a class="ba-touch-link font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
-                                <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}</div>
+                                <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}@if ($message->copy_of_id) (second phone)@endif</div>
                             @elseif ($message->kind === 'system_alert')
                                 Staff alert<div class="text-xs text-zinc-500">{{ $message->phone }}</div>
                             @endif

@@ -110,6 +110,10 @@ class SendSms implements ShouldQueue
             // the customer stopped counting and they were warned again the next morning.)
             'sent_at' => in_array($result['status'], [SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::LOGGED], true) ? now() : $message->sent_at,
         ]);
+        // Gone to the first phone (or may have): the same text to the customer's second phone too.
+        if (in_array($result['status'], [SmsMessage::SENT, SmsMessage::UNCONFIRMED], true)) {
+            app(Messenger::class)->queueSecondPhone($message);
+        }
         // A delivery report that beat the send's reply here.
         if (filled($result['provider_message_id'] ?? null) && ($early = Cache::pull(SmsDeliveryReportController::EARLY.$result['provider_message_id'])) !== null) {
             SmsDeliveryReportController::apply($message->refresh(), (string) $early['status'], (string) $early['reason']);

@@ -55,7 +55,7 @@ final class CollectionsWorklist
             // Only a warning about this debt counts: one sent before its oldest bill fell due was about an earlier
             // debt. And only one that can have reached the customer: a skipped (no mobile number) or failed
             // warning used to count, and the field job then said "warned" when nobody was.
-            ->selectSub($this->standingWarnings(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->where('kind', 'disconnection_warning')
+            ->selectSub($this->standingWarnings(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')->whereNull('copy_of_id')->where('kind', 'disconnection_warning')
                 // Paused, held or only logged (texts not live yet) has not reached anyone either.
                 ->where(fn ($q) => self::whereReached($q))
                 // Nor one still waiting in the queue or being handed over: with the queue worker stopped, a warning
@@ -67,7 +67,8 @@ final class CollectionsWorklist
             // (Counted like a warning sent: about this debt, since collections resumed, and still standing. From the
             // debt's start only, a payment reversed weeks later sent the crew out that morning with no new attempt.)
             ->selectSub($this->standingWarnings(self::whereUnreachable(DB::table('sms_messages')->selectRaw('MAX(created_at)')->whereColumn('customer_id', 'customers.id')
-                ->where('kind', 'disconnection_warning'))), 'unreachable_at')
+                // (Not a copy to the second phone: the warning is the text to the first, which the copy follows.)
+                ->whereNull('copy_of_id')->where('kind', 'disconnection_warning'))), 'unreachable_at')
             ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('connections')->whereColumn('customer_id', 'customers.id')->where('status', 'ACTIVE'))
             // Customers on an agreed payment plan or a collections hold are left alone on purpose.
             ->where(fn (Builder $q) => CollectionAgreementService::excludeProtected($q));

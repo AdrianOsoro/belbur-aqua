@@ -10,7 +10,7 @@
 
         <flux:input wire:model="name" label="Customer name" autocomplete="off" />
         <flux:input wire:model="phone" label="Phone" placeholder="e.g. 0720 550 358" inputmode="tel"
-            description="Bills, receipts and reminders are texted to this number." />
+            description="Bills, receipts and reminders are texted to this number. Two numbers? Type both: texts go to each." />
         @error('confirmDuplicate')
             <x-ui.notice variant="warning">
                 <p>{{ $message }}</p>
@@ -53,7 +53,7 @@
                 <div class="grid gap-3 sm:grid-cols-2">
                     <flux:input wire:model="details.id_number" label="ID or registration no." maxlength="30" />
                     <flux:input wire:model="details.kra_pin" label="KRA PIN" maxlength="20" />
-                    <flux:input wire:model="details.alt_phone" label="Second phone" inputmode="tel" />
+                    <flux:input wire:model="details.alt_phone" label="Second phone" inputmode="tel" description="Gets the same texts as Phone." />
                     <flux:input wire:model="details.email" label="Email" type="email" />
                 </div>
                 <flux:text class="text-xs">If the customer rents: the property owner, to call about arrears or a change of tenant.</flux:text>
