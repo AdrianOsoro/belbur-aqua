@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\CustomerImportResult;
 use App\Models\CustomerImportRow;
 use App\Models\CutoverEvent;
+use App\Models\MeterInstallation;
 use App\Services\CutoverService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
@@ -48,7 +49,7 @@ final class CutoverChecklist
      * checklist. 24 Dec 2026: five were left so, shown only as "No meter installed", and once their balance was
      * confirmed they left the list altogether. Keyed by customer id.
      *
-     * @return array<int, array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string}>
+     * @return array<int, array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string, other: string|null}>
      */
     public function withoutMeter(): array
     {
@@ -83,30 +84,55 @@ final class CutoverChecklist
                 'read_on' => (string) ($values['OpeningReadingDate'] ?? ''),
                 'connected_at' => (string) ($values['ConnectionDate'] ?? ''),
                 'zone' => (string) ($values['Zone'] ?? ''),
+                'other' => null,
             ];
+        }
+
+        // Who else has the shared meter, so the note can say: another row in the Sheet, or fitted on a customer since.
+        $key = fn (string $meter): string => ltrim($meter, '0');
+        foreach ($found as $customerId => $info) {
+            if (! $info['shared'] || $info['meter'] === '') {
+                continue;
+            }
+            $fitted = MeterInstallation::query()->whereNull('removed_at')
+                ->whereHas('meter', fn (Builder $q) => $q->whereRaw("ltrim(meter_number, '0') = ?", [$key($info['meter'])]))
+                ->with('connection.customer:id,customer_number')->first();
+            if ($fitted !== null) {
+                $found[$customerId]['other'] = 'fitted on customer '.$fitted->connection->customer->customer_number;
+
+                continue;
+            }
+            foreach ($found as $otherId => $other) {
+                if ($otherId !== $customerId && $key($other['meter']) === $key($info['meter'])) {
+                    $number = Customer::query()->whereKey($otherId)->value('customer_number');
+                    $found[$customerId]['other'] = 'also on customer '.$number.'\'s row'.($other['active'] ? '' : ' (disconnected in the Sheet)');
+                    break;
+                }
+            }
         }
 
         return $this->withoutMeter = $found;
     }
 
-    /** @var array<int, array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string}>|null */
+    /** @var array<int, array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string, other: string|null}>|null */
     private ?array $withoutMeter = null;
 
     /**
      * What the checklist says about an imported customer with no meter yet.
      *
-     * @param  array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string}  $info
+     * @param  array{active: bool, meter: string, placeholder: string|null, shared: bool, reading: string, read_on: string, connected_at: string, zone: string, other: string|null}  $info
      */
     public static function withoutMeterReason(array $info): string
     {
+        $other = $info['shared'] ? 'meter '.$info['meter'].' is '.($info['other'] ?? 'on another customer\'s row in the Sheet too') : null;
         if (! $info['active']) {
-            return 'Disconnected in the Sheet, so no meter was added'.($info['shared'] ? ': its meter number is on another customer\'s row too.' : '.')
-                .' Add one only if it is connected.';
+            return 'Disconnected in the Sheet, so no meter was added'.($other !== null ? ': '.$other.'.' : '.').' Add one only if it is connected.';
         }
 
         return 'No meter yet: '.match (true) {
             $info['placeholder'] !== null => 'the Sheet\'s meter number is "'.$info['placeholder'].'". Enter the real one.',
-            $info['shared'] => 'meter '.$info['meter'].' is on another customer\'s row in the Sheet too. Add it here if it is this customer\'s.',
+            $other !== null && str_starts_with((string) $info['other'], 'fitted') => $other.'. Enter this customer\'s own meter, if it has one.',
+            $other !== null => $other.'. Add it here if it is this customer\'s.',
             $info['meter'] === '' => 'no meter number in the Sheet. Enter it.',
             default => 'check the meter number and add it.',
         };
