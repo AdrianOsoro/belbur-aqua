@@ -103,6 +103,57 @@ new class extends Component
         $this->dispatch('toast', message: $seen !== null ? 'Opening reading corrected to '.$event->confirmed_value.'.' : 'Opening reading verified.', type: 'success');
     }
 
+    /**
+     * A meter to add to an imported customer the import left without one, prefilled from the import file.
+     *
+     * @var array<int|string, array{meter: string, reading: string, read_on: string}>
+     */
+    public array $newMeters = [];
+
+    public ?int $meterRow = null;
+
+    /**
+     * Adds the connection and meter the import could not (CutoverChecklist::withoutMeter()), dated as the Sheet has
+     * it: on the customer page a connection from last year was refused as long ago, and the reading typed here is
+     * its starting reading, so there is nothing left to verify.
+     */
+    public function addMeter(int $customerId, CutoverChecklist $checklist): void
+    {
+        $this->resetValidation();
+        $this->meterRow = $customerId;
+        $info = $checklist->withoutMeter()[$customerId] ?? null;
+        if ($info === null) {
+            $this->dispatch('toast', message: 'This customer has a connection now: nothing to add.', type: 'success');
+
+            return;
+        }
+        $typed = $this->newMeters[$customerId] ?? [];
+        $values = validator(['meterNumber' => trim((string) ($typed['meter'] ?? '')), 'initialReading' => trim((string) ($typed['reading'] ?? '')), 'readOn' => (string) ($typed['read_on'] ?? '')], [
+            'meterNumber' => ['required', 'string', 'max:50', 'regex:/[1-9A-Za-z]/', \App\Models\Meter::installableRule()],
+            'initialReading' => ['required', 'numeric', 'min:0'],
+            'readOn' => ['required', 'date', 'before_or_equal:'.BusinessDate::today()->toDateString()],
+        ], [
+            'meterNumber.regex' => 'Enter the meter\'s real number, not a placeholder such as 00.',
+            'meterNumber.unique' => 'That meter is already fitted on another connection: check the number, or remove it there first.',
+            'readOn.before_or_equal' => 'The reading date cannot be in the future.',
+        ], ['meterNumber' => 'meter number', 'initialReading' => 'opening reading', 'readOn' => 'date read'])->validate();
+        $readOn = Carbon::parse($values['readOn'])->toDateString();
+        // Connected when the Sheet says, but never after its first reading.
+        $connectedAt = $info['connected_at'] !== '' && $info['connected_at'] <= $readOn ? $info['connected_at'] : $readOn;
+
+        try {
+            app(\App\Services\CustomerConnectionLifecycleService::class)->createConnectionWithMeter($customerId, [
+                'connectedAt' => $connectedAt, 'zone' => $info['zone'] !== '' ? $info['zone'] : null, 'address' => null,
+                'meterNumber' => $values['meterNumber'], 'initialReading' => $values['initialReading'], 'initialReadingOn' => $readOn,
+            ], Auth::user(), historical: true);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages(['newMeter' => (string) collect($e->errors())->flatten()->first()]);
+        }
+        unset($this->newMeters[$customerId]);
+        $this->meterRow = null;
+        $this->dispatch('toast', message: 'Meter '.$values['meterNumber'].' added, with opening reading '.$values['initialReading'].'.', type: 'success');
+    }
+
     /** @var array<int, string> per customer: the hand adjustment that is the opening balance (its id), or 'none' */
     public array $handChoice = [];
 
@@ -329,8 +380,13 @@ new class extends Component
         $show = in_array($this->show, CutoverChecklist::SHOW, true) ? $this->show : 'pending';
         $customers = $checklist->page($show, $this->search, attentionIds: array_keys($review['attention']));
         // Prefill each visible row once: the meter's current opening reading and the spreadsheet arrears.
+        $withoutMeter = $checklist->withoutMeter();
         foreach ($customers->items() as $customer) {
             $this->openingBalances[$customer->id] ??= (string) ($customer->source_arrears ?? '');
+            if (isset($withoutMeter[$customer->id])) {
+                $info = $withoutMeter[$customer->id];
+                $this->newMeters[$customer->id] ??= ['meter' => $info['meter'], 'reading' => $info['reading'], 'read_on' => $info['read_on']];
+            }
             foreach ($customer->connections as $connection) {
                 foreach ($connection->meterInstallations as $installation) {
                     $this->openingReadings[$installation->id] ??= (string) $installation->initial_reading;
@@ -342,6 +398,7 @@ new class extends Component
             'customers' => $customers,
             'progress' => $checklist->progress(),
             'review' => $review,
+            'withoutMeter' => $withoutMeter,
             'totalAgrees' => $this->totalAgrees($review['importedTotal']),
         ];
     }
@@ -355,6 +412,9 @@ new class extends Component
         <x-ui.stat label="Imported customers">{{ number_format($progress['customers']) }}</x-ui.stat>
         <x-ui.stat label="Opening readings verified">{{ number_format($progress['readings_verified']) }} / {{ number_format($progress['readings']) }}</x-ui.stat>
         <x-ui.stat label="Opening balances confirmed">{{ number_format($progress['balances_confirmed']) }} / {{ number_format($progress['customers']) }}</x-ui.stat>
+        @if ($progress['meters_to_add'] > 0)
+            <x-ui.stat label="Meters to add">{{ number_format($progress['meters_to_add']) }}</x-ui.stat>
+        @endif
     </div>
 
     <section class="grid gap-4 rounded-xl border p-5 md:grid-cols-[2fr_1fr]" aria-label="Balance reconciliation details">
@@ -518,7 +578,33 @@ new class extends Component
                                 </div>
                             @empty
                                 {{-- Replacement meters were fitted by staff with their own starting reading. --}}
-                                <flux:text>{{ $customer->has_replacement_meter ? 'Replacement meter: nothing to verify.' : 'No meter installed.' }}</flux:text>
+                                @if (isset($withoutMeter[$customer->id]))
+                                    {{-- Left without a meter by the import: add it here, with what the Sheet had. --}}
+                                    @php($info = $withoutMeter[$customer->id])
+                                    <div x-data="{ open: {{ $info['active'] ? 'true' : 'false' }} }" class="space-y-2">
+                                        @unless ($info['active'])
+                                            <div class="max-w-xs whitespace-normal text-xs text-zinc-500">{{ \App\Queries\CutoverChecklist::withoutMeterReason($info) }}</div>
+                                            <button type="button" class="ba-tap text-xs font-medium text-accent underline" x-show="! open" x-on:click="open = true">Add a meter</button>
+                                        @endunless
+                                        <div x-show="open" @unless ($info['active']) x-cloak @endunless class="space-y-2" wire:key="new-meter-{{ $customer->id }}">
+                                            <div class="flex flex-wrap items-start gap-2">
+                                                <flux:input wire:model="newMeters.{{ $customer->id }}.meter" placeholder="Meter number" class="w-36" aria-label="Meter number" />
+                                                <flux:input wire:model="newMeters.{{ $customer->id }}.reading" placeholder="Reading" class="w-28" aria-label="Opening reading" />
+                                                <flux:input type="date" wire:model="newMeters.{{ $customer->id }}.read_on" class="w-40" aria-label="Date read" />
+                                            </div>
+                                            <flux:button size="sm" variant="primary" wire:click="addMeter({{ $customer->id }})">Add meter</flux:button>
+                                            @if ($meterRow === $customer->id)
+                                                @foreach (['newMeter', 'meterNumber', 'initialReading', 'readOn'] as $field)
+                                                    <flux:error name="{{ $field }}" class="max-w-xs" />
+                                                @endforeach
+                                            @endif
+                                        </div>
+                                    </div>
+                                @elseif ($customer->has_connection && ! $customer->has_replacement_meter)
+                                    <flux:text>Meter added after the import: its starting reading was set then.</flux:text>
+                                @else
+                                    <flux:text>{{ $customer->has_replacement_meter ? 'Replacement meter: nothing to verify.' : 'No meter installed.' }}</flux:text>
+                                @endif
                             @endforelse
                         </td>
                         <td data-label="Opening balance" class="space-y-1">

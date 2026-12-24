@@ -106,6 +106,16 @@ final class TodayChecklist
             fn () => UnconfirmedOpeningBalances::query()->orderBy('name')->limit(self::ROWS)->get(['id', 'name', 'customer_number'])
                 ->map(fn (Customer $c) => ['label' => $c->name, 'detail' => 'Customer '.$c->customer_number, 'url' => route('admin.billing.accounts.show', ['customer' => $c->id])])->all());
 
+        // Imported customers the import left without a meter (none in the Sheet, "00", or one meter on two rows):
+        // nobody reads or bills them until it is added (24 Dec 2026: five, found only by comparing with the Sheet).
+        $meterless = array_filter(app(CutoverChecklist::class)->withoutMeter(), fn (array $info): bool => $info['active']);
+        $add('meters-to-add', $meterless !== [], 'amber', 'wrench',
+            count($meterless).' imported '.(count($meterless) === 1 ? 'customer has' : 'customers have').' no meter yet, so '
+            .(count($meterless) === 1 ? 'it is' : 'they are').' not read or billed. Add each on the go-live checklist.',
+            'Add meters', route('admin.customers.cutover', ['show' => 'attention']),
+            fn () => Customer::query()->whereKey(array_keys($meterless))->orderBy('name')->limit(self::ROWS)->get(['id', 'name', 'customer_number'])
+                ->map(fn (Customer $c) => ['label' => $c->name, 'detail' => 'Customer '.$c->customer_number, 'url' => route('admin.billing.accounts.show', ['customer' => $c->id])])->all());
+
         // Connections with no tariff for this month: every reading for them is refused, and before this the gap
         // showed only on Tariffs and the Billing run (19 Nov 2026: a database left with no tariff at all).
         $gaps = app(TariffCoverage::class)->gaps($month);
