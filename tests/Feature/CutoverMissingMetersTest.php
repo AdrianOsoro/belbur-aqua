@@ -57,7 +57,7 @@ it('lists the customers still without a meter, with why, and prefills what the S
 
     $review = app(CutoverChecklist::class)->review();
     expect($review['attention'][$this->placeholder->id])->toBe(['No meter yet: the Sheet\'s meter number is "00". Enter the real one.'])
-        ->and($review['attention'][$this->current->id])->toBe(['No meter yet: meter 24080402 is on another customer\'s row in the Sheet too. Add it here if it is this customer\'s.'])
+        ->and($review['attention'][$this->current->id])->toBe(['No meter yet: meter 24080402 is also on customer 7651\'s row (disconnected in the Sheet). Add it here if it is this customer\'s.'])
         // Disconnected in the Sheet (the former occupant): no meter needed, nothing to do.
         ->and($review['attention'])->not->toHaveKey($this->former->id)
         ->and(app(CutoverChecklist::class)->progress()['meters_to_add'])->toBe(2);
@@ -65,7 +65,7 @@ it('lists the customers still without a meter, with why, and prefills what the S
     Livewire::test('admin.customers.cutover')
         ->assertSee('Meters to add')->assertSee('Customer 2623')->assertSee('Customer 5480')->assertDontSee('Customer 7651')
         ->assertSet('newMeters.'.$this->current->id, ['meter' => '24080402', 'reading' => '119.0406', 'read_on' => '2026-12-03'])
-        ->set('show', 'all')->assertSee('Disconnected in the Sheet, so no meter was added: its meter number is on another customer\'s row too.');
+        ->set('show', 'all')->assertSee('Disconnected in the Sheet, so no meter was added: meter 24080402 is also on customer 5480\'s row.');
 });
 
 it('adds the meter in one step, dated as the Sheet has it, and the customer leaves the list', function () {
@@ -82,6 +82,10 @@ it('adds the meter in one step, dated as the Sheet has it, and the customer leav
         ->and($installation->initial_reading_on->toDateString())->toBe('2026-12-03')
         ->and($installation->connection->zone)->toBe('Kikapu')
         ->and(app(CutoverChecklist::class)->withoutMeter())->not->toHaveKey($this->current->id);
+
+    // Once fitted, the other row's note says where.
+    expect(CutoverChecklist::withoutMeterReason(app(CutoverChecklist::class)->withoutMeter()[$this->former->id]))
+        ->toBe('Disconnected in the Sheet, so no meter was added: meter 24080402 is fitted on customer 5480. Add one only if it is connected.');
 
     // The shared meter cannot go on the second customer too.
     Livewire::test('admin.customers.cutover')->set('show', 'all')
