@@ -20,6 +20,9 @@ return [
     'paused' => (bool) env('SMS_PAUSED', false),
     'daily_limit' => (int) env('SMS_DAILY_LIMIT', 0),
     'test_mode' => (bool) env('SMS_TEST_MODE', false),
+    // An announcement to customers who share a phone (a landlord's, a family's) goes to it once when the text is the
+    // same for each; a text naming the customer or their balance still goes to each account (SendSmsCampaign).
+    'announcements_once_per_phone' => (bool) env('SMS_ANNOUNCEMENTS_ONCE_PER_PHONE', true),
     'test_numbers' => (string) env('SMS_TEST_NUMBERS', ''),
 
     // Bill texts wait on the billing run for an administrator to review, edit or skip, then send all

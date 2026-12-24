@@ -79,7 +79,7 @@ it('picks the right customers for each group', function () {
     expect($ids('all'))->toBe([$north->id, $south->id, $noPhone->id, $landline->id])
         ->and($ids('zone', ['zone' => 'South']))->toBe([$south->id])
         ->and($ids('owing', ['min_balance' => '1000']))->toBe([$south->id])
-        ->and($audience->count('all'))->toBe(['recipients' => 2, 'without_phone' => 2])
+        ->and($audience->count('all'))->toBe(['recipients' => 2, 'without_phone' => 2, 'shared_phone' => 1])
         ->and($optedOut)->not->toBeNull();
 });
 
@@ -134,4 +134,45 @@ it('says which characters make a message cost more, and what sending it costs on
         ->assertSee('1 part × 2 customers');
 
     expect(MessageTemplate::costlyCharacters('Hi 😀 {name} €5'))->toBe(['wide' => ['😀'], 'double' => ['{', '}', '€']]);
+});
+
+// 24 Dec 2026: three phones were on two accounts each (a landlord's, a former occupant's): an announcement to all
+// customers reached them twice.
+it('sends an announcement once to a shared phone, unless it is personal to each customer', function () {
+    $first = ($this->customer)('MSG-20', ['name' => 'Peter Kamau']);
+    $second = ($this->customer)('MSG-21', ['name' => 'Mary Atieno']);
+    $own = ($this->customer)('MSG-22', ['phone' => '0722000111']);
+    $send = function (string $body): SmsCampaign {
+        $campaign = SmsCampaign::create(['body' => $body, 'audience' => 'all', 'audience_options' => [], 'audience_label' => 'All active customers', 'created_by' => $this->admin->id]);
+        (new SendSmsCampaign($campaign->id))->handle(app(MessageAudience::class), app(Messenger::class), app(AccountService::class));
+
+        return $campaign->fresh();
+    };
+    $phones = fn (SmsCampaign $c) => SmsMessage::query()->where('subject', 'like', 'campaign:'.$c->id.':%')->orderBy('id')->pluck('customer_id')->all();
+
+    // The same words for everyone: the shared phone gets it once, for the first account.
+    $same = $send('Belbur Aqua: no water on Saturday 9am to 1pm.');
+    expect($phones($same))->toBe([$first->id, $own->id])->and($same->recipients)->toBe(2);
+    // Run again: nobody gets it twice.
+    (new SendSmsCampaign($same->id))->handle(app(MessageAudience::class), app(Messenger::class), app(AccountService::class));
+    expect($phones($same))->toBe([$first->id, $own->id]);
+
+    // With each customer's name: each account gets its own.
+    $personal = $send('Dear {first_name}, no water on Saturday.');
+    expect(SmsMessage::query()->where('subject', 'like', 'campaign:'.$personal->id.':%')->orderBy('id')->pluck('body')->all())
+        ->toBe(['Dear Peter, no water on Saturday.', 'Dear Mary, no water on Saturday.', 'Dear Jane, no water on Saturday.']);
+
+    // Switched off: every account.
+    config(['sms.announcements_once_per_phone' => false]);
+    expect($phones($send('Belbur Aqua: water is back.')))->toBe([$first->id, $second->id, $own->id]);
+});
+
+it('says on the compose screen when customers share a phone', function () {
+    ($this->customer)('MSG-30');
+    ($this->customer)('MSG-31');
+    ($this->customer)('MSG-32', ['phone' => '0722000111']);
+
+    Livewire::test('admin.messages.compose')->set('audience', 'all')
+        ->assertSeeText('3 customers will receive it.')
+        ->assertSeeText('1 shares a phone with another of them: that phone gets it once, unless the message includes their name or balance.');
 });

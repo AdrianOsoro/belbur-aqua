@@ -57,16 +57,18 @@ final class MessageAudience
      * How many would receive it, and how many are left out for having no usable mobile number.
      *
      * @param  array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>}  $options
-     * @return array{recipients: int, without_phone: int}
+     * @return array{recipients: int, without_phone: int, shared_phone: int}
      */
     public function count(string $audience, array $options = []): array
     {
         $ids = $this->query($audience, $options);
         // The same rule as sending (PhoneNumber::kenyan): a landline or a short number was counted and then skipped.
         $phones = DB::table('customers')->whereIn('id', $ids)->pluck('phone');
-        $reachable = $phones->filter(fn (?string $phone) => PhoneNumber::kenyan($phone) !== null)->count();
+        $mobiles = $phones->map(fn (?string $phone) => PhoneNumber::kenyan($phone))->filter();
+        $reachable = $mobiles->count();
 
-        return ['recipients' => $reachable, 'without_phone' => $phones->count() - $reachable];
+        // Customers whose phone another customer in the group also has (SendSmsCampaign texts it once if the same).
+        return ['recipients' => $reachable, 'without_phone' => $phones->count() - $reachable, 'shared_phone' => $reachable - $mobiles->unique()->count()];
     }
 
     /** @param  array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>}  $options */
