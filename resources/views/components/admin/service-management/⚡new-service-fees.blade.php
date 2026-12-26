@@ -274,6 +274,7 @@ new class extends Component
             'connections' => $search->find($this->search, limit: 20, with: ['customer', 'serviceFee'], requireTerm: true),
             // With no connection selected the page is a worklist of fees still owed (fully paid fees excluded).
             'serviceFeeAttention' => $this->selectedConnectionId === null ? $workspace->attention(view: in_array($this->attentionView, ['owed', 'unset', 'all'], true) ? $this->attentionView : 'owed') : collect(),
+            'sheetFees' => $this->selectedConnectionId === null && strlen(trim($this->search)) < 2 ? \App\Queries\SheetHistory::connectionFees() : collect(),
             'attentionCounts' => $this->selectedConnectionId === null ? $workspace->attentionCounts() : ['owed' => 0, 'unset' => 0],
             ...$selected,
         ];
@@ -448,6 +449,15 @@ new class extends Component
                 </div>
 
 
+    @endif
+
+    @if ($sheetFees->isNotEmpty())
+        @php($sheetPaid = $sheetFees->flatMap->payments->reduce(fn (string $sum, $payment) => \App\Support\Decimal::add($sum, (string) $payment->amount), '0.00'))
+        <details class="rounded-xl border border-line bg-white p-5">
+            <summary class="cursor-pointer font-medium text-ink">Before the app: {{ $sheetFees->count() }} connection fees, KES {{ \App\Support\Decimal::format($sheetPaid) }} received</summary>
+            <flux:text class="mt-2">From the Google Sheet, to look back on. Nothing here is charged or owed in the app.</flux:text>
+            @include('admin.sheet-connection-fees', ['fees' => $sheetFees, 'named' => true])
+        </details>
     @endif
 
     {{-- The selected connection's fee and receipts, in a window over the list. --}}

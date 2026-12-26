@@ -670,6 +670,10 @@ ssh ubuntu@<server> 'sudo -u belbur php /var/www/belbur-aqua/artisan history:imp
 
 Delete `history.json` when done.
 
+The connection fees, texts, disconnections, reconnections and meter changes go the same way with
+`history:prepare-records` and `history:import-records` (this file has names). They only add: the bills and payments
+already brought over are not replaced, and no balance changes.
+
 **M-Pesa statement reconciliation.** Set `MPESA_RECONCILIATION=compare` after installing the pinned
 `statement-reconciler`. PHP serves the report and System health counts agreements and disagreements.
 The log records differing field paths. After reviewing real comparisons, select `rust` to use its report.

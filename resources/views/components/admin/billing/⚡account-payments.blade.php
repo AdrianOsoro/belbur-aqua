@@ -92,6 +92,7 @@ new class extends Component
             'payments' => $accountService->paginatedPayments($customer),
             'selected' => $selected,
             'earlier' => \App\Queries\SheetHistory::paymentsOf($this->customerId),
+            'connectionFees' => \App\Queries\SheetHistory::connectionFees($this->customerId),
             'matches' => $this->mode === 'move' && $this->transferToId === null
                 ? $directory->quickSearch($this->customerSearch, 6)->reject(fn ($row) => (int) $row->id === $this->customerId)
                 : collect(),
@@ -199,6 +200,14 @@ new class extends Component
                     </tbody>
                 </table>
             </div>
+        </section>
+    @endif
+
+    @if ($connectionFees->isNotEmpty())
+        <section class="mt-8" aria-labelledby="earlier-fee-heading">
+            <flux:heading level="3" id="earlier-fee-heading">Connection fee before the app</flux:heading>
+            <flux:text class="mt-1">From the Google Sheet, to look back on. It is not part of the balance.</flux:text>
+            @include('admin.sheet-connection-fees', ['fees' => $connectionFees, 'named' => $connectionFees->count() > 1])
         </section>
     @endif
 

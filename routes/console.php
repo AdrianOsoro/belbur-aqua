@@ -6,6 +6,7 @@ use App\Imports\Customers\AppSnapshot;
 use App\Imports\Customers\GoLivePreparation;
 use App\Imports\Customers\SheetComparison;
 use App\Imports\Customers\SheetHistoryImport;
+use App\Imports\Customers\SheetRecordsImport;
 use App\Jobs\QueueHeartbeat;
 use App\Jobs\RunCustomerImport;
 use App\Jobs\RunDataHealthScan;
@@ -224,6 +225,69 @@ Artisan::command('history:import {file : The file history:prepare wrote, or - fo
 
     return 0;
 })->purpose('Save the bills and payments from before the app, to look back on (no balance changes)');
+
+// The rest of the workbook (connection fees, texts sent, water off and on, meters changed), the same two steps. The
+// file has names: some connection fees are of people who are not customers in the app.
+Artisan::command('history:prepare-records {workbook : The live billing workbook (.xlsx)} {output : File to write; delete it when done}', function (SheetRecordsImport $import) {
+    $workbook = $this->argument('workbook');
+    $output = $this->argument('output');
+    if (! is_string($workbook) || ! is_string($output) || ! is_file($workbook)) {
+        $this->error('No readable workbook there.');
+
+        return 1;
+    }
+    try {
+        $records = $import->read($workbook);
+        touch($output);
+        chmod($output, 0600);
+        file_put_contents($output, json_encode($records, JSON_THROW_ON_ERROR));
+    } catch (Throwable $e) {
+        $this->error('Could not read the workbook: '.$e->getMessage());
+
+        return 1;
+    }
+    $this->info(count($records['fees']).' connection fees, '.count($records['messages']).' texts and '.count($records['events']).' events written to '.$output.'.');
+
+    return 0;
+})->purpose('Take the connection fees, texts and events from before the app out of the live billing workbook');
+
+Artisan::command('history:import-records {file : The file history:prepare-records wrote, or - for standard input} {--save : Save it (default: only show what would be saved)}', function (SheetRecordsImport $import) {
+    $file = $this->argument('file');
+    if (! is_string($file)) {
+        return 1;
+    }
+    try {
+        $matched = $import->match($import->decode((string) file_get_contents($file === '-' ? 'php://stdin' : $file)));
+    } catch (Throwable $e) {
+        $this->error('Could not read the file: '.$e->getMessage());
+
+        return 1;
+    }
+    $payments = array_merge(...array_column($matched['fees'], 'payments'));
+    $this->table(['', 'Rows'], [
+        ['Connection fees', count($matched['fees'])],
+        ['  payments towards them', count($payments).' (KES '.Decimal::format(array_reduce($payments, fn (string $sum, array $row): string => Decimal::add($sum, $row['amount']), '0.00')).')'],
+        ['Texts', count($matched['messages'])],
+        ['Water off and on, meters changed', count($matched['events'])],
+        ['Saved bills given their arrears, total due and paid', count($matched['bills'])],
+    ]);
+    array_map(fn (string $note) => $this->line($note), $matched['notes']);
+    array_map(fn (string $problem) => $this->warn($problem), $matched['problems']);
+    if ($matched['problems'] !== []) {
+        $this->error('Nothing saved: put these right first.');
+
+        return 1;
+    }
+    if (! $this->option('save')) {
+        $this->info('Nothing saved yet. Run it again with --save.');
+
+        return 0;
+    }
+    $import->save($matched);
+    $this->info('Saved. No balance changed.');
+
+    return 0;
+})->purpose('Save the connection fees, texts and events from before the app, to look back on (no balance changes)');
 
 // The app beside the Google Sheet while the two run side by side (DEPLOYMENT.md §17, "Running beside the Sheet"):
 // customers:snapshot on the server, sheet:compare on the computer holding the workbook (it never goes to the server).

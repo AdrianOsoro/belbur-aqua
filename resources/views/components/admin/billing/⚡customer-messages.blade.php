@@ -74,6 +74,7 @@ new class extends Component
             'preview' => $preview,
             'parts' => MessageTemplate::parts($preview),
             'messages' => SmsMessage::query()->where('customer_id', $customer->id)->with('sender:id,name')->latest('id')->limit(50)->get(),
+            'earlier' => \App\Queries\SheetHistory::messagesOf($customer->id),
         ];
     }
 };
@@ -128,4 +129,19 @@ new class extends Component
         </ul>
         @endif
     </section>
+
+    @if ($earlier->isNotEmpty())
+        <section class="space-y-3" aria-labelledby="earlier-texts-heading">
+            <flux:heading level="3" id="earlier-texts-heading">Before the app</flux:heading>
+            <flux:text>Sent from the Google Sheet, to look back on.</flux:text>
+            <ul class="divide-y divide-zinc-100 rounded-xl border border-line bg-white">
+                @foreach ($earlier as $message)
+                    <li wire:key="earlier-text-{{ $message->id }}" class="space-y-1 p-4 text-sm">
+                        <div class="text-xs text-zinc-500">{{ \Carbon\CarbonImmutable::parse($message->sent_at, 'UTC')->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ ucfirst($message->kind) }}@if ($message->phone) · to {{ $message->phone }}@endif</div>
+                        <div class="whitespace-pre-line">{{ $message->body }}</div>
+                    </li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
 </div>

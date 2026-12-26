@@ -26,7 +26,7 @@ trait ReadsBillingWorkbook
     }
 
     /**
-     * Each named sheet's rows, keyed by the header row (the first of the top ten holding CustomerID). Helper
+     * Each named sheet's rows, keyed by the header row (the first of the top ten holding CustomerID, or AccountKey). Helper
      * columns and cells beyond the last real header are dropped.
      *
      * @param  list<string>  $names
@@ -49,7 +49,7 @@ trait ReadsBillingWorkbook
                     // CustomerID on Payments_Log), not the formula text.
                     $cells = array_map(fn (Cell $cell): mixed => $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell->getValue(), $row->cells);
                     if ($headers === null) {
-                        if (in_array('CustomerID', $cells, true)) {
+                        if (in_array('CustomerID', $cells, true) || in_array('AccountKey', $cells, true)) {
                             $headers = array_map(fn ($cell): string => is_string($cell) ? trim($cell) : '', $cells);
                         } elseif ($number >= 10) {
                             break;
