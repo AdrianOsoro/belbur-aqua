@@ -59,9 +59,9 @@ it('shows the stored scan: issues to look at, guidance, and passing integrity fo
     $this->actingAs($this->admin);
 
     Livewire::test('admin.reports.data-health')
-        ->assertSee('Issues to look at')
+        ->assertSee('to look at')
         // No tariff exists, which is urgent, so it is the check shown first.
-        ->assertSeeInOrder(['Data issues', 'Months without a tariff', 'Active connections without meters'])
+        ->assertSeeInOrder(['to look at', 'Months without a tariff', 'Active connections without meters'])
         ->call('selectCheck', 'active_connection_without_meter')
         ->assertSee('Customers without a phone number')
         ->assertSee('What to do:')
@@ -117,6 +117,22 @@ it('lets an administrator mark a data issue as OK, keeps the decision across sca
     expect(DataHealthAcknowledgement::count())->toBe(0);
 });
 
+it('says when nothing needs attention, and keeps what was marked as OK within reach', function () {
+    ($this->scan)();
+    $run = DataHealthRun::latestFinished();
+    foreach (DataHealthFinding::query()->where('run_id', $run->id)->get() as $finding) {
+        DataHealthAcknowledgement::query()->create(['check_key' => $finding->check_key, 'record_id' => $finding->record_id, 'reason' => 'Known', 'acknowledged_by' => $this->admin->id]);
+    }
+    $this->actingAs($this->admin);
+
+    Livewire::test('admin.reports.data-health')
+        ->assertSee('Nothing needs your attention.')
+        ->assertSee('Anything found was already marked as OK.')->assertDontSee('Every check passed.')
+        ->assertDontSee('What to do:')
+        ->assertSee('1 marked as OK')
+        ->call('selectCheck', 'missing_phone')->set('showAcknowledged', true)->assertSee('Known');
+});
+
 it('refuses to mark an integrity finding as OK', function () {
     ($this->scan)();
     $this->actingAs($this->admin);
@@ -137,7 +153,7 @@ it('queues one scan on request and reports when it finishes', function () {
     expect($run->status)->toBe('QUEUED')->and($run->requested_by)->toBe($this->admin->id);
 
     (new RunDataHealthScan($run->id))->handle(app(DataHealthScanner::class));
-    $page->call('checkScan')->assertDispatched('toast')->assertSet('scanId', null)->assertSee('Issues to look at');
+    $page->call('checkScan')->assertDispatched('toast')->assertSet('scanId', null)->assertSee('to look at');
 });
 
 it('records a check that fails as failed, and still runs the others', function () {
