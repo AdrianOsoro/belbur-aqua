@@ -39,9 +39,9 @@ beforeEach(function () {
         ->map(fn (array $row) => array_combine(array_map('strval', $rows[0]), $row))->all())->all();
     // The app agreeing with the Sheet for each customer, to change one thing at a time.
     $this->inApp = [
-        '10101' => ['CustomerID' => '10101', 'CustomerNumber' => '10101', 'Status' => 'ACTIVE', 'Phone' => '+254712345678', 'MeterNo' => 'SC-M-1', 'LatestReading' => '18.0000', 'LatestReadingDate' => '2026-11-02', 'Balance' => '1000.00', 'GoLiveBalance' => 'confirmed'],
-        '10102' => ['CustomerID' => '10102', 'CustomerNumber' => '10102', 'Status' => 'ACTIVE', 'Phone' => '+254722000002', 'MeterNo' => 'SC-M-2', 'LatestReading' => '3.5000', 'LatestReadingDate' => '2026-11-10', 'Balance' => '0.00', 'GoLiveBalance' => 'confirmed'],
-        '10103' => ['CustomerID' => '10103', 'CustomerNumber' => '10103', 'Status' => 'ACTIVE', 'Phone' => '+254722000003', 'MeterNo' => 'SC-M-3', 'LatestReading' => '55.0000', 'LatestReadingDate' => '2026-11-02', 'Balance' => '700.00', 'GoLiveBalance' => 'confirmed'],
+        '10101' => ['CustomerID' => '10101', 'CustomerNumber' => '10101', 'Status' => 'ACTIVE', 'Phone' => '+254712345678', 'OtherPhone' => '', 'MeterNo' => 'SC-M-1', 'LatestReading' => '18.0000', 'LatestReadingDate' => '2026-11-02', 'Balance' => '1000.00', 'GoLiveBalance' => 'confirmed'],
+        '10102' => ['CustomerID' => '10102', 'CustomerNumber' => '10102', 'Status' => 'ACTIVE', 'Phone' => '+254722000002', 'OtherPhone' => '', 'MeterNo' => 'SC-M-2', 'LatestReading' => '3.5000', 'LatestReadingDate' => '2026-11-10', 'Balance' => '0.00', 'GoLiveBalance' => 'confirmed'],
+        '10103' => ['CustomerID' => '10103', 'CustomerNumber' => '10103', 'Status' => 'ACTIVE', 'Phone' => '+254722000003', 'OtherPhone' => '', 'MeterNo' => 'SC-M-3', 'LatestReading' => '55.0000', 'LatestReadingDate' => '2026-11-02', 'Balance' => '700.00', 'GoLiveBalance' => 'confirmed'],
     ];
     $this->compare = fn (): array => app(SheetComparison::class)->compare(app(GoLivePreparation::class)->prepare(($this->keyed)()), array_values($this->inApp));
 });
@@ -62,7 +62,7 @@ it('lists each difference with what to check', function () {
     $this->inApp['10102']['Phone'] = '+254799000999';             // corrected in the app
     $this->inApp['10103']['MeterNo'] = '';                        // shared meter, not fitted
     $this->inApp['10103']['Status'] = 'DISCONNECTED';
-    $this->inApp['10999'] = ['CustomerID' => '10999', 'CustomerNumber' => '10999', 'Status' => 'ACTIVE', 'Phone' => '', 'MeterNo' => '', 'LatestReading' => '', 'LatestReadingDate' => '', 'Balance' => '50.00', 'GoLiveBalance' => ''];
+    $this->inApp['10999'] = ['CustomerID' => '10999', 'CustomerNumber' => '10999', 'Status' => 'ACTIVE', 'Phone' => '', 'OtherPhone' => '', 'MeterNo' => '', 'LatestReading' => '', 'LatestReadingDate' => '', 'Balance' => '50.00', 'GoLiveBalance' => ''];
     $this->sheets['Customers'][] = [10104, 'Synthetic Delta', 'SC-M-4', '0722000004', 'Belbur', '', '2026-01-01', 1, 300, 'Active'];
 
     $result = ($this->compare)();
@@ -82,6 +82,37 @@ it('lists each difference with what to check', function () {
         ->and($result['differences'][4]['Note'])->toContain('No meter fitted in the app')
         ->and($result['summary']['matching'])->toBe(0)
         ->and($result['summary']['by_kind'])->toMatchArray(['Only in the Sheet' => 1, 'Only in the app' => 1, 'Balance' => 1, 'Latest reading' => 1, 'Meter' => 1, 'Phone' => 1, 'Status' => 1]);
+});
+
+it('reads a credit the Sheet shows as 0 after the bill it covered', function () {
+    // KES 1,000 in credit, a bill of 300: the Sheet shows TotalDue 0 and carries -700 into the next month.
+    $this->sheets['Customers'][1][8] = -1000;
+    $this->sheets['Readings_Bills'][1] = [1, 10101, '2026-10', '2026-11-02', 10, 18, 8, 300, -1000, 0, 0];
+    $this->inApp['10101']['Balance'] = '-700.00';
+    expect(($this->compare)()['differences'])->toBe([]);
+
+    $this->inApp['10101']['Balance'] = '-1000.00'; // typed from the Arrears column: the bill is missing
+    expect(($this->compare)()['differences'][0])->toMatchArray(['What' => 'Balance', 'Sheet' => 'KES -700.00', 'App' => 'KES -1,000.00', 'Difference' => '-300.00']);
+});
+
+it('accepts two phone numbers in one cell when the app has both, and says when one is missing', function () {
+    $this->sheets['Customers'][2][3] = '0722000002/0733000002';
+    $this->inApp['10102']['OtherPhone'] = '+254733000002';
+    expect(($this->compare)()['differences'])->toBe([]);
+
+    $this->inApp['10102']['OtherPhone'] = '';
+    expect(($this->compare)()['differences'][0])->toMatchArray(['What' => 'Phone', 'Note' => 'The Sheet has two numbers: add the missing one to the customer in the app.']);
+});
+
+it('still lists a payment that may be counted twice in the Sheet, and says how to tell', function () {
+    // Never billed: KES 500 paid, logged, and perhaps also taken off the Arrears column by hand.
+    $this->sheets['Customers'][2][8] = 687.19;
+    $this->sheets['Payments_Log'][] = [10102, 500, 'Cash', '2026-11-18'];
+    $this->inApp['10102']['Balance'] = '687.19';
+
+    $row = ($this->compare)()['differences'][0];
+    expect($row)->toMatchArray(['What' => 'Balance', 'Sheet' => 'KES 187.19', 'App' => 'KES 687.19'])
+        ->and($row['Note'])->toContain('The app matches the Sheet\'s Arrears column (KES 687.19), before KES 500.00 of logged payments.');
 });
 
 it('says when the go-live checklist was never finished for a customer, and when that explains the balance', function () {
@@ -109,7 +140,7 @@ it('takes each customer\'s figures from the app, and reads back what it wrote', 
     $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true]);
     $tariff = TariffSchedule::create(['name' => 'Standard', 'effective_from' => '2026-01-01', 'standing_fee' => 200, 'due_days' => 15, 'created_by' => $admin->id]);
     $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
-    $read = Customer::create(['customer_number' => '10101', 'legacy_customer_id' => '10101', 'name' => 'Synthetic Alpha', 'status' => 'ACTIVE', 'phone' => '0712345678']);
+    $read = Customer::create(['customer_number' => '10101', 'legacy_customer_id' => '10101', 'name' => 'Synthetic Alpha', 'status' => 'ACTIVE', 'phone' => '0712345678', 'alt_phone' => '0733000001']);
     $connection = Connection::create(['connection_number' => 'CON-1', 'customer_id' => $read->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
     $installation = MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'SC-M-1', 'status' => 'INSTALLED'])->id,
         'installed_at' => '2026-01-01', 'initial_reading' => '10.0000', 'created_by' => $admin->id]);
@@ -136,7 +167,7 @@ it('takes each customer\'s figures from the app, and reads back what it wrote', 
 
     $rows = collect(app(AppSnapshot::class)->rows())->keyBy('CustomerID');
 
-    expect($rows['10101'])->toBe(['CustomerID' => '10101', 'CustomerNumber' => '10101', 'Status' => 'ACTIVE', 'Phone' => '+254712345678', 'MeterNo' => 'SC-M-1', 'LatestReading' => '18.0000', 'LatestReadingDate' => '2026-10-25', 'Balance' => '600.00', 'GoLiveBalance' => 'not confirmed'])
+    expect($rows['10101'])->toBe(['CustomerID' => '10101', 'CustomerNumber' => '10101', 'Status' => 'ACTIVE', 'Phone' => '+254712345678', 'OtherPhone' => '+254733000001', 'MeterNo' => 'SC-M-1', 'LatestReading' => '18.0000', 'LatestReadingDate' => '2026-10-25', 'Balance' => '600.00', 'GoLiveBalance' => 'not confirmed'])
         ->and($rows['10102'])->toMatchArray(['CustomerID' => '10102', 'Phone' => '', 'LatestReading' => '3.5000', 'LatestReadingDate' => '2026-11-10', 'Balance' => '250.00', 'GoLiveBalance' => 'confirmed']);
 
     $file = tempnam(sys_get_temp_dir(), 'snapshot-');

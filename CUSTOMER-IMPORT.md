@@ -14,7 +14,7 @@ It only reads the workbook, and writes two files to `storage/app/private/go-live
 
 - **`customers-for-import.csv`**, the file to upload:
   - **`OpeningReading`** is the customer's latest `CurrentReading` on `Readings_Bills`. **`OpeningReadingDate`** is that bill's `BillDate`. A customer never billed in the sheet keeps the Customers sheet's reading, dated their `ConnectionDate`.
-  - **`OpeningArrears`** is the sheet's running balance: the latest bill's `TotalDue` less its `PaidAmount`, which is the figure the customer was texted. It is only filled in when it agrees within KES 5 with June's arrears plus every `Bill` less every logged payment. (The sheet rounds `TotalDue` to whole shillings each month.) Otherwise it is left blank, so the checklist asks you for it.
+  - **`OpeningArrears`** is the sheet's running balance: the latest bill's `TotalDue` less its `PaidAmount`, which is the figure the customer was texted. Where a credit covered that bill, the sheet shows `TotalDue` 0, so what is left of the credit (`Arrears` + `Bill`) is used. It is only filled in when it agrees within KES 5 with June's arrears plus every `Bill` less every logged payment. (The sheet rounds `TotalDue` to whole shillings each month.) Otherwise it is left blank, so the checklist asks you for it.
   - **Phone and address:** a phone Excel stored as a number gets its leading 0 back, and an address of `0` is left blank.
 - **`go-live-reconciliation.csv`**: both balances side by side for every customer, with what to check listed first. That covers a balance to decide, a meter not read in the newest month, a reading lower than the month before, a meter on two customers, a payment dated outside 2024 to today, and a zone that looks like a typo.
 

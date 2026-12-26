@@ -18,7 +18,7 @@ use RuntimeException;
  */
 final class AppSnapshot
 {
-    public const HEADERS = ['CustomerID', 'CustomerNumber', 'Status', 'Phone', 'MeterNo', 'LatestReading', 'LatestReadingDate', 'Balance', 'GoLiveBalance'];
+    public const HEADERS = ['CustomerID', 'CustomerNumber', 'Status', 'Phone', 'OtherPhone', 'MeterNo', 'LatestReading', 'LatestReadingDate', 'Balance', 'GoLiveBalance'];
 
     /** Status of a customer with no connection (a meter shared with another customer is added by hand). */
     public const NO_CONNECTION = 'NO CONNECTION';
@@ -54,6 +54,7 @@ final class AppSnapshot
                     'CustomerNumber' => (string) $customer->customer_number,
                     'Status' => $statuses->has($customer->id) ? $statuses[$customer->id]->pluck('status')->unique()->implode(';') : self::NO_CONNECTION,
                     'Phone' => (string) PhoneNumber::kenyan($customer->phone),
+                    'OtherPhone' => (string) PhoneNumber::kenyan($customer->alt_phone),
                     'MeterNo' => $fitted->pluck('meter_number')->implode(';'),
                     'LatestReading' => $reading !== null ? Decimal::normalize((string) $reading->reading_value, 4)
                         : ($opening !== null ? Decimal::normalize((string) $opening->initial_reading, 4) : ''),

@@ -11,7 +11,7 @@ use App\Support\Decimal;
  *
  * The Sheet is read exactly as go-live:prepare reads it (GoLivePreparation), so the comparison and the import
  * never disagree about what the Sheet says. Its balance is the running balance the customer was texted (the
- * latest bill's TotalDue less its PaidAmount); a customer never billed there has June's arrears less payments.
+ * latest bill's TotalDue less its PaidAmount, or the credit left where the Sheet shows 0); a customer never billed there has June's arrears less payments.
  */
 final class SheetComparison
 {
@@ -34,6 +34,16 @@ final class SheetComparison
         return (Decimal::compare($value, '0', $scale) > 0 ? '+' : '').$plain;
     }
 
+    /** @param  array<string, string>  $report  the customer's GoLivePreparation report row */
+    private static function arrearsMayIncludePayments(array $report, string $appBalance): bool
+    {
+        if ($report === [] || $report['LatestReadingMonth'] !== '' || Decimal::compare($report['PaidSince'], '0') === 0) {
+            return false;
+        }
+
+        return Decimal::compare(ltrim(Decimal::subtract($appBalance, $report['SheetOpeningArrears']), '-'), GoLivePreparation::BALANCE_TOLERANCE) <= 0;
+    }
+
     /**
      * @param  array{import: list<array<string, string>>, report: list<array<string, string>>}  $sheet  GoLivePreparation's result
      * @param  list<array<string, string>>  $app  AppSnapshot rows
@@ -43,7 +53,9 @@ final class SheetComparison
     {
         $names = [];
         $balances = [];
+        $reports = [];
         foreach ($sheet['report'] as $row) {
+            $reports[$row['CustomerID']] = $row;
             $names[$row['CustomerID']] = $row['Name'];
             $balances[$row['CustomerID']] = $row['SheetRunningBalance'] !== '' ? $row['SheetRunningBalance'] : $row['CalculatedBalance'];
         }
@@ -86,6 +98,9 @@ final class SheetComparison
                 $add($id, 'Balance', 'KES '.Decimal::format($sheetBalance), 'KES '.Decimal::format($inApp['Balance']), self::signed($gap, 2), match (true) {
                     // (Only when nothing else is on the account: else the rest still differs once it is confirmed.)
                     $unconfirmed && Decimal::compare(ltrim($inApp['Balance'], '-'), GoLivePreparation::BALANCE_TOLERANCE) <= 0 => 'No opening balance in the app (go-live not finished): confirming it on the checklist puts this right.',
+                    // Never billed in the Sheet, so its balance here is the Arrears column less the logged payments: when the
+                    // app has the Arrears column's figure, one of the two has the payment twice or not at all.
+                    self::arrearsMayIncludePayments($reports[$id] ?? [], $inApp['Balance']) => 'The app matches the Sheet\'s Arrears column (KES '.Decimal::format($reports[$id]['SheetOpeningArrears']).'), before KES '.Decimal::format($reports[$id]['PaidSince']).' of logged payments. If that column was already lowered by the payment and the app has the payment too, nothing is wrong.',
                     Decimal::compare($gap, '0') > 0 => 'The app says more is owed: a payment in the Sheet not yet in the app, or a charge only in the app?',
                     default => 'The app says less is owed: a payment in the app not yet in the Sheet, or a bill only in the Sheet?',
                 });
@@ -112,8 +127,11 @@ final class SheetComparison
 
             // Phone, as the app would text it.
             $sheetPhone = (string) PhoneNumber::kenyan($row['Phone']);
-            if ($sheetPhone !== $inApp['Phone'] && ! ($sheetPhone === '' && $row['Phone'] === '')) {
-                $add($id, 'Phone', $row['Phone'], $inApp['Phone'], '', $sheetPhone === '' ? 'The Sheet\'s number is not a Kenyan mobile.' : 'Texts go to the app\'s number.');
+            // Two numbers in one cell ("0728…/0740…"): fine when the app has both, whichever is first.
+            $several = array_values(array_filter(array_map(fn (string $n): string => (string) PhoneNumber::kenyan(trim($n)), preg_split('~[/,;&]|\bor\b~i', $row['Phone']) ?: [])));
+            $bothInApp = count($several) > 1 && array_diff($several, [$inApp['Phone'], $inApp['OtherPhone']]) === [];
+            if (! $bothInApp && $sheetPhone !== $inApp['Phone'] && ! ($sheetPhone === '' && $row['Phone'] === '')) {
+                $add($id, 'Phone', $row['Phone'], $inApp['Phone'], '', count($several) > 1 ? 'The Sheet has two numbers: add the missing one to the customer in the app.' : ($sheetPhone === '' ? 'The Sheet\'s number is not a Kenyan mobile.' : 'Texts go to the app\'s number.'));
             }
 
             // The connection's status (a customer with two has both).

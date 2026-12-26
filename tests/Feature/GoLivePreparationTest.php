@@ -91,6 +91,25 @@ it('takes the latest reading with its date, and the sheet balance when the two c
     ]);
 });
 
+it('imports what is left of a credit the sheet shows as 0, but not a negative bill', function () {
+    // Alpha: KES 2,395 in credit, then a bill of 1,054.13 the credit covered (the sheet shows TotalDue 0).
+    $this->sheets['Customers'][1][8] = 0;
+    $this->sheets['Readings_Bills'][1] = [1, GO_LIVE_A, '2026-09', '2026-10-01', 10, 18, 8, 2605, 0, 2605, 5000, 'x', 1];
+    $this->sheets['Readings_Bills'][2] = [2, GO_LIVE_A, '2026-10', '2026-11-02', 18, 25.5, 7.5, 1054.13, -2395, 0, 0, 'x', 1];
+    $this->sheets['Payments_Log'][1] = [GO_LIVE_A, 5000, 'SYN0000001', '2026-10-10'];
+    // Charlie: a reading lower than the last made the bill negative. That is a mistake, not a credit.
+    $this->sheets['Customers'][3][8] = 200;
+    $this->sheets['Readings_Bills'][3] = [3, GO_LIVE_C, '2026-10', '2026-11-02', 50, 48, -2, -700, 200, 0, 0, '', ''];
+    $this->sheets['Payments_Log'][2] = [GO_LIVE_B, 0, 'SYN0000002', '2026-10-10'];
+
+    $result = app(GoLivePreparation::class)->prepare(($this->keyed)());
+    $import = collect($result['import'])->keyBy('CustomerID');
+
+    expect($import[(string) GO_LIVE_A]['OpeningArrears'])->toBe('-1340.87')
+        ->and($import[(string) GO_LIVE_C]['OpeningArrears'])->toBe('')
+        ->and(collect($result['report'])->keyBy('CustomerID')[(string) GO_LIVE_A])->toMatchArray(['LastBillArrears' => '-2395.00', 'LastBill' => '1054.13', 'LastBillPaid' => '0.00', 'SheetRunningBalance' => '-1340.87']);
+});
+
 it('writes only columns the importer accepts', function () {
     expect(array_diff(GoLivePreparation::IMPORT_HEADERS, CustomerSourceReader::HEADERS))->toBe([]);
 });

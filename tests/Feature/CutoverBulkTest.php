@@ -1,5 +1,6 @@
 <?php
 
+use App\Imports\Customers\GoLivePreparation;
 use App\Jobs\ConfirmGoLiveSteps;
 use App\Models\AccountAdjustment;
 use App\Models\Connection;
@@ -18,6 +19,7 @@ use App\Services\CutoverService;
 use App\Support\BusinessDate;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -284,4 +286,27 @@ it('starts from the note the last balance was confirmed with, so one more row ne
 
     // (Without the "differs" part: that was about one customer.)
     Livewire::test('admin.customers.cutover')->assertSet('balanceSource', 'LIVE workbook, go-live:prepare 20 Nov');
+});
+
+it('shows how the Sheet makes up a balance the import left blank, and fills in the one chosen', function () {
+    Storage::fake('customer-imports');
+    $row = array_replace(array_fill_keys(GoLivePreparation::REPORT_HEADERS, ''), ['CustomerID' => $this->missing->legacy_customer_id, 'LatestReadingMonth' => '2026-11',
+        'LastBillArrears' => '-2395.00', 'LastBill' => '1054.13', 'LastBillPaid' => '0.00', 'SheetRunningBalance' => '-1340.87', 'CalculatedBalance' => '-1500.00']);
+    $csv = fn (array $headers): string => implode(',', $headers)."\n".implode(',', array_map(fn (string $h): string => $row[$h], $headers))."\n";
+    Storage::disk('customer-imports')->put($this->batch->id.'/reconciliation.csv', $csv(GoLivePreparation::REPORT_HEADERS));
+
+    Livewire::test('admin.customers.cutover')
+        ->assertSee('The Sheet gives two balances.')
+        ->assertSee('Use -1,340.87')->assertSee('arrears -2,395.00 + bill 1,054.13 − paid 0.00')
+        ->assertSee('Use -1,500.00')
+        ->set('openingBalances.'.$this->missing->id, '-1340.87')
+        ->assertSet('openingBalances.'.$this->missing->id, '-1340.87');
+
+    // A reconciliation kept before the last bill was part of it still gives both balances.
+    Storage::disk('customer-imports')->put($this->batch->id.'/reconciliation.csv', $csv(array_values(array_diff(GoLivePreparation::REPORT_HEADERS, ['LastBillArrears', 'LastBill', 'LastBillPaid']))));
+    Livewire::test('admin.customers.cutover')->assertSee('Use -1,340.87')->assertDontSee('+ bill');
+
+    // No reconciliation (a CSV was imported): as before.
+    Storage::disk('customer-imports')->delete($this->batch->id.'/reconciliation.csv');
+    Livewire::test('admin.customers.cutover')->assertDontSee('The Sheet gives two balances.')->assertSee('not given');
 });

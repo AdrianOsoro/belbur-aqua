@@ -3,6 +3,7 @@
 namespace App\Queries;
 
 use App\Enums\AdjustmentType;
+use App\Imports\Customers\SheetBalances;
 use App\Models\AccountAdjustment;
 use App\Models\Customer;
 use App\Models\CustomerImportResult;
@@ -220,10 +221,14 @@ final class CutoverChecklist
         $legacyIds = $page->getCollection()->map(fn (Customer $customer): string => (string) $customer->legacy_customer_id)->values()->all();
         $arrears = $this->sourceArrears($legacyIds);
 
-        $page->getCollection()->each(function (Customer $customer) use ($events, $arrears): void {
+        // How the workbook makes up each balance the import left blank, to decide from.
+        $undecided = app(SheetBalances::class)->for(array_values(array_filter($legacyIds, fn (string $id): bool => ($arrears[$id] ?? null) === null)));
+
+        $page->getCollection()->each(function (Customer $customer) use ($events, $arrears, $undecided): void {
             $customer->setAttribute('opening_balance_event', $events->first(fn ($event) => $event->customer_id === $customer->id && $event->type === CutoverEvent::OPENING_BALANCE));
             $customer->setAttribute('verified_installation_ids', $events->where('customer_id', $customer->id)->where('type', CutoverEvent::OPENING_READING)->pluck('meter_installation_id')->all());
             $customer->setAttribute('source_arrears', $arrears[$customer->legacy_customer_id] ?? null);
+            $customer->setAttribute('sheet_balance', $undecided[$customer->legacy_customer_id] ?? null);
             $customer->setAttribute('source_arrears_raw', $this->rawArrears[$customer->legacy_customer_id] ?? null);
         });
 
