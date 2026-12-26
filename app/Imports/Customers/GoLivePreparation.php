@@ -26,6 +26,9 @@ use RuntimeException;
  *   sheet rounds TotalDue to whole shillings each month, so the two drift by a few shillings). Otherwise blank:
  *   the checklist asks for that balance, and the report shows both figures to decide from.
  *
+ * When a credit covers the latest bill, the sheet shows TotalDue 0 and carries what is left of the credit into the next
+ * bill's Arrears: the running balance is then that credit (Arrears + Bill), not 0.
+ *
  * Nothing is changed in the workbook. The report lists what to check per customer; it holds names and balances,
  * so it is written next to the import file in private storage, never into the repository.
  */
@@ -42,7 +45,8 @@ final class GoLivePreparation
 
     public const REPORT_HEADERS = [
         'CustomerID', 'Name', 'Zone', 'LatestReadingMonth', 'SheetOpeningReading', 'ImportOpeningReading', 'ImportOpeningReadingDate',
-        'SheetOpeningArrears', 'BilledSince', 'PaidSince', 'CalculatedBalance', 'SheetRunningBalance', 'Difference', 'ImportOpeningArrears', 'Check',
+        'SheetOpeningArrears', 'BilledSince', 'PaidSince', 'CalculatedBalance', 'SheetRunningBalance', 'Difference', 'ImportOpeningArrears',
+        'LastBillArrears', 'LastBill', 'LastBillPaid', 'Check',
     ];
 
     /**
@@ -169,7 +173,11 @@ final class GoLivePreparation
                 }
             }
             $calculated = Decimal::subtract(Decimal::add($sheetArrears, $billed), $paid);
-            $running = $history === [] ? null : Decimal::subtract($this->number(end($history)['TotalDue'] ?? null, 2) ?? '0.00', $this->number(end($history)['PaidAmount'] ?? null, 2) ?? '0.00');
+            $last = $history === [] ? null : end($history);
+            $lastArrears = $last === null ? '' : ($this->number($last['Arrears'] ?? null, 2) ?? '0.00');
+            $lastBill = $last === null ? '' : ($this->number($last['Bill'] ?? null, 2) ?? '0.00');
+            $lastPaid = $last === null ? '' : ($this->number($last['PaidAmount'] ?? null, 2) ?? '0.00');
+            $running = $last === null ? null : Decimal::subtract(self::totalDue($this->number($last['TotalDue'] ?? null, 2) ?? '0.00', $lastArrears, $lastBill), $lastPaid);
             $difference = $running === null ? null : Decimal::subtract($calculated, $running);
             $agreed = $difference === null || Decimal::compare(ltrim($difference, '-'), self::BALANCE_TOLERANCE) <= 0;
             $arrears = $agreed ? ($running ?? $calculated) : null;
@@ -210,6 +218,7 @@ final class GoLivePreparation
                 'SheetOpeningReading' => (string) $sheetReading, 'ImportOpeningReading' => (string) $reading, 'ImportOpeningReadingDate' => (string) $readingDate,
                 'SheetOpeningArrears' => $sheetArrears, 'BilledSince' => $billed, 'PaidSince' => $paid, 'CalculatedBalance' => $calculated,
                 'SheetRunningBalance' => (string) $running, 'Difference' => (string) $difference, 'ImportOpeningArrears' => (string) $arrears,
+                'LastBillArrears' => $lastArrears, 'LastBill' => $lastBill, 'LastBillPaid' => $lastPaid,
                 'Check' => implode(' ', array_unique($checks)),
             ];
         }
@@ -218,6 +227,18 @@ final class GoLivePreparation
         usort($report, fn (array $a, array $b): int => [$a['Check'] === '', $a['Name']] <=> [$b['Check'] === '', $b['Name']]);
 
         return ['import' => $import, 'report' => $report, 'summary' => $summary];
+    }
+
+    /**
+     * What the latest bill left owing before payments: the sheet's TotalDue, or the credit still left where the sheet
+     * shows 0 because a credit covered the bill. (Not when the bill itself is negative: that is a wrong reading, and
+     * the balance is left for a decision.)
+     */
+    private static function totalDue(string $totalDue, string $arrears, string $bill): string
+    {
+        $left = Decimal::add($arrears, $bill);
+
+        return Decimal::compare($totalDue, '0') === 0 && Decimal::compare($bill, '0') >= 0 && Decimal::compare($left, '0') < 0 ? $left : $totalDue;
     }
 
     /**

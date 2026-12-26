@@ -651,7 +651,8 @@ php artisan sheet:compare "<workbook>.xlsx" --app=app-snapshot.csv
 
 It reads the Sheet as `go-live:prepare` does, prints a count of each kind of difference and writes
 `sheet-vs-app.csv` (private: names and balances) with a note on each. Balances within KES 5 agree (the Sheet
-rounds each month). *Go-live not finished* means a customer's opening balance was never confirmed on the
+rounds each month). A credit the Sheet shows as 0 after a bill is read as what is left of it. The snapshot and
+the comparison must be from the same release. *Go-live not finished* means a customer's opening balance was never confirmed on the
 checklist, so the app has none: confirm it there. Delete the snapshot and the report when done.
 
 **M-Pesa statement reconciliation.** Set `MPESA_RECONCILIATION=compare` after installing the pinned

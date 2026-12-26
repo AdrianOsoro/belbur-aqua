@@ -614,6 +614,8 @@ new class extends Component
                                     <div class="text-xs text-amber-800">Spreadsheet: {{ \App\Support\Decimal::format((string) $customer->source_arrears) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') ? \Illuminate\Support\Str::after(\Illuminate\Support\Str::after((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet ('), '): ') : '' }}</div>
                                 @endif
                             @else
+                                {{-- One block: on a phone the cell lays its children side by side. --}}
+                                <div class="min-w-0 space-y-1 text-left">
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
@@ -633,7 +635,30 @@ new class extends Component
                                 @if ($customer->source_arrears !== null && $this->differsFromSheet(\App\Support\Decimal::normalize((string) $customer->source_arrears, 2), str_replace(',', '', trim((string) ($openingBalances[$customer->id] ?? '')))))
                                     <flux:input wire:model="balanceReasons.{{ $customer->id }}" placeholder="Why it differs from the spreadsheet" class="mt-1 w-full max-w-[calc(100vw-4rem)] sm:w-72" />
                                 @endif
+                                @if ($customer->sheet_balance !== null && ($customer->sheet_balance['sheet'] ?? $customer->sheet_balance['calculated']) !== null)
+                                    {{-- The two figures that disagree, each one tap from the box: typed from the Sheet's Arrears
+                                         column, a credit missed its last bill. --}}
+                                    @php($made = $customer->sheet_balance)
+                                    @php($money = fn (?string $amount): string => \App\Support\Decimal::format((string) $amount))
+                                    <div class="max-w-xs space-y-1 whitespace-normal rounded-lg bg-surface-subtle p-2 text-xs text-zinc-700 sm:max-w-sm">
+                                        <div class="font-medium">The Sheet gives two balances. Choose the right one:</div>
+                                        @if ($made['sheet'] !== null)
+                                            <div>
+                                                <button type="button" class="ba-tap font-medium text-accent underline" wire:click="$set('openingBalances.{{ $customer->id }}', '{{ $made['sheet'] }}')">Use {{ $money($made['sheet']) }}</button>
+                                                after the last bill{{ $made['month'] !== '' ? ' ('.\Illuminate\Support\Carbon::parse($made['month'].'-01')->format('M Y').')' : '' }}@if ($made['bill'] !== null): arrears {{ $money($made['arrears']) }} + bill {{ $money($made['bill']) }} − paid {{ $money($made['paid']) }}@endif
+                                            </div>
+                                        @endif
+                                        @if ($made['calculated'] !== null)
+                                            <div>
+                                                <button type="button" class="ba-tap font-medium text-accent underline" wire:click="$set('openingBalances.{{ $customer->id }}', '{{ $made['calculated'] }}')">Use {{ $money($made['calculated']) }}</button>
+                                                from every bill and logged payment
+                                            </div>
+                                        @endif
+                                        <div>A minus means the customer is in credit. Don't copy the Sheet's Arrears column: it is before the last bill.</div>
+                                    </div>
+                                @endif
                                 <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? \App\Support\Decimal::format((string) $customer->source_arrears) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
+                                </div>
                             @endif
                         </td>
                     </tr>
