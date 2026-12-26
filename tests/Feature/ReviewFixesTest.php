@@ -391,3 +391,27 @@ it('keeps counting a warning whose re-send failed, but not one the network repor
     $row = app(CollectionsWorklist::class)->dueForDisconnection()->first();
     expect($row->warned_at)->toBeNull()->and($row->unreachable_at)->not->toBeNull();
 });
+
+it('still puts customers on the disconnection list while warning texts are off, by itself and by hand', function () {
+    config(['billing.collections.auto_field_after_days' => 3, 'sms.send.disconnection_warning' => false]);
+    ($this->sendToField)();
+    expect(($this->openJobs)())->toBe(1);
+
+    WorkOrder::query()->delete();
+    $this->artisan('sms:collections')->assertSuccessful();
+    $this->artisan('collections:field-list')->assertSuccessful();
+    expect(WorkOrder::query()->sole()->title)->toContain('no warning text sent')
+        ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENT])->count())->toBe(0);
+});
+
+it('switches warning texts on and off from the Disconnections page, for administrators only', function () {
+    config(['sms.send.disconnection_warning' => false]);
+    $page = Livewire::test('admin.service-management.disconnections')->assertSee('Warning texts are off.')
+        ->call('setWarningTexts', true)->assertSee('Warning texts are on.');
+    expect(Settings::saved()['sms.send.disconnection_warning'])->toBeTrue();
+    $page->call('setWarningTexts', false)->assertSee('Warning texts are off.');
+    expect(Settings::saved()['sms.send.disconnection_warning'])->toBeFalse();
+
+    $this->admin->update(['role' => 'METER_AGENT']);
+    $page->call('setWarningTexts', true)->assertForbidden();
+});

@@ -19,8 +19,12 @@ use Illuminate\Support\Facades\DB;
  */
 class MeterRereadService
 {
-    /** Reasons a bill is held that a second look at the dial can settle (an estimate has no reading to check). */
-    public const REASONS = ['high', 'first_high', 'zero', 'low', 'no_photo'];
+    /**
+     * Reasons a bill is held that a second look at the dial can settle (an estimate has no reading to check). Not a
+     * missing photo alone: the reading looks right, and an agent who takes none was sent back to every meter of the
+     * round. Bill texts still says there is no photo.
+     */
+    public const REASONS = ['high', 'first_high', 'zero', 'low'];
 
     /** How a check that confirms the billed reading is worded in its job's outcome (Bill texts groups on it). */
     public const CONFIRMS = 'matches the billed reading';

@@ -261,6 +261,19 @@ new class extends Component
         });
     }
 
+    private function warningTextsOn(): bool
+    {
+        return (bool) config('sms.send.disconnection_warning', true);
+    }
+
+    /** Switch the warning texts to what the dialog said (not simply the other way: someone may have switched them since). */
+    public function setWarningTexts(bool $on): void
+    {
+        \App\Support\Settings::save(['sms.send.disconnection_warning' => $on], Auth::user());
+        Flux::modal('confirm-warning-texts')->close();
+        $this->dispatch('toast', message: 'Warning texts are '.($on ? 'on' : 'off').'.', type: 'success');
+    }
+
     public function selectConnection(int $connectionId): void
     {
         $this->doneMessage = null;
@@ -394,6 +407,8 @@ new class extends Component
             ->find($this->selectedConnectionId);
 
         return [
+            'warningTextsOn' => $this->warningTextsOn(),
+            'fieldAfterDays' => (int) config('billing.collections.auto_field_after_days', 0),
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
             'due' => $worklist->paginate(10, notSentOnly: $this->dueFilter === 'unsent', whoToCallFirst: $this->dueOrder === 'priority' && $worklist->hasPriorities()),
@@ -453,7 +468,17 @@ new class extends Component
                     @endif
                 </div>
             @endif
-            <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" /> or more. Each is sent a warning text first; record the disconnection here only once water is actually turned off.</flux:text>
+            <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" /> or more. Record the disconnection here only once water is actually turned off.</flux:text>
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
+                <p class="min-w-0 flex-1 basis-64"><strong>Warning texts are {{ $warningTextsOn ? 'on' : 'off' }}.</strong>
+                    @if ($warningTextsOn)
+                        Each customer is texted a warning first{{ $fieldAfterDays > 0 ? ', and goes on the field list '.$fieldAfterDays.' '.Str::plural('day', $fieldAfterDays).' later if still unpaid' : '' }}.
+                    @else
+                        No warning is sent.{{ $fieldAfterDays > 0 ? ' Customers still go on the field list by themselves.' : '' }}
+                    @endif
+                </p>
+                <flux:button size="sm" x-on:click="$flux.modal('confirm-warning-texts').show()">{{ $warningTextsOn ? 'Switch off' : 'Switch on' }}</flux:button>
+            </div>
         </div>
         @if ($bulkResult)
             <x-ui.notice :variant="$bulkResult['failed'] === [] ? 'success' : 'warning'">
@@ -499,7 +524,7 @@ new class extends Component
                                 <td data-label="Tick to disconnect">@if ($row->connection_id)<label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}"></label>@endif</td>
                                 <td data-label="Overdue" class="ba-stack-key"><x-ui.money :amount="(string) $row->overdue" /></td>
                                 <td data-label="Since" class="whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
-                                <td data-label="Warned" class="whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : 'Not yet' }}</td>
+                                <td data-label="Warned" class="whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : ($row->unreachable_at ? 'Not yet: text not delivered' : 'Not yet') }}</td>
                                 <td class="ba-table-actions">@if ($row->connection_id)
                                     @if (in_array($row->connection_id, $ordered, true))
                                         <span class="mr-2 text-xs text-zinc-500">On field list</span>
@@ -557,6 +582,14 @@ new class extends Component
         {{-- =========================================================
              REVIEW / DISCONNECT
         ========================================================== --}}
+
+        <x-ui.confirm name="confirm-warning-texts" :title="$warningTextsOn ? 'Switch warning texts off?' : 'Switch warning texts on?'" :action="'setWarningTexts('.($warningTextsOn ? 'false' : 'true').')'" :confirmLabel="$warningTextsOn ? 'Switch off' : 'Switch on'">
+            @if ($warningTextsOn)
+                <p>Customers due for disconnection will no longer be texted first.{{ $fieldAfterDays > 0 ? ' They still go on the field list by themselves.' : '' }}</p>
+            @else
+                <p>Every customer due for disconnection will be texted a warning at 9:00 in the morning, including any already on this list.{{ $fieldAfterDays > 0 ? ' They go on the field list '.$fieldAfterDays.' '.Str::plural('day', $fieldAfterDays).' later if still unpaid, even if the text could not reach them.' : '' }}</p>
+            @endif
+        </x-ui.confirm>
 
         <flux:modal name="confirm-bulk-disconnect" class="w-full max-w-lg">
             <form wire:submit="disconnectSelected" class="space-y-4">

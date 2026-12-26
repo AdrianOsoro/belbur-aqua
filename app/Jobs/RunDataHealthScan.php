@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Health\DataHealthScanner;
 use App\Models\DataHealthRun;
+use App\Services\UrgentJobs;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Throwable;
@@ -24,7 +25,7 @@ class RunDataHealthScan implements ShouldQueue
     {
         $run = DataHealthRun::query()->find($this->runId);
         if ($run !== null) {
-            $scanner->run($run);
+            app(UrgentJobs::class)->sync($scanner->run($run)->refresh());
         }
     }
 
