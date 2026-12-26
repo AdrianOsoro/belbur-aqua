@@ -265,7 +265,7 @@ new class extends Component
                 </div>
             @else
                 <h2 id="issues-heading" class="sr-only">To look at</h2>
-                <x-ui.empty title="Nothing needs your attention.">Every check passed.</x-ui.empty>
+                <x-ui.empty title="Nothing needs your attention.">{{ $summary['acknowledged'] > 0 ? 'Anything found was already marked as OK.' : 'Every check passed.' }}</x-ui.empty>
             @endif
         </section>
 
@@ -275,7 +275,7 @@ new class extends Component
         @endif
 
         <details class="rounded-xl border border-line bg-white p-4">
-            <summary class="cursor-pointer text-sm text-zinc-600">{{ count($clearIssueChecks) + $integrityCount - count($failingIntegrity) }} other checks found nothing to do</summary>
+            <summary class="cursor-pointer text-sm text-zinc-600">{{ count($clearIssueChecks) + $integrityCount - count($failingIntegrity) }} {{ $openIssueChecks || $failingIntegrity ? 'other checks have' : 'checks have' }} nothing to do</summary>
             <div class="mt-3 space-y-3 text-sm text-zinc-600">
                 @if ($clearIssueChecks)
                     <p>{{ collect($clearIssueChecks)->map(fn ($c) => $c['check']->label())->join(', ', ' and ') }}.</p>

@@ -127,6 +127,7 @@ it('says when nothing needs attention, and keeps what was marked as OK within re
 
     Livewire::test('admin.reports.data-health')
         ->assertSee('Nothing needs your attention.')
+        ->assertSee('Anything found was already marked as OK.')->assertDontSee('Every check passed.')
         ->assertDontSee('What to do:')
         ->assertSee('1 marked as OK')
         ->call('selectCheck', 'missing_phone')->set('showAcknowledged', true)->assertSee('Known');
