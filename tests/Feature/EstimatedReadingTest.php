@@ -139,6 +139,9 @@ it('shows estimates clearly to administrators everywhere they look', function ()
 
     $bill = Bill::query()->whereDate('billing_period', '2026-09-01')->sole();
     $this->get(route('admin.billing.bills.print', $bill))->assertSee('ESTIMATED BILL')->assertSee('This bill is estimated');
+    // One estimate is ordinary; at the limit the meter must be read.
+    expect(app(DataHealthService::class)->count('estimated_reading'))->toBe(0);
+    config(['billing.estimation.max_consecutive' => 1]);
     expect(app(DataHealthService::class)->count('estimated_reading'))->toBe(1);
 
     Livewire::test('meter-readings.record-reading')->call('selectConnection', $this->connection->id)

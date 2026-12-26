@@ -17,11 +17,13 @@ use App\Models\CustomerImportTask;
 use App\Models\DataHealthRun;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
 use App\Models\MpesaPrompt;
 use App\Models\ServiceInterruption;
 use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
+use App\Models\WorkOrder;
 use App\Mpesa\DarajaClient;
 use App\Mpesa\PayPrompts;
 use App\Queries\AllocationCheckExport;
@@ -711,7 +713,18 @@ Artisan::command('billing:month-end', function (EstimationService $estimates, Bi
             $count = count($result['estimated']);
             // A meter that could not be estimated (the estimate limit, no history) must be read: a job each, so it is not
             // forgotten until the next month-end. One per meter and month.
-            foreach ($result['skipped'] as $number => $why) {
+            // Not one meter read for the month: the round was not done in the app, which is one job, not one a meter
+            // (149 of them would have been raised on 28 January 2027).
+            $roundDone = MeterReading::query()->where('reading_purpose', 'BILLING')->where('is_estimated', false)->whereDate('billing_period', $month->toDateString())->exists();
+            $source = 'read-round:'.$month->format('Y-m');
+            // (Once a month: a job closed because the round was billed elsewhere is not raised again the next morning.)
+            if (! $roundDone && count($result['skipped']) > 1 && WorkOrder::query()->where('source', $source)->doesntExist()) {
+                app(WorkOrderService::class)->raise($source, [
+                    'type' => 'METER_CHECK', 'title' => 'Read the meters for '.$month->format('F'),
+                    'description' => 'No meter was read in the app for '.$month->format('F Y').', and '.count($result['skipped']).' could not be billed on estimates. Record the readings on the reading page. If that month was billed outside the app, close this job.',
+                ], $system);
+            }
+            foreach ($roundDone || count($result['skipped']) === 1 ? $result['skipped'] : [] as $number => $why) {
                 if (($connection = Connection::query()->where('connection_number', $number)->first()) !== null) {
                     app(WorkOrderService::class)->raise('read-required:'.$connection->id.':'.$month->format('Y-m'), [
                         'type' => 'METER_CHECK', 'connection_id' => $connection->id, 'title' => 'Read this meter for '.$month->format('F'),
