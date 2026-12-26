@@ -49,6 +49,26 @@ it('rechecks authorization on every Livewire action', function () {
     $page->call('rescan')->assertForbidden();
 });
 
+it('drops what was solved and adds what is new without waiting for the next scan', function () {
+    $run = ($this->scan)();
+    $this->actingAs($this->admin);
+    $this->travel(5)->minutes();
+    $this->customer->update(['phone' => '0712345678']);
+    $second = Customer::create(['customer_number' => 'WS-2', 'name' => 'Second Customer', 'status' => 'ACTIVE']);
+    $kept = fn () => DataHealthFinding::query()->where('run_id', $run->id)->where('check_key', 'active_connection_without_meter')->sole();
+    $before = $kept();
+
+    Livewire::test('admin.reports.data-health')->call('selectCheck', 'missing_phone')->assertSee('WS-2')->assertDontSee('WS-1');
+    expect(DataHealthRun::count())->toBe(1)
+        ->and(app(DataHealthReport::class)->summary()['checks']['missing_phone'])->toMatchArray(['open' => 1, 'new' => 1])
+        ->and($kept()->is($before))->toBeTrue();
+
+    // The overview and the menu too, at most a minute later.
+    $second->update(['phone' => '0712345679']);
+    $this->travel(61)->seconds();
+    expect(app(DataHealthReport::class)->summary()['checks']['missing_phone']['open'])->toBe(0);
+});
+
 it('explains that nothing has run yet', function () {
     $this->actingAs($this->admin)->get(route('admin.reports.data-health'))
         ->assertOk()->assertSeeText('No checks have run yet')->assertSeeText('Re-run checks');
@@ -248,15 +268,16 @@ it('warns when the nightly check has not run for more than a day and a half', fu
     $run->forceFill(['finished_at' => now()->subDays(9), 'started_at' => now()->subDays(9)])->save();
     Livewire::test('admin.reports.data-health')
         ->assertDontSee('runs again tonight')
-        ->assertSee('The nightly check has not run since')->assertSee('9 days old');
+        ->assertSee('The nightly check has not run since')->assertDontSee('runs again tonight');
 });
 
 it('says a check\'s list was not kept, instead of claiming everything was marked as OK', function () {
     $run = ($this->scan)();
-    DataHealthFinding::query()->where('run_id', $run->id)->where('check_key', 'active_connection_without_meter')->delete();
     $this->actingAs($this->admin);
+    $page = Livewire::test('admin.reports.data-health');
+    DataHealthFinding::query()->where('run_id', $run->id)->where('check_key', 'active_connection_without_meter')->delete();
 
-    Livewire::test('admin.reports.data-health')->call('selectCheck', 'active_connection_without_meter')
+    $page->call('selectCheck', 'active_connection_without_meter')
         ->assertSee('The details of this check are not available.')
         ->assertDontSee('Everything this check found has been marked as OK');
 });

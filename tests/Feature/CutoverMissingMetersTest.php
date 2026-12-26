@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Queries\CutoverChecklist;
 use App\Queries\TodayChecklist;
 use App\Services\CutoverService;
+use App\Services\DataHealthService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -92,6 +93,13 @@ it('adds the meter in one step, dated as the Sheet has it, and the customer leav
         ->set('newMeters.'.$this->former->id.'.meter', '24080402')
         ->call('addMeter', $this->former->id)->assertHasErrors(['meterNumber']);
     expect(MeterInstallation::query()->count())->toBe(1);
+});
+
+it('is counted the same on Data health', function () {
+    $left = app(DataHealthService::class)->findings('go_live_incomplete')->items();
+
+    expect(array_column($left, 'reference'))->toBe(['2623', '5480'])->and(array_unique(array_column($left, 'actual')))->toBe(['No meter yet'])
+        ->and($left)->toHaveCount(app(CutoverChecklist::class)->progress()['meters_to_add']);
 });
 
 it('asks for the real meter number instead of the placeholder', function () {

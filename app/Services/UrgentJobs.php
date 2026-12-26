@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * A job for each urgent problem the nightly checks find (owner, 26 Dec 2026: the automatic "Read this meter" job was
+ * A job for each urgent problem the data health checks find (owner, 26 Dec 2026: the automatic "Read this meter" job was
  * the useful one), and only for urgent ones: everything else stays on Data health. One job a problem, closed again
  * when the problem is gone. A job a person closed is not raised again for the same finding. Changes jobs only.
  */
