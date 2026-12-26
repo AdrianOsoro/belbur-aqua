@@ -20,7 +20,7 @@ new #[Title('Try a tariff change')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-ui.page-header title="Try a tariff change" description="Change the bands or the standing fee and see at once what the last {{ \App\Queries\TariffSimulation::MONTHS }} months' bills would have charged. Nothing is saved here: to change a tariff, use the Tariffs page.">
+    <x-ui.page-header title="Try a tariff change" description="See what the last {{ \App\Queries\TariffSimulation::MONTHS }} months' bills would have been on other rates. Nothing is saved: to change a tariff, use the Tariffs page.">
         <x-slot:actions>
             <flux:button href="{{ route('admin.billing.tariffs') }}" wire:navigate variant="ghost">Back to Tariffs</flux:button>
         </x-slot:actions>

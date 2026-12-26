@@ -634,7 +634,7 @@ new #[Title('Jobs')] class extends Component
     <flux:modal name="jobs-repeating" class="w-full max-w-2xl">
         <div class="space-y-4">
             <flux:heading level="2" size="lg">Repeating jobs</flux:heading>
-            <flux:text>Maintenance done on a cycle: flushing a tank, servicing a pump, checking a zone's valves. Each is raised as a job by itself on its due date (at 6:30 in the morning), so nothing depends on remembering.</flux:text>
+            <flux:text>Regular maintenance, such as flushing a tank or servicing a pump. Each becomes a job by itself on its due date.</flux:text>
             @php($repeating = \App\Models\RecurringJob::query()->orderByDesc('active')->orderBy('next_due_on')->get())
             @if ($repeating->isNotEmpty())
                 <div class="divide-y rounded-lg border text-sm">

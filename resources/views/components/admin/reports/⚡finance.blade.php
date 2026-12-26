@@ -122,7 +122,7 @@ new #[Title('Financial reports')] class extends Component
     @endif
 
     @if ($tab === 'aged')
-        <flux:text>Unpaid charges by how long they have been overdue: water bills from their due date; fees and adjustments from the day they were charged. Credit a customer holds is shown in their account balance.</flux:text>
+        <flux:text>Unpaid charges by how long they are overdue. Bills count from their due date, fees and adjustments from the day charged.</flux:text>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
             @foreach ($bands as $key => [$label])
                 <x-ui.stat :label="$label" :tone="$key === 'days_90_plus' && \App\Support\Decimal::compare((string) $totals[$key], '0') > 0 ? 'danger' : null"><x-ui.money :amount="$totals[$key]" /></x-ui.stat>

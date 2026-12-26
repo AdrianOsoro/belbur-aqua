@@ -47,7 +47,7 @@ new #[Title('Check a statement')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-ui.page-header title="Check a statement" description="Hold a bank or M-Pesa statement against what is recorded, both ways: money the statement shows that was never recorded, and M-Pesa payments recorded that the statement never received. Nothing is changed here." />
+    <x-ui.page-header title="Check a statement" description="Compare a bank or M-Pesa statement with the payments recorded, to find any missing on either side. Nothing is changed here." />
 
     <form wire:submit="check" class="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-4">
         <x-ui.paybill-choice />

@@ -87,7 +87,7 @@ new #[Title('System health')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="System health" description="Whether the website's background work is running, and anything that went wrong on the server. Problems here also show on the dashboard and are texted to the staff alert phones." />
+    <x-ui.page-header title="System health" description="Whether everything is running. Problems also show on Overview and are texted to the staff alert phones." />
 
     @if ($problems === [])
         <x-ui.notice variant="success">Nothing needs attention.</x-ui.notice>
@@ -200,7 +200,7 @@ new #[Title('System health')] class extends Component
                 <flux:button size="sm" wire:click="markAllFixed">Mark all as fixed</flux:button>
             @endif
         </div>
-        <flux:text>Each kind of error is listed once, with how often it happened. Tell your system administrator about any you do not recognise; mark it as fixed once it is dealt with.</flux:text>
+        <flux:text>Tell your system administrator about any you do not recognise. Mark it as fixed once it is dealt with.</flux:text>
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Server errors, one row per kind</caption>
@@ -233,7 +233,7 @@ new #[Title('System health')] class extends Component
 
     <section class="space-y-3" aria-labelledby="failed-heading">
         <flux:heading level="2" id="failed-heading" size="lg">Failed background tasks</flux:heading>
-        <flux:text>Work done in the background that stopped with an error. Run it again once the cause is fixed, or remove it if it should not run.</flux:text>
+        <flux:text>Tasks that stopped with an error. Run one again once the cause is fixed, or remove it.</flux:text>
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Failed background tasks</caption>

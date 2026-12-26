@@ -301,7 +301,7 @@ new #[Title('Expenses')] class extends Component
     <section class="ba-card space-y-4 p-5" aria-labelledby="categories-heading">
         <div>
             <flux:heading level="2" id="categories-heading" size="lg">Categories</flux:heading>
-            <flux:text class="mt-1">The water plant's running costs are always here, and make up the cost per cubic metre in the plant log. Categories you add, such as salaries, motorcycle fuel or hosting, count in total spending only. A hidden category keeps its past expenses.</flux:text>
+            <flux:text class="mt-1">The plant's running costs are always here and make up the cost per cubic metre. Categories you add count in total spending only. A hidden category keeps its past expenses.</flux:text>
         </div>
         <form wire:submit="addCategory" class="flex flex-wrap items-end gap-2">
             <div class="w-72 max-w-full"><flux:input wire:model="newCategory" label="New category" placeholder="e.g. Salaries" /></div>

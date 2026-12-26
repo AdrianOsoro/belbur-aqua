@@ -359,8 +359,8 @@ new class extends Component
 
 <div class="space-y-8">
     <x-ui.page-header title="Reconnections" :description="config('billing.reconnection_automatic')
-        ? 'To get the water back, a disconnected customer pays their overdue water bills and the reconnection fee. Take the payment here: the system then approves the reconnection and raises a job for the field team. Confirm here once the water is flowing.'
-        : 'To get the water back, a disconnected customer pays their overdue water bills and the reconnection fee. Take the payment here, approve the reconnection, and confirm once the water is flowing.'" />
+        ? 'The customer pays their overdue bills and the reconnection fee, and a job is raised for the field team. Confirm here once the water is flowing.'
+        : 'The customer pays their overdue bills and the reconnection fee. Approve it, then confirm here once the water is flowing.'" />
 
     @if ($successMessage)
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>

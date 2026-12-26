@@ -406,7 +406,7 @@ new class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Go-live checklist" description="For each customer migrated from the spreadsheet, verify the meter's opening reading (the baseline for the first bill) and confirm the reconciled opening balance. Each is recorded once." />
+    <x-ui.page-header title="Go-live checklist" description="Confirm each imported customer's opening reading (the first bill starts from it) and opening balance. Each is recorded once." />
 
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <x-ui.stat label="Imported customers">{{ number_format($progress['customers']) }}</x-ui.stat>
@@ -420,7 +420,7 @@ new class extends Component
     <section class="grid gap-4 rounded-xl border p-5 md:grid-cols-[2fr_1fr]" aria-label="Balance reconciliation details">
         <flux:input wire:model="balanceSource" label="Balances reconciled from" placeholder="e.g. LIVE workbook arrears, checked against Payments_Log on 31 Oct 2026" />
         <flux:input type="date" wire:model="balanceAsOf" label="Opening balance date" />
-        <flux:text class="md:col-span-2">Enter balances as the customer owes (positive) or is owed (negative, a credit). Zero confirms nothing is owed. Once confirmed, later changes need an account adjustment.</flux:text>
+        <flux:text class="md:col-span-2">Positive: the customer owes. Negative: the customer has credit. Zero: nothing owed. Once confirmed, changes need an account adjustment.</flux:text>
     </section>
 
     @php
@@ -432,7 +432,7 @@ new class extends Component
     <section class="space-y-4 rounded-xl border p-5" aria-labelledby="bulk-heading">
         <div>
             <flux:heading level="2" id="bulk-heading" size="lg">Confirm what matches the spreadsheet</flux:heading>
-            <flux:text class="mt-1">Steps whose value is exactly what was imported can be confirmed together. Each is still recorded on its own, as if confirmed individually. Anything changed on this page, or missing from the spreadsheet, is left under <strong>Needs attention</strong>.</flux:text>
+            <flux:text class="mt-1">Confirm everything that is exactly as imported, together. Anything changed or missing stays under <strong>Needs attention</strong>.</flux:text>
         </div>
 
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">

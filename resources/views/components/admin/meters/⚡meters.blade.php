@@ -152,7 +152,7 @@ new #[Title('Meters')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Meters" description="Every meter Belbur owns: where it is, when it went in, and its last reading. New meters go into stock here and are taken from stock when installed." />
+    <x-ui.page-header title="Meters" description="Every meter: where it is and its last reading. Add new meters to stock here." />
 
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <x-ui.stat label="All meters" :pressed="$status === ''" wire:click="$set('status', '')">{{ number_format(array_sum($counts)) }}</x-ui.stat>

@@ -262,7 +262,7 @@ new class extends Component
                 </div>
             @else
             <flux:heading level="2" size="lg">Agree a payment plan</flux:heading>
-            <flux:text>While the customer keeps to the plan they get no overdue reminders and are not listed for disconnection. New bills must still be paid on top. A missed instalment ends the plan.</flux:text>
+            <flux:text>No reminders or disconnection while they keep to the plan. New bills are paid on top. A missed instalment ends the plan.</flux:text>
             <div class="grid gap-3 sm:grid-cols-2" wire:key="plan-fields">
                 <flux:input wire:model.live.debounce.400ms="planTotal" type="number" step="0.01" label="Amount the plan clears (KES)" />
                 <flux:input wire:model.live="planCount" type="number" min="1" max="{{ CollectionAgreementService::MAX_INSTALMENTS }}" label="Instalments" />
@@ -314,7 +314,7 @@ new class extends Component
     <flux:modal name="collections-hold" class="w-full max-w-md">
         <form wire:submit="createHold" class="space-y-4">
             <flux:heading level="2" size="lg">Pause collections</flux:heading>
-            <flux:text>No overdue reminders or disconnection listing until the date you choose (at most 90 days). Use it for a disputed bill under investigation or a hardship you have agreed to wait for.</flux:text>
+            <flux:text>No reminders or disconnection until this date (at most 90 days). For a disputed bill or agreed hardship.</flux:text>
             <flux:input wire:model="holdUntil" type="date" label="Until" />
             <flux:input wire:model="holdReason" label="Reason" placeholder="e.g. Customer disputes October bill; meter being tested" />
             <div class="flex justify-end gap-2">

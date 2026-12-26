@@ -34,7 +34,7 @@ new #[Title('Bill calculator')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-ui.page-header title="Bill calculator" description="What a bill would be for so much water, line by line, on the tariff in force: the same rules every bill is made by. Nothing is saved.">
+    <x-ui.page-header title="Bill calculator" description="See what a bill would be for any amount of water, on the current tariff. Nothing is saved.">
         <x-slot:actions>
             <flux:button href="{{ route('admin.billing.tariffs') }}" wire:navigate variant="ghost">Tariffs</flux:button>
         </x-slot:actions>

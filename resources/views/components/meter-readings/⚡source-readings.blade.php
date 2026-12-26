@@ -277,7 +277,7 @@ new class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Source meters" description="Once a month, read the borehole, domestic homestead and bulk supply meters. They show how much water was pumped, used on site and sent to the community, which is how water loss is worked out." />
+    <x-ui.page-header title="Source meters" description="Read these meters once a month. They show how much water was pumped and how much was lost." />
 
     @if ($successMessage)
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
