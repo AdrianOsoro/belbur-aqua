@@ -146,6 +146,7 @@ class ConnectionChangeService
         return DB::transaction(function () use ($connection, $finalReading, $date, $reason, $actor) {
             $event = $this->finish($connection, $finalReading, $date, $reason, $actor);
             $this->jobs->closeFor($connection->id, 'DISCONNECTION', 'Connection closed.', $actor, 'CANCELLED');
+            app(UrgentJobs::class)->connectionOff($connection->id, $actor);
             // A cancelled application's installation visit is not left on the field list.
             $this->jobs->closeFor($connection->id, 'INSTALLATION', 'Application closed.', $actor, 'CANCELLED');
             // A closed connection is never reconnected: end its open request and field job too. The fee of a
@@ -191,6 +192,7 @@ class ConnectionChangeService
             foreach (['DISCONNECTION', 'RECONNECTION', 'INSTALLATION'] as $jobType) {
                 $this->jobs->closeFor($stored->id, $jobType, 'Connection handed over to '.$newOwner->customer_number.'.', $actor, 'CANCELLED');
             }
+            app(UrgentJobs::class)->connectionOff($stored->id, $actor);
             ReconnectionRequest::query()->where('connection_id', $stored->id)->whereIn('status', ['PENDING', 'APPROVED'])
                 ->get()->each(fn (ReconnectionRequest $request) => app(ReconnectionService::class)->cancelLocked($request, $oldOwner ?? $stored->customer, $actor, 'the connection was handed over'));
             $final = (string) MeterInstallation::query()->whereKey($installation->id)->value('final_reading');

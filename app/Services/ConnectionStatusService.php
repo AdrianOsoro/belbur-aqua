@@ -94,6 +94,7 @@ class ConnectionStatusService
             $connection->update(['status' => 'DISCONNECTED']);
 
             app(WorkOrderService::class)->closeFor($connection->id, 'DISCONNECTION', 'Disconnection recorded for '.$effectiveDate->format('j M Y').'.', $createdBy);
+            app(UrgentJobs::class)->connectionOff($connection->id, $createdBy);
 
             return ConnectionStatusEvent::create([
                 'connection_id' => $connection->id,
