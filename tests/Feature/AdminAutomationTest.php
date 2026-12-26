@@ -97,7 +97,7 @@ it('lists exactly who an alert is about, most urgent first, and links to a page 
         ->and($item['url'])->toContain('due=unsent');
 
     // Once one is on the field list, the filtered page and the alert leave them out.
-    Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id);
+    Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id, true);
     Livewire::withQueryParams(['due' => 'unsent'])->test('admin.service-management.disconnections')
         ->assertSee('Smaller Debt')->assertDontSee('Auto Customer');
     expect(array_column(collect(app(TodayChecklist::class)->items())->firstWhere('key', 'disconnect')['rows'], 'label'))->toBe(['Smaller Debt']);
@@ -157,6 +157,7 @@ it('works through the disconnection list without going back to it, or disconnect
 });
 
 it('sends ticked customers to the field list at once', function () {
+    SmsMessage::query()->create(['customer_id' => $this->customer->id, 'kind' => 'disconnection_warning', 'subject' => 'customer:x', 'phone' => '254712000111', 'body' => 'warn', 'status' => 'SENT', 'created_at' => CarbonImmutable::now()->subDay()]);
     Livewire::test('admin.service-management.disconnections')
         ->set('selected', [(string) $this->connection->id])
         ->call('sendSelectedToField')

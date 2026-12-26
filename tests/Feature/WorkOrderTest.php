@@ -72,8 +72,8 @@ it('sends a disconnection to the field and closes the job when it is recorded', 
         'billing_period' => '2026-09-01', 'previous_reading' => '0', 'current_reading' => '10', 'consumption' => '10', 'rate_per_m3' => '300',
         'consumption_charge' => '3000', 'standing_fee' => '0', 'total_charges' => '3000', 'due_date' => '2026-09-16', 'status' => 'UNPAID']);
 
-    Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id)->assertSee('JOB-');
-    Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id);
+    Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id, true)->assertSee('JOB-');
+    Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id, true);
     expect(WorkOrder::query()->where('type', 'DISCONNECTION')->count())->toBe(1);
 
     app(ConnectionStatusService::class)->disconnect($this->connection, Carbon::parse('2026-11-15'), 'Arrears', $this->admin);
