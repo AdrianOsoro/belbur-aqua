@@ -144,6 +144,7 @@
                 :partial="$partialIndexes" first-name="Billed" second-name="Paid so far (% of that month's bills)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
                 :notes="array_map(fn ($row) => $row['share'] !== null ? number_format($row['share'], 0).'%' : null, $history)"
                 :summary="'Share of each month\'s bills paid: '.collect($history)->map(fn ($row) => $row['month']->format('F').' '.($row['share'] !== null ? number_format($row['share'], 0).'%'.($row['due'] ? '' : ' so far') : 'no bills'))->implode(', ')" />
+            <x-ui.from-sheet class="mt-2" :from="$history[0]['month'] ?? null" />
         </a>
 
         {{-- Overdue customers: how many, and how many are past the disconnection point. Counts, not money. --}}

@@ -91,6 +91,7 @@ new class extends Component
         return [
             'payments' => $accountService->paginatedPayments($customer),
             'selected' => $selected,
+            'earlier' => \App\Queries\SheetHistory::paymentsOf($this->customerId),
             'matches' => $this->mode === 'move' && $this->transferToId === null
                 ? $directory->quickSearch($this->customerSearch, 6)->reject(fn ($row) => (int) $row->id === $this->customerId)
                 : collect(),
@@ -176,6 +177,29 @@ new class extends Component
 
     @if ($payments->hasPages())
         <div class="mt-4">{{ $payments->links() }}</div>
+    @endif
+
+    @if ($earlier->isNotEmpty())
+        <section class="mt-8" aria-labelledby="earlier-payments-heading">
+            <flux:heading level="3" id="earlier-payments-heading">Before the app</flux:heading>
+            <flux:text class="mt-1">From the Google Sheet, to look back on. These are already counted in the opening balance.</flux:text>
+            <div class="mt-3 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <caption class="sr-only">Payments from before the app, newest first</caption>
+                    <thead><tr><th scope="col">Received</th><th scope="col">Reference</th><th scope="col">For</th><th scope="col" class="text-right">Amount</th></tr></thead>
+                    <tbody>
+                        @foreach ($earlier as $payment)
+                            <tr wire:key="earlier-payment-{{ $payment->id }}">
+                                <td data-label="Received">{{ \Carbon\CarbonImmutable::parse($payment->paid_on)->format('j M Y') }}</td>
+                                <td data-label="Reference">{{ $payment->reference ?? '—' }}</td>
+                                <td data-label="For">{{ $payment->for_month !== null ? \Carbon\CarbonImmutable::parse($payment->for_month)->format('M Y') : '—' }}</td>
+                                <td data-label="Amount" class="ba-stack-key text-right font-medium"><x-ui.money :amount="(string) $payment->amount" /></td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
     @endif
 
     <flux:modal name="payment-correction" class="w-full max-w-lg">

@@ -130,6 +130,7 @@ new #[Title('Money flow')] class extends Component
     <div class="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
         <section class="rounded-xl border border-line bg-white p-5" aria-labelledby="history-heading">
             <flux:heading level="2" id="history-heading" size="lg">In and out, last 6 months</flux:heading>
+            <x-ui.from-sheet class="mt-1" :from="$history[0]['month'] ?? null" />
             <x-chart.mini-columns class="mt-4" :labels="array_map(fn ($row) => $row['month']->format('M'), $history)" :first="array_map(fn ($row) => (float) $row['in'], $history)" :second="array_map(fn ($row) => (float) $row['out'], $history)"
                 :summary="collect($history)->map(fn ($row) => $row['month']->format('F').': '.(Decimal::compare($row['in'], $row['out']) >= 0 ? 'more came in than went out' : 'more went out than came in'))->implode('; ')" first-name="Money in" second-name="Money out" :first-color="\App\Support\ChartColours::MONEY_IN" :second-color="\App\Support\ChartColours::MONEY_OUT" />
         </section>

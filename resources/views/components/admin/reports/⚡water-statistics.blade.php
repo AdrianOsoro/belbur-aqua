@@ -20,6 +20,7 @@ new class extends Component
 
     public function mount(WaterBalance $balance): void
     {
+        $balance = $balance->withEarlier();
         if (! $this->validMonth($this->month)) {
             $this->month = ($balance->latestMonthWithData() ?? BusinessDate::today()->startOfMonth())->format('Y-m');
         }
@@ -52,6 +53,7 @@ new class extends Component
     /** @return array<string, mixed> */
     public function with(WaterBalance $balance): array
     {
+        $balance = $balance->withEarlier();
         $period = CarbonImmutable::createFromFormat('!Y-m', $this->month)->startOfMonth();
         $history = $balance->months($period->subMonths(11), $period);
         // A year of billing, like the water history: the lost-water cost and collection charts need every month;
@@ -247,6 +249,8 @@ new class extends Component
             <ul class="mt-1 list-disc pl-5">@foreach ($s['reasons'] as $reason)<li>{{ $reason }}</li>@endforeach</ul>
         </x-ui.notice>
     @endif
+
+    <x-ui.from-sheet :from="$history[0]['period'] ?? null" />
 
     {{-- Headline figures for the month: each with its change on last month and a 12-month trend. --}}
     <section aria-label="{{ $period->format('F Y') }} at a glance" class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">

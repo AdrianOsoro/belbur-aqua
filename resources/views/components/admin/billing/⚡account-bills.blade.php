@@ -34,6 +34,7 @@ new class extends Component
             ),
 
             'accountService' => $accountService,
+            'earlier' => \App\Queries\SheetHistory::billsOf($this->customerId),
         ];
     }
 };
@@ -88,5 +89,29 @@ new class extends Component
 
     @if ($bills->hasPages())
         <div class="mt-4">{{ $bills->links() }}</div>
+    @endif
+
+    @if ($earlier->isNotEmpty())
+        <section class="mt-8" aria-labelledby="earlier-bills-heading">
+            <flux:heading level="3" id="earlier-bills-heading">Before the app</flux:heading>
+            <flux:text class="mt-1">From the Google Sheet, to look back on. What was still owed is already in the opening balance.</flux:text>
+            <div class="mt-3 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
+                <table class="ba-table ba-table-stack w-full text-sm">
+                    <caption class="sr-only">Bills from before the app, newest first</caption>
+                    <thead><tr><th scope="col">Month</th><th scope="col" class="text-right">Previous reading</th><th scope="col" class="text-right">Reading</th><th scope="col" class="text-right">Water used</th><th scope="col" class="text-right">Bill</th></tr></thead>
+                    <tbody>
+                        @foreach ($earlier as $bill)
+                            <tr wire:key="earlier-bill-{{ $bill->id }}">
+                                <td data-label="Month" class="font-medium text-zinc-900">{{ \Carbon\CarbonImmutable::parse($bill->billing_period)->format('M Y') }}</td>
+                                <td data-label="Previous reading" class="text-right tabular-nums">{{ $bill->previous_reading !== null ? Decimal::quantity((string) $bill->previous_reading) : '—' }}</td>
+                                <td data-label="Reading" class="text-right tabular-nums">{{ $bill->current_reading !== null ? Decimal::quantity((string) $bill->current_reading) : '—' }}</td>
+                                <td data-label="Water used" class="text-right tabular-nums">{{ Decimal::quantity((string) $bill->consumption) }} m³</td>
+                                <td data-label="Bill" class="ba-stack-key text-right"><x-ui.money :amount="(string) $bill->total_charges" /></td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
     @endif
 </div>

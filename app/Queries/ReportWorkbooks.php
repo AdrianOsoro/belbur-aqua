@@ -69,7 +69,7 @@ final class ReportWorkbooks
     public function billingAndCollections(int $months = 12): array
     {
         $rows = [];
-        foreach ($this->reports->billingAndCollections($months) as $row) {
+        foreach ($this->reports->billingAndCollections($months, earlier: true) as $row) {
             $rows[] = [$row['month']->format('F Y'), $row['water'], $row['levies'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'],
                 $row['billsPaid'], $row['billsDue'] ? 'Yes' : 'No, so far', $row['partial'] ? 'Yes' : 'No'];
         }
@@ -85,6 +85,7 @@ final class ReportWorkbooks
                 'Collected: payments received in that month, less payments reversed in it.',
                 'Water bills paid: of that month\'s water bills, the share paid so far. Bills go out at the end of the month, so most are paid in the next one; the share is "so far" until all of them are past their due date.',
                 'The last month is not over yet: its figures will still grow.',
+                ...(SheetHistory::reaches(BusinessDate::today()->startOfMonth()->subMonths($months - 1)) ? ['Months before the app: bills and payments from the Google Sheet.'] : []),
             ],
             'sheets' => [['name' => 'Billing and collections', 'columns' => [
                 self::text('Month'), self::money('Water bills issued', total: true), self::money('Of which levies', total: true), self::money('Fees', total: true),

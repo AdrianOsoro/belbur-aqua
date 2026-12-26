@@ -49,7 +49,7 @@ new #[Title('Financial reports')] class extends Component
     {
         return \App\Support\Csv::download('billing-and-collections-'.BusinessDate::today()->format('Y-m').'.csv', function ($out) use ($reports): void {
             \App\Support\Csv::row($out, ['month', 'water_bills_issued', 'of_which_levies', 'fees', 'adjustments', 'total_billed', 'collected', 'water_bills_paid_percent', 'water_bills_all_due', 'partial_month'], ',', '"', '');
-            foreach ($reports->billingAndCollections($this->months) as $row) {
+            foreach ($reports->billingAndCollections($this->months, earlier: true) as $row) {
                 \App\Support\Csv::row($out, [$row['month']->format('Y-m'), $row['water'], $row['levies'], $row['fees'], $row['adjustments'], $row['billed'], $row['collected'], $row['billsPaid'], $row['billsDue'] ? 'yes' : 'no', $row['partial'] ? 'yes' : 'no'], ',', '"', '');
             }
         });
@@ -84,7 +84,7 @@ new #[Title('Financial reports')] class extends Component
             return ['aged' => null, 'totals' => null, 'collections' => [], 'bands' => FinancialReports::BANDS, 'hasLevies' => false];
         }
 
-        $collections = $aged ? [] : $reports->billingAndCollections(in_array($this->months, [6, 12, 24], true) ? $this->months : 12);
+        $collections = $aged ? [] : $reports->billingAndCollections(in_array($this->months, [6, 12, 24], true) ? $this->months : 12, earlier: true);
 
         return [
             // The levies column only once a tariff has charged levies.
@@ -176,6 +176,7 @@ new #[Title('Financial reports')] class extends Component
             @endif
         </div>
         <flux:text>Billed: water bills by the month they were issued (a September bill issued in October counts in October), plus reconnection and new-service fees and debit adjustments (opening balances are not new billing). Collected: payments received in that month, less payments reversed in it. Bills paid: of that month's water bills, the share paid so far (bills go out at the end of the month, so most are paid in the next one); "so far" until all of them are past their due date.</flux:text>
+        <x-ui.from-sheet :from="$collections[0]['month'] ?? null" />
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Billing and collections by month</caption>

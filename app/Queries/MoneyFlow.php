@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
  * Money in and money out for a Nairobi calendar month. Money in is counted as on the financial report and the
  * accountant's journal: payments received in the month less payments reversed in the month (a payment moved
  * between customers is the same money, counted once). Money out is the month's expenses still standing.
+ * Months before the app count the payments the Google Sheet had (SheetHistory), named as such.
  */
 final class MoneyFlow
 {
@@ -43,6 +44,10 @@ final class MoneyFlow
             if (Decimal::compare($amount, '0') !== 0) {
                 $in[] = ['key' => (string) $method, 'label' => Payment::methodLabel((string) $method), 'amount' => $amount];
             }
+        }
+        $earlier = SheetHistory::received($month, $month->addMonth());
+        if (Decimal::compare($earlier, '0') > 0) {
+            $in[] = ['key' => 'sheet', 'label' => SheetHistory::LABEL, 'amount' => $earlier];
         }
         usort($in, fn (array $a, array $b): int => Decimal::compare($b['amount'], $a['amount']));
 
@@ -102,7 +107,9 @@ final class MoneyFlow
             ->selectRaw("date_trunc('month', paid_at AT TIME ZONE ?)::date AS month, amount", [$tz]);
         $reversed = DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', BusinessDate::instant($first))->where('reversed_at', '<', BusinessDate::instant($last->addMonth()))
             ->selectRaw("date_trunc('month', reversed_at AT TIME ZONE ?)::date AS month, -amount AS amount", [$tz]);
-        $in = DB::query()->fromSub($received->unionAll($reversed), 'money')->groupBy('month')->selectRaw('month, SUM(amount) AS amount')
+        $earlier = DB::table('sheet_payments')->where('paid_on', '>=', $first->toDateString())->where('paid_on', '<', $last->addMonth()->toDateString())
+            ->selectRaw("date_trunc('month', paid_on)::date AS month, amount");
+        $in = DB::query()->fromSub($received->unionAll($reversed)->unionAll($earlier), 'money')->groupBy('month')->selectRaw('month, SUM(amount) AS amount')
             ->pluck('amount', 'month')->mapWithKeys(fn ($amount, $month) => [CarbonImmutable::parse($month)->format('Y-m') => $amount]);
         $out = Expense::query()->standing()->where('spent_on', '>=', $first->toDateString())->where('spent_on', '<', $last->addMonth()->toDateString())
             ->groupByRaw("date_trunc('month', spent_on)::date")->selectRaw("date_trunc('month', spent_on)::date AS month, SUM(amount) AS amount")

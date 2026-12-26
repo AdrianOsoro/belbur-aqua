@@ -125,11 +125,12 @@ final class FinancialReports
      * WaterBalance::billing). Money received was once divided by the bills issued in the same month, but bills
      * go out on the 26th–28th and are paid the next month: November read 11.8% and December 106%. The current
      * month is partial, and months before the first bill are left out. $last ends the months earlier than this
-     * month (the WASREB report's financial year).
+     * month (the WASREB report's financial year). $earlier adds the Google Sheet's bills and payments from before
+     * the app (SheetHistory): for the app's own page, not for the regulator's report.
      *
      * @return array<int, array{month: CarbonImmutable, water: string, levies: string, fees: string, adjustments: string, billed: string, collected: string, billsPaid: string|null, billsDue: bool, partial: bool}>
      */
-    public function billingAndCollections(int $months = 12, ?CarbonInterface $last = null): array
+    public function billingAndCollections(int $months = 12, ?CarbonInterface $last = null, bool $earlier = false): array
     {
         $thisMonth = BusinessDate::today()->startOfMonth();
         $end = $last !== null ? CarbonImmutable::parse($last->toDateString())->startOfMonth() : $thisMonth;
@@ -161,7 +162,14 @@ final class FinancialReports
             ->selectRaw("date_trunc('month', paid_at AT TIME ZONE ?)::date AS month, amount", [$tz]);
         $reversed = DB::table('payments')->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', BusinessDate::instant($start))
             ->selectRaw("date_trunc('month', reversed_at AT TIME ZONE ?)::date AS month, -amount AS amount", [$tz]);
-        $paid = DB::query()->fromSub($received->unionAll($reversed), 'money')->groupBy('month')->selectRaw('month, SUM(amount) AS amount');
+        $money = $received->unionAll($reversed);
+        if ($earlier) {
+            $money->unionAll(DB::table('sheet_payments')->where('paid_on', '>=', $from)->selectRaw("date_trunc('month', paid_on)::date AS month, amount"));
+            $issued = $water->unionAll(SheetHistory::bills()->where('h.billed_on', '>=', $from)
+                ->selectRaw("date_trunc('month', h.billed_on)::date AS month, SUM(h.total_charges) AS amount, 0 AS levies")->groupByRaw('1'));
+            $water = DB::query()->fromSub($issued, 'issued')->groupBy('month')->selectRaw('month, SUM(amount) AS amount, SUM(levies) AS levies');
+        }
+        $paid = DB::query()->fromSub($money, 'money')->groupBy('month')->selectRaw('month, SUM(amount) AS amount');
 
         $rows = DB::query()->fromSub($series, 's')
             ->leftJoinSub($water, 'water', 'water.month', '=', 's.month')
@@ -173,7 +181,8 @@ final class FinancialReports
             ->selectRaw('s.month, COALESCE(water.amount, 0) AS water, COALESCE(water.levies, 0) AS levies, COALESCE(reconnection.amount, 0) + COALESCE(service.amount, 0) AS fees, COALESCE(adjustment.amount, 0) AS adjustments, COALESCE(paid.amount, 0) AS collected')
             ->get();
 
-        $bills = collect(app(WaterBalance::class)->billing($start, $end))->keyBy(fn (array $month): string => $month['period']->format('Y-m'));
+        $balance = app(WaterBalance::class);
+        $bills = collect(($earlier ? $balance->withEarlier() : $balance)->billing($start, $end))->keyBy(fn (array $month): string => $month['period']->format('Y-m'));
         $mapped = $rows->map(function ($row) use ($thisMonth, $bills): array {
             $collected = Decimal::normalize((string) $row->collected);
             $billed = Decimal::add(Decimal::add((string) $row->water, (string) $row->fees), (string) $row->adjustments);
