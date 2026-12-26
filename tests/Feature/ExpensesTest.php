@@ -3,6 +3,7 @@
 use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
+use App\Models\PlantLogEntry;
 use App\Models\User;
 use App\Queries\MoneyFlow;
 use App\Services\ExpenseService;
@@ -181,4 +182,52 @@ it('records and cancels expenses from the Expenses page, confirming each first',
 
     Livewire::test('admin.money.expenses')->set('newCategory', 'Salaries')->call('addCategory')->assertHasNoErrors()
         ->assertSet('categoryId', (string) ExpenseCategory::query()->where('name', 'Salaries')->value('id'));
+});
+
+it('warns on the Expenses page when the plant log may already hold the cost, without refusing it', function () {
+    $plant = app(PlantLogService::class);
+    $plant->record(Carbon::parse('2026-11-15'), 'POWER_COST', '12000', $this->admin);
+    $review = fn (string $amount, string $date = '2026-11-18') => Livewire::test('admin.money.expenses')->set('spentOn', $date)
+        ->set('categoryId', (string) $this->electricity->id)->set('amount', $amount)->set('paidBy', 'MPESA')->call('review')->assertHasNoErrors();
+    $warning = 'this may already be recorded from the plant log';
+
+    // Another amount, or the same amount more than a week away, is another bill.
+    $review('12,500')->assertDontSee($warning);
+    $review('12,000', '2026-11-07')->assertDontSee($warning);
+    $review('12,000', '2026-11-08')->assertSee($warning);
+
+    // Two token purchases of the same amount are normal: it can still be recorded, and the warning then goes.
+    $review('12,000')->assertSee($warning)->assertSee('15 Nov 2026')->call('record')->assertHasNoErrors()->assertDontSee($warning);
+    expect(Expense::query()->count())->toBe(2);
+
+    // A cancelled plant log cost no longer counts, so it is nothing to warn about.
+    $this->expenses->cancel(Expense::query()->whereNotNull('plant_log_entry_id')->sole(), 'Logged twice', $this->admin);
+    $review('12,000')->assertDontSee($warning);
+});
+
+it('asks before the plant log repeats a cost already on Expenses', function () {
+    $this->expenses->record(Carbon::parse('2026-11-18'), $this->electricity->id, '12000', 'MPESA', ['payee' => 'KPLC'], $this->admin);
+    $log = fn (string $measure, string $value) => Livewire::test('admin.plant.plant-log')->set('measure', $measure)->set('value', $value)->call('save')->assertHasNoErrors();
+
+    // Nothing is saved until the administrator says it is another cost.
+    $asked = $log('POWER_COST', '12000')->assertSee('paid to KPLC')->assertSet('value', '12000');
+    expect(PlantLogEntry::query()->count())->toBe(0)->and(Expense::query()->count())->toBe(1);
+    $asked->call('logAnyway')->assertHasNoErrors()->assertSet('value', '')->assertDontSee('paid to KPLC');
+    expect(PlantLogEntry::query()->count())->toBe(1)->and(Expense::query()->count())->toBe(2);
+
+    // Another cost, and a measure that is not money, are logged straight away.
+    $log('FUEL_COST', '12000');
+    $log('POWER_KWH', '12000');
+    expect(PlantLogEntry::query()->count())->toBe(3);
+});
+
+it('says where each kind of entry goes on both pages', function () {
+    $this->expenses->addCategory('Motorcycle insurance', $this->admin);
+
+    $this->get(route('admin.expenses.index'))->assertOk()
+        ->assertSeeInOrder(['Enter each cost once.', 'Water plant running costs', 'Electricity', 'Other spending', 'Motorcycle insurance']);
+    $this->get(route('admin.plant.index'))->assertOk()
+        ->assertSeeInOrder(['Enter each cost once.', 'Running the plant', 'Water tests', 'Costs (also added to Expenses)'])
+        ->assertDontSee('If it is already recorded there, do not log it again');
+    Livewire::test('admin.plant.plant-log')->set('measure', 'POWER_COST')->assertSee('If it is already recorded there, do not log it again');
 });
