@@ -290,7 +290,7 @@ new class extends Component
             <div class="w-44"><flux:input type="date" wire:model="readOn" label="Date read" :max="$maxDate" /></div>
         </div>
 
-        <div class="grid gap-4 md:grid-cols-3">
+        <div class="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
             @foreach ($rows as $row)
                 @php $meter = $row['meter']; $code = $meter->code; @endphp
                 <div wire:key="meter-{{ $code }}" class="space-y-2 rounded-lg border border-zinc-200 p-4"
@@ -397,7 +397,7 @@ new class extends Component
                 </div>
             @endif
         </div>
-        {{-- Phones: one block per month (three meter columns scrolled sideways). Plain Tailwind: the meter agent's layout has no admin.css. --}}
+        {{-- Phones: one block per month (the meter columns scrolled sideways). Plain Tailwind: the meter agent's layout has no admin.css. --}}
         <ul class="mt-3 divide-y divide-zinc-100 border-t border-zinc-100 sm:hidden">
             @foreach ($months as $m)
                 <li wire:key="month-phone-{{ $m->format('Y-m') }}" class="px-5 py-3">
