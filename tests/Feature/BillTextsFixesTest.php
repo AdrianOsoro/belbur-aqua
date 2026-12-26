@@ -70,11 +70,11 @@ it('says what the second reading found in the send dialog', function () {
 
 it('shows a text with the account as it stands now, not as it was when the bill was issued', function () {
     $text = ($this->text)($this->waiting);
-    expect($text->body)->toContain('TOTAL DUE KES 7,000.00');
+    expect($text->body)->toContain('TOTAL DUE KES 7,000');
     app(PaymentService::class)->recordAndAllocate($this->waiting->connection->customer, null, '1000.00', 'CASH', now(), $this->admin);
 
-    Livewire::test('admin.messages.bill-texts')->set('show', 'waiting')->assertSee('TOTAL DUE KES 6,000.00')->assertDontSee('TOTAL DUE KES 7,000.00')
-        ->call('confirmSendOne', $text->id)->assertSet('confirming.body', fn ($body) => str_contains($body, 'TOTAL DUE KES 6,000.00'));
+    Livewire::test('admin.messages.bill-texts')->set('show', 'waiting')->assertSee('TOTAL DUE KES 6,000')->assertDontSee('TOTAL DUE KES 7,000')
+        ->call('confirmSendOne', $text->id)->assertSet('confirming.body', fn ($body) => str_contains($body, 'TOTAL DUE KES 6,000'));
 });
 
 it('says by when the texts must go', function () {

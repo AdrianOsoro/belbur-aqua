@@ -126,7 +126,7 @@ final class CustomerNotifications
         $balance = $this->accounts->accountBalance($customer);
         $total = Decimal::compare($balance, '0') < 0
             ? 'You have KES '.Decimal::format(Decimal::subtract('0', $balance)).' credit.'
-            : 'TOTAL DUE now: KES '.Decimal::format($balance).'.';
+            : 'TOTAL DUE now: KES '.Decimal::toPay($balance).'.';
         $pay = PaymentInstructions::text($customer);
         $phone = (string) config('billing.business.phone', '');
 
@@ -154,7 +154,8 @@ final class CustomerNotifications
         // (No "|": each counts as two characters in an SMS.) Arrears only when there are some.
         $balanceLine = (Decimal::compare($other, '0') > 0 ? 'Arrears KES '.Decimal::format($other).'. '
                 : (Decimal::compare($other, '0') < 0 ? 'Less credit KES '.Decimal::format(Decimal::subtract('0', $other)).'. ' : ''))
-            .'TOTAL DUE KES '.Decimal::format($total)
+            // (Whole shillings, rounded up: what to pay. The bill and the arrears before it keep their cents.)
+            .'TOTAL DUE KES '.Decimal::toPay($total)
             // A bill paid in full with money left over: say so (it read "TOTAL DUE 0.00" with no word of credit).
             .(Decimal::compare($balance, '0') < 0 ? '. Credit left KES '.Decimal::format(Decimal::subtract('0', $balance)) : '');
 
@@ -178,7 +179,7 @@ final class CustomerNotifications
             '{paid}' => Decimal::compare($paid, '0') > 0 ? ' (KES '.Decimal::format($paid).' paid)' : '',
             '{balance}' => $balanceLine,
             '{arrears}' => Decimal::format($arrears),
-            '{total}' => Decimal::format($total),
+            '{total}' => Decimal::toPay($total),
             '{due}' => $bill->due_date->format('j M Y'),
         ], nothingToPay: Decimal::compare($total, '0') <= 0, balance: $balance);
     }
@@ -221,7 +222,7 @@ final class CustomerNotifications
     {
         return $this->render('overdue_reminder', $bill->connection()->firstOrFail()->customer()->firstOrFail(), [
             '{month}' => $bill->billing_period->format('F Y'),
-            '{outstanding}' => Decimal::format($outstanding),
+            '{outstanding}' => Decimal::toPay($outstanding),
             '{due}' => $bill->due_date->format('j M Y'),
         ]);
     }
@@ -232,7 +233,7 @@ final class CustomerNotifications
         // switched off, a week, so the text never promises a date nobody keeps.
         $days = (int) config('billing.collections.auto_field_after_days', 3);
 
-        return $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::format($overdue), '{since}' => $since,
+        return $this->render('disconnection_warning', $customer, ['{arrears}' => Decimal::toPay($overdue), '{since}' => $since,
             '{by}' => BusinessDate::today()->addDays($days > 0 ? $days : 7)->format('j M Y'),
             '{fee}' => Decimal::format((string) config('billing.reconnection_fee', '1000.00'))]);
     }
@@ -290,8 +291,8 @@ final class CustomerNotifications
         $this->safely('arrangement_agreed', function () use ($plan) {
             $first = $plan->instalments->first();
             $body = $this->render('arrangement_agreed', $plan->customer, [
-                '{total}' => Decimal::format((string) $plan->total_amount), '{count}' => (string) $plan->instalments->count(),
-                '{amount}' => Decimal::format((string) $first?->amount), '{first_due}' => (string) $first?->due_date->format('j M Y'),
+                '{total}' => Decimal::toPay((string) $plan->total_amount), '{count}' => (string) $plan->instalments->count(),
+                '{amount}' => Decimal::toPay((string) ($first->amount ?? '0')), '{first_due}' => (string) $first?->due_date->format('j M Y'),
             ]);
             $this->messenger->queue($plan->customer, 'arrangement_agreed', $body, 'plan:'.$plan->id);
         });
@@ -352,7 +353,7 @@ final class CustomerNotifications
         }
 
         return $this->render('instalment_reminder', $customer, [
-            '{amount}' => Decimal::format($amount), '{due}' => $instalment->due_date->format('j M Y'),
+            '{amount}' => Decimal::toPay($amount), '{due}' => $instalment->due_date->format('j M Y'),
         ]);
     }
 
@@ -403,13 +404,13 @@ final class CustomerNotifications
             '{name}' => str_contains($template, '{pay}') ? self::addressee($customer, $name) : ($name ?? self::firstName($customer)),
             '{customer_number}' => (string) $customer->customer_number,
             // A customer in credit read "New balance: KES -6,084.31": say it in words.
-            '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::format($balance),
+            '{balance}' => Decimal::compare($balance, '0') < 0 ? '0.00 (credit KES '.Decimal::format(ltrim($balance, '-')).')' : Decimal::toPay($balance),
             // The balance as a sentence: "KES 0.00 (credit KES 600.00)" gave a customer in credit two amounts.
             '{balance_text}' => match (true) {
                 // The app has no opening balance for this customer yet (go-live not finished): a figure would be
                 // wrong, and three customers in credit would have been told they owe. The receipt still goes.
                 str_contains($template, '{balance_text}') && UnconfirmedOpeningBalances::has($customer->id) => 'Your account balance is being updated',
-                Decimal::compare($balance, '0') > 0 => 'You now owe KES '.Decimal::format($balance),
+                Decimal::compare($balance, '0') > 0 => 'You now owe KES '.Decimal::toPay($balance),
                 Decimal::compare($balance, '0') < 0 => 'You have KES '.Decimal::format(ltrim($balance, '-')).' credit',
                 default => 'Your account is fully paid',
             },

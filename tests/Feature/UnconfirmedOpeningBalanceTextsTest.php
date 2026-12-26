@@ -71,7 +71,7 @@ it('keeps a bill text on Bill texts until the balance is confirmed, then sends i
     $sent = $text->fresh();
     expect($sent->status)->toBe(SmsMessage::SENT)
         // Rebuilt with the confirmed balance: the credit covers part of the bill.
-        ->and($sent->body)->toContain('Less credit KES 931.00')->toContain('TOTAL DUE KES 269.00');
+        ->and($sent->body)->toContain('Less credit KES 931.00')->toContain('TOTAL DUE KES 269');
 });
 
 it('skips reminders and warnings meanwhile, so they come again once it is confirmed', function () {
@@ -99,7 +99,7 @@ it('changes nothing for a customer added in the app, or one whose balance is con
 
     app(CutoverService::class)->confirmOpeningBalance($this->imported, '300.00', now(), $this->admin, 'Live workbook checklist');
     app(ReadingService::class)->record($importedMeter, Carbon::parse('2026-10-01'), Carbon::parse('2026-10-25'), '10', $this->admin);
-    expect(($this->texts)('bill_issued')->sole())->status->toBe(SmsMessage::SENT)->body->toContain('TOTAL DUE KES 1,500.00');
+    expect(($this->texts)('bill_issued')->sole())->status->toBe(SmsMessage::SENT)->body->toContain('TOTAL DUE KES 1,500');
 });
 
 it('warns on the dashboard until every imported balance is confirmed', function () {

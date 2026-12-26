@@ -121,6 +121,27 @@ final class Decimal
         return ($negative ? '-' : '').$grouped.($scale > 0 ? '.'.$fraction : '');
     }
 
+    /**
+     * An amount a customer is asked to pay, as whole shillings rounded up: "1523.34" → "1,524". M-Pesa takes no cents
+     * and customers asked how to pay the ".34" (client, 26 Dec 2026). Only what we ask for: the bill and the account keep
+     * their cents, and what is paid over becomes credit like any overpayment. Nothing owed (or credit) is "0".
+     */
+    public static function toPay(string $amount): string
+    {
+        return self::format(self::wholeUp($amount), 0);
+    }
+
+    /** @return numeric-string whole shillings, rounded up; "0" when nothing is owed */
+    public static function wholeUp(string $amount): string
+    {
+        $amount = self::normalize($amount);
+        if (self::compare($amount, '0') <= 0) {
+            return '0';
+        }
+
+        return bccomp($amount, bcadd($amount, '0', 0), 2) > 0 ? bcadd($amount, '1', 0) : bcadd($amount, '0', 0);
+    }
+
     public static function compare(string $left, string $right, int $scale = 2): int
     {
         return bccomp(self::normalize($left, $scale), self::normalize($right, $scale), $scale);

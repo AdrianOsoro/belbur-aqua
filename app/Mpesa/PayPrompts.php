@@ -81,9 +81,8 @@ final class PayPrompts
         if (Decimal::compare($balance, '0') <= 0) {
             return null;
         }
-        [$whole, $cents] = array_pad(explode('.', Decimal::normalize($balance)), 2, '00');
 
-        return (int) $whole + ((int) $cents > 0 ? 1 : 0);
+        return (int) Decimal::wholeUp($balance);
     }
 
     /** Why no prompt can be sent to this customer now (in words for staff), or null when one can. */

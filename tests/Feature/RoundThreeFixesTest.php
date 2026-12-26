@@ -207,5 +207,5 @@ it('lists statement payments matched but not recorded on Today', function () {
 it('does not write "KES KES" when a message says KES {balance}', function () {
     $customer = ($this->installation)()->connection->customer;
 
-    expect(MessageTemplate::render('Your balance is KES {balance}.', $customer, '2728.97'))->toBe('Your balance is KES 2,728.97.');
+    expect(MessageTemplate::render('Your balance is KES {balance}.', $customer, '2728.97'))->toBe('Your balance is KES 2,729.');
 });

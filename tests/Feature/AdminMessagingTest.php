@@ -30,8 +30,8 @@ it('fills placeholders for each customer and counts SMS parts', function () {
     $customer = ($this->customer)('MSG-1', ['name' => 'Jane Wanjiru']);
 
     expect(MessageTemplate::render('Hi {first_name} ({customer_number}), you owe {balance}. Paybill {paybill}.', $customer, '1500.5'))
-        ->toBe('Hi Jane (MSG-1), you owe KES 1,500.50. Paybill 123456.')
-        ->and(MessageTemplate::render('{balance}', $customer, '-20.00'))->toBe('KES 0.00')
+        ->toBe('Hi Jane (MSG-1), you owe KES 1,501. Paybill 123456.')
+        ->and(MessageTemplate::render('{balance}', $customer, '-20.00'))->toBe('KES 0')
         ->and(MessageTemplate::parts(str_repeat('a', 160)))->toBe(1)
         ->and(MessageTemplate::parts(str_repeat('a', 161)))->toBe(2)
         ->and(MessageTemplate::parts(str_repeat('ü', 70).'✓'))->toBe(2);
@@ -44,13 +44,13 @@ it('sends a message to one customer from their account and shows it there', func
     Livewire::test('admin.billing.customer-messages', ['customerId' => $customer->id])
         ->call('send')->assertHasErrors('body')
         ->set('body', 'Hello {first_name}, your balance is {balance}.')
-        ->assertSee('Hello Jane, your balance is KES 250.00.')
+        ->assertSee('Hello Jane, your balance is KES 250.')
         ->call('send')->assertHasNoErrors()->assertDispatched('toast')
         ->assertSeeText('Sent by staff by '.$this->admin->name);
 
     expect(SmsMessage::query()->sole())
         ->kind->toBe('manual')->status->toBe('LOGGED')->sent_by->toBe($this->admin->id)
-        ->body->toBe('Hello Jane, your balance is KES 250.00.');
+        ->body->toBe('Hello Jane, your balance is KES 250.');
     $this->get(route('admin.billing.accounts.show', $customer))->assertSee('Messages');
 });
 

@@ -1644,7 +1644,7 @@ it('sends a paused announcement with today\'s balance, and not to a customer no 
         : expect($text->fresh()->status)->toBe(SmsMessage::QUEUED)->and($text->fresh()->body)->toContain($expect);
 })->with([
     'paid in full' => ['1700.00', null],
-    'paid part' => ['500.00', '1,200.00'],
+    'paid part' => ['500.00', 'KES 1,200.'],
 ]);
 
 it('starts editing a held bill text from today\'s figures', function () {
@@ -1923,7 +1923,7 @@ it('asks an instalment reminder for what is still to pay on it, with today\'s fi
     app(PaymentService::class)->recordAndAllocate($customer, null, '1275.00', 'CASH', now(), $this->admin, 'R37-PART');
     $second = $plan->instalments()->orderBy('due_date')->get()[1];
 
-    expect(app(CustomerNotifications::class)->instalmentReminderBody($customer, $second->fresh()))->toContain('425.00')->not->toContain('850.00');
+    expect(app(CustomerNotifications::class)->instalmentReminderBody($customer, $second->fresh()))->toContain('KES 425 ')->not->toContain('KES 850');
 });
 
 it('says at review and after that a typed-in M-Pesa receipt from a closed month is dated today, and shows its time', function () {

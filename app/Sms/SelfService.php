@@ -122,7 +122,7 @@ final class SelfService
     {
         $balance = $this->accounts->accountBalance($customer);
         $state = match (Decimal::compare($balance, '0')) {
-            1 => 'you owe KES '.Decimal::format($balance).'. Pay via M-Pesa '.PaymentInstructions::text($customer).'.',
+            1 => 'you owe KES '.Decimal::toPay($balance).'. Pay via M-Pesa '.PaymentInstructions::text($customer).'.',
             -1 => 'you have KES '.Decimal::format(Decimal::multiply($balance, '-1', 2)).' in credit.',
             default => 'your account is fully paid. Thank you.',
         };

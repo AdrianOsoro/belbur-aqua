@@ -28,6 +28,8 @@ final class BillPrintout
         // customer with an imported balance read "KES 1,517.50" on paper and "TOTAL DUE KES 50,789.50" by text.
         $totalToPay = Decimal::compare($balance, '0') > 0 ? $balance : '0.00';
         $earlier = Decimal::subtract($totalToPay, $outstanding);
+        $toPay = Decimal::wholeUp($totalToPay);
+        $rounded = Decimal::compare($toPay, $totalToPay) > 0;
         $nothingToPay = Decimal::compare($totalToPay, '0') === 0;
         $estimated = (bool) $bill->meterReading?->is_estimated;
         $months = (int) $bill->months_covered;
@@ -37,10 +39,12 @@ final class BillPrintout
             'bill_number' => $bill->bill_number,
             'month' => $bill->billing_period->format('F Y'),
             'estimated' => $estimated,
-            'total_to_pay' => $money($totalToPay),
+            // Whole shillings, rounded up, as in the bill text; the lines below keep their cents.
+            'total_to_pay' => $money($toPay),
             'total_note' => match (true) {
                 $nothingToPay => Decimal::compare($balance, '0') < 0 ? 'Nothing to pay: covered by your credit' : 'Nothing to pay: paid in full',
-                Decimal::compare($earlier, '0') > 0 => 'This bill '.$money($outstanding).' + earlier balance '.$money($earlier),
+                Decimal::compare($earlier, '0') > 0 => 'This bill '.$money($outstanding).' + earlier balance '.$money($earlier).($rounded ? ', rounded up' : ''),
+                $rounded => $money($totalToPay).' rounded up',
                 default => null,
             },
             'pay_by' => $nothingToPay ? 'Nothing to pay' : $bill->due_date->format('j M Y'),
