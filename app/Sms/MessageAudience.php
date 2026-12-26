@@ -54,21 +54,24 @@ final class MessageAudience
     }
 
     /**
-     * How many would receive it, and how many are left out for having no usable mobile number.
+     * How many would receive it, how many are left out for having no usable mobile number, and how many of those
+     * receiving it also get it on a second phone (one more text each).
      *
      * @param  array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>}  $options
-     * @return array{recipients: int, without_phone: int, shared_phone: int}
+     * @return array{recipients: int, without_phone: int, second_phones: int, shared_phone: int}
      */
     public function count(string $audience, array $options = []): array
     {
         $ids = $this->query($audience, $options);
         // The same rule as sending (PhoneNumber::kenyan): a landline or a short number was counted and then skipped.
-        $phones = DB::table('customers')->whereIn('id', $ids)->pluck('phone');
-        $mobiles = $phones->map(fn (?string $phone) => PhoneNumber::kenyan($phone))->filter();
-        $reachable = $mobiles->count();
-
+        $customers = DB::table('customers')->whereIn('id', $ids)->get(['phone', 'alt_phone']);
+        $reachable = $customers->filter(fn (object $c) => PhoneNumber::kenyan($c->phone) !== null);
+        // (The same rule as Messenger::queueSecondPhone.)
+        $second = $reachable->filter(fn (object $c) => ($alt = PhoneNumber::kenyan($c->alt_phone)) !== null && $alt !== PhoneNumber::kenyan($c->phone))->count();
         // Customers whose phone another customer in the group also has (SendSmsCampaign texts it once if the same).
-        return ['recipients' => $reachable, 'without_phone' => $phones->count() - $reachable, 'shared_phone' => $reachable - $mobiles->unique()->count()];
+        $shared = $reachable->count() - $reachable->map(fn (object $c) => PhoneNumber::kenyan($c->phone))->unique()->count();
+
+        return ['recipients' => $reachable->count(), 'without_phone' => $customers->count() - $reachable->count(), 'second_phones' => $second, 'shared_phone' => $shared];
     }
 
     /** @param  array{zone?: string|null, min_balance?: string|null, customer_ids?: list<int>}  $options */

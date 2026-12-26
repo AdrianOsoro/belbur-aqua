@@ -70,6 +70,7 @@ new class extends Component
         return [
             'customer' => $customer,
             'phone' => PhoneNumber::kenyan($customer->phone),
+            'secondPhone' => PhoneNumber::kenyan($customer->alt_phone),
             'preview' => $preview,
             'parts' => MessageTemplate::parts($preview),
             'messages' => SmsMessage::query()->where('customer_id', $customer->id)->with('sender:id,name')->latest('id')->limit(50)->get(),
@@ -84,7 +85,7 @@ new class extends Component
         @if ($phone === null)
             <x-ui.notice variant="warning">This customer has no usable mobile number, so messages cannot reach them. Add one on the Customers page.</x-ui.notice>
         @else
-            <flux:text>To {{ $phone }}. You can use {{ implode(', ', \App\Sms\MessageTemplate::PLACEHOLDERS) }}; they are filled in for this customer.</flux:text>
+            <flux:text>To {{ $phone }}@if ($secondPhone && $secondPhone !== $phone) and their second phone, {{ $secondPhone }}@endif. You can use {{ implode(', ', \App\Sms\MessageTemplate::PLACEHOLDERS) }}; they are filled in for this customer.</flux:text>
         @endif
         <form wire:submit="send" class="space-y-3">
             <flux:textarea wire:model.live.debounce.300ms="body" rows="3" label="Message" placeholder="Hello {first_name}, ..." />
@@ -117,6 +118,7 @@ new class extends Component
                     <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
                         <span>{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</span>
                         <span>· {{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}@if ($message->sender) by {{ $message->sender->name }}@endif</span>
+                        @if ($message->phone)<span>· to {{ $message->phone }}@if ($message->copy_of_id) (second phone)@endif</span>@endif
                         <x-ui.status-badge :status="$message->status" />
                     </div>
                     <div>{{ $message->body }}</div>

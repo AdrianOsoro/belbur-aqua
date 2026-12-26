@@ -436,6 +436,9 @@ final class Messenger
     public function checkBeforeSend(SmsMessage $message): bool
     {
         $queued = fn () => SmsMessage::query()->whereKey($message->id)->where('status', SmsMessage::QUEUED);
+        if ($message->copy_of_id !== null) {
+            return $this->secondPhoneStillDue($message, SmsMessage::QUEUED);
+        }
         if ($this->originalOnItsWay($message)) {
             $queued()->update(['status' => SmsMessage::HELD, 'error' => self::WAITING_ON_ORIGINAL, 'updated_at' => now()]);
 
@@ -477,6 +480,91 @@ final class Messenger
         if ($changes !== []) {
             $queued()->update($changes + ['updated_at' => now()]);
             $message->refresh();
+        }
+
+        return true;
+    }
+
+    /** How long a copy to the second phone stays worth sending after its text went to the first. */
+    public const SECOND_PHONE_MAX_AGE_HOURS = 48;
+
+    /**
+     * The same text, to the customer's second phone, once it has gone to the first: every check (out of date, opted
+     * out, rebuilt with today's figures) was made on the text itself, so the copy carries its final wording. Its
+     * own row, for its delivery report, the daily limit and Messages. Not when the second phone is the first.
+     */
+    public function queueSecondPhone(SmsMessage $original): ?SmsMessage
+    {
+        if ($original->copy_of_id !== null || $original->customer_id === null || in_array($original->kind, SmsMessage::NOT_TO_SECOND_PHONE, true)) {
+            return null;
+        }
+        $customer = Customer::query()->find($original->customer_id);
+        $phone = PhoneNumber::kenyan($customer?->alt_phone);
+        if ($customer === null || $phone === null || $phone === $original->phone || $phone === PhoneNumber::kenyan($customer->phone)) {
+            return null;
+        }
+        if ($this->announcedTo($phone, $original)) {
+            return null;
+        }
+        try {
+            // (In its own savepoint: a clash inside a caller's transaction aborted the whole of it.)
+            $copy = DB::transaction(fn (): SmsMessage => SmsMessage::query()->create([
+                'customer_id' => $customer->id, 'kind' => $original->kind, 'copy_of_id' => $original->id,
+                'phone' => $phone, 'body' => $original->body, 'status' => SmsMessage::QUEUED, 'sent_by' => $original->sent_by,
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            return null; // already copied
+        }
+        SendSms::dispatch($copy->id)->afterCommit();
+
+        return $copy;
+    }
+
+    /**
+     * Whether this phone already has, or is about to get, the same text of the same announcement from another
+     * customer: one customer's second phone can be another's first (a landlord's and a tenant's).
+     */
+    private function announcedTo(string $phone, SmsMessage $original): bool
+    {
+        if ($original->kind !== 'announcement' || ! config('sms.announcements_once_per_phone', true)
+            || preg_match('/\Acampaign:\d+:/', (string) $original->subject, $campaign) !== 1) {
+            return false;
+        }
+        $sameCampaign = $campaign[0].'%';
+
+        // (A text that failed or was skipped did not reach the phone: the copy still goes.)
+        return SmsMessage::query()->where('kind', 'announcement')->where('phone', $phone)->where('body', $original->body)
+            ->whereKeyNot($original->id)->whereNotIn('status', [SmsMessage::FAILED, SmsMessage::SKIPPED])
+            ->where(fn ($q) => $q->where('subject', 'like', $sameCampaign)
+                ->orWhereIn('copy_of_id', SmsMessage::query()->select('id')->where('kind', 'announcement')->where('subject', 'like', $sameCampaign)))
+            ->exists();
+    }
+
+    /**
+     * Whether a copy for the second phone may still go, as things are now: the customer still active and the number
+     * still their second phone (corrected, it goes to the new one; removed, or made their first, it does not), not
+     * an announcement after STOP, not a kind switched off since, and not days late.
+     */
+    private function secondPhoneStillDue(SmsMessage $copy, string $from): bool
+    {
+        $customer = Customer::query()->find($copy->customer_id);
+        $phone = PhoneNumber::kenyan($customer?->alt_phone);
+        $reason = match (true) {
+            $customer === null || $customer->status !== 'ACTIVE' => 'Not sent: the customer is no longer active.',
+            $phone === null || $phone === PhoneNumber::kenyan($customer->phone) => 'Not sent: the customer has no second phone now.',
+            $copy->kind === 'announcement' && $customer->sms_opt_out => 'Not sent: the customer texted STOP for announcements.',
+            $copy->created_at !== null && $copy->created_at->lt(now()->subHours(self::SECOND_PHONE_MAX_AGE_HOURS)) => 'Not sent: out of date, it waited more than '.(self::SECOND_PHONE_MAX_AGE_HOURS / 24).' days.',
+            default => $this->kindSwitchedOff($copy, $from),
+        };
+        $waiting = SmsMessage::query()->whereKey($copy->id)->where('status', $from);
+        if ($reason !== null) {
+            $this->skipped += $waiting->update(SmsMessage::skipped($reason) + ['updated_at' => now()]);
+
+            return false;
+        }
+        if ($phone !== $copy->phone) {
+            $waiting->update(['phone' => $phone, 'updated_at' => now()]);
+            $copy->refresh();
         }
 
         return true;
@@ -530,6 +618,16 @@ final class Messenger
     private function sendWaiting(SmsMessage $message, string $from): bool
     {
         $waiting = fn () => SmsMessage::query()->whereKey($message->id)->where('status', $from);
+        if ($message->copy_of_id !== null) {
+            if (! $this->secondPhoneStillDue($message, $from)) {
+                return false;
+            }
+            $released = $waiting()->update(['status' => SmsMessage::QUEUED, 'error' => null, 'updated_at' => now()]
+                + ($from === SmsMessage::FAILED && ! self::isMaybeReachedFailure($message) ? ['sent_at' => null] : []));
+            $released === 1 && SendSms::dispatch($message->id);
+
+            return $released === 1;
+        }
         if ($this->billTextWaitsForBalance($message, $from)) {
             return false;
         }
@@ -856,7 +954,7 @@ final class Messenger
             // the text waited was still warned "to avoid disconnection" with the old amount.
             // Another warning already on its way or out within the re-warn period (two waited paused while the debt's
             // date moved, and both went out).
-            if ($customer !== null && $message->kind === 'disconnection_warning' && SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
+            if ($customer !== null && $message->kind === 'disconnection_warning' && SmsMessage::query()->where('customer_id', $customer->id)->whereNull('copy_of_id')->where('kind', 'disconnection_warning')
                 ->where('id', '!=', $message->id)->where(fn ($q) => $q->whereIn('status', [SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                     // (an earlier one queued: of two waiting, the first goes)
                 ->orWhere(fn ($q) => $q->where('status', SmsMessage::QUEUED)->where('id', '<', $message->id)))
@@ -880,7 +978,7 @@ final class Messenger
             // A reminder waiting while the customer became due for disconnection: the warning says it (a reminder
             // and a warning for different amounts went out together after a paused weekend).
             // (Only while still due for disconnection: one who paid the warned amount was never reminded again.)
-            if ($customer !== null && $message->kind === 'overdue_reminder' && (SmsMessage::query()->where('customer_id', $customer->id)->where('kind', 'disconnection_warning')
+            if ($customer !== null && $message->kind === 'overdue_reminder' && (SmsMessage::query()->where('customer_id', $customer->id)->whereNull('copy_of_id')->where('kind', 'disconnection_warning')
                 ->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENDING, SmsMessage::PAUSED, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED])
                 ->where('created_at', '>=', now()->subDays((int) config('billing.collections.rewarn_after_days', 30)))->exists())
                 && app(CollectionsWorklist::class)->dueForDisconnection([$customer->id])->where('customers.id', $customer->id)->exists()) {

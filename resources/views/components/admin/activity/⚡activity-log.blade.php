@@ -24,6 +24,13 @@ new #[Title('Activity log')] class extends Component
     #[Url]
     public string $actor = '';
 
+    /** Only entries from this day on, and up to and including this day (Y-m-d, the business's days). */
+    #[Url]
+    public string $from = '';
+
+    #[Url]
+    public string $until = '';
+
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
@@ -46,6 +53,15 @@ new #[Title('Activity log')] class extends Component
         }
         if (ctype_digit($this->actor)) {
             $entries->where('actor_id', (int) $this->actor);
+        }
+        // A day is the business's day: entries are stored in UTC, and 00:30 in Nairobi is the evening before there.
+        $day = fn (string $date) => preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1 && strtotime($date) !== false
+            ? \Carbon\CarbonImmutable::parse($date, \App\Support\BusinessDate::timezone())->startOfDay()->utc() : null;
+        if (($start = $day($this->from)) !== null) {
+            $entries->where('created_at', '>=', $start);
+        }
+        if (($end = $day($this->until)) !== null) {
+            $entries->where('created_at', '<', $end->addDay());
         }
         if (($search = trim($this->search)) !== '') {
             $like = '%'.addcslashes($search, '%_\\').'%';
@@ -74,6 +90,11 @@ new #[Title('Activity log')] class extends Component
             <flux:select.option value="">Anyone</flux:select.option>
             @foreach ($actors as $person)<flux:select.option :value="$person->id">{{ $person->name }}</flux:select.option>@endforeach
         </flux:select>
+        <flux:input type="date" wire:model.live="from" label="From" class="w-40" />
+        <flux:input type="date" wire:model.live="until" label="Until" class="w-40" />
+        @if ($from !== '' || $until !== '')
+            <flux:button size="sm" variant="ghost" wire:click="$set('from', ''); $set('until', '')">All dates</flux:button>
+        @endif
         @if ($record !== '')
             <flux:button size="sm" variant="ghost" wire:click="$set('record', '')">Show all records</flux:button>
         @endif

@@ -79,7 +79,7 @@ it('picks the right customers for each group', function () {
     expect($ids('all'))->toBe([$north->id, $south->id, $noPhone->id, $landline->id])
         ->and($ids('zone', ['zone' => 'South']))->toBe([$south->id])
         ->and($ids('owing', ['min_balance' => '1000']))->toBe([$south->id])
-        ->and($audience->count('all'))->toBe(['recipients' => 2, 'without_phone' => 2, 'shared_phone' => 1])
+        ->and($audience->count('all'))->toBe(['recipients' => 2, 'without_phone' => 2, 'second_phones' => 0, 'shared_phone' => 1])
         ->and($optedOut)->not->toBeNull();
 });
 
