@@ -614,6 +614,8 @@ new class extends Component
                                     <div class="text-xs text-amber-800">Spreadsheet: {{ \App\Support\Decimal::format((string) $customer->source_arrears) }} · {{ str_contains((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet (') ? \Illuminate\Support\Str::after(\Illuminate\Support\Str::after((string) $customer->opening_balance_event->reason, '— differs from the spreadsheet ('), '): ') : '' }}</div>
                                 @endif
                             @else
+                                {{-- One block: on a phone the cell lays its children side by side. --}}
+                                <div class="min-w-0 space-y-1 text-left">
                                 <div class="flex flex-wrap items-start gap-2">
                                     <flux:input wire:model="openingBalances.{{ $customer->id }}" class="w-36" aria-label="Opening balance" />
                                     <flux:button size="sm" wire:click="confirmBalance({{ $customer->id }})">Confirm</flux:button>
@@ -656,6 +658,7 @@ new class extends Component
                                     </div>
                                 @endif
                                 <div class="text-xs text-zinc-500">Spreadsheet: {{ $customer->source_arrears !== null ? \App\Support\Decimal::format((string) $customer->source_arrears) : ($customer->source_arrears_raw !== null ? '"'.$customer->source_arrears_raw.'" (not an amount: enter it)' : 'not given') }}</div>
+                                </div>
                             @endif
                         </td>
                     </tr>
