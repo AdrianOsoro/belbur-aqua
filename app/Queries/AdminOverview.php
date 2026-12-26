@@ -48,7 +48,7 @@ final class AdminOverview
      *     previousBills: array{month: CarbonImmutable, billed: string, paid: string, share: float|null, due: bool}|null,
      *     reconnections: Collection<int, ReconnectionRequest>,
      *     pendingReconnections: int,
-     *     checklist: list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>,
+     *     checklist: list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string, dismiss?: string}>}>,
      *     interruptions: \Illuminate\Database\Eloquent\Collection<int, ServiceInterruption>,
      *     jobs: array{open: int, urgent: int, overdue: int},
      *     health: array{openIssues: int, urgentIssues: int, newIssues: int, integrityFailures: int}

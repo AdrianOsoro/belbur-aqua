@@ -51,7 +51,7 @@ final class TodayChecklist
     /**
      * The overview's list: the day's business, without the items in NOT_ON_OVERVIEW or the website's health.
      *
-     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
+     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string, dismiss?: string}>}>
      */
     public function forOverview(?int $missingReadings = null): array
     {
@@ -63,7 +63,7 @@ final class TodayChecklist
      * @param  int|null  $missingReadings  this month's unread meters, when the caller already has the billing-run summary
      * @param  bool  $overview  for the overview, which leaves out NOT_ON_OVERVIEW: the SMS credit (a call to Africa's
      *                          Talking, over a second) and the cash sums are then not worked out at all
-     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string}>}>
+     * @return list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, rows: list<array{label: string, detail: string, url: string, dismiss?: string}>}>
      */
     public function items(?int $missingReadings = null, bool $overview = false): array
     {
@@ -139,10 +139,13 @@ final class TodayChecklist
         $credit = $overview ? null : self::smsCredit();
         $add('sms-credit', $credit !== null && Decimal::compare($credit, (string) config('sms.low_balance', '500')) < 0, 'red', 'exclamation-triangle',
             'SMS credit is low: KES '.Decimal::format((string) $credit).' left. Top up Africa\'s Talking before texts stop.', 'Messages', route('admin.messages.index'));
-        $failed = SmsMessage::query()->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->count();
+        // (Not one an administrator dismissed, unless it was tried again since and failed again: a new problem.)
+        $undelivered = fn () => SmsMessage::query()->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))
+            ->where(fn ($q) => $q->whereNull('overview_dismissed_at')->orWhereColumn('overview_dismissed_at', '<', 'updated_at'));
+        $failed = $undelivered()->count();
         $add('sms-failed', $failed > 0, 'amber', 'chat-bubble-left-right', $failed.' '.($failed > 1 ? 'texts' : 'text').' did not reach the customer this week.', 'See which', route('admin.messages.index', ['status' => 'FAILED']),
-            fn () => SmsMessage::query()->with('customer:id,name')->where('status', SmsMessage::FAILED)->where('updated_at', '>=', now()->subDays(7))->latest('updated_at')->limit(self::ROWS)->get()
-                ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim((SmsMessage::KINDS[$m->kind] ?? str_replace('_', ' ', $m->kind)).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED'])])->all());
+            fn () => $undelivered()->with('customer:id,name')->latest('updated_at')->limit(self::ROWS)->get()
+                ->map(fn (SmsMessage $m) => ['label' => $m->customer->name ?? (string) $m->phone, 'detail' => trim((SmsMessage::KINDS[$m->kind] ?? str_replace('_', ' ', $m->kind)).' · '.$m->error), 'url' => $m->customer_id ? route('admin.billing.accounts.show', ['customer' => $m->customer_id, 'tab' => 'messages']) : route('admin.messages.index', ['status' => 'FAILED']), 'dismiss' => route('admin.messages.dismiss', $m)])->all());
 
         $unconfirmed = SmsMessage::query()->where(fn ($q) => $q->where('status', SmsMessage::UNCONFIRMED)
             ->orWhere(fn ($q) => $q->where('status', SmsMessage::SENDING)->where('updated_at', '<', now()->subMinutes(SmsMessage::STALE_SENDING_MINUTES))))

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\BackupReportController;
 use App\Http\Controllers\CustomerLookupController;
+use App\Http\Controllers\DismissFailedTextController;
 use App\Http\Controllers\InboundSmsController;
 use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\MpesaPromptCallbackController;
@@ -264,6 +265,7 @@ Route::middleware([
     Route::livewire('/backups', 'admin.backups.backups')->name('backups.index');
     Route::livewire('/system', 'admin.system.system-health')->name('system.index');
     Route::livewire('/messages', 'admin.messages.sms-messages')->name('messages.index');
+    Route::post('/messages/{message}/dismiss', DismissFailedTextController::class)->name('messages.dismiss')->whereNumber('message');
     Route::livewire('/messages/new', 'admin.messages.compose')->name('messages.compose');
     Route::livewire('/messages/bill-texts', 'admin.messages.bill-texts')->name('messages.bills');
 
