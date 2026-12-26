@@ -89,6 +89,7 @@ it('matches the workbook water balance: September without a bulk meter, October 
 
     // October, as in the spreadsheet dashboard: extraction 2,001, domestic 0.1, bulk supply 1,243, billed 951.2777.
     SourceMeter::where('code', 'BULK_SUPPLY')->first()->update(['opening_reading' => '500.0000', 'installed_on' => '2026-10-01']);
+    SourceMeter::where('code', 'BULK_SUPPLY_2')->first()->update(['installed_on' => '2026-11-01']); // not fitted yet: the first carries it all
     SourceMeter::where('code', 'DOMESTIC')->first()->update(['installed_on' => '2026-10-01']); // new meter, starting at 0
     $this->sources->recordMonth(['EXTRACTION' => '22107', 'DOMESTIC' => '0.1', 'BULK_SUPPLY' => '1743'], Carbon::parse('2026-10-01'), Carbon::parse('2026-10-31'), $this->agent);
     ($this->bill)('2', 'North', '2026-10-01', '951.2777');

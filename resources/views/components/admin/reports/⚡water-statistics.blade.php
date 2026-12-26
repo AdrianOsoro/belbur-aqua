@@ -74,6 +74,7 @@ new class extends Component
             'billingNow' => $billingNow,
             'billingYear' => $billingYear,
             'zones' => $balance->byZone($period),
+            'lines' => $balance->lines($period),
             'bands' => $balance->usageBands($period),
             'maxMonth' => BusinessDate::today()->format('Y-m'),
             'hasSourceMeters' => SourceMeter::query()->whereHas('readings')->exists(),
@@ -296,7 +297,7 @@ new class extends Component
         <x-ui.takeaway :period="$period->format('F Y')" unit="m³">
             @if ($billedShare !== null){{ $billedShare }}% of the water extracted was billed to customers{{ $lostShare !== null ? '; '.$lostShare.'% was lost on the way' : '' }}{{ $soFar ? ' (month still being read)' : '' }}.@else Waiting for {{ $monthName }}'s source meter readings and bills. @endif
         </x-ui.takeaway>
-            <flux:text class="mt-1">From the borehole, through storage and the bulk supply meter, to customers' taps.</flux:text>
+            <flux:text class="mt-1">From the borehole, through storage and the bulk supply meters, to customers' taps.</flux:text>
         </div>
         <x-chart.water-flow :balance="$s" :colors="$colors" />
         @if ($s['complete'] && (float) $s['extracted'] > 0)
@@ -312,7 +313,34 @@ new class extends Component
             </p>
         @endif
         @if ($s['bulk'] === null && $s['complete'])
-            <flux:text class="text-xs">No bulk supply reading this month, so the loss between the tanks and customers cannot be split into transmission and distribution loss.</flux:text>
+            <flux:text class="text-xs">The bulk supply for this month is not known, so the loss between the tanks and customers cannot be split into transmission and distribution loss.</flux:text>
+        @endif
+        @if ($lines !== [])
+            <div>
+                <h3 class="text-sm font-medium text-zinc-700">Lost on each bulk supply line</h3>
+                <div class="ba-tablewrap mt-2">
+                    <table class="ba-table ba-table-stack">
+                        <caption class="sr-only">Water supplied, billed and lost on each bulk supply line in {{ $period->format('F Y') }}</caption>
+                        <thead><tr><th scope="col">Line</th><th scope="col" class="text-right">Left the tanks</th><th scope="col" class="text-right">Billed</th><th scope="col" class="text-right">Lost</th></tr></thead>
+                        <tbody>
+                            @foreach ($lines as $line)
+                                <tr>
+                                    <td data-label="Line" class="font-medium">{{ $line['name'] }}</td>
+                                    <td data-label="Left the tanks" class="text-right tabular-nums">{{ ChartScale::format((float) $line['supplied'], 'm3') }}</td>
+                                    <td data-label="Billed" class="text-right tabular-nums">{{ ChartScale::format((float) $line['billed'], 'm3') }}</td>
+                                    <td data-label="Lost" class="text-right tabular-nums">
+                                        @if ((float) $line['loss'] < 0)
+                                            <span class="text-amber-800">Billed more than supplied: check the readings</span>
+                                        @else
+                                            <span class="font-semibold">{{ ChartScale::format((float) $line['loss'], 'm3') }}</span>@if ($line['percent'] !== null) <span class="text-zinc-500">· {{ round($line['percent']) }}%</span>@endif
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         @endif
     </section>
 

@@ -52,10 +52,10 @@ it('refuses a reading lower than last month\'s at Review, once, with the number 
         ->set('values.BULK_SUPPLY', '1200')
         ->call('review')
         ->assertHasErrors('values.BULK_SUPPLY')
-        ->assertSee('Bulk supply: this is lower than the October 2026 reading (1,243). Meter readings only go up; check the number.')
+        ->assertSee('Bulk supply (Gichobo / Ng\'ondu): this is lower than the October 2026 reading (1,243). Meter readings only go up; check the number.')
         ->assertNotDispatched('modal-show');
     // Once under the field (the other copy is inside the closed confirmation, for errors at save time).
-    expect(substr_count($page->html(), 'Bulk supply: this is lower than the October 2026 reading'))->toBe(2);
+    expect(substr_count($page->html(), 'this is lower than the October 2026 reading'))->toBe(2);
 });
 
 it('says in the confirmation which meters are not being read this month', function () {
