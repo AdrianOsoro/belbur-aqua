@@ -126,7 +126,7 @@ final class CustomerTimeline
             ->groupByRaw("TO_CHAR(b.billing_period, 'YYYY-MM')")
             ->selectRaw("TO_CHAR(b.billing_period, 'YYYY-MM') AS month, SUM(b.consumption) AS consumption, BOOL_OR(COALESCE(r.is_estimated, false)) AS estimated")
             ->get()->keyBy('month');
-        $earlier = SheetHistory::bills()->where('c.customer_id', $customer->id)->where('h.billing_period', '>=', $start->toDateString())
+        $earlier = SheetHistory::bills()->where('h.customer_id', $customer->id)->where('h.billing_period', '>=', $start->toDateString())
             ->groupByRaw("TO_CHAR(h.billing_period, 'YYYY-MM')")
             ->selectRaw("TO_CHAR(h.billing_period, 'YYYY-MM') AS month, SUM(h.consumption) AS consumption, false AS estimated")
             ->get()->keyBy('month');
