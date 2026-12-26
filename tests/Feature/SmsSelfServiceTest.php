@@ -23,7 +23,7 @@ it('replies to BAL with the balance and how to pay, once per ten minutes', funct
 
     $messages = SmsMessage::query()->where('kind', 'self_service')->get();
     expect($messages)->toHaveCount(1)
-        ->and($messages->first()->body)->toContain('SS-1')->toContain('KES 1,250.00')->toContain('522533');
+        ->and($messages->first()->body)->toContain('SS-1')->toContain('KES 1,250')->toContain('522533');
 });
 
 it('answers other texts with help, ignores unknown numbers and wrong tokens', function () {

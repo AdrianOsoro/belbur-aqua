@@ -104,7 +104,7 @@ it('never reminds a customer of more than they owe overall', function () {
     $row = app(CollectionsWorklist::class)->dueForReminder()->sole();
     expect((string) $row->outstanding)->toBe('900.00');
     app(CustomerNotifications::class)->overdueReminder(Bill::query()->findOrFail($row->id), (string) $row->outstanding);
-    expect(SmsMessage::query()->where('kind', 'overdue_reminder')->sole()->body)->toContain('900.00')->not->toContain('1,500.00');
+    expect(SmsMessage::query()->where('kind', 'overdue_reminder')->sole()->body)->toContain('KES 900 ')->not->toContain('KES 1,500');
 });
 
 it('makes a bill due 15 days after it is issued, not after the 1st of its month', function () {

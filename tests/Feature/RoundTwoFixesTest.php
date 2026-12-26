@@ -128,7 +128,7 @@ it('tries a disconnection warning again when the last one only reached the log, 
     app(CustomerNotifications::class)->disconnectionWarning($customer, '1500.00', '16 Oct 2026');
 
     // Sent again (here to the log gateway once more), with today's wording.
-    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)->toContain('KES 1,500.00');
+    expect(SmsMessage::query()->where('kind', 'disconnection_warning')->sole()->body)->toContain('KES 1,500 ');
 });
 
 it('neither lists nor bills a month the connection was disconnected from start to end', function () {
@@ -242,7 +242,7 @@ it('texts the corrected figures when a bill whose text went out is corrected', f
     app(MeterReadingCorrectionService::class)->correct($bill->meterReading, '4', $this->admin, 'Misread dial');
 
     $corrected = SmsMessage::query()->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->sole();
-    expect($corrected->body)->toBe('Belbur Aqua: your October 2026 water bill was CORRECTED to 4.00 m3, KES 400.00. TOTAL DUE now: KES 400.00.');
+    expect($corrected->body)->toBe('Belbur Aqua: your October 2026 water bill was CORRECTED to 4.00 m3, KES 400.00. TOTAL DUE now: KES 400.');
 });
 
 it('counts collections by when money came in and went back, so an old month does not change', function () {

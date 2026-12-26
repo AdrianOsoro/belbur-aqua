@@ -18,7 +18,7 @@ final class MessageTemplate
     public static function render(string $body, Customer $customer, ?string $balance = null): string
     {
         $balance ??= '0.00';
-        $owed = Decimal::compare($balance, '0') > 0 ? 'KES '.Decimal::format($balance) : 'KES 0.00';
+        $owed = 'KES '.Decimal::toPay($balance);
 
         // {balance} already says "KES": written as "KES {balance}" it read "KES KES 2,728.97".
         $body = (string) preg_replace('/\bKES\.?\s*\{balance\}/i', '{balance}', $body);

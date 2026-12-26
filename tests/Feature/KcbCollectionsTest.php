@@ -170,7 +170,7 @@ it('holds bill texts for review, then sends them with the latest figures unless 
 
     $jane = SmsMessage::query()->where('customer_id', $this->jane->id)->where('kind', 'bill_issued')->sole();
     expect($jane->status)->toBe('LOGGED')
-        ->and($jane->body)->toContain('Bill KES 700.00. TOTAL DUE KES 700.00') // refreshed after her payment
+        ->and($jane->body)->toContain('Bill KES 700.00. TOTAL DUE KES 700') // refreshed after her payment
         ->and($peterText->fresh())->status->toBe('LOGGED')->body->toBe('Dear Peter, your November bill is ready.');
 });
 

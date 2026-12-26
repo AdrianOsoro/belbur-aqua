@@ -46,7 +46,7 @@ return [
         // (An estimated bill once said the meter "read 44.41" when nobody had read it.) With nothing to pay, the "Pay by" sentence goes.
         'bill_issued' => 'Belbur Aqua: {name}, here is your {month} water bill{estimated}. {reading} '
             .'Bill KES {bill}{paid}. {balance}. Pay by {due} to M-Pesa {pay}. Statement: {statement} Queries: {phone}',
-        // {balance_text}: "You now owe KES 1,250.00", "Your account is fully paid" or "You have KES 500.00 credit".
+        // {balance_text}: "You now owe KES 1,250", "Your account is fully paid" or "You have KES 500.00 credit".
         // {ref}: how it was paid and its reference, "M-Pesa UKS7Q2B9XZ" or "cash" ("ref Cash" read oddly).
         'payment_received' => 'Belbur Aqua: {name}, we received your payment of KES {amount} ({ref}, {date}). {balance_text}. Thank you.',
         // The first reminder: disconnection comes only after 30 days and a separate warning, so it "can" happen.

@@ -56,7 +56,7 @@ it('says an estimated bill was not read, and leaves out "Pay by" when nothing is
     $text = app(CustomerNotifications::class)->billBody($bill);
 
     expect($text)->toContain('(ESTIMATED). Meter 23103261 was not read: estimated use ')
-        ->not->toContain('read 2')->not->toContain('Pay by')->toContain('TOTAL DUE KES 0.00');
+        ->not->toContain('read 2')->not->toContain('Pay by')->toContain('TOTAL DUE KES 0');
 
     $actual = app(CustomerNotifications::class)->billBody(Bill::query()->whereDate('billing_period', '2026-10-01')->sole());
     expect($actual)->toContain('Meter 23103261 read 19.45 (last 10), used 9.45 m3.');
