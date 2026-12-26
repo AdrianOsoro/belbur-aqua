@@ -655,6 +655,21 @@ rounds each month). A credit the Sheet shows as 0 after a bill is read as what i
 the comparison must be from the same release. *Go-live not finished* means a customer's opening balance was never confirmed on the
 checklist, so the app has none: confirm it there. Delete the snapshot and the report when done.
 
+**History from the Sheet**
+
+The bills and payments from before the app, for the charts and the customer pages. They are kept apart from the
+accounts (`sheet_bills`, `sheet_payments`): what was still owed is in the opening balances, so no balance changes.
+
+```bash
+# On the computer holding the workbook: amounts by CustomerID, no names
+php artisan history:prepare "<workbook>.xlsx" history.json
+# On the server: first only shows what it would save, then --save. Running it again replaces what was saved.
+ssh ubuntu@<server> 'sudo -u belbur php /var/www/belbur-aqua/artisan history:import -' < history.json
+ssh ubuntu@<server> 'sudo -u belbur php /var/www/belbur-aqua/artisan history:import - --save' < history.json
+```
+
+Delete `history.json` when done.
+
 **M-Pesa statement reconciliation.** Set `MPESA_RECONCILIATION=compare` after installing the pinned
 `statement-reconciler`. PHP serves the report and System health counts agreements and disagreements.
 The log records differing field paths. After reviewing real comparisons, select `rust` to use its report.

@@ -62,6 +62,9 @@ final class WaterBalance
         ['min' => 30, 'max' => null],
     ];
 
+    /** Also count the Google Sheet's bills for the months before the app: withEarlier(). */
+    private bool $earlier = false;
+
     /** @var array<string, array<string, int>> meter code => [period => months its volume covers, when more than one] */
     private array $gaps = [];
 
@@ -73,6 +76,18 @@ final class WaterBalance
 
     /** @var array<string, string> meter code => its name inside a sentence */
     private array $names = [];
+
+    /**
+     * The same figures with the Google Sheet's bills for the months before the app (SheetHistory), for the app's own
+     * charts. Off by default: the regulator's report counts only bills the app issued.
+     */
+    public function withEarlier(): self
+    {
+        $with = clone $this;
+        $with->earlier = true;
+
+        return $with;
+    }
 
     /**
      * The water balance for each month from $from to $to, oldest first.
@@ -130,6 +145,10 @@ final class WaterBalance
             ->where('b.status', '<>', BillStatus::Void->value) // as on the finance reports
             ->whereBetween('b.billing_period', [$from->toDateString(), $to->addMonths(24)->toDateString()])
             ->selectRaw('GREATEST(CAST(gs.month AS DATE), CAST(? AS DATE)) AS month, b.connection_id, r.is_estimated, b.months_covered > 1 AND CAST(gs.month AS DATE) > CAST(? AS DATE) AS shared, b.consumption / GREATEST(b.months_covered, 1) AS m3, c.zone', [$firstBilled, $firstBilled]);
+        if ($this->earlier) {
+            $shares->unionAll(SheetHistory::bills()->whereBetween('h.billing_period', [$from->toDateString(), $to->toDateString()])
+                ->selectRaw('h.billing_period AS month, h.connection_id, false AS is_estimated, false AS shared, h.consumption AS m3, c.zone'));
+        }
 
         return DB::query()->fromSub($shares, 's')
             ->whereBetween('s.month', [$from->toDateString(), $to->toDateString()]);
@@ -196,6 +215,10 @@ final class WaterBalance
             ->whereBetween('bills.billing_period', [$from->toDateString(), $to->toDateString()])
             ->groupBy('bills.id', 'bills.billing_period', 'bills.total_charges', 'bills.due_date', 'bills.consumption_charge', 'bills.consumption')
             ->selectRaw('bills.billing_period, bills.total_charges, bills.due_date, bills.consumption_charge, bills.consumption, LEAST(COALESCE(SUM(payment_allocations.amount), 0), bills.total_charges) AS paid');
+        if ($this->earlier) {
+            $perBill->unionAll(SheetHistory::bills()->whereBetween('h.billing_period', [$from->toDateString(), $to->toDateString()])
+                ->selectRaw('h.billing_period, h.total_charges, COALESCE(h.due_on, h.billed_on) AS due_date, h.consumption_charge, h.consumption, h.total_charges - h.unpaid AS paid'));
+        }
         $rows = DB::query()->fromSub($perBill, 'b')
             ->groupBy('billing_period')
             ->selectRaw('billing_period, COUNT(*) AS bills, COUNT(*) FILTER (WHERE paid >= total_charges) AS paid_bills, SUM(total_charges) AS billed, SUM(paid) AS paid, MAX(due_date) AS due_by, SUM(consumption_charge) AS water_charge, SUM(consumption) AS m3')
@@ -236,12 +259,19 @@ final class WaterBalance
      */
     public function byZone(CarbonInterface $period): array
     {
-        return array_values(DB::table('bills')
+        $month = CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString();
+        $bills = DB::table('bills')
             ->join('connections', 'connections.id', '=', 'bills.connection_id')
             ->where('bills.status', '<>', BillStatus::Void->value)
-            ->whereDate('bills.billing_period', CarbonImmutable::parse($period->toDateString())->startOfMonth()->toDateString())
-            ->groupByRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone')")
-            ->selectRaw("COALESCE(NULLIF(TRIM(connections.zone), ''), 'No zone') AS zone, SUM(bills.consumption) AS m3, COUNT(DISTINCT bills.connection_id) AS connections")
+            ->whereDate('bills.billing_period', $month)
+            ->select('connections.zone', 'bills.consumption', 'bills.connection_id');
+        if ($this->earlier) {
+            $bills->unionAll(SheetHistory::bills()->where('h.billing_period', $month)->select('c.zone', 'h.consumption', 'h.connection_id'));
+        }
+
+        return array_values(DB::query()->fromSub($bills, 'b')
+            ->groupByRaw("COALESCE(NULLIF(TRIM(b.zone), ''), 'No zone')")
+            ->selectRaw("COALESCE(NULLIF(TRIM(b.zone), ''), 'No zone') AS zone, SUM(b.consumption) AS m3, COUNT(DISTINCT b.connection_id) AS connections")
             ->orderByDesc('m3')
             ->get()
             ->map(fn ($row) => ['zone' => (string) $row->zone, 'm3' => Decimal::normalize((string) $row->m3, 4), 'connections' => (int) $row->connections,
@@ -265,11 +295,13 @@ final class WaterBalance
         } catch (ValidationException) {
             $tariff = null;
         }
-        $byTariff = $tariff !== null && $tariff->brackets->count() >= 3;
+        // (The Sheet's bills carry no tariff, so a month of them is shown in the fixed bands.)
+        $sheet = $this->earlier ? SheetHistory::bills()->where('h.billing_period', $month->toDateString())->pluck('h.consumption') : collect();
+        $byTariff = $sheet->isEmpty() && $tariff !== null && $tariff->brackets->count() >= 3;
         $consumptions = DB::table('bills')->where('status', '<>', BillStatus::Void->value)
             ->whereDate('billing_period', $month->toDateString())
             ->when($byTariff, fn ($q) => $q->where('tariff_schedule_id', $tariff->id))
-            ->pluck('consumption')
+            ->pluck('consumption')->merge($sheet)
             ->map(fn ($m3) => Decimal::normalize((string) $m3, 4));
 
         if (! $byTariff) {
@@ -310,11 +342,12 @@ final class WaterBalance
     public function latestMonthWithData(): ?CarbonImmutable
     {
         $cap = self::lastCompleteMonth()->toDateString();
-        $latest = DB::query()->fromSub(
-            DB::table('bills')->where('status', '<>', BillStatus::Void->value)->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
-                ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period')),
-            'latest',
-        )->max('period');
+        $periods = DB::table('bills')->where('status', '<>', BillStatus::Void->value)->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period')
+            ->unionAll(DB::table('source_readings')->where('period', '<=', $cap)->selectRaw('MAX(period) AS period'));
+        if ($this->earlier) {
+            $periods->unionAll(DB::table('sheet_bills')->where('billing_period', '<=', $cap)->selectRaw('MAX(billing_period) AS period'));
+        }
+        $latest = DB::query()->fromSub($periods, 'latest')->max('period');
 
         return $latest === null ? null : CarbonImmutable::parse($latest)->startOfMonth();
     }

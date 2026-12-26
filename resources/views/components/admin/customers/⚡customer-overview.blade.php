@@ -122,7 +122,8 @@ new class extends Component
                             @endif
                         </div>
                         @if ($event['detail'])<p class="mt-0.5 break-words text-sm text-zinc-600">{{ $event['detail'] }}</p>@endif
-                        <p class="mt-0.5 text-xs text-zinc-500">{{ $event['at']->format('H:i') }}@if ($event['by']) · {{ $event['by'] }}@endif</p>
+                        {{-- (The Google Sheet has only the day.) --}}
+                        @unless (str_starts_with($event['key'], 'sheet-'))<p class="mt-0.5 text-xs text-zinc-500">{{ $event['at']->format('H:i') }}@if ($event['by']) · {{ $event['by'] }}@endif</p>@endunless
                     </div>
                 </li>
             @empty

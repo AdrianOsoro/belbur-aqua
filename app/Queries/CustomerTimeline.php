@@ -68,6 +68,15 @@ final class CustomerTimeline
                 'payment', 'arrow-uturn-left', 'red', $payment->transferred_to_payment_id ? 'Payment moved to another account' : 'Payment reversed',
                 $payment->payment_number.' · '.$payment->reversal_reason, (string) $payment->amount, $payment->by)));
 
+        // From before the app (Google Sheet), to look back on: already in the opening balance.
+        SheetHistory::billsOf($customer->id)->take($limit)
+            ->each(fn ($bill) => $events->push($this->event("sheet-bill-{$bill->id}", $this->dated($bill->billed_on, null),
+                'bill', 'document-text', 'zinc', 'Bill for '.CarbonImmutable::parse($bill->billing_period)->format('F Y'),
+                Decimal::quantity((string) $bill->consumption).' m³ · '.SheetHistory::LABEL, (string) $bill->total_charges)));
+        SheetHistory::paymentsOf($customer->id)->take($limit)
+            ->each(fn ($payment) => $events->push($this->event("sheet-payment-{$payment->id}", $this->dated($payment->paid_on, null),
+                'payment', 'banknotes', 'zinc', 'Payment received', ($payment->reference !== null ? $payment->reference.' · ' : '').SheetHistory::LABEL, (string) $payment->amount)));
+
         DB::table('account_adjustments as a')->leftJoin('users as u', 'u.id', '=', 'a.created_by')->where('a.customer_id', $customer->id)
             ->latest('a.adjustment_date')->latest('a.id')->limit($limit)
             ->get(['a.id', 'a.type', 'a.category', 'a.amount', 'a.reason', 'a.adjustment_date', 'a.created_at', 'u.name as by'])
@@ -117,6 +126,11 @@ final class CustomerTimeline
             ->groupByRaw("TO_CHAR(b.billing_period, 'YYYY-MM')")
             ->selectRaw("TO_CHAR(b.billing_period, 'YYYY-MM') AS month, SUM(b.consumption) AS consumption, BOOL_OR(COALESCE(r.is_estimated, false)) AS estimated")
             ->get()->keyBy('month');
+        $earlier = SheetHistory::bills()->where('c.customer_id', $customer->id)->where('h.billing_period', '>=', $start->toDateString())
+            ->groupByRaw("TO_CHAR(h.billing_period, 'YYYY-MM')")
+            ->selectRaw("TO_CHAR(h.billing_period, 'YYYY-MM') AS month, SUM(h.consumption) AS consumption, false AS estimated")
+            ->get()->keyBy('month');
+        $rows = $earlier->merge($rows);
 
         return array_values(collect(range(0, $months - 1))->map(function (int $offset) use ($start, $rows) {
             $month = $start->addMonths($offset);

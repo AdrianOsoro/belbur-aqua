@@ -74,6 +74,8 @@ final class AdminOverview
             Decimal::normalize((string) Payment::query()->whereNull('transferred_from_payment_id')->where('paid_at', '>=', $from)->where('paid_at', '<', $to)->sum('amount')),
             Decimal::normalize((string) Payment::query()->whereNotNull('reversed_at')->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', $from)->where('reversed_at', '<', $to)->sum('amount')),
         );
+        // The month the app took over in: what the Google Sheet had already received counts too.
+        $collected = Decimal::add($collected, SheetHistory::received($calendarMonth, $calendarMonth->addMonth()));
 
         // The worklist rows carry the full count and total (window functions run before LIMIT),
         // so the overdue figures cost one scan instead of three.
@@ -97,7 +99,7 @@ final class AdminOverview
         $history = array_map(fn (array $m): array => [
             'month' => $m['period'], 'billed' => $m['billed'], 'paid' => $m['paid'],
             'share' => self::rate($m['paid'], $m['billed']), 'due' => $m['due'],
-        ], $this->water->billing($calendarMonth->subMonths(5), $calendarMonth));
+        ], $this->water->withEarlier()->billing($calendarMonth->subMonths(5), $calendarMonth));
         $billedMonths = array_values(array_filter($history, fn (array $m): bool => Decimal::compare($m['billed'], '0') > 0));
         $latestBills = $billedMonths === [] ? null : $billedMonths[count($billedMonths) - 1];
         $previousBills = count($billedMonths) < 2 ? null : $billedMonths[count($billedMonths) - 2];

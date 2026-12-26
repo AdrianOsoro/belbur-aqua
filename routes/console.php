@@ -5,6 +5,7 @@ use App\Health\DataHealthScanner;
 use App\Imports\Customers\AppSnapshot;
 use App\Imports\Customers\GoLivePreparation;
 use App\Imports\Customers\SheetComparison;
+use App\Imports\Customers\SheetHistoryImport;
 use App\Jobs\QueueHeartbeat;
 use App\Jobs\RunCustomerImport;
 use App\Jobs\RunDataHealthScan;
@@ -143,6 +144,86 @@ Artisan::command('go-live:prepare {workbook : The live billing workbook (.xlsx)}
 
     return 0;
 })->purpose('Prepare the go-live customer import from the live billing workbook: latest readings, reconciled balances');
+
+// The Google Sheet's bills and payments from before the app (DEPLOYMENT.md §17, "History from the Sheet"), to look back on:
+// history:prepare on the computer holding the workbook, history:import on the server. No balance is touched.
+Artisan::command('history:prepare {workbook : The live billing workbook (.xlsx)} {output : File to write (amounts by CustomerID, no names)}', function (SheetHistoryImport $import) {
+    $workbook = $this->argument('workbook');
+    $output = $this->argument('output');
+    if (! is_string($workbook) || ! is_string($output)) {
+        return 1;
+    }
+    if (! is_file($workbook) || ! is_readable($workbook)) {
+        $this->error('No readable workbook at '.$workbook.'.');
+
+        return 1;
+    }
+    try {
+        $history = $import->read($workbook);
+    } catch (Throwable $e) {
+        $this->error('Could not read the workbook: '.$e->getMessage());
+
+        return 1;
+    }
+    if (file_put_contents($output, json_encode($history, JSON_THROW_ON_ERROR)) === false) {
+        $this->error('Could not write '.$output.'.');
+
+        return 1;
+    }
+    chmod($output, 0600);
+    $this->info(count($history['bills']).' bills and '.count($history['payments']).' payments written to '.$output.'. Next, on the server: php artisan history:import <file>');
+    if ($history['skipped'] > 0) {
+        $this->warn($history['skipped'].' rows had an amount but no customer, month or date, and were left out.');
+    }
+
+    return 0;
+})->purpose('Take the bills and payments from before the app out of the live billing workbook');
+
+Artisan::command('history:import {file : The file history:prepare wrote, or - for standard input} {--until=2026-12-24 : The app\'s first day; later payments, and bills from that month on, are the app\'s own} {--save : Save it (default: only show what would be saved)}', function (SheetHistoryImport $import) {
+    $file = $this->argument('file');
+    $until = $this->option('until');
+    if (! is_string($file) || ! is_string($until)) {
+        return 1;
+    }
+    try {
+        $until = CarbonImmutable::createFromFormat('!Y-m-d', $until);
+        $history = json_decode((string) file_get_contents($file === '-' ? 'php://stdin' : $file), true, flags: JSON_THROW_ON_ERROR);
+        if (! is_array($history) || ! isset($history['bills'], $history['payments'])) {
+            throw new RuntimeException('it was not written by history:prepare.');
+        }
+        $matched = $import->match($history, $until);
+    } catch (Throwable $e) {
+        $this->error('Could not read the file: '.$e->getMessage());
+
+        return 1;
+    }
+    $total = fn (array $rows, string $column): string => 'KES '.Decimal::format(array_reduce($rows, fn (string $sum, array $row): string => Decimal::add($sum, $row[$column]), '0.00'));
+    $this->table(['', 'Rows', 'Total'], [
+        ['Bills', count($matched['bills']), $total($matched['bills'], 'total_charges')],
+        ['  still owed when the app took over', count(array_filter($matched['bills'], fn (array $row): bool => $row['unpaid'] !== '0.00')), $total($matched['bills'], 'unpaid')],
+        ['Payments', count($matched['payments']), $total($matched['payments'], 'amount')],
+        ['  with a wrong year put right', $matched['corrected'], ''],
+        ['Left out: already in the app', $matched['inApp'], ''],
+        ['Left out: after the app started', $matched['later'], ''],
+    ]);
+    foreach ($matched['problems'] as $problem) {
+        $this->warn($problem);
+    }
+    if ($matched['problems'] !== []) {
+        $this->error('Nothing saved: put these right first.');
+
+        return 1;
+    }
+    if (! $this->option('save')) {
+        $this->info('Nothing saved yet. Run it again with --save.');
+
+        return 0;
+    }
+    $import->save($matched);
+    $this->info('Saved, in place of any history saved before. No balance changed.');
+
+    return 0;
+})->purpose('Save the bills and payments from before the app, to look back on (no balance changes)');
 
 // The app beside the Google Sheet while the two run side by side (DEPLOYMENT.md §17, "Running beside the Sheet"):
 // customers:snapshot on the server, sheet:compare on the computer holding the workbook (it never goes to the server).

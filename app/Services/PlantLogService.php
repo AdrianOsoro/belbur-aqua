@@ -92,7 +92,7 @@ class PlantLogService
             ->pluck('cost', 'month')->mapWithKeys(fn ($cost, $month) => [CarbonImmutable::parse($month)->toDateString() => $cost]);
 
         $result = [];
-        foreach ($this->balance->months($from, $to) as $month) {
+        foreach ($this->balance->withEarlier()->months($from, $to) as $month) {
             $row = $rows[$month['period']->toDateString()] ?? null;
             $cost = Decimal::normalize((string) ($costs[$month['period']->toDateString()] ?? '0'));
             $per = fn (?string $m3): ?string => $m3 !== null && Decimal::compare($m3, '0', 4) > 0 && Decimal::compare($cost, '0') > 0 ? Decimal::normalize(bcdiv($cost, $m3, 2)) : null;
