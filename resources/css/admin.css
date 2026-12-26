@@ -1419,6 +1419,12 @@
         order: 4;
     }
 
+    /* A first cell that is the row's name without being marked as one stays on the first line: the rule above sent
+       it down among the details, where "7 Dec 2026" broke over five lines on a phone. */
+    .ba-admin .ba-table-stack tr:has(td.ba-stack-key):not(:has(td.ba-stack-title, td[data-label="Customer"])) td:first-child:not(.ba-stack-key):not(.ba-stack-title):not(.ba-table-actions) {
+        order: 1;
+    }
+
     .ba-admin .ba-table-stack tr:has(td.ba-stack-key) td.ba-stack-title::before {
         content: none;
     }
