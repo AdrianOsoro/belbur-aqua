@@ -266,7 +266,6 @@ new class extends Component
             'rows' => $rows,
             'months' => $months,
             'periodLabel' => $period->format('F Y'),
-            'maxMonth' => BusinessDate::today()->format('Y-m'),
             'maxDate' => BusinessDate::today()->toDateString(),
             'correcting' => $this->correctingId ? SourceReading::with('meter')->find($this->correctingId) : null,
             'openingMeter' => $this->openingMeterId ? $meters->firstWhere('id', $this->openingMeterId) : null,
@@ -286,7 +285,7 @@ new class extends Component
     <form wire:submit="review" class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5">
         <div class="flex flex-wrap items-end gap-4">
             {{-- (Labelled inputs show their own errors; "period" is the service's check of the month.) --}}
-            <div class="w-44"><flux:input type="month" wire:model.live="month" label="Month" :max="$maxMonth" /><flux:error name="period" /></div>
+            <div class="w-44"><x-ui.month-select wire:model.live="month" :selected="$month" /><flux:error name="period" /></div>
             <div class="w-44"><flux:input type="date" wire:model="readOn" label="Date read" :max="$maxDate" /></div>
         </div>
 

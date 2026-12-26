@@ -78,7 +78,6 @@ new class extends Component
             'zones' => $balance->byZone($period),
             'lines' => $balance->lines($period),
             'bands' => $balance->usageBands($period),
-            'maxMonth' => BusinessDate::today()->format('Y-m'),
             'hasSourceMeters' => SourceMeter::query()->whereHas('readings')->exists(),
         ];
     }
@@ -222,7 +221,7 @@ new class extends Component
     <x-ui.page-header title="Water statistics" description="How much water was pumped, billed and lost, and how the money followed it. Figures come from the source meters and every customer's bills.">
         <x-slot:actions>
             <div class="flex flex-wrap items-end gap-2">
-                <div class="w-44"><flux:input type="month" wire:model.live="month" label="Month" :max="$maxMonth" /></div>
+                <x-ui.month-select wire:model.live="month" :selected="$month" />
                 <flux:button icon="arrow-up-circle" :href="route('readings.source')" wire:navigate>Source meters</flux:button>
             </div>
         </x-slot:actions>

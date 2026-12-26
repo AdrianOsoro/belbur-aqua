@@ -228,7 +228,7 @@ new class extends Component
         <flux:heading level="2" size="lg">For the accountant</flux:heading>
         <flux:text>A month's charges and receipts by day, as a spreadsheet: water billed, fees, adjustments, write-offs, refunds, money received by method (net of reversals) and cash banked.</flux:text>
         <div class="flex items-end gap-2">
-            <flux:input type="month" wire:model="journalMonth" label="Month" />
+            <x-ui.month-select wire:model="journalMonth" :selected="$journalMonth" />
             <flux:button icon="arrow-down-tray" wire:click="exportJournal">Download CSV</flux:button>
             @if (\App\Support\ReportXlsx::installed())
                 <flux:button icon="table-cells" wire:click="exportJournalExcel">Download Excel</flux:button>

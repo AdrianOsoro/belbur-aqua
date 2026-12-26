@@ -336,7 +336,7 @@ new class extends Component
     </section>
 
     <div class="flex flex-wrap items-end gap-2">
-        <flux:input type="month" wire:model.live="month" label="Month" />
+        <x-ui.month-select wire:model.live="month" :selected="$month" />
         <flux:button icon="arrow-down-tray" wire:click="exportCsv">Download CSV</flux:button>
         @if (\App\Support\ReportXlsx::installed())
             <flux:button icon="table-cells" wire:click="exportExcel">Download Excel</flux:button>

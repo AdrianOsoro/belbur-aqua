@@ -896,11 +896,10 @@ new class extends Component
 
     <div class="grid gap-4 sm:grid-cols-2">
         @if ($readingPurpose === 'BILLING')
-            {{-- A month picker: the billing period is always the first day of the month. --}}
-            <flux:input
-                type="month"
+            {{-- A list of months: the billing period is always the first day of the month. --}}
+            <x-ui.month-select
                 label="Billing month"
-                placeholder="YYYY-MM"
+                :selected="substr($billingPeriod, 0, 7)"
                 x-data
                 x-bind:value="$wire.billingPeriod ? $wire.billingPeriod.slice(0, 7) : ''"
                 x-on:change="$wire.billingPeriod = $event.target.value ? $event.target.value + '-01' : ''"

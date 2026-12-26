@@ -234,7 +234,7 @@ new #[Title('Expenses')] class extends Component
 
     <div class="flex flex-wrap items-end gap-2">
         <flux:button icon="chevron-left" wire:click="shift(-1)" aria-label="Previous month" />
-        <flux:input type="month" wire:model.live="month" label="Month" :max="BusinessDate::today()->format('Y-m')" class="w-48" />
+        <x-ui.month-select wire:model.live="month" :selected="$month" />
         @unless ($isCurrent)<flux:button icon="chevron-right" wire:click="shift(1)" aria-label="Next month" />@endunless
     </div>
 
