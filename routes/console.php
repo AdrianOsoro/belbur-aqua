@@ -948,9 +948,9 @@ Artisan::command('reconnections:advance', function (ReconnectionService $reconne
     return 0;
 })->purpose('Move paid-up reconnections on: request, approve and raise the field job');
 
-// Customers still due for disconnection some days after their warning go onto the field list, and nobody who was not
-// warned (owner, 26 Dec 2026): with warning texts switched off, or a phone that cannot be reached, an administrator
-// tells the customer and sends the job from the Disconnections page. A command of
+// Customers still due for disconnection some days after their warning go onto the field list. Being on it does not mean
+// they were notified (owner, 26 Dec 2026): a phone that is off, no number, or warning texts switched off keep nobody
+// off it, and the job says so. A command of
 // its own, after the 09:00 warnings: run before them, a "7 days after the warning" job came on day 8; and the
 // plan review must run before the warnings, or a broken plan's customer was warned a day late.
 Artisan::command('collections:field-list', function (CollectionsWorklist $worklist) {
@@ -960,12 +960,14 @@ Artisan::command('collections:field-list', function (CollectionsWorklist $workli
             $system = Staff::automatic();
             $sent = 0;
             foreach ($worklist->dueForDisconnection()->get() as $row) {
+                // Counted from the warning text; with warning texts switched off, from when the debt became due.
+                $from = $row->warned_at ?? (config('sms.send.disconnection_warning', true) ? $row->unreachable_at : $row->since);
                 // By business day, like the warning itself (to the minute, one sent in the evening came a day late).
-                $fromDay = $row->warned_at ? CarbonImmutable::parse((string) $row->warned_at, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->toDateString() : null;
+                $fromDay = $from ? CarbonImmutable::parse((string) $from, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->toDateString() : null;
                 if ($row->connection_id && $fromDay !== null && $fromDay <= BusinessDate::today()->subDays($days)->toDateString()) {
                     $job = app(WorkOrderService::class)->raise('disconnection:'.$row->connection_id, [
                         'type' => 'DISCONNECTION', 'connection_id' => (int) $row->connection_id,
-                        'title' => 'Disconnect for arrears (warned '.CarbonImmutable::parse((string) $row->warned_at, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->format('j M').')',
+                        'title' => 'Disconnect for arrears ('.($row->warned_at ? 'warned '.CarbonImmutable::parse((string) $row->warned_at, (string) config('app.timezone'))->setTimezone(BusinessDate::timezone())->format('j M') : ($row->unreachable_at ? 'the warning text could not reach them' : 'no warning text sent').', overdue since '.CarbonImmutable::parse($row->since)->format('j M')).')',
                         'description' => 'Added automatically: KES '.Decimal::format((string) $row->overdue).' overdue since '.CarbonImmutable::parse($row->since)->format('j M Y').'. Record the disconnection once the water is off.',
                     ], $system);
                     $job->wasRecentlyCreated && $sent++;

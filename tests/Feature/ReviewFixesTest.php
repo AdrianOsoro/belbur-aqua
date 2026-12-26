@@ -46,7 +46,7 @@ beforeEach(function () {
     $this->bill = Bill::create(['bill_number' => 'RF-B', 'connection_id' => $this->connection->id, 'meter_reading_id' => $reading->id, 'tariff_schedule_id' => $this->tariff->id,
         'billing_period' => '2026-09-01', 'previous_reading' => '0', 'current_reading' => '10', 'consumption' => '10', 'rate_per_m3' => '300',
         'consumption_charge' => '3000', 'standing_fee' => '0', 'total_charges' => '3000', 'due_date' => '2026-09-16', 'status' => 'UNPAID']);
-    $this->sendToField = fn () => Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id, true);
+    $this->sendToField = fn () => Livewire::test('admin.service-management.disconnections')->call('orderDisconnection', $this->connection->id);
     $this->openJobs = fn () => WorkOrder::query()->open()->where('type', 'DISCONNECTION')->count();
 });
 
@@ -155,7 +155,7 @@ it('records the status a connection had before it was closed', function () {
     expect($entry->changes['status'])->toBe(['ACTIVE', 'CLOSED']);
 });
 
-it('never puts a customer with no mobile number on the field list by itself: they were not warned', function () {
+it('starts the field countdown again for a customer with no mobile number when an old debt comes back', function () {
     config(['billing.collections.auto_field_after_days' => 7, 'sms.send.disconnection_warning' => true]);
     $this->customer->update(['phone' => null]);
     $this->artisan('sms:collections')->assertSuccessful();
@@ -179,7 +179,7 @@ it('never puts a customer with no mobile number on the field list by itself: the
     expect(WorkOrder::query()->count())->toBe(0);
     $this->travel(7)->days();
     $this->artisan('collections:field-list')->assertSuccessful();
-    expect(WorkOrder::query()->count())->toBe(0);
+    expect(WorkOrder::query()->where('type', 'DISCONNECTION')->open()->count())->toBe(1);
 });
 
 it('does not reopen a field job for a customer who paid or agreed a plan', function (string $how) {
@@ -209,7 +209,7 @@ it('does not count a customer already on the field list as added by Send ticked 
     expect(WorkOrder::query()->count())->toBe(1);
 });
 
-it('does not send a warning again every day to a phone that was off, nor send the crew: nobody was warned', function () {
+it('does not send a warning again every day to a phone that was off, and sends the crew a week later', function () {
     config(['billing.collections.auto_field_after_days' => 7, 'sms.send.disconnection_warning' => true]);
     $this->artisan('sms:collections')->assertSuccessful();
     $warning = SmsMessage::query()->where('kind', 'disconnection_warning')->sole();
@@ -223,7 +223,7 @@ it('does not send a warning again every day to a phone that was off, nor send th
     expect(SmsMessage::query()->where('kind', 'disconnection_warning')->count())->toBe(1)
         ->and($warning->fresh())->status->toBe(SmsMessage::FAILED)->created_at->equalTo($sentAt)->toBeTrue();
     $this->artisan('collections:field-list')->assertSuccessful();
-    expect(WorkOrder::query()->count())->toBe(0);
+    expect(WorkOrder::query()->where('type', 'DISCONNECTION')->open()->count())->toBe(1);
 });
 
 it('sends a reminder again only when it failed on our side, not when the phone was off', function (string $reason, bool $again) {
@@ -392,18 +392,26 @@ it('keeps counting a warning whose re-send failed, but not one the network repor
     expect($row->warned_at)->toBeNull()->and($row->unreachable_at)->not->toBeNull();
 });
 
-it('puts nobody on the disconnection list unwarned: not by itself with warning texts off, nor by hand without saying they were told', function () {
+it('still puts customers on the disconnection list while warning texts are off, by itself and by hand', function () {
     config(['billing.collections.auto_field_after_days' => 3, 'sms.send.disconnection_warning' => false]);
-    $this->travel(60)->days();
+    ($this->sendToField)();
+    expect(($this->openJobs)())->toBe(1);
+
+    WorkOrder::query()->delete();
+    $this->artisan('sms:collections')->assertSuccessful();
     $this->artisan('collections:field-list')->assertSuccessful();
-    expect(WorkOrder::query()->count())->toBe(0);
+    expect(WorkOrder::query()->sole()->title)->toContain('no warning text sent')
+        ->and(SmsMessage::query()->where('kind', 'disconnection_warning')->whereIn('status', [SmsMessage::QUEUED, SmsMessage::SENT])->count())->toBe(0);
+});
 
-    $page = Livewire::test('admin.service-management.disconnections')->assertSee('Told in person: send to field');
-    $page->call('orderDisconnection', $this->connection->id)->assertDispatched('toast', type: 'error');
-    $page->set('selected', [(string) $this->connection->id])->call('sendSelectedToField')
-        ->assertSet('successMessage', fn (string $m) => str_contains($m, 'has not been warned'));
-    expect(WorkOrder::query()->count())->toBe(0);
+it('switches warning texts on and off from the Disconnections page, for administrators only', function () {
+    config(['sms.send.disconnection_warning' => false]);
+    $page = Livewire::test('admin.service-management.disconnections')->assertSee('Warning texts are off.')
+        ->call('setWarningTexts', true)->assertSee('Warning texts are on.');
+    expect(Settings::saved()['sms.send.disconnection_warning'])->toBeTrue();
+    $page->call('setWarningTexts', false)->assertSee('Warning texts are off.');
+    expect(Settings::saved()['sms.send.disconnection_warning'])->toBeFalse();
 
-    $page->call('askToldInPerson', $this->connection->id)->assertSee('Has this customer been warned?')->call('sendToldInPerson');
-    expect(WorkOrder::query()->sole()->description)->toContain('Warned in person, confirmed by '.$this->admin->name);
+    $this->admin->update(['role' => 'METER_AGENT']);
+    $page->call('setWarningTexts', true)->assertForbidden();
 });

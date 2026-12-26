@@ -186,13 +186,6 @@ new class extends Component
         Flux::modal('confirm-bulk-disconnect')->close();
     }
 
-    /** The unwarned customer being asked about ("Told in person"). */
-    #[Locked]
-    public ?int $toldConnectionId = null;
-
-    #[Locked]
-    public string $toldName = '';
-
     #[Locked]
     public ?int $selectedConnectionId = null;
 
@@ -232,64 +225,53 @@ new class extends Component
     }
 
     /** Send someone to turn the water off: a job on the field list, closed when the disconnection is recorded. */
-    public function orderDisconnection(int $connectionId, bool $toldInPerson = false): void
+    public function orderDisconnection(int $connectionId): void
     {
         try {
-            $this->successMessage = $this->raiseDisconnectionJob($connectionId, toldInPerson: $toldInPerson);
+            $this->successMessage = $this->raiseDisconnectionJob($connectionId);
         } catch (ValidationException $e) {
             $this->successMessage = null;
             $this->dispatch('toast', message: collect($e->errors())->flatten()->first(), type: 'error');
         }
     }
 
-    /** Asked before an unwarned customer goes on the field list: have they been told? */
-    public function askToldInPerson(int $connectionId): void
-    {
-        $this->toldConnectionId = $connectionId;
-        $this->toldName = (string) Connection::query()->with('customer:id,name')->findOrFail($connectionId)->customer->name;
-        Flux::modal('confirm-told-in-person')->show();
-    }
-
-    public function sendToldInPerson(): void
-    {
-        if ($this->toldConnectionId !== null) {
-            $this->orderDisconnection($this->toldConnectionId, true);
-        }
-        $this->toldConnectionId = null;
-        Flux::modal('confirm-told-in-person')->close();
-    }
-
     /**
      * Raise the field job, checked again under the customer's lock: a page opened earlier may still list a customer
-     * who has since paid, agreed a plan or been put on hold (which cancel open jobs under the same lock). Nobody goes
-     * on the list without a warning (owner, 26 Dec 2026): a text that was sent, or the administrator saying they told them.
+     * who has since paid, agreed a plan or been put on hold (which cancel open jobs under the same lock).
      */
-    private function raiseDisconnectionJob(int $connectionId, ?bool &$created = null, bool $toldInPerson = false): string
+    private function raiseDisconnectionJob(int $connectionId, ?bool &$created = null): string
     {
-        return DB::transaction(function () use ($connectionId, &$created, $toldInPerson) {
+        return DB::transaction(function () use ($connectionId, &$created) {
             $connection = Connection::query()->with('customer')->find($connectionId);
             if ($connection === null || $connection->status !== 'ACTIVE') {
                 throw ValidationException::withMessages(['field' => ($connection->connection_number ?? 'This connection').' is no longer connected: nothing to send.']);
             }
             \App\Models\Customer::query()->lockForUpdate()->findOrFail($connection->customer_id);
-            $due = app(CollectionsWorklist::class)->dueForDisconnection([$connection->customer_id])->first();
-            if ($due === null) {
+            if (! app(CollectionsWorklist::class)->isDue($connection->customer_id)) {
                 throw ValidationException::withMessages(['field' => $connection->customer->name.' is no longer due for disconnection (paid, on a payment plan or on hold).']);
-            }
-            $onList = \App\Models\WorkOrder::query()->open()->where('type', 'DISCONNECTION')->where('connection_id', $connection->id)->exists();
-            if ($due->warned_at === null && ! $toldInPerson && ! $onList) {
-                throw ValidationException::withMessages(['field' => $connection->customer->name.' has not been warned. Tell them first, then choose "Told in person".']);
             }
             $order = app(\App\Services\WorkOrderService::class)->raise('disconnection:'.$connection->id, [
                 'type' => 'DISCONNECTION', 'connection_id' => $connection->id,
                 'title' => 'Disconnect '.$connection->connection_number.' for arrears',
-                'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.'
-                    .($due->warned_at === null ? ' Warned in person, confirmed by '.Auth::user()->name.' on '.\App\Support\BusinessDate::today()->format('j M Y').'.' : ''),
+                'description' => 'Balance KES '.\App\Support\Decimal::format(app(\App\Services\AccountService::class)->accountBalance($connection->customer)).'. Record the disconnection here once the water is off.',
             ], Auth::user());
             $created = $order->wasRecentlyCreated;
 
             return $order->number().($created ? ' is on' : ' was already on').' the field list for '.$connection->customer->name.'.';
         });
+    }
+
+    private function warningTextsOn(): bool
+    {
+        return (bool) config('sms.send.disconnection_warning', true);
+    }
+
+    /** Switch the warning texts to what the dialog said (not simply the other way: someone may have switched them since). */
+    public function setWarningTexts(bool $on): void
+    {
+        \App\Support\Settings::save(['sms.send.disconnection_warning' => $on], Auth::user());
+        Flux::modal('confirm-warning-texts')->close();
+        $this->dispatch('toast', message: 'Warning texts are '.($on ? 'on' : 'off').'.', type: 'success');
     }
 
     public function selectConnection(int $connectionId): void
@@ -425,6 +407,8 @@ new class extends Component
             ->find($this->selectedConnectionId);
 
         return [
+            'warningTextsOn' => $this->warningTextsOn(),
+            'fieldAfterDays' => (int) config('billing.collections.auto_field_after_days', 0),
             'connections' => $connections,
             'selectedConnection' => $selectedConnection,
             'due' => $worklist->paginate(10, notSentOnly: $this->dueFilter === 'unsent', whoToCallFirst: $this->dueOrder === 'priority' && $worklist->hasPriorities()),
@@ -484,7 +468,17 @@ new class extends Component
                     @endif
                 </div>
             @endif
-            <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" /> or more. Each is sent a warning text first; record the disconnection here only once water is actually turned off.</flux:text>
+            <flux:text class="mt-1">Water bills overdue more than {{ config('billing.collections.disconnect_after_days') }} days, adding up to <x-ui.money :amount="(string) config('billing.collections.disconnect_min_arrears')" /> or more. Record the disconnection here only once water is actually turned off.</flux:text>
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
+                <p class="min-w-0 flex-1 basis-64"><strong>Warning texts are {{ $warningTextsOn ? 'on' : 'off' }}.</strong>
+                    @if ($warningTextsOn)
+                        Each customer is texted a warning first{{ $fieldAfterDays > 0 ? ', and goes on the field list '.$fieldAfterDays.' '.Str::plural('day', $fieldAfterDays).' later if still unpaid' : '' }}.
+                    @else
+                        No warning is sent.{{ $fieldAfterDays > 0 ? ' Customers still go on the field list by themselves.' : '' }}
+                    @endif
+                </p>
+                <flux:button size="sm" x-on:click="$flux.modal('confirm-warning-texts').show()">{{ $warningTextsOn ? 'Switch off' : 'Switch on' }}</flux:button>
+            </div>
         </div>
         @if ($bulkResult)
             <x-ui.notice :variant="$bulkResult['failed'] === [] ? 'success' : 'warning'">
@@ -534,8 +528,6 @@ new class extends Component
                                 <td class="ba-table-actions">@if ($row->connection_id)
                                     @if (in_array($row->connection_id, $ordered, true))
                                         <span class="mr-2 text-xs text-zinc-500">On field list</span>
-                                    @elseif ($row->warned_at === null)
-                                        <flux:button size="sm" variant="ghost" wire:click="askToldInPerson({{ $row->connection_id }})">Told in person: send to field</flux:button>
                                     @else
                                         <flux:button size="sm" variant="ghost" wire:click="orderDisconnection({{ $row->connection_id }})">Send to field</flux:button>
                                     @endif
@@ -591,8 +583,12 @@ new class extends Component
              REVIEW / DISCONNECT
         ========================================================== --}}
 
-        <x-ui.confirm name="confirm-told-in-person" title="Has this customer been warned?" action="sendToldInPerson" confirmLabel="Yes, send to field">
-            <p>No warning text has reached <strong>{{ $toldName }}</strong>. Only continue if someone has told them that their water will be disconnected. The job will say that you confirmed it.</p>
+        <x-ui.confirm name="confirm-warning-texts" :title="$warningTextsOn ? 'Switch warning texts off?' : 'Switch warning texts on?'" :action="'setWarningTexts('.($warningTextsOn ? 'false' : 'true').')'" :confirmLabel="$warningTextsOn ? 'Switch off' : 'Switch on'">
+            @if ($warningTextsOn)
+                <p>Customers due for disconnection will no longer be texted first.{{ $fieldAfterDays > 0 ? ' They still go on the field list by themselves.' : '' }}</p>
+            @else
+                <p>Every customer due for disconnection will be texted a warning at 9:00 in the morning, including any already on this list.{{ $fieldAfterDays > 0 ? ' They go on the field list '.$fieldAfterDays.' '.Str::plural('day', $fieldAfterDays).' later if still unpaid, even if the text could not reach them.' : '' }}</p>
+            @endif
         </x-ui.confirm>
 
         <flux:modal name="confirm-bulk-disconnect" class="w-full max-w-lg">
