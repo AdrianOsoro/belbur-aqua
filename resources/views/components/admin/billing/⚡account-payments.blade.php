@@ -207,7 +207,7 @@ new class extends Component
         <section class="mt-8" aria-labelledby="earlier-fee-heading">
             <flux:heading level="3" id="earlier-fee-heading">Connection fee before the app</flux:heading>
             <flux:text class="mt-1">From the Google Sheet, to look back on. It is not part of the balance.</flux:text>
-            @include('admin.sheet-connection-fees', ['fees' => $connectionFees, 'named' => $connectionFees->count() > 1])
+            @include('admin.sheet-connection-fees', ['fees' => $connectionFees])
         </section>
     @endif
 

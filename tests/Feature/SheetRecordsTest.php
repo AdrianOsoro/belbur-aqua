@@ -110,7 +110,7 @@ it('shows them on the customer and on New connections', function () {
     Livewire::test('admin.billing.account-payments', ['customerId' => $this->alpha->id])->assertSeeInOrder(['Connection fee before the app', 'No date', '13,000.00']);
     Livewire::test('admin.billing.customer-messages', ['customerId' => $this->alpha->id])->assertSeeInOrder(['Before the app', '3 Dec 2026 09:11', 'Your bill is ready.']);
     Livewire::test('admin.customers.customer-overview', ['customerId' => $this->alpha->id])->assertSee('Water disconnected')->assertSee('Connection fee paid')->assertSee('Text sent');
-    Livewire::test('admin.service-management.new-service-fees')->assertSee('Before the app: 3 connection fees, KES 68,000.00 received')->assertSee('Nobody Here');
+    Livewire::test('admin.service-management.new-service-fees')->assertSeeInOrder(['Before the app: 3 connection fees', '68,000.00', 'received'])->assertSee('Nobody Here');
 });
 
 it('saves nothing when a saved bill or a customer cannot be found', function () {

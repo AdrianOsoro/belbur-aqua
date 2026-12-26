@@ -454,9 +454,9 @@ new class extends Component
     @if ($sheetFees->isNotEmpty())
         @php($sheetPaid = $sheetFees->flatMap->payments->reduce(fn (string $sum, $payment) => \App\Support\Decimal::add($sum, (string) $payment->amount), '0.00'))
         <details class="rounded-xl border border-line bg-white p-5">
-            <summary class="cursor-pointer font-medium text-ink">Before the app: {{ $sheetFees->count() }} connection fees, KES {{ \App\Support\Decimal::format($sheetPaid) }} received</summary>
+            <summary class="cursor-pointer font-medium text-ink">Before the app: {{ $sheetFees->count() }} connection fees, <x-ui.money :amount="$sheetPaid" /> received</summary>
             <flux:text class="mt-2">From the Google Sheet, to look back on. Nothing here is charged or owed in the app.</flux:text>
-            @include('admin.sheet-connection-fees', ['fees' => $sheetFees, 'named' => true])
+            @include('admin.sheet-connection-fees', ['fees' => $sheetFees])
         </details>
     @endif
 
