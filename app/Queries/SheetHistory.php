@@ -18,10 +18,13 @@ final class SheetHistory
 {
     public const LABEL = 'Before the app (Google Sheet)';
 
-    /** The Sheet's bills, as h, joined to their connection, as c; without any the app has a bill of its own for. */
+    /** A bill's connection for counting them; a customer with none in the app counts as one of their own. */
+    public const PLACE = 'COALESCE(h.connection_id, -h.customer_id) AS connection_id';
+
+    /** The Sheet's bills, as h, with their connection, as c (if any); without any the app has a bill of its own for. */
     public static function bills(): Builder
     {
-        return DB::table('sheet_bills as h')->join('connections as c', 'c.id', '=', 'h.connection_id')
+        return DB::table('sheet_bills as h')->leftJoin('connections as c', 'c.id', '=', 'h.connection_id')
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('bills as own')->whereColumn('own.connection_id', 'h.connection_id')
                 ->whereColumn('own.billing_period', 'h.billing_period')->where('own.status', '<>', BillStatus::Void->value));
     }

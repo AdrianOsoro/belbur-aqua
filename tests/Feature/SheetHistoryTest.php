@@ -128,6 +128,19 @@ it('uses the app\'s own bill where it has one for the same month', function () {
     expect($november['bills'])->toBe(2)->and($november['billed'])->toBe('1100.00'); // the app's 700, and Bravo's 400
 });
 
+it('keeps the bills of a customer who has no connection in the app', function () {
+    $customer = Customer::create(['customer_number' => 'H-3', 'legacy_customer_id' => '4210000000003', 'name' => 'Synthetic Charlie', 'status' => 'ACTIVE']);
+    $this->sheets['Readings_Bills'][] = ($this->bill)(4210000000003, '0', '2026-11', '2026-12-02', 12, 14, 250, 0, 250, 0);
+
+    expect(($this->import)()['problems'])->toBe([]);
+    $november = CarbonImmutable::parse('2026-11-01');
+    $water = app(WaterBalance::class)->withEarlier();
+    expect($water->billing($november, $november)[0])->toMatchArray(['bills' => 3, 'billed' => '1650.00'])
+        ->and($water->month($november))->toMatchArray(['billed' => '16.0000', 'connectionsBilled' => 3])
+        ->and(array_column($water->byZone($november), 'connections', 'zone'))->toBe(['Belbur' => 1, 'Gichobo' => 1, 'No zone' => 1])
+        ->and(collect(app(CustomerTimeline::class)->monthlyUse($customer))->where('billed', true)->pluck('consumption')->all())->toBe([2.0]);
+});
+
 it('shows a customer\'s months before the app on their page', function () {
     ($this->import)();
 

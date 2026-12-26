@@ -147,7 +147,7 @@ final class WaterBalance
             ->selectRaw('GREATEST(CAST(gs.month AS DATE), CAST(? AS DATE)) AS month, b.connection_id, r.is_estimated, b.months_covered > 1 AND CAST(gs.month AS DATE) > CAST(? AS DATE) AS shared, b.consumption / GREATEST(b.months_covered, 1) AS m3, c.zone', [$firstBilled, $firstBilled]);
         if ($this->earlier) {
             $shares->unionAll(SheetHistory::bills()->whereBetween('h.billing_period', [$from->toDateString(), $to->toDateString()])
-                ->selectRaw('h.billing_period AS month, h.connection_id, false AS is_estimated, false AS shared, h.consumption AS m3, c.zone'));
+                ->selectRaw('h.billing_period AS month, '.SheetHistory::PLACE.', false AS is_estimated, false AS shared, h.consumption AS m3, c.zone'));
         }
 
         return DB::query()->fromSub($shares, 's')
@@ -266,7 +266,7 @@ final class WaterBalance
             ->whereDate('bills.billing_period', $month)
             ->select('connections.zone', 'bills.consumption', 'bills.connection_id');
         if ($this->earlier) {
-            $bills->unionAll(SheetHistory::bills()->where('h.billing_period', $month)->select('c.zone', 'h.consumption', 'h.connection_id'));
+            $bills->unionAll(SheetHistory::bills()->where('h.billing_period', $month)->selectRaw('c.zone, h.consumption, '.SheetHistory::PLACE));
         }
 
         return array_values(DB::query()->fromSub($bills, 'b')

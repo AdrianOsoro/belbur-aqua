@@ -133,12 +133,13 @@ final class SheetHistoryImport
             $own = $customer === null ? null : $connections->get($customer);
             // The meter may have been renumbered since: a customer with one connection has only that place for it.
             $connection = $customer === null ? null : ($meters[$customer.'|'.$bill['meter']] ?? ($own?->count() === 1 ? (int) $own->first()->id : null));
-            if ($connection === null) {
-                $problems[] = "Bill {$bill['month']} of customer {$bill['customer']}: ".($customer === null ? 'no such customer in the app.' : 'no connection to put it on.');
+            // (A customer with none in the app, for want of a meter number, keeps the bill without one.)
+            if ($customer === null || ($connection === null && $own !== null)) {
+                $problems[] = "Bill {$bill['month']} of customer {$bill['customer']}: ".($customer === null ? 'no such customer in the app.' : 'it is not clear which of their connections it is for.');
 
                 continue;
             }
-            $key = $connection.'|'.$bill['month'];
+            $key = ($connection ?? 'customer '.$customer).'|'.$bill['month'];
             if (isset($bills[$key])) {
                 $problems[] = "Bill {$bill['month']} of customer {$bill['customer']}: a second bill for the same connection and month.";
 
