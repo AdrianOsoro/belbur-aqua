@@ -320,7 +320,7 @@ new class extends Component
                             <x-ui.meter-register size="sm" live="value" :live-align-with="\Illuminate\Support\Js::from((string) $row['baseline'])" />
                         </div>
                         <div x-show="used !== null" x-cloak aria-live="polite" class="space-y-2 text-sm">
-                            <span x-show="used >= 0" class="block text-zinc-700">Used this month: <strong class="tabular-nums" x-text="used.toLocaleString() + ' m³'"></strong></span>
+                            <span x-show="used >= 0" class="block text-zinc-700">Used this month: <strong class="tabular-nums" x-text="(used ?? 0).toLocaleString() + ' m³'"></strong></span>
                             {{-- Advice while typing; "Review readings" then checks the same things on the server. (Not beside a
                                  server message for this meter: the same warning showed twice.) --}}
                             @unless ($errors->has("values.{$code}"))
