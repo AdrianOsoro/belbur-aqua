@@ -527,6 +527,15 @@ new #[Title('Jobs')] class extends Component
                     </div>
                 @elseif ($selected->type === 'METER_FAULT' && $selected->customer_id && $selected->isOpen())
                     <flux:button size="sm" :href="route('admin.billing.accounts.show', ['customer' => $selected->customer_id, 'tab' => 'connections'])" wire:navigate>Replace meter</flux:button>
+                @elseif ($selected->isOpen() && $selected->type === 'METER_CHECK' && $selected->connection?->status === 'ACTIVE')
+                    {{-- Straight to this meter: the job said "record a reading on the reading page" and the customer had to be searched for. --}}
+                    <flux:button size="sm" variant="primary" :href="route('readings.record', ['connection' => $selected->connection_id])" wire:navigate>Record reading</flux:button>
+                @elseif ($selected->isOpen() && str_starts_with((string) $selected->source, 'read-round:'))
+                    <flux:button size="sm" variant="primary" :href="route('readings.record')" wire:navigate>Record readings</flux:button>
+                @elseif ($selected->isOpen() && $selected->customer_id && str_starts_with((string) $selected->source, 'health:duplicate_payment_reference:'))
+                    <flux:button size="sm" variant="primary" :href="route('admin.billing.accounts.show', ['customer' => $selected->customer_id, 'tab' => 'payments'])" wire:navigate>Open their payments</flux:button>
+                @elseif ($selected->isOpen() && str_starts_with((string) $selected->source, 'health:'))
+                    <flux:button size="sm" variant="primary" :href="route('admin.reports.data-health')" wire:navigate>Open Data health</flux:button>
                 @endif
 
                 @if ($selected->isOpen())
