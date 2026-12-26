@@ -12,6 +12,7 @@ use App\Queries\DataHealthReport;
 use App\Services\ApprovalService;
 use App\Support\Staff;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -46,6 +47,8 @@ new class extends Component
 
     public function mount(): void
     {
+        // Opened to see what is left: the records as they are now.
+        Cache::forget(DataHealthReport::REFRESHED);
         $this->scanId = DataHealthRun::query()->whereIn('status', [DataHealthRun::QUEUED, DataHealthRun::RUNNING])->value('id');
     }
 
@@ -208,7 +211,7 @@ new class extends Component
 @endphp
 
 <div class="space-y-6">
-    <x-ui.page-header title="Data health" description="Records someone should fix or confirm, checked every night.">
+    <x-ui.page-header title="Data health" description="Records someone should fix or confirm.">
         <x-slot:actions>
             <flux:button type="button" wire:click="rescan" icon="arrow-path" :disabled="$scan !== null">Re-run checks</flux:button>
         </x-slot:actions>
@@ -233,13 +236,13 @@ new class extends Component
             $stale = $run->finished_at !== null && $run->finished_at->lt(now()->subHours(36));
         @endphp
         <flux:text>
-            Last checked {{ $run->finished_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}
+            Up to date now · last full check {{ $run->finished_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}
             @if ($nightly && ! $stale) · runs again tonight at 02:00 @elseif (! $nightly) · the nightly check is switched off in Settings, Automation @endif
         </flux:text>
         @if ($nightly && $stale)
             <x-ui.notice variant="warning">
                 <strong>The nightly check has not run since {{ $run->finished_at->timezone(\App\Support\BusinessDate::timezone())->format('j M') }}.</strong>
-                These results are {{ (int) $run->finished_at->diffInDays(now()) }} days old, and the server's scheduled jobs (texts, reminders, backups) may have stopped too. Re-run the checks, and ask whoever looks after the server to check the scheduler.
+                The server's scheduled jobs (texts, reminders, backups) may have stopped too. Re-run the checks, and ask whoever looks after the server to check the scheduler.
                 <x-slot:actions><flux:button size="sm" wire:click="rescan" :disabled="$scan !== null">Re-run the checks</flux:button></x-slot:actions>
             </x-ui.notice>
         @endif

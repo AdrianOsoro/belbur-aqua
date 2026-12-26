@@ -4,26 +4,35 @@ namespace App\Queries;
 
 use App\Health\Check;
 use App\Health\DataHealth;
+use App\Health\DataHealthScanner;
 use App\Models\DataHealthFinding;
 use App\Models\DataHealthResult;
 use App\Models\DataHealthRun;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Reads the latest stored data health scan for the report page and the dashboard.
+ * Reads the latest data health scan for the report page, the dashboard and the menu, brought up to date with the
+ * records first (at most once a minute), so a problem solved elsewhere is not still listed.
  *
  * @phpstan-type CheckSummary array{check: Check, count: int, open: int, acknowledged: int, new: int, error: string|null}
  * @phpstan-type Summary array{run: DataHealthRun|null, checks: array<string, CheckSummary>, openIssues: int, newIssues: int, urgentIssues: int, acknowledged: int, integrityFailures: int, failedChecks: int}
  */
 final class DataHealthReport
 {
-    public function __construct(private DataHealth $health) {}
+    /** Cached for the minute after the stored scan was last brought up to date. */
+    public const REFRESHED = 'data-health-refreshed';
+
+    public function __construct(private DataHealth $health, private DataHealthScanner $scanner) {}
 
     /** @return Summary */
     public function summary(): array
     {
+        if (Cache::add(self::REFRESHED, true, 60)) {
+            $this->scanner->refresh();
+        }
         $run = DataHealthRun::latestFinished();
         $checks = [];
         $totals = ['openIssues' => 0, 'newIssues' => 0, 'urgentIssues' => 0, 'acknowledged' => 0, 'integrityFailures' => 0, 'failedChecks' => 0];

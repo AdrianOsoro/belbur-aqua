@@ -6,14 +6,18 @@ use App\Models\DataHealthFinding;
 use App\Models\DataHealthResult;
 use App\Models\DataHealthRun;
 use App\Models\User;
+use App\Services\UrgentJobs;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
  * Runs every data health check and stores the outcome, so the report opens instantly and can say
- * what is new since the previous scan. Read-only towards business data.
+ * what is new since the previous scan. Between scans the stored outcome is kept in step with the records
+ * (refresh). Read-only towards business data.
  */
 final class DataHealthScanner
 {
@@ -48,13 +52,10 @@ final class DataHealthScanner
         }
         $run->refresh();
         $previous = DataHealthRun::query()->where('status', DataHealthRun::FINISHED)->where('id', '<', $run->id)->latest('id')->first();
-        $limit = max(1, (int) config('data-health.stored_findings_per_check', 1000));
+        $limit = $this->limit();
 
-        // Every check reads the same moment (review item 16): one REPEATABLE READ transaction, so a payment made
-        // while the scan runs cannot leave one check counting it and the next not. Each check is its own savepoint,
-        // so one that fails does not abort the others. (Inside a transaction already, as in tests, the isolation
-        // level is the caller's.)
-        $scan = function () use ($run, $previous, $limit): void {
+        // Each check is its own savepoint, so one that fails does not abort the others.
+        $this->atOneMoment(function () use ($run, $previous, $limit): void {
             foreach ($this->health->all() as $key => $check) {
                 $started = hrtime(true);
                 try {
@@ -67,15 +68,7 @@ final class DataHealthScanner
                     ]);
                 }
             }
-        };
-        if (DB::transactionLevel() === 0) {
-            DB::transaction(function () use ($scan): void {
-                DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-                $scan();
-            });
-        } else {
-            $scan();
-        }
+        });
 
         $run->update(['status' => DataHealthRun::FINISHED, 'finished_at' => now()]);
         $this->prune();
@@ -83,14 +76,84 @@ final class DataHealthScanner
         return $run;
     }
 
-    private function scanCheck(DataHealthRun $run, ?DataHealthRun $previous, string $key, Check $check, int $limit, int $started): void
+    /**
+     * Bring the latest scan up to date with the records as they are now. 26 Dec 2026: the go-live checklist was
+     * finished in the afternoon and Data health went on listing six customers from its 08:05 scan. Only checks whose
+     * findings changed are written; first_seen_at is kept, so "new" still means since the last full scan.
+     */
+    public function refresh(): void
     {
-        $count = DB::query()->fromSub($check->query(), 'findings')->count();
-        $rows = $check->order(DB::query()->fromSub($check->query(), 'findings'))->limit($limit)->get();
-        $seen = $previous === null ? collect() : DataHealthFinding::query()->where('run_id', $previous->id)->where('check_key', $key)
-            ->whereIn('record_id', $rows->map(fn ($row): string => (string) $row->record_id)->all())
-            ->pluck('first_seen_at', 'record_id');
+        // One at a time: whoever comes meanwhile reads what is stored.
+        Cache::lock('data-health-refresh', 60)->get(function (): void {
+            $run = DataHealthRun::latestFinished();
+            if ($run === null) {
+                return;
+            }
+            $changed = false;
+            try {
+                $this->atOneMoment(function () use ($run, &$changed): void {
+                    foreach ($this->health->all() as $key => $check) {
+                        try {
+                            $changed = DB::transaction(fn (): bool => $this->refreshCheck($run, $key, $check)) || $changed;
+                        } catch (Throwable $exception) {
+                            // What was stored stays; the nightly scan says so if the check still cannot run.
+                            report($exception);
+                        }
+                    }
+                });
+                if ($changed) {
+                    app(UrgentJobs::class)->sync($run);
+                    Cache::forget('admin-navigation-badges');
+                }
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+        });
+    }
 
+    private function refreshCheck(DataHealthRun $run, string $key, Check $check): bool
+    {
+        $started = hrtime(true);
+        [$count, $rows] = $this->look($check);
+        $stored = DataHealthFinding::query()->where('run_id', $run->id)->where('check_key', $key)->orderBy('id')->get();
+        $result = DataHealthResult::query()->where('run_id', $run->id)->where('check_key', $key)->first();
+        $same = fn (\stdClass|DataHealthFinding $f): array => [(string) $f->record_id, $f->reference === null ? null : mb_substr((string) $f->reference, 0, 255), $f->customer_name, $f->details, $f->expected, $f->actual];
+        if ($result !== null && $result->error === null && $result->finding_count === $count && $rows->map($same)->all() === $stored->map($same)->all()) {
+            return false;
+        }
+
+        $seen = $stored->mapWithKeys(fn (DataHealthFinding $f): array => [(string) $f->record_id => $f->first_seen_at]);
+        DataHealthFinding::query()->where('run_id', $run->id)->where('check_key', $key)->delete();
+        $this->store($run, $key, $rows, $seen);
+        DataHealthResult::query()->updateOrCreate(['run_id' => $run->id, 'check_key' => $key], [
+            'finding_count' => $count, 'error' => null, 'duration_ms' => $this->elapsed($started),
+            'new_count' => DataHealthFinding::query()->where('run_id', $run->id)->where('check_key', $key)->where('first_seen_at', '>=', $run->started_at)->count(),
+        ]);
+
+        return true;
+    }
+
+    /** @return array{int, Collection<int, \stdClass>} how many the check finds, and the first of them */
+    private function look(Check $check): array
+    {
+        return [
+            DB::query()->fromSub($check->query(), 'findings')->count(),
+            $check->order(DB::query()->fromSub($check->query(), 'findings'))->limit($this->limit())->get(),
+        ];
+    }
+
+    private function limit(): int
+    {
+        return max(1, (int) config('data-health.stored_findings_per_check', 1000));
+    }
+
+    /**
+     * @param  Collection<int, \stdClass>  $rows
+     * @param  Collection<string, mixed>  $seen  when each record was first found
+     * @return int how many were not found before
+     */
+    private function store(DataHealthRun $run, string $key, Collection $rows, Collection $seen): int
+    {
         $now = Carbon::now();
         $new = 0;
         $insert = [];
@@ -108,6 +171,36 @@ final class DataHealthScanner
         foreach (array_chunk($insert, 500) as $chunk) {
             DataHealthFinding::query()->insert($chunk);
         }
+
+        return $new;
+    }
+
+    /**
+     * Every check reads the same moment (review item 16): one REPEATABLE READ transaction, so a payment made while
+     * the checks run cannot leave one counting it and the next not. (Inside a transaction already, as in tests, the
+     * isolation level is the caller's.)
+     */
+    private function atOneMoment(callable $work): void
+    {
+        if (DB::transactionLevel() !== 0) {
+            $work();
+
+            return;
+        }
+        DB::transaction(function () use ($work): void {
+            DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $work();
+        });
+    }
+
+    private function scanCheck(DataHealthRun $run, ?DataHealthRun $previous, string $key, Check $check, int $limit, int $started): void
+    {
+        [$count, $rows] = $this->look($check);
+        $seen = $previous === null ? collect() : DataHealthFinding::query()->where('run_id', $previous->id)->where('check_key', $key)
+            ->whereIn('record_id', $rows->map(fn ($row): string => (string) $row->record_id)->all())
+            ->pluck('first_seen_at', 'record_id');
+
+        $new = $this->store($run, $key, $rows, $seen);
         // The previous scan kept only its first findings: one not among them may simply not have been kept, so
         // "new" is at most how many more there are now (fixing a kept finding made an old one look new).
         $before = $previous === null ? null : DataHealthResult::query()->where('run_id', $previous->id)->where('check_key', $key)->value('finding_count');

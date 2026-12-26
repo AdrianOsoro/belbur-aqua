@@ -42,6 +42,18 @@ beforeEach(function () {
     $this->open = fn () => WorkOrder::query()->open()->where('source', 'like', 'health:%')->get();
 });
 
+it('closes the job as soon as Data health shows the problem gone, without waiting for the night', function () {
+    $meter = ($this->meter)('1');
+    ($this->pay)($meter, 'UJ-P1', 'QK7HX2LP9A');
+    $second = ($this->pay)($meter, 'UJ-P2', 'QK7HX2LP9A');
+    ($this->scan)();
+    $job = ($this->open)()->sole();
+
+    $second->forceFill(['reversed_at' => now(), 'reversed_by' => $this->admin->id, 'reversal_reason' => 'Entered twice'])->save();
+    app(DataHealthScanner::class)->refresh();
+    expect($job->fresh()->status)->toBe('DONE');
+});
+
 it('raises one urgent job for a payment entered twice, once, and closes it when it is put right', function () {
     $meter = ($this->meter)('1');
     ($this->pay)($meter, 'UJ-P1', 'QK7HX2LP9A');
