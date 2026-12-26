@@ -587,14 +587,14 @@ new class extends Component
             @if ($warningTextsOn)
                 <p>Customers due for disconnection will no longer be texted first.{{ $fieldAfterDays > 0 ? ' They still go on the field list by themselves.' : '' }}</p>
             @else
-                <p>Every customer due for disconnection will be texted a warning at 9:00 in the morning, including any already on this list.{{ $fieldAfterDays > 0 ? ' They go on the field list '.$fieldAfterDays.' '.Str::plural('day', $fieldAfterDays).' later if still unpaid, even if the text could not reach them.' : '' }}</p>
+                <p>Every customer due for disconnection will be texted a warning at 9:00 in the morning, including those already listed.{{ $fieldAfterDays > 0 ? ' They go on the field list '.$fieldAfterDays.' '.Str::plural('day', $fieldAfterDays).' later if still unpaid, even if the text could not reach them.' : '' }}</p>
             @endif
         </x-ui.confirm>
 
         <flux:modal name="confirm-bulk-disconnect" class="w-full max-w-lg">
             <form wire:submit="disconnectSelected" class="space-y-4">
                 <flux:heading level="2" size="lg">Disconnect {{ count($selected) }} {{ Str::plural('connection', count($selected)) }}?</flux:heading>
-                <flux:text>Record this only for connections whose water has actually been turned off. Each is recorded on its own; any that cannot be (for example, already disconnected) are listed afterwards and the rest still go through.</flux:text>
+                <flux:text>Only for connections whose water has actually been turned off. Any that cannot be recorded are listed afterwards; the rest still go through.</flux:text>
                 @if ($bulkRows->isNotEmpty())
                     <div class="ba-tablewrap max-h-56 overflow-y-auto rounded-lg border border-line">
                         <table class="ba-table ba-table-stack">

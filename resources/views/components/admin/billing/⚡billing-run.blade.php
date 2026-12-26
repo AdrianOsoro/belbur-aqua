@@ -388,7 +388,7 @@ new class extends Component
         @if ($missing->total() === 0)
             <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
         @else
-            <flux:text>Active connections with no billing reading for this month yet. Recording one issues its bill. A meter that cannot be read can be billed on an estimate (its recent average), clearly marked as estimated.</flux:text>
+            <flux:text>Not read yet this month. Recording a reading issues the bill. A meter that cannot be read can be billed on an estimate, marked as estimated.</flux:text>
             @if ($summary['status'] !== 'CLOSED' && ! $roundDone)
                 <x-ui.notice variant="info">{{ $roundNotice['estimate'] }}</x-ui.notice>
             @elseif ($summary['status'] !== 'CLOSED')
@@ -480,7 +480,7 @@ new class extends Component
                 <flux:heading level="2" id="bills-to-check" size="lg">Bills worth checking first · {{ $periodLabel }}</flux:heading>
                 <flux:button size="sm" icon="arrow-path" wire:click="reviewBills" wire:loading.attr="disabled" wire:target="reviewBills">Check again</flux:button>
             </div>
-            <flux:text>Each bill compared with the customer's own earlier bills and with similar customers in its zone, most money at stake first. A reason to look, not a mistake found: check the reading or charges before its text goes out.</flux:text>
+            <flux:text>Bills that look unusual, most money first. Not always mistakes: check the reading before the text goes out.</flux:text>
             @if ($review['last'] === null)
                 <flux:text>Not checked yet. Bills are checked each morning at 06:20 and after missing readings are estimated; press Check again to check now.</flux:text>
             @else
@@ -560,7 +560,7 @@ new class extends Component
             </x-ui.confirm>
         @else
             <flux:heading level="2" id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
-            <flux:text>After closing, no new bills can be issued for this month and readings that would change its bills cannot be corrected. Corrections then belong in an account adjustment in an open month.</flux:text>
+            <flux:text>After closing, no bill for this month can be added or changed, nor its reading corrected. Later corrections are made as account adjustments.</flux:text>
             @if (! $roundDone)
                 <x-ui.notice variant="info">{{ $roundNotice['close'] }}</x-ui.notice>
             @elseif ($summary['missing_readings'] > 0)

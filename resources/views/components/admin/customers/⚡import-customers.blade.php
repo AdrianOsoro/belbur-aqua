@@ -335,7 +335,7 @@ new class extends Component
         x-on:livewire-upload-cancel="uploading = false"
         class="space-y-4 rounded-xl border p-5">
         <flux:heading level="2" size="lg">1. Upload a file</flux:heading>
-        <flux:text>Upload the <strong>billing workbook</strong> (.xlsx) just as it is. Its Arrears column goes out of date, so each customer's opening balance is worked out from their bills and payments instead. A .csv using the template columns also works. Maximum {{ $maxUploadMiB }} MiB.</flux:text>
+        <flux:text>Upload the <strong>billing workbook</strong> (.xlsx) just as it is, or a .csv using the template columns. Opening balances are worked out from bills and payments, not the Arrears column. Maximum {{ $maxUploadMiB }} MiB.</flux:text>
         <flux:input type="file" wire:model="upload" accept=".xlsx,.csv" label="Customer workbook or CSV" />
         <div class="flex flex-wrap gap-3">
             <flux:button type="submit" variant="primary" x-bind:disabled="uploading" wire:loading.attr="disabled" wire:target="stage,upload">Upload and check</flux:button>
@@ -519,7 +519,7 @@ new class extends Component
     {{-- Step 3: where the work continues once customers are in --}}
     <section class="space-y-3 rounded-xl border p-5" aria-labelledby="import-next">
         <flux:heading level="2" id="import-next" size="lg">3. Confirm readings and balances</flux:heading>
-        <flux:text>Imported customers are billed from their opening meter reading, and their opening balance appears on their account only once confirmed. On the go-live checklist, type the balance total from step 2 and confirm everything that matches in one go; only the customers it lists need you one by one.</flux:text>
+        <flux:text>Opening balances count only once confirmed. On the go-live checklist, type the balance total from step 2 to confirm everything that matches at once; do the rest one by one.</flux:text>
         <flux:button :href="route('admin.customers.cutover')" wire:navigate icon="clipboard-document-check">Open the go-live checklist</flux:button>
     </section>
 

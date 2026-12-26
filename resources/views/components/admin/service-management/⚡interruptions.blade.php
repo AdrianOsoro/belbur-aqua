@@ -141,7 +141,7 @@ new #[Title('Interruptions')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Interruptions" description="Planned maintenance and outages: who loses water, and for how long. Customers in the affected zones are texted when you log it and when supply is back.">
+    <x-ui.page-header title="Interruptions" description="Planned maintenance and outages. Customers in the affected zones are texted when you log one and when supply is back.">
         <x-slot:actions>
             <flux:button variant="primary" icon="plus" wire:click="startNew">Log interruption</flux:button>
         </x-slot:actions>

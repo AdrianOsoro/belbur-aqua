@@ -94,7 +94,7 @@ new #[Title('Meters to replace first')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Meters to replace first" description="Every installed meter scored from 0 to 100 (higher: replace sooner) from what the app records about it: its age, faults reported on the walk list or as jobs, months it could not be read, a reading that stopped moving, use falling against its zone, repeated swapped-digit questions, and meter check jobs or billing queries. For the yearly meter budget; worked out each night.">
+    <x-ui.page-header title="Meters to replace first" description="Each meter scored from 0 to 100 on its age, faults and readings. Higher: replace sooner. Updated each night.">
         @if ((int) ($history->meters ?? 0) > 0)
             <x-slot:actions>
                 <flux:button size="sm" icon="arrow-down-tray" wire:click="download">Download CSV</flux:button>

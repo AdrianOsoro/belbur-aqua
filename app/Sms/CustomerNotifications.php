@@ -180,7 +180,7 @@ final class CustomerNotifications
             '{arrears}' => Decimal::format($arrears),
             '{total}' => Decimal::format($total),
             '{due}' => $bill->due_date->format('j M Y'),
-        ], nothingToPay: Decimal::compare($total, '0') <= 0);
+        ], nothingToPay: Decimal::compare($total, '0') <= 0, balance: $balance);
     }
 
     public function paymentReceived(Payment $payment): void
@@ -378,9 +378,9 @@ final class CustomerNotifications
      * @param  bool  $nothingToPay  leave out the sentence saying how to pay
      * @param  bool  $withLink  false once the link has been left out
      */
-    private function render(string $kind, Customer $customer, array $values, ?string $name = null, bool $nothingToPay = false, bool $withLink = true): string
+    private function render(string $kind, Customer $customer, array $values, ?string $name = null, bool $nothingToPay = false, bool $withLink = true, ?string $balance = null): string
     {
-        $balance = $this->accounts->accountBalance($customer);
+        $balance ??= $this->accounts->accountBalance($customer);
         $pay = PaymentInstructions::text($customer);
         $template = (string) config('sms.templates.'.$kind, '');
         // Nothing to pay (credit covers it): no "Pay by … to M-Pesa" under "TOTAL DUE KES 0.00".
@@ -426,7 +426,7 @@ final class CustomerNotifications
         if ($useLink) {
             // Only where it costs nothing: within 2 parts, and no more parts than the text without it (a 1-part receipt
             // stays 1 part), with nothing else ("Queries", the name) given up for it.
-            $without = $this->render($kind, $customer, $values, $name, $nothingToPay, withLink: false);
+            $without = $this->render($kind, $customer, $values, $name, $nothingToPay, withLink: false, balance: $balance);
             $parts = fn (string $body): int => MessageTemplate::parts(Messenger::plain($body, cut: false));
             $link = $fits($text) && $parts($text) <= $parts($without) ? $this->statementLinks->urlForText($customer) : null;
             if ($link === null) {
@@ -439,7 +439,7 @@ final class CustomerNotifications
         }
         if (! $fits($text) && $name === null) {
             // (Keeping "nothing to pay": dropping it brought "Pay by ... to M-Pesa" back under "TOTAL DUE KES 0.00".)
-            return $this->render($kind, $customer, $values, 'Customer', $nothingToPay, withLink: false);
+            return $this->render($kind, $customer, $values, 'Customer', $nothingToPay, withLink: false, balance: $balance);
         }
 
         return $text;

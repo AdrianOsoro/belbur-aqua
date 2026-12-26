@@ -78,7 +78,7 @@ new #[Title('Activity log')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Activity log" description="Who did what: customers, connections, meters, tariffs, fees, staff, settings, payment plans, reversed or moved payments, cash banked and texts sent again. Bills and reading corrections keep their own detailed history on each account." />
+    <x-ui.page-header title="Activity log" description="Who changed what, and when. Bills and reading corrections have their own history on each account." />
 
     <div class="flex flex-wrap items-end gap-4">
         <flux:input wire:model.live.debounce.300ms="search" label="Search" placeholder="Customer number, name, meter…" class="w-64" />

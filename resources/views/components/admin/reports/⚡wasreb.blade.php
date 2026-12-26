@@ -128,7 +128,7 @@ new #[Title('WASREB report')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="WASREB report" description="The yearly performance indicators WASREB, the water regulator, ranks providers on, worked out from the app for a financial year (1 July to 30 June), ready to copy into the return.">
+    <x-ui.page-header title="WASREB report" description="WASREB's yearly indicators for a financial year (1 July to 30 June), ready to copy into the return.">
         <x-slot:actions>
             <flux:button icon="arrow-down-tray" wire:click="exportCsv">Export CSV</flux:button>
             @if (\App\Support\ReportXlsx::installed())
@@ -227,7 +227,7 @@ new #[Title('WASREB report')] class extends Component
     <section class="ba-card space-y-4 p-5" aria-labelledby="categories-heading">
         <div>
             <flux:heading level="2" id="categories-heading" size="lg">How each expense counts</flux:heading>
-            <flux:text class="mt-1">WASREB's operation and maintenance (O&amp;M) costs are the running costs, staff costs included, without assets bought, loan repayments, depreciation or provisions. Mark the categories that are staff costs, and any that are not O&amp;M at all. This applies to every year.</flux:text>
+            <flux:text class="mt-1">Mark which categories are staff costs, and which are not running costs (O&amp;M): assets bought, loan repayments, depreciation or provisions. Applies to every year.</flux:text>
         </div>
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
@@ -261,7 +261,7 @@ new #[Title('WASREB report')] class extends Component
 
     <section class="space-y-2" aria-labelledby="sources-heading">
         <flux:heading level="2" id="sources-heading" size="lg">Sources</flux:heading>
-        <flux:text>Definitions, formulas and bands are WASREB's, from its IMPACT reports (the bands are the same in the last three). Bands are those for a small provider, under 5,000 connections. Where WASREB's own wording is unclear, the indicator says so.</flux:text>
+        <flux:text>Definitions, formulas and bands are from WASREB's IMPACT reports, for a provider with under 5,000 connections. Where WASREB's wording is unclear, the indicator says so.</flux:text>
         <ul class="list-disc space-y-1 pl-5 text-sm text-zinc-700">
             @foreach (\App\Queries\WasrebReport::SOURCES as $source)
                 <li class="break-words">{{ $source }}</li>

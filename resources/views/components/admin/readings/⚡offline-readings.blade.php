@@ -83,7 +83,7 @@ new #[Title('Readings from phones')] class extends Component
 ?>
 
 <div class="space-y-6">
-    <x-ui.page-header title="Readings from phones" description="Meter readings taken with no signal and sent later. Most are saved on arrival; these could not be, and each says why. Save one once it is checked, or set it aside." />
+    <x-ui.page-header title="Readings from phones" description="Readings taken with no signal that could not be saved on arrival. Each says why. Check it, then save it or set it aside." />
 
     <flux:radio.group wire:model.live="show" variant="segmented" label="Show">
         <flux:radio value="HELD" label="Waiting ({{ $heldCount }})" />

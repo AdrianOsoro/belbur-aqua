@@ -61,7 +61,7 @@ new #[Title('Money flow')] class extends Component
 @php use App\Support\Decimal; @endphp
 
 <div class="space-y-8">
-    <x-ui.page-header title="Money flow" description="Money that came in, what it was spent on, and what was kept. Money in is payments received, less any reversed; money out is the expenses recorded.">
+    <x-ui.page-header title="Money flow" description="Payments received (less any reversed), what was spent, and what was kept.">
         <x-slot:actions>
             <flux:button icon="printer" :href="route('admin.money-flow.print', $period->format('Y-m'))" target="_blank">Print</flux:button>
             <flux:button variant="primary" icon="plus" :href="route('admin.expenses.index')" wire:navigate>Record expense</flux:button>

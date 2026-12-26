@@ -347,8 +347,8 @@ new #[Title('Bill texts to approve')] class extends Component
 @endphp
 <div class="space-y-8">
     <x-ui.page-header title="Bill texts to approve" :description="$flaggedOnlyHeld
-        ? 'Bills that look unusual wait here (no photo of the meter, much higher or lower use than usual); the rest were texted when issued. Fix a wrong reading first (the text updates itself), then send the ones that are right.'
-        : 'No bill is texted until you have checked the reading behind it. Fix a wrong reading first (the text updates itself), then send one, the ones you tick, or all that look right.'">
+        ? 'Only unusual bills wait here; the rest were texted when issued. Fix a wrong reading first (the text updates itself), then send.'
+        : 'Nothing is texted until you send it. Check the reading, fix it if wrong (the text updates itself), then send.'">
         @if ($inView > 0)
             <x-slot:actions>
                 @if ($normal > 0)

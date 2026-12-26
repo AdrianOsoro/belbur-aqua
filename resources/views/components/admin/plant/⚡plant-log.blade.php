@@ -158,7 +158,7 @@ new #[Title('Plant log')] class extends Component
 
     <section class="space-y-2" aria-labelledby="costs-heading">
         <flux:heading level="2" id="costs-heading" size="lg">Running cost per cubic metre</flux:heading>
-        <flux:text>Electricity, fuel, chemicals and repairs each month, whether logged here or recorded on Expenses, divided by the water pumped (source meters) and the water billed to customers.</flux:text>
+        <flux:text>Electricity, fuel, chemicals and repairs, from here and Expenses, divided by the water pumped and the water billed.</flux:text>
         <div class="overflow-x-auto rounded-xl border bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Running cost per cubic metre, by month</caption>

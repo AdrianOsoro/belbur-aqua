@@ -495,7 +495,7 @@ new #[Title('M-Pesa payments')] class extends Component
     @if (! $import)
         <form wire:submit="readStatement" class="space-y-3 rounded-xl border p-5">
             <flux:heading level="2" size="lg">Upload a Paybill statement</flux:heading>
-            <flux:text>Download the statement of the collection account (KCB, or the M-Pesa portal) for the period and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Each payment is matched by the account reference the payer typed (e.g. 8104670#10427) or their phone number; the rest wait below with suggested customers. Payments already recorded are recognised and skipped. Nothing is recorded until you confirm.</flux:text>
+            <flux:text>Download the statement from KCB or the M-Pesa portal and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Payments are matched to customers and ones already recorded are skipped. Nothing is recorded until you confirm.</flux:text>
             <x-ui.paybill-choice />
             <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />
             <flux:button type="submit" variant="primary" icon="arrow-up-tray">Read statement</flux:button>
@@ -594,7 +594,7 @@ new #[Title('M-Pesa payments')] class extends Component
 
             @error('correctedAmount')<x-ui.notice variant="error">{{ $message }}</x-ui.notice>@enderror
         @endif
-        <flux:text>Payments whose account number matched no customer, payments held back, and matched payments not recorded yet. Choose the customer and, if they said what it is for, the charge.</flux:text>
+        <flux:text>Payments not recorded yet. Choose the customer and, if they said what it is for, the charge.</flux:text>
         @if ((int) ($waiting->n ?? 0) > 1)
             <x-ui.notice variant="info">
                 {{ number_format((int) $waiting->n) }} matched payments below are not recorded yet: <x-ui.money :amount="(string) $waiting->total" /> in all.

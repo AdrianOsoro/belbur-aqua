@@ -143,9 +143,12 @@ final class BillTextInbox
             ->when($riskFirst, fn (Builder $q) => $q->orderByRaw('inbox.review_rank NULLS LAST'))
             ->orderByRaw('inbox.zone_sort NULLS LAST')->orderBy('inbox.zone')->orderBy('inbox.connection_number')->orderBy('inbox.id');
         $page = $query->paginate($perPage, pageName: 'inboxPage');
-        $page->getCollection()->each(function (\stdClass $row) {
+        // The page's bills together: one at a time was about six lookups for each text.
+        $bills = Bill::query()->with(['connection.customer', 'meterReading.meterInstallation.meter'])
+            ->whereIntegerInRaw('id', $page->getCollection()->whereNull('edited_at')->pluck('bill_id')->all())->get()->keyBy('id');
+        $page->getCollection()->each(function (\stdClass $row) use ($bills) {
             $row->warning = $this->warning($row);
-            $row->body_now = $this->bodyAsSent($row);
+            $row->body_now = $this->bodyAsSent($row, $bills->get((int) $row->bill_id));
             $reasons = $row->review_reasons === null ? [] : json_decode((string) $row->review_reasons, true);
             $row->review_reasons = is_array($reasons) ? array_values(array_filter($reasons, 'is_array')) : [];
         });
@@ -157,13 +160,13 @@ final class BillTextInbox
      * The text as it would go out now: an unedited text is rebuilt with the account as it stands when sent, so
      * the stored one (from the day the bill was issued) showed arrears the customer had since paid.
      */
-    public function bodyAsSent(\stdClass $row): string
+    public function bodyAsSent(\stdClass $row, ?Bill $bill = null): string
     {
         if ($row->edited_at !== null) {
             return (string) $row->body;
         }
         try {
-            $bill = Bill::query()->find((int) $row->bill_id);
+            $bill ??= Bill::query()->find((int) $row->bill_id);
             if ($bill === null) {
                 return (string) $row->body;
             }
