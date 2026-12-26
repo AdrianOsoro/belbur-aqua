@@ -52,6 +52,7 @@ use App\Services\PaymentService;
 use App\Services\ReconnectionService;
 use App\Services\RecurringJobService;
 use App\Services\StatementLinks;
+use App\Services\UrgentJobs;
 use App\Services\WorkOrderService;
 use App\Sms\ConnectionCheck;
 use App\Sms\CustomerNotifications;
@@ -566,6 +567,7 @@ Artisan::command('data-health:scan', function (DataHealthScanner $scanner) {
     }
     Automation::run('data-health:scan', function () use ($scanner, $run) {
         $scanner->run($run);
+        app(UrgentJobs::class)->sync($run->refresh());
         $this->info($summary = 'Data health scan finished: '.$run->results()->sum('finding_count').' findings.');
 
         return $summary;
@@ -712,25 +714,41 @@ Artisan::command('billing:month-end', function (EstimationService $estimates, Bi
             $result = $estimates->estimateMissing($month, $system);
             $count = count($result['estimated']);
             // A meter that could not be estimated (the estimate limit, no history) must be read: a job each, so it is not
-            // forgotten until the next month-end. One per meter and month.
-            // Not one meter read for the month: the round was not done in the app, which is one job, not one a meter
-            // (149 of them would have been raised on 28 January 2027).
+            // forgotten. One a meter while it is open (not another each month), and once a month at most: closed by
+            // hand, it came back the next morning.
+            // Not one meter read for the month and most of them waiting: the round was not done in the app, which is
+            // one job, not one a meter (149 of them would have been raised on 28 January 2027).
             $roundDone = MeterReading::query()->where('reading_purpose', 'BILLING')->where('is_estimated', false)->whereDate('billing_period', $month->toDateString())->exists();
+            $unread = count($result['skipped']);
+            $wholeRound = ! $roundDone && $unread > 1 && $unread * 2 > Connection::query()->where('status', 'ACTIVE')->count();
+            // A month that was over before the customers were imported was billed in the Sheet: only a meter unread for
+            // months is asked for (on 28 December 2026 staff would have been told to read the meters for November).
+            $imported = DB::table('customer_import_results')->min('created_at');
+            $beforeApp = $imported !== null && CarbonImmutable::parse($month->addMonth()->toDateString(), BusinessDate::timezone())->lte(CarbonImmutable::parse((string) $imported, 'UTC'));
             $source = 'read-round:'.$month->format('Y-m');
-            // (Once a month: a job closed because the round was billed elsewhere is not raised again the next morning.)
-            if (! $roundDone && count($result['skipped']) > 1 && WorkOrder::query()->where('source', $source)->doesntExist()) {
+            if ($wholeRound && ! $beforeApp && WorkOrder::query()->where('source', $source)->doesntExist()) {
                 app(WorkOrderService::class)->raise($source, [
                     'type' => 'METER_CHECK', 'title' => 'Read the meters for '.$month->format('F'),
-                    'description' => 'No meter was read in the app for '.$month->format('F Y').', and '.count($result['skipped']).' could not be billed on estimates. Record the readings on the reading page. If that month was billed outside the app, close this job.',
+                    'description' => 'No meter was read in the app for '.$month->format('F Y').', and '.$unread.' could not be billed on estimates. Record the readings on the reading page. If that month was billed outside the app, close this job.',
                 ], $system);
             }
-            foreach ($roundDone || count($result['skipped']) === 1 ? $result['skipped'] : [] as $number => $why) {
-                if (($connection = Connection::query()->where('connection_number', $number)->first()) !== null) {
-                    app(WorkOrderService::class)->raise('read-required:'.$connection->id.':'.$month->format('Y-m'), [
-                        'type' => 'METER_CHECK', 'connection_id' => $connection->id, 'title' => 'Read this meter for '.$month->format('F'),
-                        'description' => 'It could not be billed on an estimate: '.$why.' Record a reading on the reading page.',
-                    ], $system);
+            foreach ($wholeRound && ! $beforeApp ? [] : $result['skipped'] as $number => $why) {
+                if (($connection = Connection::query()->where('connection_number', $number)->first()) === null) {
+                    continue;
                 }
+                $source = 'read-required:'.$connection->id.':'.$month->format('Y-m');
+                $lastRead = UrgentJobs::lastRead($connection->id);
+                if ($beforeApp && ! UrgentJobs::longUnread($lastRead)) {
+                    continue;
+                }
+                if (WorkOrder::query()->where('source', $source)->where(fn ($q) => $q->whereNull('outcome')->orWhere('outcome', '!=', UrgentJobs::READ))->exists() || WorkOrder::query()->open()->where('source', 'like', 'read-required:'.$connection->id.':%')->exists()) {
+                    continue;
+                }
+                app(WorkOrderService::class)->raise($source, [
+                    'type' => 'METER_CHECK', 'connection_id' => $connection->id,
+                    'title' => 'Read this meter'.($lastRead !== null ? ': last read '.$lastRead->format('j M Y') : ' for '.$month->format('F')),
+                    'description' => $month->format('F Y').' could not be billed on an estimate: '.$why.' Record a reading on the reading page; that closes this job.',
+                ], $system);
             }
             ActivityLog::record('estimated automatically', null, [], $month->format('F Y').': '.$count.' '.Str::plural('meter', $count).' billed on estimates automatically'
                 .($result['skipped'] ? '; '.count($result['skipped']).' left for a real reading' : '').'.');

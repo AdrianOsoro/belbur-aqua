@@ -235,6 +235,10 @@ class ReadingService
                 return null;
             }
 
+            if (! $reading->is_estimated) {
+                app(UrgentJobs::class)->meterRead((int) $installation->connection_id, $recordedBy);
+            }
+
             return $this->billingService->createBill($reading, $previousReading);
         });
     }

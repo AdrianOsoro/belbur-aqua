@@ -38,10 +38,14 @@ Conflicting active meter installations are no longer checked: database unique in
 - A finding remembers when it was **first seen** across consecutive scans; findings first seen in the latest scan are marked **New**.
 - A check that errors is shown as **Could not run**; it is never presented as clean.
 
+## Jobs for urgent problems
+
+After each scan, every **urgent** finding gets a job on the Jobs page (`App\Services\UrgentJobs`); review items do not. More than five from one check are one job, and all integrity problems together are one job for support. A connection that month-end already asked to be read gets no second job; that job turns urgent once the meter has gone three months without a reading. A job closes by itself when the finding is gone or marked as OK. One closed by hand is not raised again for the same finding.
+
 ## Mark as OK
 
 A data issue that is acceptable (a meter on order, a family sharing a phone) can be **marked as OK** with a reason. It stays hidden in later scans, with who decided and why, until someone chooses **Undo "OK"**. Integrity findings cannot be marked as OK.
 
 ## Review, not repair
 
-The checks only read business data; scans write only their own tables. A finding is evidence to investigate, not authorization to rewrite financial history. A clear report is not a complete audit: it does not prove customer details, tariffs, opening balances or recorded payments match outside records.
+The checks only read business data; scans write only their own tables, and jobs for urgent findings. A finding is evidence to investigate, not authorization to rewrite financial history. A clear report is not a complete audit: it does not prove customer details, tariffs, opening balances or recorded payments match outside records.

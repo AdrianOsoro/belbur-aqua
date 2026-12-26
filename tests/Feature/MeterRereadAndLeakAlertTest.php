@@ -70,6 +70,16 @@ it('sends a reading that looks wrong back to the meter agent, and records what t
     expect($row->reread)->toContain('Read again on');
 });
 
+it('does not send the agent back only because there is no photo', function () {
+    $installation = ($this->meter)('9', 40);
+    $month = Carbon::parse('2026-11-01');
+    $this->travelTo($month->copy()->addDays(5));
+    $bill = app(ReadingService::class)->record($installation, $month, $month->copy()->addDays(4), '50', $this->agent);
+
+    expect(WorkOrder::query()->where('source', 'like', 'reread:bill:%')->exists())->toBeFalse()
+        ->and(app(BillTextInbox::class)->reviewReason($bill))->toBe('no_photo'); // still said on Bill texts
+});
+
 it('says when the second look shows the bill reading was too high', function () {
     $installation = ($this->meter)('2', 70);
     $this->travel(1)->days();

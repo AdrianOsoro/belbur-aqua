@@ -19,6 +19,9 @@ return [
     // Months ahead (including this one) that must have a tariff.
     'tariff_months_ahead' => 1,
 
+    // Raise a job for each urgent finding after a scan, and close it when it is gone (App\Services\UrgentJobs).
+    'urgent_jobs' => true,
+
     // Findings stored per check per scan; the count is always complete.
     'stored_findings_per_check' => 1000,
 
