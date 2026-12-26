@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\DataHealthService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-15 09:00:00', 'Africa/Nairobi'));
@@ -61,6 +62,17 @@ it('flags an active metered connection with no bill in the last two completed mo
 
     expect(($this->found)('unbilled_connection'))->toBe(['ISS-CON-02', 'ISS-CON-03'])
         ->and(collect($this->health->findings('unbilled_connection')->items())->pluck('actual')->all())->toBe(['Last bill: Aug 2026', 'Never billed']);
+});
+
+it('does not call an imported customer unbilled for months the Sheet billed', function () {
+    // Fitted long ago, but the app's first bill starts from the opening reading taken in October.
+    $imported = ($this->metered)('01', ['legacy_customer_id' => '9100000001']);
+    $imported->update(['initial_reading_on' => '2026-10-02']);
+    expect(($this->found)('unbilled_connection'))->toBe([]);
+
+    // Two whole months after that reading with no bill: now it is missed.
+    $this->travelTo(Carbon::parse('2027-01-15 09:00:00', 'Africa/Nairobi'));
+    expect(($this->found)('unbilled_connection'))->toBe(['ISS-CON-01']);
 });
 
 it('flags this month or next when no tariff covers it', function () {
@@ -113,13 +125,25 @@ it('flags imported customers with go-live steps left', function () {
         ->and($this->health->findings('go_live_incomplete')->items()[0]->actual)->toBe('Opening reading not verified');
 });
 
-it('flags active customers sharing a phone number however it is written', function () {
+it('lists a shared phone number once, however it is written, with who has it', function () {
     ($this->metered)('01', ['phone' => '0712 345 678']);
     ($this->metered)('02', ['phone' => '+254712345678']);
     ($this->metered)('03', ['phone' => '0712345679']);
     ($this->metered)('04', ['phone' => '0712345678', 'status' => 'INACTIVE']);
 
-    expect(($this->found)('duplicate_customer_phone'))->toBe(['ISS-01 / 0712 345 678', 'ISS-02 / +254712345678']);
+    expect(($this->found)('duplicate_customer_phone'))->toBe(['0712 345 678'])
+        ->and($this->health->findings('duplicate_customer_phone')->items()[0]->actual)->toBe('Issue 01 (ISS-01), Issue 02 (ISS-02)');
+});
+
+it('leaves a shared phone to the same-person check when the pair is listed there, until a third customer has it', function () {
+    $first = ($this->metered)('01', ['phone' => '0712345678'])->connection->customer_id;
+    $second = ($this->metered)('02', ['phone' => '0712345678'])->connection->customer_id;
+    DB::table('likely_duplicate_customers')->insert(['customer_id' => $first, 'other_customer_id' => $second, 'confidence' => 'likely', 'reasons' => '["They have the same phone number."]', 'found_at' => now()]);
+    expect(($this->found)('duplicate_customer_phone'))->toBe([])
+        ->and(($this->found)('likely_duplicate_customers'))->toHaveCount(1);
+
+    ($this->metered)('03', ['phone' => '0712345678']);
+    expect(($this->found)('duplicate_customer_phone'))->toBe(['0712345678']);
 });
 
 it('flags active customers without a phone number', function () {
