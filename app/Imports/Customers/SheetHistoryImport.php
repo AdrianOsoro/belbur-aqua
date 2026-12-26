@@ -16,7 +16,7 @@ use RuntimeException;
  * CustomerID, and save() on the server puts them in sheet_bills and sheet_payments. Those tables are apart from the
  * accounts: no bill, payment, balance or text is made or changed. Saving again replaces what was there.
  *
- * @phpstan-type SheetBill array{customer: string, meter: string, month: string, billed_on: string, due_on: string|null, previous: string|null, current: string|null, used: string, water_charge: string, bill: string, left: string}
+ * @phpstan-type SheetBill array{customer: string, meter: string, month: string, billed_on: string, due_on: string|null, previous: string|null, current: string|null, used: string, water_charge: string, bill: string, left: string, arrears: string|null, total_due: string|null, paid: string|null}
  * @phpstan-type SheetPayment array{customer: string, paid_on: string, amount: string, reference: string|null, month: string|null, corrected: bool}
  */
 final class SheetHistoryImport
@@ -60,6 +60,7 @@ final class SheetHistoryImport
                 'due_on' => $this->date($row['DueDate'] ?? null), 'previous' => $this->number($row['PreviousReading'] ?? null, 4), 'current' => $this->number($row['CurrentReading'] ?? null, 4),
                 'used' => $this->number($row['Consumption'] ?? null, 4) ?? '0.0000', 'water_charge' => $this->number($row['ConsumptionCharge'] ?? null, 2) ?? $bill,
                 'bill' => $bill, 'left' => $left, // what the customer owed after this bill and its payments
+                'arrears' => $this->number($row['Arrears'] ?? null, 2), 'total_due' => $this->number($row['TotalDue'] ?? null, 2), 'paid' => $this->number($row['PaidAmount'] ?? null, 2), // as the Sheet shows them
             ];
         }
 
@@ -147,7 +148,8 @@ final class SheetHistoryImport
             }
             $bills[$key] = ['customer_id' => $customer, 'connection_id' => $connection, 'billing_period' => $bill['month'].'-01', 'billed_on' => $bill['billed_on'], 'due_on' => $bill['due_on'],
                 'previous_reading' => $bill['previous'], 'current_reading' => $bill['current'], 'consumption' => $bill['used'], 'consumption_charge' => $bill['water_charge'],
-                'total_charges' => $bill['bill'], 'unpaid' => '0.00', 'left' => $bill['left']];
+                'total_charges' => $bill['bill'], 'unpaid' => '0.00', 'left' => $bill['left'],
+                'arrears' => $bill['arrears'] ?? null, 'total_due' => $bill['total_due'] ?? null, 'paid_amount' => $bill['paid'] ?? null];
         }
         $bills = self::withUnpaid(array_values($bills));
 

@@ -30,7 +30,7 @@ final class CustomerDataReset
      * work_orders: one with no customer or connection (plant work) stays.
      */
     public const CLEARED = [
-        'sheet_bills', 'sheet_payments',
+        'sheet_bills', 'sheet_payments', 'sheet_connection_fee_payments', 'sheet_connection_fees', 'sheet_messages', 'sheet_events',
         'allocation_check_findings', 'payment_allocation_adjustments', 'payment_allocation_operations', 'payment_allocations',
         'reconnection_approvals', 'approval_requests', 'service_fee_payments',
         'payment_many_fits', 'payment_suggestions', 'mpesa_prompts', 'mpesa_transactions', 'mpesa_imports',

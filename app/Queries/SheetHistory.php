@@ -53,4 +53,27 @@ final class SheetHistory
     {
         return DB::table('sheet_payments')->where('customer_id', $customerId)->orderByDesc('paid_on')->orderByDesc('id')->get();
     }
+
+    /** @return Collection<int, \stdClass> connection fee accounts, each with its payments, by name */
+    public static function connectionFees(?int $customerId = null): Collection
+    {
+        $fees = DB::table('sheet_connection_fees')->when($customerId !== null, fn ($query) => $query->where('customer_id', $customerId))->orderBy('name')->orderBy('id')->get();
+        $payments = DB::table('sheet_connection_fee_payments')->whereIn('sheet_connection_fee_id', $fees->pluck('id'))->orderBy('paid_on')->orderBy('id')->get()->groupBy('sheet_connection_fee_id');
+
+        return $fees->each(function (\stdClass $fee) use ($payments): void {
+            $fee->payments = $payments->get($fee->id) ?? collect();
+        });
+    }
+
+    /** @return Collection<int, \stdClass> texts the Sheet sent, newest first */
+    public static function messagesOf(int $customerId): Collection
+    {
+        return DB::table('sheet_messages')->where('customer_id', $customerId)->orderByDesc('sent_at')->orderByDesc('id')->get();
+    }
+
+    /** @return Collection<int, \stdClass> water turned off and on, and meters changed, newest first */
+    public static function eventsOf(int $customerId): Collection
+    {
+        return DB::table('sheet_events')->where('customer_id', $customerId)->orderByDesc('happened_on')->orderByDesc('id')->get();
+    }
 }

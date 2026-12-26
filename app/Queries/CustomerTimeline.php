@@ -76,6 +76,15 @@ final class CustomerTimeline
         SheetHistory::paymentsOf($customer->id)->take($limit)
             ->each(fn ($payment) => $events->push($this->event("sheet-payment-{$payment->id}", $this->dated($payment->paid_on, null),
                 'payment', 'banknotes', 'zinc', 'Payment received', ($payment->reference !== null ? $payment->reference.' · ' : '').SheetHistory::LABEL, (string) $payment->amount)));
+        SheetHistory::connectionFees($customer->id)->each(fn ($fee) => $fee->payments->whereNotNull('paid_on')->each(fn ($payment) => $events->push($this->event("sheet-fee-{$payment->id}", $this->dated($payment->paid_on, null),
+            'payment', 'banknotes', 'zinc', str_starts_with((string) $payment->amount, '-') ? 'Connection fee refunded' : 'Connection fee paid', ($payment->method !== null ? $payment->method.' · ' : '').SheetHistory::LABEL, ltrim((string) $payment->amount, '-')))));
+        SheetHistory::messagesOf($customer->id)->take($limit)
+            ->each(fn ($message) => $events->push($this->event("sheet-message-{$message->id}", CarbonImmutable::parse($message->sent_at, 'UTC')->setTimezone($tz),
+                'message', 'chat-bubble-left', 'zinc', 'Text sent · '.$message->kind.' · '.SheetHistory::LABEL, Str::limit((string) $message->body, 140))));
+        SheetHistory::eventsOf($customer->id)->take($limit)
+            ->each(fn ($event) => $events->push($this->event("sheet-event-{$event->id}", $this->dated($event->happened_on, null), 'change', 'arrow-path-rounded-square', 'zinc',
+                ['disconnected' => 'Water disconnected', 'reconnected' => 'Water reconnected', 'meter' => 'Meter replaced'][$event->kind] ?? ucfirst((string) $event->kind),
+                ($event->detail !== null ? $event->detail.' · ' : '').SheetHistory::LABEL)));
 
         DB::table('account_adjustments as a')->leftJoin('users as u', 'u.id', '=', 'a.created_by')->where('a.customer_id', $customer->id)
             ->latest('a.adjustment_date')->latest('a.id')->limit($limit)
