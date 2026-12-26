@@ -21,7 +21,6 @@ final class DataHealth
         Issues\StaffPatterns::class,
         Issues\EstimatedReading::class,
         Issues\MeterAccessProblem::class,
-        Issues\MonthNotClosed::class,
         Issues\GoLiveIncomplete::class,
         Issues\ConnectionWithoutMeter::class,
         Issues\SharedPhoneNumber::class,

@@ -166,7 +166,7 @@ These changes protect new operations. They do not automatically repair bills pre
 
 A meter that cannot be read can be billed on an estimate from **Billing run → Estimate** (one connection) or **Estimate all missing** (administrators only; never automatic). The estimate is the meter's average use over its last `billing.estimation.history_bills` (3) bills from **actual** readings, so estimates never feed later estimates, and a meter may be estimated at most `billing.estimation.max_consecutive` (2) months in a row. Meters with no actual bill yet cannot be estimated and stay listed for reading.
 
-An estimated reading is an ordinary BILLING reading with `is_estimated` and an `estimate_basis`; its bill is marked **ESTIMATED** on the billing run, the customer's bills, the printed bill (with an explanation for the customer), the reading screen, the dashboard and the *Meters last billed on an estimate* data health check.
+An estimated reading is an ordinary BILLING reading with `is_estimated` and an `estimate_basis`; its bill is marked **ESTIMATED** on the billing run, the customer's bills, the printed bill (with an explanation for the customer), the reading screen and the dashboard; a meter that cannot be estimated again is on the *Meters that must be read next* data health check.
 
 The next actual reading trues it up inside the same customer-locked transaction:
 - Actual **at or above** the estimate: the new bill charges the difference, so the total billed equals the water used.

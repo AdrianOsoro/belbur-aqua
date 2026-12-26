@@ -290,7 +290,8 @@ it('runs metadata, summaries and every findings query read-only without loading 
     $checks = $this->health->checks();
     expect($queries)->toBe([]);
     $counts = $this->health->summary();
-    expect(count($queries))->toBe(count($checks));
+    // One count each, and one more for unbilled_connection: it first counts whether the whole round was missed.
+    expect(count($queries))->toBe(count($checks) + 1);
     foreach ($queries as $query) {
         expect($query)->toStartWith('select count(*)');
     }

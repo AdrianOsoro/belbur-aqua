@@ -294,6 +294,34 @@ it('estimates unread meters and closes the finished month on its own, only when 
     expect(BillingPeriod::query()->whereDate('period', '2026-10-01')->where('status', 'CLOSED')->exists())->toBeTrue();
 });
 
+it('raises one job when a month was not read in the app at all, and one a meter when only some were missed', function () {
+    $this->travelTo(Carbon::parse('2026-11-28 09:00:00', 'Africa/Nairobi')); // October's round ended on 25 Nov
+    $tariff = TariffSchedule::create(['name' => 'T', 'effective_from' => '2026-01-01', 'standing_fee' => 0, 'due_days' => 15, 'created_by' => $this->admin->id]);
+    $tariff->brackets()->create(['min_consumption' => 0, 'max_consumption' => null, 'rate_per_m3' => 100]);
+    config(['billing.estimation.auto_after_days' => 2, 'billing.auto_close_after_days' => 0]);
+    $installations = collect([1, 2, 3])->map(function (int $n) {
+        $customer = Customer::create(['customer_number' => "R-{$n}", 'name' => "Round {$n}", 'status' => 'ACTIVE']);
+        $connection = Connection::create(['connection_number' => "CON-R-{$n}", 'customer_id' => $customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-10-01']);
+
+        return MeterInstallation::create(['connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => "R-M-{$n}", 'status' => 'INSTALLED'])->id, 'installed_at' => '2026-10-01', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
+    });
+
+    Artisan::call('billing:month-end');
+    $job = WorkOrder::query()->sole();
+    expect($job->title)->toBe('Read the meters for October')->and($job->description)->toContain('3 could not be billed');
+
+    // Closed because the month was billed elsewhere: not raised again the next morning.
+    $job->update(['status' => 'DONE', 'completed_at' => now()]);
+    Artisan::call('billing:month-end');
+    expect(WorkOrder::query()->count())->toBe(1);
+
+    // One meter read: the round was done, so the two missed get a job each.
+    app(ReadingService::class)->record($installations[0], Carbon::parse('2026-10-01'), Carbon::parse('2026-11-02'), '5', $this->admin);
+    Artisan::call('billing:month-end');
+    expect(WorkOrder::query()->open()->pluck('source')->all())->toEqualCanonicalizing([
+        'read-required:'.$installations[1]->connection_id.':2026-10', 'read-required:'.$installations[2]->connection_id.':2026-10']);
+});
+
 it('logs each automation run, and reports one that failed', function () {
     expect(Automation::run('jobs:recurring', fn () => 'Repeating jobs raised: 0.'))->toBe('Repeating jobs raised: 0.')
         ->and(Automation::lastRun('jobs:recurring')->summary)->toBe('Repeating jobs raised: 0.')

@@ -1,6 +1,6 @@
 <?php
 
-use App\Models\BillingPeriod;
+use App\Health\DataHealth;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\CutoverEvent;
@@ -12,6 +12,7 @@ use App\Models\ServiceFee;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Services\DataHealthService;
+use App\Services\EstimationService;
 use App\Services\ReadingService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -99,17 +100,35 @@ it('flags a meter whose last three bills used no water', function () {
     expect(($this->found)('zero_consumption'))->toBe(['ISS-CON-01 / meter ISS-M-01']);
 });
 
-it('flags finished months still open once the grace period is over', function () {
-    ($this->billMonths)(($this->metered)('01'), [5, 5, 5, 5, 5]); // June to October
-    BillingPeriod::query()->updateOrCreate(['period' => '2026-07-01'], ['status' => 'CLOSED']); // a month's row is made when it is closed
+it('lists a meter estimated for as long as allowed, until it is read', function () {
+    $installation = ($this->metered)('01');
+    ($this->billMonths)($installation, [5, 5, 5]); // June to August
+    $estimates = app(EstimationService::class);
+    $estimates->estimate($installation->connection, Carbon::parse('2026-09-01'), $this->admin);
+    expect(($this->found)('estimated_reading'))->toBe([]);
 
-    // October is read until 25 November (the reading day): it is late to close only 10 days after that.
-    expect(($this->found)('open_past_month'))->toBe(['June 2026', 'August 2026', 'September 2026']);
+    $estimates->estimate($installation->connection, Carbon::parse('2026-10-01'), $this->admin);
+    expect(($this->found)('estimated_reading'))->toBe(['ISS-CON-01 / Oct 2026'])
+        ->and($this->health->findings('estimated_reading')->items()[0]->actual)->toBe('2 months estimated in a row');
 
-    $this->travelTo(Carbon::parse('2026-12-04 09:00:00', 'Africa/Nairobi'));
-    expect(($this->found)('open_past_month'))->toBe(['June 2026', 'August 2026', 'September 2026']);
-    $this->travelTo(Carbon::parse('2026-12-05 09:00:00', 'Africa/Nairobi'));
-    expect(($this->found)('open_past_month'))->toBe(['June 2026', 'August 2026', 'September 2026', 'October 2026']);
+    $this->travelTo(Carbon::parse('2026-12-02 09:00:00', 'Africa/Nairobi'));
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), Carbon::parse('2026-12-01'), '40', $this->admin);
+    expect(($this->found)('estimated_reading'))->toBe([]);
+});
+
+it('says once that a round was not billed, instead of naming every customer', function () {
+    $installations = collect(range(10, 21))->map(fn (int $n) => ($this->metered)((string) $n));
+    $finding = $this->health->findings('unbilled_connection')->items();
+
+    expect($finding)->toHaveCount(1)
+        ->and($finding[0]->record_id)->toBe('round:2026-10')
+        ->and($finding[0]->reference)->toBe('Up to October 2026')
+        ->and($finding[0]->actual)->toBe('12 active connections not billed')
+        ->and(app(DataHealth::class)->get('unbilled_connection')->link($finding[0]))->toBe(['label' => 'Billing run', 'url' => route('admin.billing.run', ['month' => '2026-10'])]);
+
+    // Exactly half billed: the rest were missed one by one, and each is named again.
+    $installations->take(6)->each(fn (MeterInstallation $installation) => ($this->billMonths)($installation, [5, 5, 5, 5, 5]));
+    expect(($this->found)('unbilled_connection'))->toHaveCount(6)->toContain('ISS-CON-16');
 });
 
 it('flags imported customers with go-live steps left', function () {

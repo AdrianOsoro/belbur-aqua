@@ -212,7 +212,7 @@ new class extends CustomerEditingComponent
                 <div class="inline-flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-3 py-1.5 text-sm text-accent-strong"
                     x-data="{ copied: false }">
                     <flux:icon name="device-phone-mobile" variant="micro" class="size-4" />
-                    <span>{{ $loop->first ? 'Pays to' : 'or to' }} <strong class="font-semibold">{{ $payTo }}</strong></span>
+                    <span>{{ $loop->first ? 'Pays to' : 'or to' }} <strong class="font-semibold wrap-anywhere">{{ $payTo }}</strong></span>
                     <button type="button" class="ba-tap text-xs font-medium underline"
                         x-on:click="navigator.clipboard?.writeText(@js($payTo)); copied = true; setTimeout(() => copied = false, 1500)"
                         x-text="copied ? 'Copied' : 'Copy'">Copy</button>

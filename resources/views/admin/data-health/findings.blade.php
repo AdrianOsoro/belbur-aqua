@@ -67,7 +67,7 @@
                                 <a class="ba-tap block underline" href="{{ $link['url'] }}" wire:navigate>{{ $link['label'] }}</a>
                             @endif
                             @if (($finding->customer_id ?? null) !== null && $check->audience() === \App\Health\Check::ISSUE)
-                                <a class="ba-tap block text-accent underline" href="{{ route('admin.jobs.index', ['new' => 1, 'customer' => $finding->customer_id, 'type' => in_array($check->key(), ['unusual_consumption', 'zero_consumption', 'estimated_reading', 'meter_access_problem'], true) ? 'METER_CHECK' : 'OTHER', 'title' => Str::limit($check->label().': '.$finding->reference, 190, '')]) }}" wire:navigate>Raise a job</a>
+                                <a class="ba-tap block text-accent underline" href="{{ route('admin.jobs.index', ['new' => 1, 'customer' => $finding->customer_id, 'type' => in_array($check->key(), ['reading_spike', 'zero_consumption', 'meter_patterns', 'estimated_reading', 'meter_access_problem'], true) ? 'METER_CHECK' : 'OTHER', 'title' => Str::limit($check->label().': '.$finding->reference, 190, '')]) }}" wire:navigate>Raise a job</a>
                             @endif
                             @if ($issue)
                                 @if ($finding->acknowledged_reason)

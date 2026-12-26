@@ -12,20 +12,19 @@ The page has two parts.
 | --- | --- | --- |
 | Same payment reference recorded twice | Urgent | Payments sharing a transaction reference (case and spaces ignored). Placeholders such as `M-PESA`, `cash` or `N/A` are ignored. |
 | Payment under a reversed or set-aside M-Pesa receipt | Urgent | Unreversed payments (any method) whose reference is an M-Pesa receipt that M-Pesa reversed, or that was marked "not a customer payment" on the M-Pesa page: no money may have been received. |
-| Active connections not billed | Urgent | Active, metered connections of active customers with no bill in the last `unbilled_months` completed months. |
+| Active connections not billed | Urgent | Active, metered connections of active customers with no bill in the last `unbilled_months` completed months, counted from the opening reading. When most have none (and at least 10), the round was not billed: one line for the month instead of one per customer. |
 | Months without a tariff | Urgent | This month or the next `tariff_months_ahead` months with no tariff schedule. |
 | Unusually high water use | Review | Bills in the last `recent_months` using at least `spike_factor` times the meter's average over its previous `spike_history` bills, and at least `spike_min_increase` m³ more. |
 | Meters showing no use | Review | Active meters whose last `zero_consumption_bills` bills all used no water. |
-| Finished months not closed | Review | Past months with bills that were never closed; the month just finished is allowed `close_grace_days`. |
 | Go-live steps not done | Review | Imported customers whose opening reading or balance is unconfirmed. |
 | Active connections without meters | Review | Active connections with no installed meter (valid while one is on order). |
 | Customers sharing a phone number | Review | Active customers whose numbers match on the last nine digits. |
 | Customers who may be the same person | Review | Pairs of active customers whose names, phones and connection addresses suggest one person entered twice, with the reasons (fuzzy-match, optional; refreshed hourly and at 01:40). |
 | Customers without a phone number | Review | Active customers with no phone. |
-| Meters last billed on an estimate | Review | Active meters whose latest bill used an estimated reading (see FINANCIAL-SAFETY.md, Estimated bills). |
+| Meters that must be read next | Review | Active meters estimated for as many months in a row as Settings allows (`billing.estimation.max_consecutive`): they cannot be estimated again. One ordinary estimate is not listed. |
 | Meters that cannot be read | Review | Active meters an agent reported broken or missing, or could not read in two of the last three months (reported with **Can't read this meter?** on Record reading). |
 
-Thresholds live in `config/data-health.php`.
+Thresholds live in `config/data-health.php`. Finished months waiting to be closed are on the overview and the billing run, not here.
 
 **System integrity** checks rules the software keeps itself: bills matching their readings and tariff, billing baselines, no over-allocation of bills, payments, reconnection fees, adjustments or new-service fees, payments and charges belonging to the same customer, and bill statuses, and unused payment credit sitting next to unpaid charges (*Credit not applied*; older accounts are settled with `php artisan payments:apply-credit`). A finding here is a software fault: do not edit the records by hand; export the findings and send them to support. While they all pass, this part is folded into one line.
 
