@@ -10,6 +10,7 @@ use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\Staff;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -19,6 +20,9 @@ use Illuminate\Validation\ValidationException;
  */
 class ExpenseService
 {
+    /** How many days apart two entries of the same cost can be and still look like one (a bill logged when paid). */
+    private const SAME_COST_DAYS = 7;
+
     /** @param  array{payee?: string|null, reference?: string|null, notes?: string|null}  $details */
     public function record(CarbonInterface $date, int $categoryId, string $amount, ?string $paidBy, array $details, User $actor): Expense
     {
@@ -69,6 +73,22 @@ class ExpenseService
             'spent_on' => $entry->logged_on->toDateString(), 'expense_category_id' => $category->id, 'amount' => $amount,
             'notes' => $entry->notes, 'plant_log_entry_id' => $entry->id, 'recorded_by' => $entry->recorded_by,
         ]);
+    }
+
+    /**
+     * Costs entered on the other page that this one may repeat: the same category and amount within a week. The
+     * same electricity bill typed in the plant log and on the Expenses page counted twice. Only a warning, never a
+     * refusal: two token purchases of the same amount in a week are normal.
+     *
+     * @return Collection<int, Expense>
+     */
+    public function onTheOtherPage(CarbonInterface $date, int $categoryId, string $amount, bool $enteringInPlantLog): Collection
+    {
+        return Expense::query()->standing()->with(['category:id,name', 'recorder:id,name'])
+            ->where('expense_category_id', $categoryId)->where('amount', $amount)
+            ->whereBetween('spent_on', [$date->copy()->subDays(self::SAME_COST_DAYS)->toDateString(), $date->copy()->addDays(self::SAME_COST_DAYS)->toDateString()])
+            ->when($enteringInPlantLog, fn ($query) => $query->whereNull('plant_log_entry_id'), fn ($query) => $query->whereNotNull('plant_log_entry_id'))
+            ->orderByDesc('spent_on')->orderByDesc('id')->limit(5)->get();
     }
 
     public function cancel(Expense $expense, string $reason, User $actor): Expense

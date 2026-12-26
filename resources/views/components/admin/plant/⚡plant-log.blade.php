@@ -1,13 +1,18 @@
 <?php
 
+use App\Models\Expense;
+use App\Models\ExpenseCategory;
 use App\Models\PlantLogEntry;
 use App\Models\SourceMeter;
+use App\Services\ExpenseService;
 use App\Services\PlantLogService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use Carbon\Carbon;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -30,6 +35,10 @@ new #[Title('Plant log')] class extends Component
 
     public string $notes = '';
 
+    /** @var list<int> expenses the cost being logged may repeat, waiting for the confirmation */
+    #[Locked]
+    public array $similarIds = [];
+
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
@@ -40,11 +49,45 @@ new #[Title('Plant log')] class extends Component
         $this->loggedOn = BusinessDate::today()->toDateString();
     }
 
-    public function save(PlantLogService $service): void
+    /** Log it, unless it is a cost that may already be on the Expenses page: then ask first. */
+    public function save(PlantLogService $service, ExpenseService $expenses): void
     {
         $this->validate(['loggedOn' => ['required', 'date'], 'value' => ['required', 'numeric', 'min:0']]);
+        $this->similarIds = $this->similarExpenses($expenses);
+        if ($this->similarIds !== []) {
+            Flux::modal('plant-cost-again')->show();
+
+            return;
+        }
+        $this->log($service);
+    }
+
+    /** The administrator has seen the similar expense and says this is another cost. */
+    public function logAnyway(PlantLogService $service): void
+    {
+        $this->validate(['loggedOn' => ['required', 'date'], 'value' => ['required', 'numeric', 'min:0']]);
+        $this->log($service);
+        Flux::modal('plant-cost-again')->close();
+    }
+
+    /** @return list<int> */
+    private function similarExpenses(ExpenseService $expenses): array
+    {
+        $category = ExpenseCategory::query()->where('plant_measure', $this->measure)->first();
+        // (A value it cannot read, such as 1e3, is left for the service to refuse with its own message.)
+        $amount = Decimal::fromMoneyInput($this->value);
+        if ($category === null || $amount === null) {
+            return [];
+        }
+
+        return array_values($expenses->onTheOtherPage(Carbon::parse($this->loggedOn), $category->id, $amount, enteringInPlantLog: true)
+            ->map(fn (Expense $expense): int => $expense->id)->all());
+    }
+
+    private function log(PlantLogService $service): void
+    {
         $entry = $service->record(Carbon::parse($this->loggedOn), $this->measure, (string) $this->value, Auth::user(), $this->sourceMeterId !== '' ? (int) $this->sourceMeterId : null, $this->notes);
-        $this->reset('value', 'notes');
+        $this->reset('value', 'notes', 'similarIds');
         $this->dispatch('toast', message: $entry->outOfRange() ? 'Logged. The result is out of range, so an urgent job was raised.' : 'Logged.', type: $entry->outOfRange() ? 'error' : 'success');
     }
 
@@ -56,6 +99,8 @@ new #[Title('Plant log')] class extends Component
         return [
             'entries' => \App\Support\Paging::within($this, fn () => PlantLogEntry::query()->with(['sourceMeter:id,name', 'recorder:id,name'])->whereIn('measure', $groups)->latest('logged_on')->latest('id')->paginate(25)),
             'costs' => $service->monthlyCosts(6),
+            'isCost' => (PlantLogEntry::definition($this->measure)['group'] ?? '') === 'cost',
+            'similar' => $this->similarIds === [] ? collect() : Expense::query()->with(['category:id,name', 'recorder:id,name'])->whereKey($this->similarIds)->orderByDesc('spent_on')->get(),
             'sources' => SourceMeter::query()->orderBy('sort_order')->get(['id', 'name']),
             'latestQuality' => collect(array_keys(array_filter(PlantLogEntry::MEASURES, fn ($m) => $m['group'] === 'quality')))
                 ->mapWithKeys(fn ($m) => [$m => PlantLogEntry::query()->where('measure', $m)->latest('logged_on')->latest('id')->first()]),
@@ -65,7 +110,15 @@ new #[Title('Plant log')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Plant log" description="Pump hours, electricity, chemicals, repairs and water tests. Running costs are compared with the water pumped and billed each month." />
+    <x-ui.page-header title="Plant log" description="How the water plant is running: pump hours, tank levels, electricity and chemicals used, water tests, and what each cubic metre costs." />
+
+    <x-ui.notice variant="info">
+        <strong>Enter each cost once.</strong> A plant cost logged here is added to Expenses for you. To keep who was paid and the receipt,
+        record it on Expenses instead: it still counts in the cost per cubic metre below. All other spending goes on Expenses.
+        <x-slot:actions>
+            <flux:button size="sm" icon="banknotes" :href="route('admin.expenses.index')" wire:navigate>Expenses</flux:button>
+        </x-slot:actions>
+    </x-ui.notice>
 
     <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Latest water tests">
         @foreach ($latestQuality as $measure => $entry)
@@ -81,7 +134,11 @@ new #[Title('Plant log')] class extends Component
     <form wire:submit="save" class="ba-card flex flex-wrap items-end gap-3 p-4">
         <flux:input type="date" wire:model="loggedOn" label="Date" :max="BusinessDate::today()->toDateString()" class="w-40" />
         <flux:select wire:model.live="measure" label="What" class="w-64">
-            @foreach (PlantLogEntry::MEASURES as $key => $def)<flux:select.option :value="$key">{{ $def['label'] }}{{ $def['unit'] ? ' ('.$def['unit'].')' : '' }}</flux:select.option>@endforeach
+            @foreach (['running' => 'Running the plant', 'quality' => 'Water tests', 'cost' => 'Costs (also added to Expenses)'] as $groupKey => $groupLabel)
+                <flux:select.group :label="$groupLabel">
+                    @foreach (array_filter(PlantLogEntry::MEASURES, fn ($m) => $m['group'] === $groupKey) as $key => $def)<flux:select.option :value="$key">{{ $def['label'] }}{{ $def['unit'] ? ' ('.$def['unit'].')' : '' }}</flux:select.option>@endforeach
+                </flux:select.group>
+            @endforeach
         </flux:select>
         <flux:input wire:model="value" type="number" step="0.0001" min="0" label="Value" class="w-32" />
         @if ($sources->isNotEmpty())
@@ -94,11 +151,14 @@ new #[Title('Plant log')] class extends Component
         <flux:button type="submit" variant="primary">Log</flux:button>
         {{-- (Value and date show their own messages at the field: repeated here, each refusal showed twice.) --}}
         <flux:error name="measure" />
+        @if ($isCost)
+            <p class="w-full text-sm text-zinc-600" role="status">This cost is also added to Expenses. If it is already recorded there, do not log it again.</p>
+        @endif
     </form>
 
     <section class="space-y-2" aria-labelledby="costs-heading">
         <flux:heading level="2" id="costs-heading" size="lg">Running cost per cubic metre</flux:heading>
-        <flux:text>Electricity, fuel, chemicals and repairs logged each month, divided by the water pumped (source meters) and the water billed to customers.</flux:text>
+        <flux:text>Electricity, fuel, chemicals and repairs each month, whether logged here or recorded on Expenses, divided by the water pumped (source meters) and the water billed to customers.</flux:text>
         <div class="overflow-x-auto rounded-xl border bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Running cost per cubic metre, by month</caption>
@@ -153,4 +213,12 @@ new #[Title('Plant log')] class extends Component
         </div>
         {{ $entries->links() }}
     </section>
+
+    <x-ui.confirm name="plant-cost-again" title="Is this already on Expenses?" action="logAnyway" confirmLabel="It is another cost, log it">
+        <p>The same amount was recorded on the Expenses page:</p>
+        @foreach ($similar as $other)
+            <p><strong>{{ $other->category->name }}</strong>: <x-ui.money :amount="(string) $other->amount" class="font-semibold" /> on {{ $other->spent_on->format('j M Y') }}@if ($other->payee), paid to {{ $other->payee }}@endif, by {{ $other->recorder?->name ?? 'an administrator' }}</p>
+        @endforeach
+        <p>If it is the same cost, go back: it already counts in the cost per cubic metre, and logging it again counts it twice.</p>
+    </x-ui.confirm>
 </div>

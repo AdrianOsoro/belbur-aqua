@@ -43,6 +43,10 @@ new #[Title('Expenses')] class extends Component
 
     public string $cancelReason = '';
 
+    /** @var list<int> plant log costs the expense being confirmed may repeat */
+    #[Locked]
+    public array $similarIds = [];
+
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
@@ -55,7 +59,7 @@ new #[Title('Expenses')] class extends Component
     }
 
     /** Check the form, then ask for confirmation: the dialog says what, to whom and how much. */
-    public function review(): void
+    public function review(ExpenseService $expenses): void
     {
         $this->validate([
             'spentOn' => ['required', 'date'],
@@ -76,6 +80,8 @@ new #[Title('Expenses')] class extends Component
 
             return;
         }
+        $this->similarIds = array_values($expenses->onTheOtherPage(Carbon::parse($this->spentOn), (int) $this->categoryId, $amount, enteringInPlantLog: false)
+            ->map(fn (Expense $expense): int => $expense->id)->all());
         Flux::modal('expense-record')->show();
     }
 
@@ -85,7 +91,7 @@ new #[Title('Expenses')] class extends Component
         $expense = $expenses->record(Carbon::parse($this->spentOn), (int) $this->categoryId, $this->amount, $this->paidBy,
             ['payee' => $this->payee, 'reference' => $this->reference, 'notes' => $this->notes], Auth::user());
         Flux::modal('expense-record')->close();
-        $this->reset('amount', 'payee', 'reference', 'notes');
+        $this->reset('amount', 'payee', 'reference', 'notes', 'similarIds');
         $this->month = $expense->spent_on->format('Y-m');
         $this->dispatch('toast', type: 'success', message: 'Recorded the '.$expense->category->name.' expense for '.$expense->spent_on->format('j M Y').'.');
     }
@@ -172,26 +178,44 @@ new #[Title('Expenses')] class extends Component
             'pendingAmount' => Decimal::fromMoneyInput($this->amount),
             'pendingCategory' => $category,
             'cancelling' => $cancelling,
+            'similar' => $this->similarIds === [] ? collect() : Expense::query()->with(['category:id,name', 'recorder:id,name'])->whereKey($this->similarIds)->orderByDesc('spent_on')->get(),
         ];
     }
 };
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Expenses" description="Money the business spends: electricity, fuel, chemicals, repairs and anything else. Costs logged in the plant log appear here too, so each is typed once.">
+    <x-ui.page-header title="Expenses" description="All the money the business spends, with who was paid and how.">
         <x-slot:actions>
             <flux:button icon="arrows-right-left" :href="route('admin.money-flow')" wire:navigate>Money flow</flux:button>
         </x-slot:actions>
     </x-ui.page-header>
+
+    <x-ui.notice variant="info">
+        <strong>Enter each cost once.</strong> A cost logged in the plant log is added here for you, marked “From the plant log”.
+        Pump hours, tank levels, electricity units and water tests go in the plant log.
+        <x-slot:actions>
+            <flux:button size="sm" icon="beaker" :href="route('admin.plant.index')" wire:navigate>Plant log</flux:button>
+        </x-slot:actions>
+    </x-ui.notice>
 
     <form wire:submit="review" class="ba-card space-y-4 p-5" aria-labelledby="record-heading">
         <flux:heading level="2" id="record-heading" size="lg">Record an expense</flux:heading>
         <div class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <flux:input type="date" wire:model="spentOn" label="Date" :max="BusinessDate::today()->toDateString()" />
             <flux:select wire:model="categoryId" label="Spent on" placeholder="Choose…">
-                @foreach ($categories->where('active', true) as $option)
-                    <flux:select.option :value="$option->id">{{ $option->name }}</flux:select.option>
-                @endforeach
+                <flux:select.group label="Water plant running costs">
+                    @foreach ($categories->where('active', true)->whereNotNull('plant_measure') as $option)
+                        <flux:select.option :value="$option->id">{{ $option->name }}</flux:select.option>
+                    @endforeach
+                </flux:select.group>
+                @if ($categories->where('active', true)->whereNull('plant_measure')->isNotEmpty())
+                    <flux:select.group label="Other spending">
+                        @foreach ($categories->where('active', true)->whereNull('plant_measure') as $option)
+                            <flux:select.option :value="$option->id">{{ $option->name }}</flux:select.option>
+                        @endforeach
+                    </flux:select.group>
+                @endif
             </flux:select>
             <flux:input wire:model="amount" label="Amount (KES)" inputmode="decimal" placeholder="12,000" />
             <flux:select wire:model="paidBy" label="Paid by" placeholder="Choose…">
@@ -277,7 +301,7 @@ new #[Title('Expenses')] class extends Component
     <section class="ba-card space-y-4 p-5" aria-labelledby="categories-heading">
         <div>
             <flux:heading level="2" id="categories-heading" size="lg">Categories</flux:heading>
-            <flux:text class="mt-1">The plant log's running costs are always here. Add your own, such as salaries, SMS or hosting. A hidden category keeps its past expenses.</flux:text>
+            <flux:text class="mt-1">The water plant's running costs are always here, and make up the cost per cubic metre in the plant log. Categories you add, such as salaries, motorcycle fuel or hosting, count in total spending only. A hidden category keeps its past expenses.</flux:text>
         </div>
         <form wire:submit="addCategory" class="flex flex-wrap items-end gap-2">
             <div class="w-72 max-w-full"><flux:input wire:model="newCategory" label="New category" placeholder="e.g. Salaries" /></div>
@@ -287,9 +311,9 @@ new #[Title('Expenses')] class extends Component
         <ul class="flex flex-wrap gap-2" aria-label="Categories">
             @foreach ($categories as $option)
                 <li @class(['inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm', 'border-accent-line bg-accent-soft text-zinc-900' => $option->active, 'border-line text-zinc-500' => ! $option->active])>
-                    <span>{{ $option->name }}@if ($option->plant_measure)<span class="sr-only"> (from the plant log)</span>@endif</span>
+                    <span>{{ $option->name }}@if ($option->plant_measure)<span class="text-zinc-600"> (plant running cost)</span>@endif</span>
                     @if ($option->plant_measure)
-                        <flux:icon name="beaker" variant="micro" class="size-4 text-zinc-400" title="Filled from the plant log" aria-hidden="true" />
+                        <flux:icon name="beaker" variant="micro" class="size-4 text-zinc-400" aria-hidden="true" />
                     @elseif ($option->active)
                         <button type="button" wire:click="setCategoryActive({{ $option->id }}, false)" class="ba-touch-link font-medium text-accent hover:underline">Hide<span class="sr-only"> {{ $option->name }}</span></button>
                     @else
@@ -307,6 +331,15 @@ new #[Title('Expenses')] class extends Component
             on {{ $spentOn ? \Carbon\Carbon::parse($spentOn)->format('j M Y') : '' }},
             paid by {{ Expense::paidByLabel($paidBy ?: null) }}@if (filled($payee)) to {{ $payee }}@endif.
         </p>
+        @if ($similar->isNotEmpty())
+            <x-ui.notice variant="warning">
+                <p class="font-semibold">Check: this may already be recorded from the plant log.</p>
+                @foreach ($similar as $other)
+                    <p>{{ $other->category->name }}, <x-ui.money :amount="(string) $other->amount" /> on {{ $other->spent_on->format('j M Y') }}, by {{ $other->recorder?->name ?? 'an administrator' }}</p>
+                @endforeach
+                <p>If it is the same cost, go back: recording it again counts it twice.</p>
+            </x-ui.notice>
+        @endif
         <p>It counts as money out on the Money flow page.</p>
     </x-ui.confirm>
 
