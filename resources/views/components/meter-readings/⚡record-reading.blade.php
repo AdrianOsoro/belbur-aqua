@@ -40,6 +40,9 @@ new class extends Component
     public string $readingDate = '';
     public ?string $successMessage = null;
 
+    /** The last meter on the round was just read. */
+    public bool $roundFinished = false;
+
     /** What was just done, shown above the search list once the meter's form has closed. */
     public ?string $listMessage = null;
     public string $readingPurpose = 'BILLING';
@@ -94,6 +97,12 @@ new class extends Component
         $billingPeriod = $this->queryDate($query['billingPeriod'] ?? null);
         if ($billingPeriod !== null) {
             $this->billingPeriod = Carbon::parse($billingPeriod)->startOfMonth()->toDateString();
+        }
+
+        // Opened from its job: a meter to read again is a check here too, not a second bill. (Not from the billing run,
+        // which names the month: that meter has no bill for it.)
+        if ($this->selectedConnectionId !== null && $readingDate === null && $billingPeriod === null) {
+            $this->readAgainIfAsked($this->selectedConnectionId);
         }
 
         $currentReading = $query['currentReading'] ?? null;
@@ -170,6 +179,7 @@ new class extends Component
         $this->swapPrompt = null;
         $this->photo = null;
         $this->successMessage = null;
+        $this->roundFinished = false;
         $this->listMessage = null;
         $this->billNumber = null;
         // Agents open active connections only (ConnectionSearch::forReading): anything else is not found.
@@ -180,7 +190,15 @@ new class extends Component
         $this->currentReading = '';
         $this->operationalContext = '';
         $this->notes = '';
-        // Sent back because its bill's reading looked wrong: read the dial again, as a check (no new bill).
+        $this->readAgainIfAsked($connectionId);
+        // Back up to the form with the reading box ready: after saving at the bottom of a long page, the
+        // next meter opened with the screen still scrolled down at the recent readings.
+        $this->dispatch('reading-form-opened');
+    }
+
+    /** Sent back because its bill's reading looked wrong: read the dial again, as a check (no new bill). */
+    private function readAgainIfAsked(int $connectionId): void
+    {
         $reread = app(\App\Services\MeterRereadService::class)->openFor($connectionId);
         $this->rereadJobId = $reread?->id;
         $this->rereadNote = $reread?->description;
@@ -188,9 +206,6 @@ new class extends Component
             $this->readingPurpose = 'MONITORING';
             $this->readingDate = \App\Support\BusinessDate::today()->toDateString();
         }
-        // Back up to the form with the reading box ready: after saving at the bottom of a long page, the
-        // next meter opened with the screen still scrolled down at the recent readings.
-        $this->dispatch('reading-form-opened');
     }
 
     public function clearSelection(): void
@@ -199,6 +214,7 @@ new class extends Component
         $this->confirmHighUse = false;
         $this->photo = null;
         $this->successMessage = null;
+        $this->roundFinished = false;
         $this->billNumber = null;
         $this->selectedConnectionId = null;
         $this->selectedInstallationId = null;
@@ -270,6 +286,7 @@ new class extends Component
     private function saveReading(ReadingService $readingService, ?int $confirmedReadingId = null): void
     {
         $this->successMessage = null;
+        $this->roundFinished = false;
         $this->billNumber = null;
         $this->resetValidation();
         $this->applyAgentDefaults();
@@ -376,6 +393,7 @@ new class extends Component
             } elseif ($walk !== []) {
                 // That was the last meter on the round: keep its bill on screen and say so.
                 $this->successMessage = $saved.' All done: every meter on the list is read.';
+                $this->roundFinished = true;
                 $this->dispatch('toast', message: 'All done: every meter on the list is read.', type: 'success');
             } else {
                 $this->successMessage = $saved;
@@ -847,6 +865,10 @@ new class extends Component
             {{ $successMessage }}
             @if ($billNumber && Gate::allows('manage'))
                 <a class="ml-2 font-medium underline" href="{{ route('admin.billing.accounts.show', ['customer' => $selectedConnection->customer_id, 'tab' => 'bills']) }}" wire:navigate>View bill in customer account</a>
+            @endif
+            {{-- The round is done: the next step is the bills. --}}
+            @if ($roundFinished && Gate::allows('manage'))
+                <a class="ml-2 font-medium underline" href="{{ route('admin.messages.bills') }}" wire:navigate>Check and send the bills</a>
             @endif
         </x-ui.notice>
     @endif
