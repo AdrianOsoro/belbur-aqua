@@ -33,6 +33,8 @@ final class UrgentJobs
     /** A meter without an actual reading for this long is urgent. */
     public const UNREAD_MONTHS = 3;
 
+    private const OFF = 'The connection is no longer active.';
+
     /** The outcome of a reading job closed by the reading. (Reversed later, the meter is asked for again.) */
     public const READ = 'The meter was read.';
 
@@ -96,6 +98,13 @@ final class UrgentJobs
             ->each(fn (WorkOrder $job) => $this->close($job, 'DONE', self::READ, $actor));
     }
 
+    /** The water is off, or the connection closed: nobody is to read its meter for a bill (it waited for the nightly check). */
+    public function connectionOff(int $connectionId, User $actor): void
+    {
+        WorkOrder::query()->open()->where('source', 'like', 'read-required:'.$connectionId.':%')->get()
+            ->each(fn (WorkOrder $job) => $this->close($job, 'CANCELLED', self::OFF, $actor));
+    }
+
     /** When the connection's meter was last actually read for billing; its starting reading when never. */
     public static function lastRead(int $connectionId): ?CarbonImmutable
     {
@@ -156,7 +165,7 @@ final class UrgentJobs
     {
         WorkOrder::query()->open()->where('source', 'like', 'read-required:%')
             ->whereIn('connection_id', Connection::query()->where('status', '!=', 'ACTIVE')->select('id'))->get()
-            ->each(fn (WorkOrder $job) => $this->close($job, 'CANCELLED', 'The connection is no longer active.', $system));
+            ->each(fn (WorkOrder $job) => $this->close($job, 'CANCELLED', self::OFF, $system));
         WorkOrder::query()->open()->where('source', 'like', 'read-round:%')->get()
             ->filter(fn (WorkOrder $job): bool => $this->billingRun->missingConnectionIds(CarbonImmutable::parse(Str::after((string) $job->source, 'read-round:').'-01')) === [])
             ->each(fn (WorkOrder $job) => $this->close($job, 'DONE', 'Every meter for the month was read or estimated.', $system));

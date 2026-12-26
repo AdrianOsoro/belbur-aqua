@@ -10,6 +10,8 @@ use App\Models\Payment;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Services\ConnectionChangeService;
+use App\Services\ConnectionStatusService;
 use App\Services\ReadingService;
 use App\Services\UrgentJobs;
 use App\Services\WorkOrderService;
@@ -118,6 +120,21 @@ it('cancels the reading job when the water is off, and leaves a priority someone
     ($this->scan)();
     expect($job->fresh()->status)->toBe('CANCELLED');
 });
+
+it('cancels the reading job as soon as the disconnection or closing is recorded', function (string $how) {
+    $meter = ($this->meter)('1', '2026-09-01');
+    $other = ($this->meter)('2', '2026-09-01');
+    [$job, $kept] = array_map(fn ($m) => app(WorkOrderService::class)->raise('read-required:'.$m->connection_id.':2026-10',
+        ['type' => 'METER_CHECK', 'connection_id' => $m->connection_id, 'title' => 'Read this meter'], Staff::automatic()), [$meter, $other]);
+
+    $how === 'disconnect'
+        ? app(ConnectionStatusService::class)->disconnect($meter->connection, now(), 'Non-payment', $this->admin)
+        : app(ConnectionChangeService::class)->close($meter->connection, '20', now(), 'Moved away', $this->admin);
+
+    // (Closing takes a final reading: the meter was read.)
+    expect([$job->fresh()->status, $job->fresh()->outcome])->toBe($how === 'disconnect' ? ['CANCELLED', 'The connection is no longer active.'] : ['DONE', 'The meter was read.'])
+        ->and($kept->fresh()->status)->toBe('OPEN');
+})->with(['disconnect', 'close']);
 
 it('asks only for the long-unread meter when the month was over before the customers were imported, and again if its reading is reversed', function () {
     config(['billing.estimation.auto_after_days' => 3]);
