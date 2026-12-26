@@ -23,6 +23,7 @@ use App\Services\MeterRereadService;
 use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
+use App\Support\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -483,6 +484,27 @@ final class Messenger
         }
 
         return true;
+    }
+
+    /**
+     * Takes a failed text off the Overview's Today list once an administrator has dealt with it. The text stays as it
+     * is, failed, on Messages. False when it is not failed (any more) or was already dismissed.
+     */
+    public function dismissFromOverview(SmsMessage $message, ?User $by): bool
+    {
+        return DB::transaction(function () use ($message, $by): bool {
+            $by = Staff::admin($by);
+            // (Not through the model, which would set updated_at: a failure counts as recent by it, so dismissing one
+            // would have put it back among those "Try failed texts again" sends.)
+            $dismissed = DB::table('sms_messages')->where('id', $message->id)->where('status', SmsMessage::FAILED)
+                ->where(fn ($q) => $q->whereNull('overview_dismissed_at')->orWhereColumn('overview_dismissed_at', '<', 'updated_at'))
+                ->update(['overview_dismissed_at' => now(), 'overview_dismissed_by' => $by->id]) === 1;
+            if ($dismissed) {
+                ActivityLog::record('dismissed', $message, [], 'Failed text to '.($message->customer->name ?? $message->phone ?? 'staff').' taken off the Overview: '.$message->error);
+            }
+
+            return $dismissed;
+        });
     }
 
     /** How long a copy to the second phone stays worth sending after its text went to the first. */

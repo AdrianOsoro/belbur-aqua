@@ -23,6 +23,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $skip_reason why it was not sent (SkipReason), when skipped
  * @property int $attempts
  * @property int|null $copy_of_id the text this one copies to the customer's second phone (Messenger::queueSecondPhone)
+ * @property Carbon|null $overview_dismissed_at taken off the Overview's Today list by an administrator (still failed, still on Messages)
+ * @property int|null $overview_dismissed_by
  * @property Carbon|null $sent_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at

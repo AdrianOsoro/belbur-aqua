@@ -28,6 +28,9 @@
             <flux:heading level="2" id="today-heading" size="lg">Today</flux:heading>
             <span class="text-sm text-zinc-500">{{ $checklist === [] ? 'Nothing waiting' : count($checklist).' to do' }}</span>
         </div>
+        @if (session('today'))
+            <p role="status" class="border-b border-zinc-100 px-4 py-3 text-sm text-zinc-600">{{ session('today')['message'] }}</p>
+        @endif
         @if ($checklist === [])
             {{-- Unread meters reach the list only near the end of the round, so say the round is still going
                  instead of calling readings up to date while the meters card below shows them unread. --}}
@@ -54,18 +57,25 @@
                             </div>
                         @else
                             {{-- Click to see exactly who: the most urgent records, each one click from being dealt with. --}}
-                            <details class="group">
+                            <details class="group" @if ((session('today')['open'] ?? null) === $item['key']) open @endif>
                                 <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-subtle">
                                     <span class="flex items-start gap-2"><flux:icon :name="$item['icon']" variant="mini" class="mt-0.5 size-4 shrink-0 {{ $tone }}" /><span>{{ \App\Support\MaskedMoney::html($item['text']) }}</span></span>
                                     <span class="flex items-center gap-1 font-medium text-accent"><span class="group-open:hidden">Show who</span><span class="hidden group-open:inline">Hide</span><flux:icon name="chevron-down" variant="micro" class="size-4 transition group-open:rotate-180" /></span>
                                 </summary>
                                 <ol class="mx-4 mb-3 divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
                                     @foreach ($item['rows'] as $row)
-                                        <li>
-                                            <a href="{{ $row['url'] }}" wire:navigate class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 hover:bg-accent-soft">
+                                        <li class="flex items-stretch">
+                                            <a href="{{ $row['url'] }}" wire:navigate class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 px-3 py-2 hover:bg-accent-soft">
                                                 <span class="min-w-0"><span class="font-medium text-zinc-900">{{ \App\Support\MaskedMoney::html($row['label']) }}</span><span class="block text-xs text-zinc-500">{{ \App\Support\MaskedMoney::html($row['detail']) }}</span></span>
                                                 <flux:icon name="chevron-right" variant="micro" class="size-4 shrink-0 text-zinc-400" />
                                             </a>
+                                            @isset($row['dismiss'])
+                                                {{-- Dealt with: off this list for every administrator, still on Messages. --}}
+                                                <form method="post" action="{{ $row['dismiss'] }}" class="flex shrink-0 items-center border-l border-zinc-100 px-2">
+                                                    @csrf
+                                                    <flux:button type="submit" size="sm" variant="ghost">Dismiss<span class="sr-only"> the text to {{ $row['label'] }}</span></flux:button>
+                                                </form>
+                                            @endisset
                                         </li>
                                     @endforeach
                                 </ol>

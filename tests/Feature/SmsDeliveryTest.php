@@ -1,12 +1,15 @@
 <?php
 
+use App\Models\Activity;
 use App\Models\Customer;
 use App\Models\SmsMessage;
+use App\Models\User;
 use App\Queries\TodayChecklist;
 use App\Sms\AfricasTalkingGateway;
 use App\Sms\SmsGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
@@ -65,4 +68,45 @@ it('asks for the credit again only after a while, also when the check failed', f
 
 it('shows no credit warning without a provider', function () {
     expect(collect(app(TodayChecklist::class)->items())->pluck('key'))->not->toContain('sms-credit');
+});
+
+it('lets an administrator dismiss a failed text from the overview, keeping it on Messages', function () {
+    $admin = User::factory()->create(['role' => 'ADMIN', 'active' => true, 'name' => 'Admin One']);
+    $this->message->update(['status' => 'FAILED', 'error' => 'Not delivered: the phone was off']);
+    $failedAt = $this->message->fresh()->updated_at;
+    $listed = fn () => collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'sms-failed');
+    $dismiss = fn () => $this->actingAs($admin)->followingRedirects()->post(route('admin.messages.dismiss', $this->message));
+
+    $this->actingAs($admin)->get(route('dashboard'))->assertOk()->assertSee('1 text did not reach the customer this week.')->assertSee('Dismiss');
+    $this->travel(5)->minutes();
+    $dismiss()->assertOk()->assertSee('Dismissed. The text is still on Messages.')->assertDontSee('did not reach the customer');
+
+    // Off the overview for everyone; on Messages as it was, still failed and still possible to try again.
+    expect($listed())->toBeNull()->and($this->message->fresh())->status->toBe('FAILED')->error->toBe('Not delivered: the phone was off')
+        ->overview_dismissed_by->toBe($admin->id)->updated_at->equalTo($failedAt)->toBeTrue();
+    Livewire::test('admin.messages.sms-messages')->assertSee('Not delivered: the phone was off')->assertSee('Try again');
+    expect(Activity::query()->where('action', 'dismissed')->sole())->actor_id->toBe($admin->id)->description->toContain('Failed text to Delivery');
+
+    // Twice changes nothing more.
+    $dismiss()->assertOk()->assertSee('already dismissed');
+    expect(Activity::query()->where('action', 'dismissed')->count())->toBe(1);
+
+    // Tried again later and failed again: a new problem, back on the list, and it can be dismissed again.
+    $this->travel(5)->minutes();
+    $this->message->fresh()->update(['status' => 'QUEUED', 'error' => null]);
+    expect($listed())->toBeNull();
+    $this->message->fresh()->update(['status' => 'FAILED', 'error' => 'Not delivered: the phone was off']);
+    expect($listed()['rows'])->toHaveCount(1);
+    $dismiss()->assertSee('Dismissed. The text is still on Messages.');
+    expect($listed())->toBeNull();
+});
+
+it('keeps dismissing to administrators, and to texts that failed', function () {
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    $this->message->update(['status' => 'FAILED', 'error' => 'x']);
+    $this->actingAs($agent)->post(route('admin.messages.dismiss', $this->message))->assertForbidden();
+
+    $this->message->update(['status' => 'SENT', 'error' => null]);
+    $this->actingAs(User::factory()->create(['role' => 'ADMIN', 'active' => true]))->post(route('admin.messages.dismiss', $this->message))->assertRedirect(route('dashboard'));
+    expect($this->message->fresh()->overview_dismissed_at)->toBeNull();
 });
