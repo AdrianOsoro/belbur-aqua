@@ -81,6 +81,8 @@ final class Settings
             'help' => 'Separate with commas, e.g. 0712 345 678, 0722 000 111.'],
         'monitoring.alert_phones' => ['group' => 'messages', 'label' => 'Staff phones for system alerts', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:500', 'regex:/^[0-9+\s,;]*$/'],
             'help' => 'Texted when something breaks: server errors, failed background tasks, or the queue worker or scheduler stopping. At most once a day for the same problems.'],
+        'sms.announcements_once_per_phone' => ['group' => 'messages', 'label' => 'Shared phone numbers get each announcement once', 'type' => 'boolean', 'rules' => ['boolean'],
+            'help' => 'For customers who share a phone. A message that includes the customer\'s name or balance still goes to each of them.'],
         'sms.low_balance' => ['group' => 'messages', 'label' => 'Warn when SMS credit falls below (KES)', 'type' => 'money', 'rules' => ['required', 'regex:/^\d{1,7}(\.\d{1,2})?$/', 'numeric', 'min:0', 'max:1000000']],
         'sms.send.bill_issued' => ['group' => 'messages', 'label' => 'Text each customer their bill', 'type' => 'boolean', 'rules' => ['boolean']],
         'sms.send.payment_received' => ['group' => 'messages', 'label' => 'Text a receipt when a payment is recorded', 'type' => 'boolean', 'rules' => ['boolean']],

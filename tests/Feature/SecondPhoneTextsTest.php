@@ -1,13 +1,17 @@
 <?php
 
 use App\Http\Controllers\SmsDeliveryReportController;
+use App\Jobs\SendSms;
+use App\Jobs\SendSmsCampaign;
 use App\Models\Customer;
+use App\Models\SmsCampaign;
 use App\Models\SmsMessage;
 use App\Models\User;
 use App\Sms\MessageAudience;
 use App\Sms\Messenger;
 use App\Sms\SmsGateway;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -132,4 +136,41 @@ it('says what to do with two numbers typed in Phone when Second phone has anothe
         ->assertHasErrors('phone');
 
     expect($this->customer->fresh())->phone->toBe('0728000111')->alt_phone->toBe('0740000222');
+});
+
+// Announcements go once to a phone customers share (SendSmsCampaign), whichever of their phones it is.
+it('sends an announcement once to each phone, first or second, and leaves no phone out', function () {
+    $add = fn (string $number, string $phone, ?string $second) => Customer::create(['customer_number' => $number, 'name' => 'Customer '.$number, 'status' => 'ACTIVE', 'phone' => $phone, 'alt_phone' => $second]);
+    $add('SP-2', '0740000222', null);          // their phone is SP-1's second phone
+    $add('SP-3', '0728000111', '0740000222');  // both phones are SP-1's: nothing more to send
+    $add('SP-4', '0722000444', '0740000222');  // their second phone already gets it
+    $announce = function (string $body): array {
+        $this->gateway->sentTo = [];
+        $campaign = SmsCampaign::create(['body' => $body, 'audience' => 'all', 'audience_options' => [], 'audience_label' => 'All active customers', 'created_by' => $this->admin->id]);
+        // As on the server: the one queue worker records every text first, then sends them in order.
+        $queue = Queue::getFacadeRoot();
+        Queue::fake();
+        app()->call([new SendSmsCampaign($campaign->id), 'handle']);
+        Queue::swap($queue);
+        SmsMessage::query()->where('status', SmsMessage::QUEUED)->orderBy('id')->pluck('id')->each(fn (int $id) => SendSms::dispatchSync($id));
+
+        return collect($this->gateway->sentTo)->countBy()->sortKeys()->all();
+    };
+
+    expect($announce('No water on Saturday.'))->toBe(['+254722000444' => 1, '+254728000111' => 1, '+254740000222' => 1]);
+
+    // A second phone of their own: leaving the customer out would have left that phone with nothing.
+    $add('SP-5', '0728000111', '0733000555');
+    expect($announce('Water is back.'))->toMatchArray(['+254733000555' => 1, '+254740000222' => 1]);
+
+    // Personal texts differ, so each customer gets theirs on both phones.
+    expect($announce('Dear {customer_number}, thank you.'))->toBe(['+254722000444' => 1, '+254728000111' => 3, '+254733000555' => 1, '+254740000222' => 4]);
+});
+
+it('still copies an announcement to a second phone whose own text failed', function () {
+    $body = 'No water on Saturday.';
+    SmsMessage::create(['customer_id' => $this->customer->id, 'kind' => 'announcement', 'subject' => 'campaign:9:999', 'phone' => '+254740000222', 'body' => $body, 'status' => SmsMessage::FAILED]);
+    app(Messenger::class)->queue($this->customer, 'announcement', $body, 'campaign:9:'.$this->customer->id, $this->admin);
+
+    expect($this->gateway->sentTo)->toBe(['+254728000111', '+254740000222']);
 });

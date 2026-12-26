@@ -503,6 +503,9 @@ final class Messenger
         if ($customer === null || $phone === null || $phone === $original->phone || $phone === PhoneNumber::kenyan($customer->phone)) {
             return null;
         }
+        if ($this->announcedTo($phone, $original)) {
+            return null;
+        }
         try {
             // (In its own savepoint: a clash inside a caller's transaction aborted the whole of it.)
             $copy = DB::transaction(fn (): SmsMessage => SmsMessage::query()->create([
@@ -515,6 +518,26 @@ final class Messenger
         SendSms::dispatch($copy->id)->afterCommit();
 
         return $copy;
+    }
+
+    /**
+     * Whether this phone already has, or is about to get, the same text of the same announcement from another
+     * customer: one customer's second phone can be another's first (a landlord's and a tenant's).
+     */
+    private function announcedTo(string $phone, SmsMessage $original): bool
+    {
+        if ($original->kind !== 'announcement' || ! config('sms.announcements_once_per_phone', true)
+            || preg_match('/\Acampaign:\d+:/', (string) $original->subject, $campaign) !== 1) {
+            return false;
+        }
+        $sameCampaign = $campaign[0].'%';
+
+        // (A text that failed or was skipped did not reach the phone: the copy still goes.)
+        return SmsMessage::query()->where('kind', 'announcement')->where('phone', $phone)->where('body', $original->body)
+            ->whereKeyNot($original->id)->whereNotIn('status', [SmsMessage::FAILED, SmsMessage::SKIPPED])
+            ->where(fn ($q) => $q->where('subject', 'like', $sameCampaign)
+                ->orWhereIn('copy_of_id', SmsMessage::query()->select('id')->where('kind', 'announcement')->where('subject', 'like', $sameCampaign)))
+            ->exists();
     }
 
     /**
