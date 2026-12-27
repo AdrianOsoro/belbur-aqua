@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\DB;
  *            "bills": [{bill_id, connection_id, zone (or null), category (or null), active, months, previous_reading,
  *                       consumption, total_cents, estimated,
  *                       earlier: [{period, months, consumption, total_cents, estimated}]}]}
- * earlier: the connection's bills before the month, oldest first, at most EARLIER of them. Void bills are left out.
+ * earlier: the connection's bills before the month, oldest first, at most EARLIER of them: the app's, and the Google
+ * Sheet's for the months before the app. Void bills are left out.
  */
 final class BillReviewExport
 {
@@ -70,11 +71,14 @@ final class BillReviewExport
      */
     private function earlier(array $connections, string $month): array
     {
-        $latest = DB::table('bills as b')
+        $bills = DB::table('bills as b')
             ->join('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')
             ->whereIn('b.connection_id', $connections)->where('b.status', '<>', 'VOID')->where('b.billing_period', '<', $month)
-            ->select('b.id', 'b.connection_id', 'b.billing_period', 'b.months_covered', 'b.consumption', 'b.total_charges', 'r.is_estimated')
-            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY b.connection_id ORDER BY b.billing_period DESC, b.id DESC) AS newest');
+            ->select('b.id', 'b.connection_id', 'b.billing_period', 'b.months_covered', 'b.consumption', 'b.total_charges', 'r.is_estimated');
+        $sheet = SheetHistory::usage()->whereIn('h.connection_id', $connections)->where('h.billing_period', '<', $month)
+            ->select('h.id', 'h.connection_id', 'h.billing_period')->selectRaw('1 AS months_covered')->addSelect('h.consumption', 'h.total_charges')->selectRaw('false AS is_estimated');
+        $latest = DB::query()->fromSub($bills->unionAll($sheet), 'all_bills')->select('all_bills.*')
+            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY connection_id ORDER BY billing_period DESC, id DESC) AS newest');
         $rows = DB::query()->fromSub($latest, 'e')->where('newest', '<=', self::EARLIER)
             ->orderBy('connection_id')->orderBy('billing_period')->orderBy('id')->get();
 

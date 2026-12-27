@@ -47,7 +47,7 @@ final class CustomerNotifications
                 && (! config('sms.bill_review_flagged_only', true) || $reason !== null);
             $this->messenger->queue($customer, 'bill_issued', $this->billBody($bill), 'bill:'.$bill->id, hold: $hold);
             // A reading that looks wrong goes back to the meter agent; its text waits meanwhile.
-            if ($hold && in_array($reason, MeterRereadService::REASONS, true) && ($actor = Auth::user()) instanceof User) {
+            if ($hold && app(BillTextInbox::class)->rereadAtOnce($bill) && ($actor = Auth::user()) instanceof User) {
                 app(MeterRereadService::class)->raise($bill, 'Held: '.app(BillTextInbox::class)->reviewText($bill), $actor);
             }
             // Sent straight away with high use (texts not held for review): the leak alert goes with it.
