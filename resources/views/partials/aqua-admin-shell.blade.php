@@ -60,7 +60,7 @@
 
         {{-- BRAND --}}
         <a class="ba-brand" href="{{ route('dashboard') }}" wire:navigate.hover>
-            <img src="{{ asset('images/brand/logo-reversed.png') }}" alt="Belbur Aqua Limited" width="188" height="51" class="ba-brand-logo">
+            <img src="{{ asset('images/brand/logo-reversed.webp') }}" alt="Belbur Aqua Limited" width="188" height="51" class="ba-brand-logo">
         </a>
 
         <nav class="ba-nav" aria-label="Main navigation">

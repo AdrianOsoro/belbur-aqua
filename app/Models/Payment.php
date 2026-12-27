@@ -75,11 +75,6 @@ class Payment extends Model
         )->withoutObjectCaching();
     }
 
-    public function isReversed(): bool
-    {
-        return $this->reversed_at !== null;
-    }
-
     /**
      * Payments that count: not reversed.
      *

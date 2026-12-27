@@ -11,7 +11,7 @@
 
             <main class="flex flex-1 flex-col items-center justify-center gap-8 px-4 py-10 sm:px-6">
                 <a href="{{ route('home') }}" class="block" wire:navigate>
-                    <img src="{{ asset('images/brand/logo.png') }}" alt="Belbur Aqua Limited" width="260" height="70" class="h-auto w-56 sm:w-64">
+                    <img src="{{ asset('images/brand/logo.webp') }}" alt="Belbur Aqua Limited" width="260" height="70" class="h-auto w-56 sm:w-64">
                 </a>
 
                 <div class="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white px-6 py-8 shadow-sm sm:px-8">

@@ -64,12 +64,6 @@ class Expense extends Model
         return $this->belongsTo(User::class, 'cancelled_by');
     }
 
-    /** @return BelongsTo<PlantLogEntry, $this> */
-    public function plantLogEntry(): BelongsTo
-    {
-        return $this->belongsTo(PlantLogEntry::class);
-    }
-
     public static function paidByLabel(?string $paidBy): string
     {
         return $paidBy === null ? 'Not recorded' : (self::PAID_BY[$paidBy] ?? ucfirst(strtolower($paidBy)));

@@ -148,12 +148,6 @@ class SmsMessage extends Model
     /** Kinds that also go to the customer's second phone: not a reply to the number that texted in, nor staff or test texts. */
     public const NOT_TO_SECOND_PHONE = ['self_service', 'system_alert', 'test'];
 
-    /** @return BelongsTo<SmsMessage, $this> */
-    public function copyOf(): BelongsTo
-    {
-        return $this->belongsTo(self::class, 'copy_of_id');
-    }
-
     /** Whether the text may have gone out without the app knowing: unconfirmed, or a send that was interrupted. */
     public function maybeSent(): bool
     {
