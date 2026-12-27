@@ -15,12 +15,15 @@ return new class extends Migration
         Schema::table('mpesa_transactions', function (Blueprint $table) {
             $table->string('bank_reference', 40)->nullable()->index();
             $table->string('statement_code', 20)->nullable()->unique();
+            // The same amount about the same day, looked for as each payment is filed.
+            $table->index(['amount', 'paid_at']);
         });
     }
 
     public function down(): void
     {
         Schema::table('mpesa_transactions', function (Blueprint $table) {
+            $table->dropIndex(['amount', 'paid_at']);
             $table->dropColumn(['bank_reference', 'statement_code']);
         });
     }

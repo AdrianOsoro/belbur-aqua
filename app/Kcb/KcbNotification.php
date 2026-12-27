@@ -73,13 +73,15 @@ final readonly class KcbNotification
         $phone = self::text($data[$till ? 'debitMSISDN' : 'customerMobileNumber'] ?? null);
         $payer = trim($name.($phone !== '' ? ' ('.$phone.')' : ''));
 
+        $paidAt = self::time(self::text($data[$till ? 'transactionDate' : 'timestamp'] ?? null)) ?? ($till ? self::time(self::text($payload['header']['timeStamp'] ?? null)) : null);
+
         return new self(
             bankReference: $reference,
             // (Not from what the customer typed, there or repeated in the narration: "HOUSENO12A" looks like a code, and
             // every month's payment would then carry the same one.)
-            mpesaCode: self::mpesaCode($reference) ?? self::mpesaCode($account === '' ? $narration : str_ireplace($account, ' ', $narration)),
+            mpesaCode: self::mpesaCode($reference, $paidAt) ?? self::mpesaCode($account === '' ? $narration : str_ireplace($account, ' ', $narration), $paidAt),
             amount: $amount,
-            paidAt: self::time(self::text($data[$till ? 'transactionDate' : 'timestamp'] ?? null)) ?? ($till ? self::time(self::text($payload['header']['timeStamp'] ?? null)) : null),
+            paidAt: $paidAt,
             account: $account !== '' ? mb_substr($account, 0, 100) : null,
             payer: $payer !== '' ? mb_substr($payer, 0, 150) : null,
             paidTo: array_values(array_unique(array_map(fn (string $value): string => trim(explode('#', $value)[0]), $paidTo))),
@@ -113,13 +115,21 @@ final readonly class KcbNotification
         ];
     }
 
-    /** An M-Pesa code in a text: ten letters and digits, a letter first. Not KCB's own reference ("FT26305123"). */
-    private static function mpesaCode(string $text): ?string
+    /**
+     * An M-Pesa code in a text: ten letters and digits whose first two letters give the year and month it was made
+     * (S = 2024, T = 2025…; A = January). A word that only looks like one ("PLOTNO44BX", "ACC8104670") does not, nor
+     * does KCB's own reference ("FT26305123"). A real code missed here is safe: the payment keeps KCB's reference, and
+     * anything it may repeat waits for an administrator (SamePayment).
+     */
+    private static function mpesaCode(string $text, ?CarbonImmutable $paidAt): ?string
     {
-        preg_match_all('/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z][A-Z0-9]*[A-Z])[A-Z][A-Z0-9]{9}\b/', strtoupper($text), $codes);
+        preg_match_all('/\b(?=[A-Z0-9]*\d)[A-Z][A-L][A-Z0-9]{8}\b/', strtoupper($text), $codes);
+        $day = ($paidAt ?? CarbonImmutable::now())->setTimezone(BusinessDate::timezone());
         foreach ($codes[0] as $code) {
-            if (preg_match('/\AFT\d/', $code) !== 1) {
-                return $code;
+            foreach ([$day, $day->subDay(), $day->addDay()] as $made) {
+                if (ord($code[0]) - ord('S') + 2024 === $made->year && ord($code[1]) - ord('A') + 1 === $made->month) {
+                    return $code;
+                }
             }
         }
 

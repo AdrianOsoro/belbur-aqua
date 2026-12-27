@@ -482,7 +482,7 @@ class PaymentService
      * @param  string|null  $amount  as typed so far, to recognise a payment KCB reported without its M-Pesa code
      * @return array{label: string, same_customer: bool, message?: string, confirm?: string|null}|null
      */
-    public function referenceInUse(string $method, string $typed, ?int $customerId, ?string $amount = null): ?array
+    public function referenceInUse(string $method, string $typed, ?int $customerId, ?string $amount = null, ?CarbonInterface $paidAt = null): ?array
     {
         $key = strtoupper(trim((string) preg_replace('/\s+/', $method === 'MPESA' ? '' : ' ', $typed)));
         if (mb_strlen($key) < 4) {
@@ -492,7 +492,7 @@ class PaymentService
         $existing = Payment::query()->with('customer:id,customer_number')->whereNull('reversed_at')->where('method', $method)
             ->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$key])->orderBy('id')->get();
         if ($existing->isEmpty()) {
-            if (($reported = SamePayment::reported($method, $key, $customerId, $amount === null ? null : Decimal::fromMoneyInput($amount))) !== null) {
+            if (($reported = SamePayment::reported($method, $key, $customerId, $amount === null ? null : Decimal::fromMoneyInput($amount), $paidAt)) !== null) {
                 return ['label' => $key, 'same_customer' => false, 'message' => $reported['message'], 'confirm' => $reported['certain'] ? null : 'This is another payment'];
             }
             // A bank or cash reference that is a known M-Pesa receipt code: confirm it is a different payment
@@ -642,7 +642,7 @@ class PaymentService
                 }
                 // The same money already reported by KCB under its own reference. (Not when a recorded payment is only moved.)
                 if ($transactionReference !== null && ! str_starts_with((string) $operationKey, 'transfer:') && ! str_starts_with((string) $operationKey, 'mpesa:')
-                    && ($reported = SamePayment::reported($method, strtoupper(trim($transactionReference)), $customer->id, $amount)) !== null && ($reported['certain'] || ! $allowRepeatedReference)) {
+                    && ($reported = SamePayment::reported($method, strtoupper(trim($transactionReference)), $customer->id, $amount, $paidAt)) !== null && ($reported['certain'] || ! $allowRepeatedReference)) {
                     throw ValidationException::withMessages(['transactionReference' => $reported['message']]);
                 }
                 $shared = $this->assertReferenceUnused($method, $transactionReference, $allowRepeatedReference, $customer, $amount, $receiptRemainder);
@@ -678,7 +678,7 @@ class PaymentService
                 if ($method === 'MPESA' && $transactionReference !== null && ! str_starts_with((string) $operationKey, 'mpesa:')) {
                     $code = strtoupper(trim($transactionReference));
                     $whole = fn (MpesaTransaction $row) => Decimal::compare(MpesaPayments::liveTotal($code), (string) $row->amount) === 0;
-                    foreach (MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [$code])->whereNull('mpesa_reversed_at')->whereNull('payment_id')
+                    foreach (MpesaTransaction::query()->whereIn(DB::raw('UPPER(TRIM(trans_id))'), SamePayment::names($code))->whereNull('mpesa_reversed_at')->whereNull('payment_id')
                         ->whereIn('status', [MpesaTransaction::IGNORED, MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])->get() as $row) {
                         if ($row->status === MpesaTransaction::IGNORED) {
                             // Only part of it: the rest waits to be assigned (it dropped out of every list).

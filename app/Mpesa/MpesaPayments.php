@@ -95,6 +95,10 @@ final class MpesaPayments
                 if (($seen = SamePayment::known($row['receipt'], $bankReference, $row['amount'], $row['paid_at'])) !== null) {
                     $this->payments->lockReference($seen->trans_id);
                     SamePayment::name($seen, $row['receipt']);
+                    // Its reversal was read before this line, when only the code was known.
+                    if ($seen->mpesa_reversed_at !== null && $seen->source !== 'KCB') {
+                        SamePayment::questionReversed($row['receipt'], $row['amount'], $row['paid_at'], $row['payer']);
+                    }
                     $this->flagConflictingAmount($seen, $row['amount'], 'statement');
                     // Not known before, or an earlier statement was read under the wrong Paybill: this one corrects it.
                     if ($seen->paybill === null || $seen->source === 'STATEMENT') {
@@ -124,6 +128,9 @@ final class MpesaPayments
                 // correction rewrote the note, and the reversed receipt could then be recorded again.
                 // (A KCB payment is recorded under KCB's reference.)
                 $names = SamePayment::names($reversal['receipt']);
+                foreach ($names as $name) {
+                    $this->payments->lockReference($name);
+                }
                 $live = self::liveTotal($reversal['receipt']);
                 // Money held under the code by any method (a bank or cash entry of it is the same money).
                 $recorded = Decimal::compare($live, '0') > 0 || Payment::query()->whereNull('reversed_at')->whereIn(DB::raw('UPPER(TRIM(transaction_reference))'), $names)->exists();
@@ -131,7 +138,7 @@ final class MpesaPayments
                 foreach ($rows as $transaction) {
                     $summary['reversed']++;
                     if ($transaction->mpesa_reversed_at === null && $transaction->source !== 'KCB') {
-                        SamePayment::questionReversed($transaction);
+                        SamePayment::questionReversed($transaction->trans_id, (string) $transaction->amount, $transaction->paid_at, $transaction->payer);
                     }
                     $transaction->update(['mpesa_reversed_at' => $transaction->mpesa_reversed_at ?? now()] + (! $recorded && in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::IGNORED], true)
                         ? ['status' => MpesaTransaction::IGNORED, 'note' => 'M-Pesa reversed this receipt (statement row '.$reversal['row'].'): no money was received.']
@@ -215,6 +222,11 @@ final class MpesaPayments
             if (blank($reason)) {
                 throw ValidationException::withMessages(['reason' => 'Say why this payment goes to that charge, e.g. "customer asked for the reconnection fee".']);
             }
+        }
+        // The same money may be typed in for this customer already: said once, and assigning it again goes through.
+        if (($typed = SamePayment::typedByHand($transaction, $customer->id)) !== null && ! str_contains((string) $transaction->note, $typed)) {
+            $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => $typed]);
+            throw ValidationException::withMessages(['assign' => $typed.' (Assign it once more to confirm.)']);
         }
         $transaction = $this->record($transaction, $customer, $actor, $target, $reason, strict: true);
 
@@ -447,6 +459,7 @@ final class MpesaPayments
         try {
             $transaction = DB::transaction(fn () => $this->file('C2B', $receipt, $amount, $time,
                 isset($payload['BillRefNumber']) ? mb_substr((string) $payload['BillRefNumber'], 0, 100) : null, mb_substr($payer, 0, 150), $payload, paybill: $paybill));
+            $this->holdIfDoubtful($transaction);
         } catch (UniqueConstraintViolationException) {
             return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // Safaricom retried at the same moment
         }
@@ -470,9 +483,8 @@ final class MpesaPayments
             $this->payments->lockReference(self::KCB_LOCK);
             $code = $notification->mpesaCode;
             $bankReference = $notification->bankReference === $code ? null : $notification->bankReference;
-            if ($code !== null && $bankReference !== null && SamePayment::belongsToAnother($code, $bankReference, $paidAt)) {
-                $code = null;
-            }
+            $clash = $code !== null && $bankReference !== null ? SamePayment::clash($code, $bankReference, $paidAt) : null;
+            [$code, $named] = $clash === null ? [$code, null] : [null, $code];
             $names = array_values(array_filter([$code, $bankReference]));
             sort($names);
             foreach ($names as $name) {
@@ -498,6 +510,8 @@ final class MpesaPayments
             if (! $notification->isOurs()) {
                 $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'customer_id' => null, 'note' => 'KCB says this was paid to '.(implode(', ', $notification->paidTo) ?: 'an account it did not name')
                     .', which is not one of Belbur\'s (KCB_ACCOUNTS). Check with KCB before recording it.']);
+            } elseif ($clash === 'dates') {
+                $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => 'KCB gives this payment the M-Pesa code '.$named.', which is already here on another day. If it is the same money, mark this as not a customer payment; if not, assign it.']);
             }
             $this->holdIfDoubtful($transaction);
 
@@ -508,10 +522,10 @@ final class MpesaPayments
         return $system === null ? $transaction : $this->record($transaction, Customer::query()->findOrFail($transaction->customer_id), $system);
     }
 
-    /** A matched payment that may be one the app already has under its other name waits for an administrator. */
+    /** A payment that may be one the app already has under its other name waits for an administrator. */
     private function holdIfDoubtful(MpesaTransaction $transaction): void
     {
-        if ($transaction->status === MpesaTransaction::MATCHED && ($doubt = SamePayment::doubt($transaction)) !== null) {
+        if (in_array($transaction->status, [MpesaTransaction::MATCHED, MpesaTransaction::ALREADY_RECORDED], true) && ($doubt = SamePayment::doubt($transaction)) !== null) {
             $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'note' => $doubt]);
         } elseif ($transaction->status === MpesaTransaction::NEEDS_REVIEW && $transaction->customer_id === null && ($doubt = SamePayment::doubt($transaction)) !== null) {
             $transaction->update(['note' => trim($transaction->note.' '.$doubt)]);
@@ -539,6 +553,7 @@ final class MpesaPayments
         }
         try {
             $transaction = DB::transaction(fn () => $this->file('STK', $receipt, $amount, $paidAt, $account, $payer, $raw, paybill: $paybill));
+            $this->holdIfDoubtful($transaction);
         } catch (UniqueConstraintViolationException) {
             return MpesaTransaction::query()->where('trans_id', $receipt)->firstOrFail(); // the C2B notification at the same moment
         }
@@ -574,7 +589,7 @@ final class MpesaPayments
         // gets both offered.
         $key = $transaction->payer_key ?? AccountMatcher::payerKey($payer);
         $byHistory = $key === null ? collect() : Customer::query()->where('status', 'ACTIVE')->whereIn('id', DB::table('mpesa_transactions as t')
-            ->join('payments as p', fn ($join) => $join->whereRaw('UPPER(TRIM(p.transaction_reference)) = t.trans_id'))
+            ->join('payments as p', fn ($join) => $join->whereRaw('UPPER(TRIM(p.transaction_reference)) IN (t.trans_id, t.statement_code)'))
             ->where('t.payer_key', $key)->where('p.method', 'MPESA')->whereNull('p.reversed_at')->select('p.customer_id'))->limit($limit)->get();
         $byPhone = ($id = $this->customerByPhone($payer)) !== null ? Customer::query()->whereKey($id)->get() : collect();
         $words = trim((string) preg_replace('/[^A-Za-z ]+/', ' ', $payer));
@@ -589,7 +604,7 @@ final class MpesaPayments
     private function customerByPayerHistory(string $payerKey): ?int
     {
         $ids = DB::table('mpesa_transactions as t')
-            ->join('payments as p', fn ($join) => $join->whereRaw('UPPER(TRIM(p.transaction_reference)) = t.trans_id'))
+            ->join('payments as p', fn ($join) => $join->whereRaw('UPPER(TRIM(p.transaction_reference)) IN (t.trans_id, t.statement_code)'))
             ->where('t.payer_key', $payerKey)->where('p.method', 'MPESA')->whereNull('p.reversed_at')
             ->distinct()->limit(2)->pluck('p.customer_id');
         if ($ids->count() !== 1) {

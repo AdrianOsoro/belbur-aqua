@@ -60,14 +60,20 @@ final class SamePayment
     }
 
     /**
-     * Whether a code read out of KCB's narration already belongs to another payment (another bank reference, or days
-     * apart): then it is no M-Pesa code but a word that looks like one, and the payment keeps KCB's reference.
+     * Whether a code read out of KCB's narration cannot simply be this payment's. 'another': KCB already gave it to a
+     * payment with another reference, so it is only a word that looks like a code. 'dates': the payment known by it is
+     * days away, so it may be this one arriving late, or not: an administrator decides.
+     *
+     * @return 'another'|'dates'|null
      */
-    public static function belongsToAnother(string $code, string $bankReference, CarbonInterface $paidAt): bool
+    public static function clash(string $code, string $bankReference, CarbonInterface $paidAt): ?string
     {
-        return MpesaTransaction::query()->where(fn ($q) => $q->where('trans_id', $code)->orWhere('statement_code', $code))
-            ->where(fn ($q) => $q->where(fn ($q) => $q->where('source', 'KCB')->where('bank_reference', '!=', $bankReference))
-                ->orWhereNotBetween('paid_at', self::around($paidAt, 3)))->exists();
+        $rows = MpesaTransaction::query()->where(fn ($q) => $q->where('trans_id', $code)->orWhere('statement_code', $code))->get();
+        if ($rows->contains(fn (MpesaTransaction $t) => $t->source === 'KCB' && $t->bank_reference !== null && $t->bank_reference !== $bankReference)) {
+            return 'another';
+        }
+
+        return $rows->contains(fn (MpesaTransaction $t) => $t->bank_reference !== $bankReference && abs($t->paid_at->diffInDays($paidAt)) > 3) ? 'dates' : null;
     }
 
     /**
@@ -96,6 +102,14 @@ final class SamePayment
             return;
         }
         $transaction->update(['statement_code' => $code]);
+        $otherMethod = Payment::query()->whereNull('reversed_at')->where('method', '!=', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$code])->first();
+        if ($otherMethod !== null && $transaction->status !== MpesaTransaction::IGNORED) {
+            $transaction->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'resolved_by' => null, 'resolved_at' => null,
+                'note' => 'This payment\'s M-Pesa code '.$code.' is also recorded as a '.strtolower((string) $otherMethod->method).' payment ('.$otherMethod->payment_number.', KES '.Decimal::format((string) $otherMethod->amount)
+                    .'). The money came in once: '.($transaction->payment_id !== null ? 'reverse the payment that is wrong, then keep this one as recorded.' : 'if that is this money, mark this as not a customer payment.')]);
+
+            return;
+        }
         $byHand = Decimal::normalize((string) Payment::query()->whereNull('reversed_at')->where('method', 'MPESA')->whereRaw('UPPER(TRIM(transaction_reference)) = ?', [$code])->sum('amount'));
         if (Decimal::compare($byHand, '0') === 0) {
             return;
@@ -117,6 +131,11 @@ final class SamePayment
     public static function doubt(MpesaTransaction $transaction): ?string
     {
         $unnamed = $transaction->source === 'KCB' && $transaction->trans_id === $transaction->bank_reference;
+        // The bank's own reference for it is on a KCB payment filed under another code (a word that looked like one).
+        if (! $unnamed && $transaction->bank_reference !== null && ($same = MpesaTransaction::query()->where('source', 'KCB')->whereKeyNot($transaction->id)->where('bank_reference', $transaction->bank_reference)
+            ->where('amount', $transaction->amount)->where('status', '!=', MpesaTransaction::IGNORED)->first()) !== null) {
+            return self::sameAs($transaction, $same->trans_id, 'the same amount and bank reference');
+        }
         // The same amount from the same payer: other KCB payments with no code; for one with no code itself, any.
         $others = ($unnamed ? MpesaTransaction::query()->whereNull('statement_code') : self::unnamed())->whereKeyNot($transaction->id)
             // (Two KCB references are two payments, and money paid to another Paybill never reached KCB.)
@@ -127,15 +146,29 @@ final class SamePayment
             // Two notifications carry the minute; a statement often only the day.
             $minutes = $other->source !== 'STATEMENT' && $transaction->source !== 'STATEMENT' ? abs($other->paid_at->diffInMinutes($transaction->paid_at)) : 0;
             if ($minutes <= 10 && ! self::differentPhones($other->payer, $transaction->payer)) {
-                return 'This may be the same money as '.$other->trans_id.' (the same amount'.($minutes === 0 ? ', the same day' : ' within minutes').'), and it has no M-Pesa code to tell. If it is, mark this as not a customer payment; if not, assign it.';
+                return self::sameAs($transaction, $other->trans_id, 'the same amount'.($minutes === 0 ? ', about the same day' : ' within minutes').', and no M-Pesa code to tell');
             }
         }
-        if (! $unnamed || $transaction->customer_id === null) {
+
+        return $transaction->customer_id === null ? null : self::typedByHand($transaction, $transaction->customer_id);
+    }
+
+    private static function sameAs(MpesaTransaction $transaction, string $other, string $why): string
+    {
+        return 'This may be the same money as '.$other.' ('.$why.'). '.($transaction->status === MpesaTransaction::ALREADY_RECORDED
+            ? 'This one is recorded by hand: if '.$other.' is recorded too, reverse one of the two payments. If they are two payments, keep this as recorded.'
+            : 'If it is, mark this as not a customer payment; if not, assign it.');
+    }
+
+    /** A payment typed in by hand for this customer that may be this KCB payment (which has no M-Pesa code to tell), described; null when none. */
+    public static function typedByHand(MpesaTransaction $transaction, int $customerId): ?string
+    {
+        if ($transaction->source !== 'KCB' || $transaction->trans_id !== $transaction->bank_reference || $transaction->statement_code !== null) {
             return null;
         }
-        $typed = Payment::query()->where('customer_id', $transaction->customer_id)->where('amount', $transaction->amount)->whereIn('method', ['MPESA', 'BANK'])->whereNull('reversed_at')
+        $typed = Payment::query()->where('customer_id', $customerId)->where('amount', $transaction->amount)->whereIn('method', ['MPESA', 'BANK'])->whereNull('reversed_at')
             ->whereBetween('paid_at', self::around($transaction->paid_at, 1))
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(payments.transaction_reference)) = t.trans_id'))->orderBy('id')->first();
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->where('t.source', '!=', 'STATEMENT')->whereRaw('UPPER(TRIM(payments.transaction_reference)) = t.trans_id'))->orderBy('id')->first();
 
         return $typed === null ? null : 'KES '.Decimal::format((string) $typed->amount).' was already recorded by hand for this customer ('.$typed->payment_number.', '.$typed->transaction_reference
             .') about the same day. If it is the same money, mark this as not a customer payment; if not, assign it.';
@@ -145,12 +178,14 @@ final class SamePayment
      * The statement shows M-Pesa took this receipt back, and only its code is known: a KCB payment of the same amount
      * with no code may be the one, so an administrator is asked.
      */
-    public static function questionReversed(MpesaTransaction $reversed): void
+    public static function questionReversed(string $code, string $amount, CarbonInterface $paidAt, ?string $payer): void
     {
-        foreach (self::unnamed()->where('amount', $reversed->amount)->where('status', '!=', MpesaTransaction::IGNORED)->whereBetween('paid_at', self::around($reversed->paid_at, 1))->get() as $row) {
-            if (! self::differentPhones($row->payer, $reversed->payer)) {
+        foreach (self::unnamed()->where('amount', $amount)->where('status', '!=', MpesaTransaction::IGNORED)->whereBetween('paid_at', self::around($paidAt, 1))
+            // (Not one an administrator already checked and kept: the same statement read again would ask again.)
+            ->where(fn ($q) => $q->whereNull('note')->orWhere('note', 'not like', 'Checked by %'))->get() as $row) {
+            if (! self::differentPhones($row->payer, $payer)) {
                 $row->update(['status' => MpesaTransaction::NEEDS_REVIEW, 'resolved_by' => null, 'resolved_at' => null,
-                    'note' => 'M-Pesa reversed '.$reversed->trans_id.', the same amount about the same day, and this payment has no M-Pesa code to tell. If it is the one, no money was received: '
+                    'note' => 'M-Pesa reversed '.$code.', the same amount about the same day, and this payment has no M-Pesa code to tell. If it is the one, no money was received: '
                         .($row->payment_id !== null ? 'reverse its payment. If not, keep it as recorded.' : 'mark it as not a customer payment. If not, assign it.')]);
             }
         }
@@ -168,16 +203,19 @@ final class SamePayment
      *
      * @return array{message: string, certain: bool}|null
      */
-    public static function reported(string $method, string $code, ?int $customerId, ?string $amount): ?array
+    public static function reported(string $method, string $code, ?int $customerId, ?string $amount, ?CarbonInterface $paidAt = null): ?array
     {
         if ($method !== 'MPESA') {
-            // (KCB's reference typed as a bank payment, when the notification also gave the M-Pesa code.)
-            $row = MpesaTransaction::query()->where('source', 'KCB')->where('bank_reference', $code)->where('status', '!=', MpesaTransaction::IGNORED)->first();
+            // (Either of its names, typed as a bank or cash payment.)
+            $row = MpesaTransaction::query()->where('source', 'KCB')->where(fn ($q) => $q->where('trans_id', $code)->orWhere('bank_reference', $code)->orWhere('statement_code', $code))->where('status', '!=', MpesaTransaction::IGNORED)->first();
 
             return $row === null ? null : ['certain' => false, 'message' => 'KCB already reported this payment ('.$row->trans_id.'). It is '.($row->payment_id !== null ? 'recorded: nothing more to do' : 'on M-Pesa payments: record it from there')
                 .'. If it really is another payment, confirm it and save again.'];
         }
-        $known = MpesaTransaction::query()->where('statement_code', $code)->where(fn ($q) => $q->where('status', '!=', MpesaTransaction::IGNORED)->orWhereNotNull('mpesa_reversed_at'))->first();
+        $known = MpesaTransaction::query()->where('statement_code', $code)->first();
+        if ($known !== null && $known->status === MpesaTransaction::IGNORED && $known->mpesa_reversed_at === null) {
+            return ['certain' => false, 'message' => 'KCB reported this payment as '.$known->trans_id.', and it was marked as not a customer payment ('.trim((string) $known->note).'). If it really is this customer\'s, confirm it and save again.'];
+        }
         if ($known !== null) {
             return ['certain' => true, 'message' => $known->mpesa_reversed_at !== null
                 ? 'M-Pesa reversed '.$code.': no money was received for it, so it cannot be recorded as a payment.'
@@ -186,11 +224,12 @@ final class SamePayment
         if ($customerId === null || $amount === null || MpesaTransaction::query()->where('trans_id', $code)->exists()) {
             return null;
         }
-        $likely = self::unnamed()->where('customer_id', $customerId)->where('amount', $amount)->where('status', '!=', MpesaTransaction::IGNORED)
-            ->where('paid_at', '>=', now()->subDays(3))->orderByDesc('id')->first();
+        // (Also one that matched nobody yet: paid to the shared account, it may be this customer's.)
+        $likely = self::unnamed()->where(fn ($q) => $q->where('customer_id', $customerId)->orWhereNull('customer_id'))->where('amount', $amount)->where('status', '!=', MpesaTransaction::IGNORED)
+            ->whereBetween('paid_at', self::around($paidAt ?? now(), 3))->orderByRaw('customer_id IS NULL')->orderByDesc('id')->first();
 
-        return $likely === null ? null : ['certain' => false, 'message' => 'KCB reported KES '.Decimal::format((string) $likely->amount).' from this customer on '.$likely->paid_at->timezone(BusinessDate::timezone())->format('j M \a\t H:i')
-            .' ('.$likely->trans_id.', '.($likely->payment_id !== null ? 'already recorded' : 'waiting on M-Pesa payments').'), most likely this same money. If it really is another payment, confirm it and save again.'];
+        return $likely === null ? null : ['certain' => false, 'message' => 'KCB reported KES '.Decimal::format((string) $likely->amount).($likely->customer_id !== null ? ' from this customer' : ', not matched to anyone yet,').' on '.$likely->paid_at->timezone(BusinessDate::timezone())->format('j M \a\t H:i')
+            .' ('.$likely->trans_id.', '.($likely->payment_id !== null ? 'already recorded' : 'waiting on M-Pesa payments').'), '.($likely->customer_id !== null ? 'most likely' : 'maybe').' this same money. If it really is another payment, confirm it and save again.'];
     }
 
     /** @return array{0: CarbonInterface, 1: CarbonInterface} */

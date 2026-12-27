@@ -14,6 +14,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Mpesa\MpesaPayments;
 use App\Mpesa\StatementReconciliation;
+use App\Services\AccountSettlementService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
@@ -283,10 +284,16 @@ describe('one payment, two names', function () {
         // Typed as the account and repeated in the narration, then only in the narration.
         $typed('FT26324AAAA1', 'Water HOUSENO12A', 'HOUSENO12A');
         expect(MpesaTransaction::query()->sole()->trans_id)->toBe('FT26324AAAA1');
-        $typed('FT26324AAAA2', 'Water PLOTNO44BX', '8104670#CUS0001');
-        $typed('FT26324AAAA3', 'Water PLOTNO44BX', '8104670#CUS0001');
-        // Three payments, none lost: the look-alike second time round keeps KCB's reference.
-        expect(MpesaTransaction::query()->count())->toBe(3)->and(MpesaTransaction::query()->pluck('trans_id')->all())->toContain('FT26324AAAA3');
+        $typed('FT26324AAAA0', 'Water PLOTNO44BX ACC8104670', '8104670#CUS0001');
+        expect(MpesaTransaction::query()->latest('id')->first()->trans_id)->toBe('FT26324AAAA0');
+        // Even one with this month's letters.
+        $typed('FT26324AAAA2', 'Water UKPLOT44BX', '8104670#CUS0001');
+        $typed('FT26324AAAA3', 'Water UKPLOT44BX', '8104670#CUS0001');
+        // Four payments, none lost: the look-alike second time round keeps KCB's reference.
+        expect(MpesaTransaction::query()->count())->toBe(4)->and(MpesaTransaction::query()->pluck('trans_id')->all())->toContain('FT26324AAAA3');
+        // The statement then shows the first of them by its real code: held, not paid again.
+        $import = $this->mpesa->stageStatement(($this->statement)([($this->line)('UKK1AB2CD3', 'FT26324AAAA2')]), $this->admin);
+        expect($import->transactions()->sole()->status)->toBe('NEEDS_REVIEW');
     });
 
     it('settles or questions what was already typed in by hand', function () {
@@ -334,6 +341,76 @@ describe('one payment, two names', function () {
         app(PaymentService::class)->recordAndAllocate($this->alice, null, '300.00', 'MPESA', now(), $this->admin, 'UKK1AB2CD5');
         app(PaymentService::class)->recordAndAllocate($this->bob, null, '800.00', 'MPESA', now(), $this->admin, 'UKK1AB2CD6');
         expect(($this->paid)())->toBe('1900.00');
+    });
+
+    it('asks before the same money is typed in as a bank payment under either name', function () {
+        ($this->send)(($this->account)());
+        $bank = fn (string $reference) => app(PaymentService::class)->recordAndAllocate($this->alice, null, '800.00', 'BANK', now(), $this->admin, $reference);
+        expect(fn () => $bank('FT26324ABCDE'))->toThrow(ValidationException::class, 'KCB already reported');
+        $bank('UKK1AB2CD3'); // not known to be the same yet
+        $this->mpesa->stageStatement(($this->statement)([($this->line)('UKK1AB2CD3', 'FT26324ABCDE')]), $this->admin);
+        $row = MpesaTransaction::query()->sole();
+        expect($row->status)->toBe('NEEDS_REVIEW')->and($row->note)->toContain('also recorded as a bank payment');
+        app(PaymentReversalService::class)->reverse(Payment::query()->where('method', 'BANK')->sole(), $this->admin, 'Entered twice');
+        expect(fn () => $bank('UKK1AB2CD3'))->toThrow(ValidationException::class, 'KCB already reported');
+        $this->mpesa->keepAsRecorded($row->fresh(), $this->admin);
+        expect($row->fresh()->status)->toBe('RECORDED')->and(($this->paid)())->toBe('800.00');
+    });
+
+    it('asks once before a payment nobody matched goes to a customer who has it by hand', function () {
+        $shared = ($this->account)(['customerReference' => '8104670', 'customerMobileNumber' => '254799999999', 'customerName' => 'SHARED PHONE']);
+        ($this->send)($shared);
+        $row = MpesaTransaction::query()->sole();
+        expect($row->customer_id)->toBeNull();
+        $type = fn (bool $confirmed) => app(PaymentService::class)->recordAndAllocate($this->alice, null, '800.00', 'MPESA', now(), $this->admin, 'UKK1AB2CD3', allowRepeatedReference: $confirmed);
+        expect(fn () => $type(false))->toThrow(ValidationException::class, 'not matched to anyone yet');
+        $type(true);
+        // The statement, with nothing to link the two, says so on its own row too.
+        $import = $this->mpesa->stageStatement(($this->statement)([($this->line)('UKK1AB2CD3', '', '800.00', '2547****999')]), $this->admin);
+        expect($import->transactions()->sole()->status)->toBe('NEEDS_REVIEW')->and($import->transactions()->sole()->note)->toContain('keep this as recorded');
+        $this->mpesa->keepAsRecorded($import->transactions()->sole(), $this->admin);
+
+        expect(fn () => $this->mpesa->assign($row->fresh(), $this->alice, $this->admin))->toThrow(ValidationException::class, 'already recorded by hand');
+        expect(($this->paid)())->toBe('800.00')->and($row->fresh()->status)->toBe('NEEDS_REVIEW');
+        // Really another payment: assigning it again goes through.
+        $this->mpesa->assign($row->fresh(), $this->alice, $this->admin);
+        expect(($this->paid)())->toBe('1600.00');
+    });
+
+    it('warns when the customer\'s message is brought days later', function () {
+        ($this->send)(($this->account)());
+        $this->travel(6)->days();
+        expect(app(PaymentService::class)->referenceInUse('MPESA', 'UKK1AB2CD3', $this->alice->id, '800', Carbon::parse('2026-11-20 08:15', 'Africa/Nairobi'))['message'])->toContain('most likely this same money');
+    });
+
+    it('holds a late notification whose code is already here on another day', function () {
+        $import = $this->mpesa->stageStatement(($this->statement)([($this->line)('UKK1AB2CD3', '')]), $this->admin);
+        $this->mpesa->recordImport($import, $this->admin);
+        $this->travel(7)->days();
+        ($this->send)(($this->account)(['timestamp' => '?', 'narration' => 'UKK1AB2CD3']))->assertOk();
+        ($this->send)(($this->account)(['timestamp' => '?', 'narration' => 'UKK1AB2CD3']))->assertOk();
+        expect(MpesaTransaction::query()->where('source', 'KCB')->sole()->status)->toBe('NEEDS_REVIEW')->and(($this->paid)())->toBe('800.00');
+    });
+
+    it('questions the payment when its reversal was read before its own line', function () {
+        ($this->send)(($this->account)());
+        $this->mpesa->stageStatement(($this->statement)([($this->line)('UKK9AB2CD9', '', '5.00'), '20/11/2026 08:40:00,20/11/2026,MPESA REVERSAL UKK1AB2CD3,,800.00,,0.00']), $this->admin);
+        $lines = [($this->line)('UKK1AB2CD3', 'FT26324ABCDE')];
+        $this->mpesa->stageStatement(($this->statement)($lines), $this->admin);
+        $row = MpesaTransaction::query()->where('source', 'KCB')->sole();
+        expect($row->status)->toBe('NEEDS_REVIEW')->and($row->note)->toContain('M-Pesa reversed UKK1AB2CD3');
+        // Checked and kept: the same statement again does not ask again.
+        $this->mpesa->keepAsRecorded($row, $this->admin);
+        $this->mpesa->stageStatement(($this->statement)($lines), $this->admin);
+        expect($row->fresh()->status)->toBe('RECORDED');
+    });
+
+    it('never refunds money M-Pesa took back, under whichever name it was recorded', function () {
+        app(PaymentService::class)->recordAndAllocate($this->alice, null, '2000.00', 'MPESA', now()->subMinutes(30), $this->admin, 'UKK1AB2CD3');
+        ($this->send)(($this->account)(['transactionAmount' => '2000']));
+        $this->mpesa->stageStatement(($this->statement)([($this->line)('UKK1AB2CD3', 'FT26324ABCDE', '2000.00'), '20/11/2026 08:40:00,20/11/2026,MPESA REVERSAL UKK1AB2CD3,,2000.00,,0.00']), $this->admin);
+        expect(MpesaTransaction::query()->sole()->mpesa_reversed_at)->not->toBeNull();
+        expect(fn () => app(AccountSettlementService::class)->refundCredit($this->alice, '500.00', 'BANK', 'REF-1', 'Asked for it', $this->admin))->toThrow(ValidationException::class, 'reversed by M-Pesa');
     });
 
     it('lets a recorded payment be moved to its real owner', function () {
