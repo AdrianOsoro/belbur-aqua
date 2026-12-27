@@ -38,7 +38,7 @@ around them.
 | Stuck texts (`sms:recover`) | Every 15 min | Queues again a text whose sending job was lost; the send claim keeps it to one send | – |
 | Field list (`collections:field-list`) | Daily 09:30 | Customers still due 3 days after a warning that was actually sent go on the disconnection list. One the text could not reach goes on it too, and with warning texts switched off (Disconnections page) customers go on it without one; the job says so | The disconnection itself |
 | Plans and promises (`collections:review-plans`) | Daily 08:30 | Closes plans and promises once paid and marks missed ones broken. Also reminds instalments, closes field jobs for payers and withdraws approvals that no longer qualify | Calling customers whose plan or promise broke (Today list) |
-| M-Pesa matching | Statement upload or Daraja callback | Matches by account number, full phone, or a payer seen before (same phone and name, only ever paying for one customer). Callback payments are recorded automatically | Unmatched or ambiguous payments, with suggestions led by the payer's history |
+| M-Pesa matching | Statement upload, KCB notification or Daraja callback | Matches by account number, full phone, or a payer seen before (same phone and name, only ever paying for one customer). Callback payments are recorded automatically | Unmatched or ambiguous payments, with suggestions led by the payer's history |
 | Likely matches (`mpesa:find-likely-matches`, optional: fuzzy-match) | Hourly 07:00–19:00, and 01:40 | Ranks the customers each unmatched M-Pesa payment most likely belongs to (at most three, with a confidence word and the reasons), or says how many fit when more than three do; lists customer records that are probably one person for Data health. Assigns and merges nothing | Choosing "Assign to …" (confirmed like any other) or searching; deciding about the pairs |
 | Month-end (`billing:month-end`) | Daily 06:00 | Estimates unread meters 3 days after the reading day and raises a "Read this meter" job for any it cannot estimate. Closes the month 7 days after the reading day, once every meter is billed and every bill text is sent | Anything blocking the close |
 | Recurring maintenance (`jobs:recurring`) | Daily 06:30 | Raises each repeating job on its due date. After downtime, raises one job rather than a backlog | Doing the work |
@@ -52,10 +52,9 @@ Every switch is on Settings → Automation. In tests the switches are off (`phpu
 
 ## Next steps, in order of admin time saved
 
-1. **A live KCB payment feed.** Payments come from uploaded KCB statements, because the paybill is
-   KCB's. A KCB notification or API feed would deliver each payment as it happens. With payer history
-   and auto-recording, routine payments would then need no admin step at all. Needs KCB onboarding and
-   the owner's agreement on cost.
+1. **Switch on the live KCB payment feed.** Built and off (`KCB_IPN_ENABLED`; DEPLOYMENT.md §12): KCB
+   sends each payment as it happens, and routine payments then need no admin step at all. Needs KCB's
+   approval, its public key and a test notification, and the owner's agreement on any cost.
 2. **Field staff record results on a phone.** Reconnection and disconnection jobs can now be recorded
    from the job. A narrow field role (record a field result, nothing financial) would let the crew do it
    on site instead of reporting to the office. This needs the owner's decision; today only admins and

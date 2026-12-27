@@ -323,7 +323,7 @@ new class extends Component
      */
     private function paymentWithReference(): ?array
     {
-        return app(PaymentService::class)->referenceInUse($this->method, $this->transactionReference, $this->selectedCustomerId);
+        return app(PaymentService::class)->referenceInUse($this->method, $this->transactionReference, $this->selectedCustomerId, $this->amount);
     }
 
     public function updatedTransactionReference(): void

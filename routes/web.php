@@ -4,6 +4,7 @@ use App\Http\Controllers\BackupReportController;
 use App\Http\Controllers\CustomerLookupController;
 use App\Http\Controllers\DismissFailedTextController;
 use App\Http\Controllers\InboundSmsController;
+use App\Http\Controllers\KcbNotificationController;
 use App\Http\Controllers\MpesaCallbackController;
 use App\Http\Controllers\MpesaPromptCallbackController;
 use App\Http\Controllers\OfflineReadingController;
@@ -58,6 +59,11 @@ Route::withoutMiddleware('web')->group(function () {
 // CSRF token), like /verify; the secret token in the URL and the prompt's own CheckoutRequestID guard it.
 Route::post('/mpesa/stk/{token}/callback', MpesaPromptCallbackController::class)->name('mpesa.stk.callback')
     ->withoutMiddleware('web')->middleware('throttle:webhook-mpesa');
+
+// KCB's payment notifications (App\Kcb): none of the web group, like the one above. The secret token in the URL and KCB's
+// signature over the body guard it.
+Route::post('/kcb/ipn/{token}', KcbNotificationController::class)->name('kcb.ipn')
+    ->withoutMiddleware('web')->middleware('throttle:webhook-kcb');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Meter agents only record readings, so they go straight to that screen.

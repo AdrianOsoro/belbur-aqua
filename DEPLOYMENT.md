@@ -178,7 +178,7 @@ Sign in as the administrator and add the rest of the staff under **Administratio
 ```nginx
 # The callback URLs carry their secret token in the path: keep them out of the access log.
 map $request_uri $belbur_loggable {
-    ~^/(mpesa|sms|backups/report)/  0;
+    ~^/(mpesa|kcb|sms|backups/report)/  0;
     default                         1;
 }
 
@@ -453,7 +453,33 @@ Then pick the mode in `.env` and run `php artisan config:cache`:
 
 To go back, set `php` and run `config:cache` again. To adopt a newer release, change its line in `deploy/rust-tools.versions` in a pull request (CI checks the statement reader against the PHP one when the `RUST_RELEASES_TOKEN` secret is set), deploy, and re-run the fetch script.
 
-**Automatic notifications (later):** with a bank Paybill, Safaricom's Daraja C2B notifications go to KCB, not to Belbur. Ask KCB about payment notifications (IPN/API) for collection account 8104670; they can feed the same matching and queue. With a Paybill of Belbur's own, the Daraja set-up below applies and customers can pay with their customer number as the account:
+**Automatic payments (off until set up).** Two ways, and they work alone or side by side:
+
+- **KCB's Paybill (522533):** KCB sends each payment here through its Buni gateway ("Instant Payment Notification"). This is the one for the collection account as it is now.
+- **A Paybill of Belbur's own:** Safaricom sends each payment here through Daraja.
+
+**Through KCB.** Ask buni@kcbgroup.com or the relationship manager to switch on payment notifications for the account and till, and get in writing: KCB's **public key**; the exact list of fields, for both account and till payments; whether the notification carries the **M-Pesa code** and the reference after `#`; how often and how long KCB retries; any fee; and a **test (UAT) notification**. KCB normally wants a signed request letter. The form of the notifications here comes from public guides and other companies' integrations, not from KCB itself: check it against KCB's own document before going live. Then:
+
+```dotenv
+KCB_IPN_ENABLED=true
+KCB_CALLBACK_TOKEN=...           # its own random secret, 32+ characters: openssl rand -hex 32
+KCB_PUBLIC_KEY=/etc/belbur/kcb-public.pem   # the file KCB gave (readable by PHP), or its text on one line
+KCB_ACCOUNTS=8104670             # Belbur's tills and accounts, comma separated (default: BILLING_MPESA_ACCOUNT)
+# KCB_ALLOWED_IPS=...            # optional, if KCB gives its addresses (REMOTE_ADDR, as explained below)
+```
+
+```sh
+php artisan config:cache
+php artisan kcb:check            # what is missing, and the address to give KCB
+```
+
+Every notification must carry KCB's signature (`Signature` header, SHA256withRSA over the body); anything unsigned, altered or too long is refused and nothing in it is read. Matched payments are recorded straight away while *Settings → Automation* says so; switch that off for the first days to watch them arrive under *M-Pesa payments* instead. Payments that match nobody, went to a till not in `KCB_ACCOUNTS`, or look wrong always wait there. Keep uploading KCB's statement every month: it catches a notification that never came.
+
+*One payment, two names.* KCB names a payment by its own reference (`FT…`); the statement and the customer's message name it by its M-Pesa code. When the notification carries the code, it is used. When it does not, the statement links the two by its *Bank Reference* column. When nothing links them, a payment of the same amount on about the same day is **held for an administrator, never recorded by itself** (`App\Kcb\SamePayment`). Logic changes here need `tests/Feature/KcbNotificationsTest.php`.
+
+nginx must keep the address out of its access log, as it does for the others: `~^/(mpesa|kcb|sms|backups/report)/  0;` (§5).
+
+**Through Safaricom (Daraja).** With a Paybill of Belbur's own, the set-up below applies and customers can pay with their customer number as the account:
 
 ```dotenv
 MPESA_ENVIRONMENT=production
