@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\Zone;
 use App\Queries\BillReviewExport;
 use App\Queries\BillTextInbox;
+use App\Queries\MeterReadings;
 use App\Services\BillingPeriodService;
 use App\Services\BillReviewService;
 use App\Services\ReadingService;
@@ -293,4 +294,99 @@ it('ranks bills the app made, riskiest first, with the reasons in words (with th
     Livewire::test('admin.messages.bill-texts')->set('month', '2026-10')->set('order', 'risk')
         ->assertSee('2 texts here are marked')
         ->assertSeeInOrder(['Review Customer 13', 'Review Customer 14', 'Review Customer 1']);
+});
+
+/** Bills from the Google Sheet for the months before the app, oldest first, ending the month before October 2026. */
+function sheetBills(MeterInstallation $meter, array $used): void
+{
+    foreach (array_values($used) as $i => $m3) {
+        $month = CarbonImmutable::parse('2026-10-01')->subMonths(count($used) - $i);
+        DB::table('sheet_bills')->insert(['customer_id' => $meter->connection->customer_id, 'connection_id' => $meter->connection_id, 'billing_period' => $month->toDateString(),
+            'billed_on' => $month->addMonth()->toDateString(), 'consumption' => $m3, 'consumption_charge' => $m3 * 100, 'total_charges' => $m3 * 100, 'unpaid' => 0, 'created_at' => now()]);
+    }
+}
+
+/** A first bill in the app, for October 2026, of this much water. */
+function firstBill(MeterInstallation $meter, string $used, User $admin): Bill
+{
+    test()->travelTo(Carbon::parse('2026-10-28 09:00', 'Africa/Nairobi'));
+    app(ReadingService::class)->record($meter, Carbon::parse('2026-10-01'), Carbon::parse('2026-10-28'), $used, $admin, photoPath: 'readings/dial.jpg');
+
+    return Bill::query()->where('connection_id', $meter->connection_id)->whereDate('billing_period', '2026-10-01')->sole();
+}
+
+it('compares a first bill in the app with the Google Sheet\'s bills from before it', function (array $sheet, string $used, ?string $reason, ?float $usual) {
+    $meter = ($this->meter)([]);
+    sheetBills($meter, $sheet);
+    $bill = firstBill($meter, $used, $this->admin);
+    $inbox = app(BillTextInbox::class);
+    $row = collect($inbox->paginate('2026-10')->items())->first();
+
+    expect($inbox->reviewReason($bill))->toBe($reason)->and($inbox->usualUse($bill))->toBe($usual)
+        // The list, and its groups, say the same as the bill alone.
+        ->and($row->usual === null ? null : (float) $row->usual)->toBe($usual)
+        ->and($inbox->groupCounts('2026-10'))->toMatchArray($reason === null ? ['ready' => 1, 'check' => 0] : ['check' => 1, 'ready' => 0])
+        // Only marked: nobody is sent back to the meter by the Sheet's figures.
+        ->and(DB::table('work_orders')->count())->toBe(0);
+})->with([
+    'as usual' => [[40, 10, 11, 12], '12', null, 11.0], // the latest three
+    'high' => [[10, 10, 10], '18', 'high', 10.0],
+    'low' => [[10, 10, 10], '4', 'low', 10.0],
+    'nothing used' => [[10, 10, 10], '0', 'zero', 10.0],
+    'a meter changed in the Sheet is no usual use' => [[10, 10, -500], '10', null, 10.0],
+    'not in the Sheet' => [[], '10', 'first', null],
+]);
+
+it('still sends the meter agent back at once for a bill that is high for any meter', function () {
+    $meter = ($this->meter)([]);
+    sheetBills($meter, [10, 10, 10]);
+    firstBill($meter, '45', $this->admin);
+
+    expect(DB::table('work_orders')->where('type', 'METER_CHECK')->count())->toBe(1);
+});
+
+it('starts afresh for a meter fitted after the first, and never counts one month twice', function () {
+    $meter = ($this->meter)([]);
+    sheetBills($meter, [10, 10, 30]); // July, August, September
+    $readings = app(MeterReadings::class);
+    expect((float) $readings->typicalConsumption($meter))->toBeGreaterThan(16.6)->toBeLessThan(16.7)
+        ->and($readings->typicalConsumptions([$meter->id])[$meter->id])->toBe($readings->typicalConsumption($meter));
+
+    // The app has its own September: 10, not the Sheet's 30.
+    app(ReadingService::class)->record($meter, Carbon::parse('2026-09-01'), Carbon::parse('2026-10-02'), '10', $this->admin);
+    expect((float) $readings->typicalConsumption($meter))->toBe(10.0);
+
+    $meter->update(['removed_at' => '2026-10-10', 'final_reading' => '10', 'removal_reason' => 'Broken']);
+    $new = MeterInstallation::create(['connection_id' => $meter->connection_id, 'meter_id' => Meter::create(['meter_number' => 'BR-NEW', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-10-10', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
+    expect($readings->typicalConsumption($new))->toBeNull()->and($readings->typicalConsumptions([$new->id])[$new->id])->toBeNull();
+});
+
+it('gives bill-review the Sheet\'s bills with the app\'s, oldest first', function () {
+    $meter = ($this->meter)([]);
+    sheetBills($meter, [8, -3, 9, 10]);
+    firstBill($meter, '41', $this->admin);
+
+    expect(app(BillReviewExport::class)->export($this->october)['bills'][0]['earlier'])->toBe([
+        ['period' => '2026-06-01', 'months' => 1, 'consumption' => '8.0000', 'total_cents' => 80000, 'estimated' => false],
+        ['period' => '2026-08-01', 'months' => 1, 'consumption' => '9.0000', 'total_cents' => 90000, 'estimated' => false],
+        ['period' => '2026-09-01', 'months' => 1, 'consumption' => '10.0000', 'total_cents' => 100000, 'estimated' => false],
+    ]);
+});
+
+it('marks a first bill far above the Sheet\'s (with the real bill-review)', function () {
+    $binary = getenv('BILL_REVIEW_BINARY');
+    if (! is_string($binary) || ! is_executable($binary)) {
+        $this->markTestSkipped('BILL_REVIEW_BINARY is not set to a built bill-review.');
+    }
+    config(['billing.bill_review_binary' => $binary]);
+    [$high, $normal] = [($this->meter)([]), ($this->meter)([])];
+    sheetBills($high, [8, -3, 9, 10]);
+    sheetBills($normal, [8, 9, 10]);
+    $bill = firstBill($high, '41', $this->admin);
+    firstBill($normal, '9', $this->admin);
+    app(BillReviewService::class)->run($this->october);
+
+    expect(DB::table('bill_review_findings')->pluck('bill_id')->all())->toBe([$bill->id])
+        ->and(DB::table('bill_review_findings')->value('reasons'))->toContain('high_use');
 });

@@ -10,6 +10,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /** Read-side queries for meter readings: billing baselines, recent history and the corrections search. */
@@ -47,20 +48,34 @@ final class MeterReadings
     }
 
     /**
+     * What each meter used a month, bill by bill, to say what is usual for it: meter_installation_id, billing_period,
+     * consumption, from_sheet. Actual readings only: an estimate (or the one being replaced) is not usual use. Per
+     * month: a bill covering two missed months counts as two months' use, not one big month.
+     *
+     * The months before the app come from the Google Sheet, for the meter the connection started in the app with (one
+     * fitted later starts afresh, as it does from the app's own bills).
+     */
+    public static function monthlyUse(): QueryBuilder
+    {
+        $app = DB::table('bills as ub')->join('meter_readings as ur', 'ur.id', '=', 'ub.meter_reading_id')->where('ur.is_estimated', false)
+            ->select('ur.meter_installation_id', 'ub.billing_period')
+            ->selectRaw('ub.consumption / GREATEST(ub.months_covered, 1) AS consumption, false AS from_sheet');
+        $sheet = SheetHistory::usage()->join('meter_installations as ui', 'ui.connection_id', '=', 'h.connection_id')
+            ->whereNotExists(fn (QueryBuilder $q) => $q->selectRaw('1')->from('meter_installations as older')
+                ->whereColumn('older.connection_id', 'ui.connection_id')->whereColumn('older.id', '<', 'ui.id'))
+            ->select('ui.id as meter_installation_id', 'h.billing_period', 'h.consumption')->selectRaw('true AS from_sheet');
+
+        return DB::query()->fromSub($app->unionAll($sheet), 'monthly_use');
+    }
+
+    /**
      * Average water used per bill over this meter's last few bills, to spot an unlikely new reading.
-     * Null until the meter has a bill.
+     * Null until the meter has a bill, in the app or in the Sheet before it.
      */
     public function typicalConsumption(MeterInstallation $installation, int $bills = 3): ?string
     {
         $average = DB::query()->fromSub(
-            DB::table('bills')
-                ->join('meter_readings', 'meter_readings.id', '=', 'bills.meter_reading_id')
-                ->where('meter_readings.meter_installation_id', $installation->id)
-                // Actual readings only: an estimate (or the one being replaced) is not usual use.
-                ->where('meter_readings.is_estimated', false)
-                ->orderByDesc('bills.billing_period')->limit($bills)
-                // Per month: a bill covering two missed months counts as two months' use, not one big month.
-                ->selectRaw('bills.consumption / GREATEST(bills.months_covered, 1) AS consumption'),
+            self::monthlyUse()->where('meter_installation_id', $installation->id)->orderByDesc('billing_period')->limit($bills)->select('consumption'),
             'recent_bills',
         )->avg('consumption');
 
@@ -79,15 +94,8 @@ final class MeterReadings
         if ($installationIds === []) {
             return [];
         }
-        $recent = DB::table('bills')
-            ->join('meter_readings', 'meter_readings.id', '=', 'bills.meter_reading_id')
-            ->whereIn('meter_readings.meter_installation_id', $installationIds)
-            // Actual readings only: an estimate (or the one being replaced) is not usual use.
-            ->where('meter_readings.is_estimated', false)
-            ->select('meter_readings.meter_installation_id')
-            // Per month: a bill covering two missed months counts as two months' use, not one big month.
-            ->selectRaw('bills.consumption / GREATEST(bills.months_covered, 1) AS consumption')
-            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY meter_readings.meter_installation_id ORDER BY bills.billing_period DESC) AS position');
+        $recent = self::monthlyUse()->whereIn('meter_installation_id', $installationIds)->select('meter_installation_id', 'consumption')
+            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY meter_installation_id ORDER BY billing_period DESC) AS position');
         $averages = DB::query()->fromSub($recent, 'recent')->where('position', '<=', $bills)
             ->groupBy('meter_installation_id')->selectRaw('meter_installation_id, AVG(consumption) AS average')->pluck('average', 'meter_installation_id');
 

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Bills and payments from before the app (Imports\Customers\SheetHistoryImport), for charts and for looking back.
  * Read here only: what they left owing is in each customer's opening balance, so nothing that works out a balance,
- * a debt, a reminder or the regulator's report may read these tables.
+ * a debt, a reminder or the regulator's report may read these tables. (Usual water use may: usage().)
  */
 final class SheetHistory
 {
@@ -27,6 +27,15 @@ final class SheetHistory
         return DB::table('sheet_bills as h')->leftJoin('connections as c', 'c.id', '=', 'h.connection_id')
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('bills as own')->whereColumn('own.connection_id', 'h.connection_id')
                 ->whereColumn('own.billing_period', 'h.billing_period')->where('own.status', '<>', BillStatus::Void->value));
+    }
+
+    /**
+     * The Sheet's bills that say how much water a connection uses, to compare a new bill or reading with. Not one with
+     * less than no water or money: a meter changed in the Sheet, whose old and new readings were subtracted.
+     */
+    public static function usage(): Builder
+    {
+        return self::bills()->whereNotNull('h.connection_id')->where('h.consumption', '>=', 0)->where('h.total_charges', '>=', 0);
     }
 
     /** Whether a chart starting in this month shows any of the Sheet's months. */

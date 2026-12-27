@@ -51,13 +51,9 @@ final class BillTextInbox
     /** Every held bill text with its bill, reading and the meter's average over its previous three bills. */
     public function query(string $month = '', string $zone = '', string $search = '', bool $flaggedOnly = false): Builder
     {
-        $average = DB::table('bills as pb')
-            ->join('meter_readings as pr', 'pr.id', '=', 'pb.meter_reading_id')
-            ->whereColumn('pr.meter_installation_id', 'r.meter_installation_id')
-            ->whereColumn('pb.billing_period', '<', 'b.billing_period')
-            ->where('pr.is_estimated', false)
-            // Per month, so a catch-up bill for two missed months is one month's use twice, not one big month.
-            ->orderByDesc('pb.billing_period')->limit(3)->selectRaw('pb.consumption / GREATEST(pb.months_covered, 1) AS consumption');
+        $average = MeterReadings::monthlyUse()->whereColumn('monthly_use.meter_installation_id', 'r.meter_installation_id')
+            ->whereColumn('monthly_use.billing_period', '<', 'b.billing_period')
+            ->orderByDesc('monthly_use.billing_period')->limit(3)->select('monthly_use.consumption');
 
         $query = DB::table('sms_messages as m')
             // A held corrected-bill text (bill:12:corrected:5) is reviewed here too.
@@ -254,28 +250,38 @@ final class BillTextInbox
 
     /**
      * The meter's usual use for a bill of this length (the average of its last three actual bills), or null when it
-     * has no history: what a leak alert compares with.
+     * has no history, in the app or the Google Sheet before it: what a leak alert compares with.
      */
     public function usualUse(Bill $bill): ?float
     {
         return $this->review($bill)['usual'];
     }
 
-    /** @return array{code: ?string, text: ?string, usual: ?float} */
+    /**
+     * Whether the meter agent is sent back to read this bill's meter again without anyone asking: use that is unusual
+     * by the app's own bills, or high for any meter. Compared with the Google Sheet's bills it is only marked for the
+     * office, who may still send the agent back.
+     */
+    public function rereadAtOnce(Bill $bill): bool
+    {
+        $review = $this->review($bill);
+
+        return in_array($review['code'], MeterRereadService::REASONS, true)
+            && (! $review['from_sheet'] || (float) $bill->consumption > ConsumptionCheck::NEW_METER_CEILING * max(1, (int) $bill->months_covered));
+    }
+
+    /** @return array{code: ?string, text: ?string, usual: ?float, from_sheet: bool} */
     private function review(Bill $bill): array
     {
         $reading = DB::table('meter_readings as r')->where('r.id', $bill->meter_reading_id)
             ->selectRaw('r.meter_installation_id, r.is_estimated, ('.self::NO_PHOTO_SQL.') AS no_photo')->first();
         if ($reading === null) {
-            return ['code' => 'first', 'text' => null, 'usual' => null];
+            return ['code' => 'first', 'text' => null, 'usual' => null, 'from_sheet' => false];
         }
-        $usual = DB::query()->fromSub(DB::table('bills as pb')
-            ->join('meter_readings as pr', 'pr.id', '=', 'pb.meter_reading_id')
-            ->where('pr.meter_installation_id', $reading->meter_installation_id)
-            ->where('pb.billing_period', '<', $bill->billing_period)
-            ->where('pr.is_estimated', false)
-            ->orderByDesc('pb.billing_period')->limit(3)->selectRaw('pb.consumption / GREATEST(pb.months_covered, 1) AS consumption'), 'avg_bills')->avg('consumption');
-        $usual = $usual === null ? null : (float) $usual * max(1, (int) $bill->months_covered);
+        $compared = DB::query()->fromSub(MeterReadings::monthlyUse()->where('meter_installation_id', $reading->meter_installation_id)
+            ->where('billing_period', '<', $bill->billing_period)->orderByDesc('billing_period')->limit(3), 'avg_bills')
+            ->selectRaw('AVG(consumption) AS usual, COALESCE(BOOL_OR(from_sheet), false) AS from_sheet')->first();
+        $usual = $compared?->usual === null ? null : (float) $compared->usual * max(1, (int) $bill->months_covered);
 
         $assessed = $this->assess((object) [
             'consumption' => $bill->consumption, 'months_covered' => $bill->months_covered, 'previous_reading' => $bill->previous_reading,
@@ -283,7 +289,7 @@ final class BillTextInbox
             'no_photo' => $reading->no_photo, 'edited_at' => null, 'customer_id' => null,
         ]);
 
-        return ['code' => $assessed['code'] ?? null, 'text' => $assessed['text'] ?? null, 'usual' => $usual];
+        return ['code' => $assessed['code'] ?? null, 'text' => $assessed['text'] ?? null, 'usual' => $usual, 'from_sheet' => (bool) $compared?->from_sheet];
     }
 
     /** Why a reading should be checked before its bill is texted, or null when it looks normal. */
