@@ -88,7 +88,7 @@ class AppServiceProvider extends ServiceProvider
 
         // Calls from outside services, each counted on its own (routes/web.php).
         // receipt-verify: the public receipt check (a person scanning receipts one by one never comes near it).
-        foreach (['webhook-mpesa' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30, 'receipt-verify' => 60] as $name => $perMinute) {
+        foreach (['webhook-mpesa' => 600, 'webhook-kcb' => 600, 'webhook-sms-inbound' => 120, 'webhook-sms-delivery' => 1200, 'webhook-backup' => 30, 'receipt-verify' => 60] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)->by($name.'|'.$request->ip()));
         }
         // Customers' own statement links (StatementLinkController). Many customers can share one address (a mobile

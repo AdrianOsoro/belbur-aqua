@@ -12,6 +12,7 @@ use App\Jobs\RunCustomerImport;
 use App\Jobs\RunDataHealthScan;
 use App\Jobs\SendInterruptionNotice;
 use App\Jobs\SendSms;
+use App\Kcb\KcbSignature;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -1172,6 +1173,25 @@ Artisan::command('mpesa:register-urls', function (DarajaClient $daraja) {
 
     return 0;
 })->purpose('Register the M-Pesa C2B callback URLs with Safaricom');
+
+// What is ready and what is missing for KCB's automatic payments, and the address to give KCB. Changes nothing.
+Artisan::command('kcb:check', function () {
+    $problem = KcbSignature::problem();
+    $this->line('Switched on (KCB_IPN_ENABLED): '.(config('kcb.enabled') ? 'yes' : 'no'));
+    $this->line('Tills and accounts (KCB_ACCOUNTS): '.(implode(', ', (array) config('kcb.accounts', [])) ?: 'none'));
+    $this->line('Matched payments: '.(config('mpesa.c2b.auto_record') ? 'recorded straight away' : 'wait for an administrator'));
+    if (strlen((string) config('kcb.callback_token')) >= 32) {
+        $this->line('Address to give KCB (keep it private): '.route('kcb.ipn', ['token' => config('kcb.callback_token')]));
+    }
+    if ($problem !== null) {
+        $this->error('Not ready: '.$problem.'.');
+
+        return 1;
+    }
+    $this->info('Ready to receive.');
+
+    return 0;
+})->purpose('Check the set-up for automatic payments through KCB');
 
 // M-Pesa prompts with no result a few minutes after they were sent: ask Safaricom where each stands (the callback
 // can be lost). Does nothing while prompts are off or none are waiting; only a run with prompts to ask about is logged.

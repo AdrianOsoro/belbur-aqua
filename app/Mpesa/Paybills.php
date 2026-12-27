@@ -80,7 +80,7 @@ final class Paybills
         if ($paybill === null || ! self::two()) {
             return;
         }
-        $elsewhere = MpesaTransaction::query()->whereIn('source', ['C2B', 'STK'])->whereIn('trans_id', $receipts)
+        $elsewhere = MpesaTransaction::query()->whereIn('source', ['C2B', 'STK', 'KCB'])->whereIn('trans_id', $receipts)
             ->whereNotNull('paybill')->where('paybill', '!=', $paybill)->orderBy('trans_id')->first();
         if ($elsewhere !== null) {
             throw ValidationException::withMessages(['paybill' => 'This does not look like the statement of Paybill '.$paybill.': receipt '.$elsewhere->trans_id

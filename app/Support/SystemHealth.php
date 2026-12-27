@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Kcb\KcbSignature;
 use App\Models\ErrorReport;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\ConnectionInterface;
@@ -120,6 +121,11 @@ final class SystemHealth
                     $problems[$what] = $label.' has not run '.($beat ? 'since '.$beat->timezone(BusinessDate::timezone())->format('j M H:i') : 'yet').'.';
                 }
             }
+        }
+
+        // KCB's payment notifications are switched on but every one would be refused.
+        if (config('kcb.enabled') && ($missing = KcbSignature::problem()) !== null) {
+            $problems['kcb'] = 'KCB payments are switched on but cannot be received: '.$missing.' (DEPLOYMENT.md, section 12).';
         }
 
         // Automations that failed, or stopped running (Settings → Automation).

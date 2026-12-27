@@ -2,6 +2,7 @@
 
 namespace App\Mpesa;
 
+use App\Kcb\SamePayment;
 use App\Models\MpesaTransaction;
 use App\Models\Payment;
 use App\Models\User;
@@ -140,14 +141,16 @@ final class StatementReconciliation
         $conflicts = $pair->conflicts ?? [];
         $codes = array_keys($received + $reversed + $conflicts);
         [$inPeriod, $elsewhere] = $this->withoutOtherPaybills($inPeriod, array_map('strval', $codes), $paybill);
+        [$inPeriod, $kcb] = $this->byStatementCode($inPeriod, $rows, array_map('strval', $codes));
         $byCode = Payment::query()->whereNull('reversed_at')
             // Written the same way as code() below: no spaces anywhere, capitals.
-            ->whereIn(DB::raw("UPPER(REGEXP_REPLACE(transaction_reference, '\\s+', '', 'g'))"), $codes)->get();
+            ->whereIn(DB::raw("UPPER(REGEXP_REPLACE(transaction_reference, '\\s+', '', 'g'))"), [...$codes, ...array_map('strval', array_keys($kcb))])->get()
+            ->each(fn (Payment $payment) => self::rename($payment, $kcb));
         $payments = $inPeriod->concat($byCode)->unique('id');
 
         // Receipts set aside on the M-Pesa page as not a customer's payment are not "missing".
         $setAside = MpesaTransaction::query()->where('status', MpesaTransaction::IGNORED)
-            ->whereIn('trans_id', array_keys($received))->pluck('trans_id')->map(fn ($code) => self::code((string) $code))->flip();
+            ->where(fn ($q) => $q->whereIn('trans_id', array_keys($received))->orWhereIn('statement_code', array_keys($received)))->selectRaw('COALESCE(statement_code, trans_id) AS code')->pluck('code')->map(fn ($code) => self::code((string) $code))->flip();
 
         $mode = config('mpesa.statement.reconciliation', 'php');
         if ($path !== null && in_array($mode, ['compare', 'rust'], true)) {
@@ -185,6 +188,38 @@ final class StatementReconciliation
         }
 
         return $php + $elsewhere;
+    }
+
+    /**
+     * Payments KCB reported without their M-Pesa code are recorded under KCB's reference, and the statement names them
+     * by the code: give each its code here, in memory only, so the two are held against each other.
+     *
+     * @param  Collection<int, Payment>  $payments
+     * @param  list<array<string, mixed>>  $rows
+     * @param  list<string>  $codes
+     * @return array{Collection<int, Payment>, array<string, string>} the payments, and KCB's reference => M-Pesa code
+     */
+    private function byStatementCode(Collection $payments, array $rows, array $codes): array
+    {
+        $references = $payments->map(fn (Payment $p) => self::code((string) $p->transaction_reference))->filter()->unique()->values()->all();
+        $named = MpesaTransaction::query()->where('source', 'KCB')->where(fn ($q) => $q->whereIn('trans_id', $references)->orWhereIn('statement_code', $codes))->get(['trans_id', 'statement_code', 'bank_reference', 'amount', 'paid_at']);
+        $kcb = $named->whereNotNull('statement_code')->pluck('statement_code', 'trans_id')->all();
+        // A statement not read on the M-Pesa page yet: matched as it will be there, by the bank's own reference.
+        $waiting = $named->filter(fn (MpesaTransaction $t) => $t->statement_code === null && $t->trans_id === $t->bank_reference)->keyBy('trans_id');
+        foreach ($waiting->isEmpty() ? [] : $rows as $row) {
+            $transaction = $waiting->get((string) SamePayment::bankReference($row['raw'] ?? null));
+            if ($transaction !== null && ! isset($kcb[$transaction->trans_id]) && Decimal::compare((string) $transaction->amount, (string) $row['amount']) === 0 && abs($transaction->paid_at->diffInDays($row['paid_at'])) <= 3) {
+                $kcb[$transaction->trans_id] = self::code((string) $row['receipt']);
+            }
+        }
+
+        return [$payments->each(fn (Payment $payment) => self::rename($payment, $kcb)), $kcb];
+    }
+
+    /** @param  array<string, string>  $kcb */
+    private static function rename(Payment $payment, array $kcb): void
+    {
+        $payment->transaction_reference = $kcb[self::code((string) $payment->transaction_reference)] ?? $payment->transaction_reference;
     }
 
     /**

@@ -313,7 +313,7 @@ new #[Title('M-Pesa payments')] class extends Component
     private function waitingMatched(): \Illuminate\Database\Eloquent\Builder
     {
         return MpesaTransaction::query()->where('status', MpesaTransaction::MATCHED)->whereNotNull('customer_id')
-            ->where(fn ($q) => $q->whereIn('source', ['C2B', 'STK'])->orWhere(fn ($q) => $q->whereNotNull('import_id')
+            ->where(fn ($q) => $q->whereIn('source', ['C2B', 'STK', 'KCB'])->orWhere(fn ($q) => $q->whereNotNull('import_id')
                 ->when($this->importId !== null, fn ($q) => $q->where('import_id', '!=', $this->importId))))
             ->orderBy('paid_at')->orderBy('id');
     }
@@ -429,7 +429,7 @@ new #[Title('M-Pesa payments')] class extends Component
         // Matched statement rows that were never confirmed are listed too (they were shown only while their
         // statement was open, so leaving the page lost them), except the statement on screen now.
         $queue = MpesaTransaction::query()->whereIn('status', [MpesaTransaction::NEEDS_REVIEW, MpesaTransaction::MATCHED])
-            ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhereIn('source', ['C2B', 'STK'])
+            ->where(fn ($q) => $q->where('status', MpesaTransaction::NEEDS_REVIEW)->orWhereIn('source', ['C2B', 'STK', 'KCB'])
                 ->orWhere(fn ($q) => $q->whereNotNull('import_id')->when($import !== null, fn ($q) => $q->where('import_id', '!=', $import->id))))
             ->with('customer:id,name,customer_number')->orderBy('paid_at')->paginate(25, pageName: 'queuePage');
 
@@ -449,10 +449,10 @@ new #[Title('M-Pesa payments')] class extends Component
             'found' => $this->assigningId !== null && mb_strlen(trim($this->customerSearch)) >= 2 ? $directory->quickSearch($this->customerSearch, 8) : collect(),
             'chosen' => $chosen,
             'charges' => $chosen ? $payments->eligibleCharges($chosen, includeServiceFees: true)->limit(50)->get() : collect(),
-            'automatic' => config('mpesa.c2b.enabled'),
+            'senders' => array_keys(array_filter(['Safaricom' => config('mpesa.c2b.enabled'), 'KCB' => config('kcb.enabled')])),
             // How many customers use each Paybill, while two are offered.
             'paybills' => Paybills::two() ? Paybills::received(now()->subDays(30)) : [],
-            'autoRecord' => config('mpesa.c2b.auto_record') && $mpesa->systemUser() !== null,
+            'autoRecord' => (config('kcb.enabled') ? config('mpesa.c2b.auto_record') : MpesaPayments::autoRecording()) && $mpesa->systemUser() !== null,
             'mpesa' => $mpesa,
             // M-Pesa prompts sent from customers' pages (App\Mpesa\PayPrompts), shown while prompts are on or any were sent.
             'prompts' => \App\Mpesa\PayPrompts::available() || \App\Models\MpesaPrompt::query()->exists()
@@ -473,10 +473,10 @@ new #[Title('M-Pesa payments')] class extends Component
     <x-ui.page-header title="M-Pesa payments" description="Record Paybill payments in bulk from the M-Pesa statement, and deal with any that do not match a customer." />
 
     <x-ui.notice variant="info">
-        @if ($automatic)
-            Safaricom sends each Paybill payment here as it happens. {{ $autoRecord ? 'Payments that match a customer are recorded straight away.' : 'Matched payments wait below for you to record.' }}
+        @if ($senders !== [])
+            {{ implode(' and ', $senders) }} {{ count($senders) > 1 ? 'send' : 'sends' }} each payment here as it happens. {{ $autoRecord ? 'Payments that match a customer are recorded straight away.' : 'Matched payments wait below for you to record.' }}
         @else
-            Payments arrive by statement upload for now. Automatic notifications from Safaricom can be switched on by your system administrator once the Paybill is linked to Safaricom's Daraja service.
+            Payments arrive by statement upload for now. Your system administrator can switch on automatic payments once KCB (or Safaricom, for a Paybill of your own) has approved them.
         @endif
     </x-ui.notice>
 

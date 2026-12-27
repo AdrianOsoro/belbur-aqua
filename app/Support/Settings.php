@@ -57,8 +57,8 @@ final class Settings
         'billing.estimation.history_bills' => ['group' => 'collections', 'label' => 'Estimates use the average of the last (bills)', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:12']],
         'billing.estimation.max_consecutive' => ['group' => 'collections', 'label' => 'Most estimates in a row before a meter must be read', 'type' => 'integer', 'rules' => ['required', 'integer', 'min:1', 'max:6']],
 
-        'mpesa.c2b.auto_record' => ['group' => 'automation', 'label' => 'Record M-Pesa paybill payments automatically when the account number matches a customer', 'type' => 'boolean', 'rules' => ['boolean'],
-            'help' => 'Recorded as "Automatic (system)", with the receipt text. Payments that match nobody, or look wrong, still wait on M-Pesa payments for you. Only works once the server limits M-Pesa callbacks to Safaricom\'s addresses (MPESA_ALLOWED_IPS); until then every payment waits for you.'],
+        'mpesa.c2b.auto_record' => ['group' => 'automation', 'label' => 'Record M-Pesa and KCB payments automatically when they match a customer', 'type' => 'boolean', 'rules' => ['boolean'],
+            'help' => 'Recorded as "Automatic (system)", with the receipt text. Payments that match nobody, or look wrong, still wait on M-Pesa payments for you. Only works once the server limits M-Pesa callbacks to Safaricom\'s addresses (MPESA_ALLOWED_IPS), or KCB sends payments here (each is signed by KCB); until then every payment waits for you.'],
         'billing.reconnection_automatic' => ['group' => 'automation', 'label' => 'Run reconnections automatically', 'type' => 'boolean', 'rules' => ['boolean'],
             'help' => 'When a disconnected customer pays and owes no overdue water, the reconnection is requested and the fee charged; once the fee is paid it is approved and an urgent job raised. You only confirm the water is back on, from the job.'],
         'sms.bill_review' => ['group' => 'automation', 'label' => 'Hold bill texts for review before sending', 'type' => 'boolean', 'rules' => ['boolean']],

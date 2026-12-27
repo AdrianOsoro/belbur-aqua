@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\AdjustmentType;
+use App\Kcb\SamePayment;
 use App\Models\AccountAdjustment;
 use App\Models\Connection;
 use App\Models\Customer;
@@ -64,7 +65,7 @@ class AccountSettlementService
             // (Any method under a receipt code; and a receipt still in review, or matched to someone else, is not
             // settled money either: refunded before review, it went to the wrong person.)
             $doubtful = Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')
-                ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))')
+                ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(payments.transaction_reference)) IN (UPPER(TRIM(t.trans_id)), t.statement_code)')
                     // (Set aside counts for M-Pesa payments only: one set aside because a bank entry holds the code is
                     // the right end state for that bank money.)
                     ->where(fn ($q) => $q->whereNotNull('t.mpesa_reversed_at')
@@ -72,12 +73,12 @@ class AccountSettlementService
                 ->value('transaction_reference');
             // ... or from a receipt recorded for more than M-Pesa says it brought in (1,500 typed for 150).
             $doubtful ??= Payment::query()->where('customer_id', $customer->id)->whereNull('reversed_at')->where('method', 'MPESA')
-                ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(t.trans_id)) = UPPER(TRIM(payments.transaction_reference))')
-                    ->whereRaw("t.amount < (SELECT COALESCE(SUM(p2.amount), 0) FROM payments p2 WHERE p2.method = 'MPESA' AND p2.reversed_at IS NULL AND UPPER(TRIM(p2.transaction_reference)) = UPPER(TRIM(t.trans_id)))"))
+                ->whereExists(fn ($q) => $q->selectRaw('1')->from('mpesa_transactions as t')->whereRaw('UPPER(TRIM(payments.transaction_reference)) IN (UPPER(TRIM(t.trans_id)), t.statement_code)')
+                    ->whereRaw("t.amount < (SELECT COALESCE(SUM(p2.amount), 0) FROM payments p2 WHERE p2.method = 'MPESA' AND p2.reversed_at IS NULL AND UPPER(TRIM(p2.transaction_reference)) IN (UPPER(TRIM(t.trans_id)), t.statement_code))"))
                 ->value('transaction_reference');
             if ($doubtful !== null) {
                 // Said as it is (one in review was called "reversed by M-Pesa").
-                $row = MpesaTransaction::query()->whereRaw('UPPER(TRIM(trans_id)) = ?', [strtoupper(trim((string) $doubtful))])->orderByRaw('mpesa_reversed_at IS NULL')->orderByDesc('id')->first();
+                $row = MpesaTransaction::query()->whereIn(DB::raw('UPPER(TRIM(trans_id))'), SamePayment::names((string) $doubtful))->orderByRaw('mpesa_reversed_at IS NULL')->orderByDesc('id')->first();
                 $why = match (true) {
                     $row?->mpesa_reversed_at !== null => 'was reversed by M-Pesa',
                     $row?->status === MpesaTransaction::IGNORED => 'was set aside as not a customer payment',

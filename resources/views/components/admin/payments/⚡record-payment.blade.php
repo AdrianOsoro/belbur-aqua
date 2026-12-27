@@ -323,7 +323,9 @@ new class extends Component
      */
     private function paymentWithReference(): ?array
     {
-        return app(PaymentService::class)->referenceInUse($this->method, $this->transactionReference, $this->selectedCustomerId);
+        $paidAt = strtotime($this->paidAt) !== false ? CarbonImmutable::parse($this->paidAt, BusinessDate::timezone()) : null;
+
+        return app(PaymentService::class)->referenceInUse($this->method, $this->transactionReference, $this->selectedCustomerId, $this->amount, $paidAt);
     }
 
     public function updatedTransactionReference(): void
