@@ -41,6 +41,9 @@ final class OfflineReadingService
     /** A phone clock this far ahead of the server is wrong, not early: its time cannot date a reading. */
     private const CLOCK_SKEW_MINUTES = 10;
 
+    /** More meters than one round will ever have (it stopped at 500 without saying so). */
+    private const ROUND_LIMIT = 5000;
+
     public function __construct(
         private readonly ReadingService $readings,
         private readonly ConsumptionCheck $consumption,
@@ -60,7 +63,7 @@ final class OfflineReadingService
     {
         $agent = Staff::readingRecorder($agent);
         $round = ReadingRound::openMonth();
-        $rows = $this->billingRun->firstMissingReadings($round, 500);
+        $rows = $this->billingRun->firstMissingReadings($round, self::ROUND_LIMIT);
         $installations = MeterInstallation::query()->whereIn('connection_id', $rows->pluck('id'))->whereNull('removed_at')
             ->with('connection')->get()->keyBy('connection_id');
         $rereads = $this->rereads->open()->whereIn('connection_id', $rows->pluck('id'))->pluck('connection_id')->flip();

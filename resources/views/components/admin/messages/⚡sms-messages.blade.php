@@ -278,7 +278,7 @@ new #[Title('Messages')] class extends Component
                         <td data-label="When" class="whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
                         <td class="max-w-xl !whitespace-normal max-sm:!block max-sm:!text-left">
                             <div class="text-xs font-medium text-zinc-500">{{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}</div>
-                            <div>{{ $message->body }}</div>
+                            <div>{{ \App\Support\MaskedMoney::html((string) $message->body) }}</div>
                         </td>
                         <td data-label="Status" class="!whitespace-normal max-sm:!block max-sm:!text-left">
                             @php($maybeSent = $message->maybeSent())

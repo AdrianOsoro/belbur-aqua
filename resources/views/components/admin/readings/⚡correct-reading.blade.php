@@ -668,7 +668,7 @@ new class extends Component
                                                 <div class="mb-2">
                                                     <div>{{ $revision->after['bill_number'] }}</div>
                                                     {{-- (One "KES a → b" range: the before and after totals read as a pair.) --}}
-                                                    <div class="tabular-nums">KES {{ \App\Support\Decimal::format((string) $revision->before['total_charges']) }} → {{ \App\Support\Decimal::format((string) $revision->after['total_charges']) }}</div>
+                                                    <div class="tabular-nums"><span data-money-value>KES {{ \App\Support\Decimal::format((string) $revision->before['total_charges']) }} → {{ \App\Support\Decimal::format((string) $revision->after['total_charges']) }}</span><span data-money-mask="KES"></span></div>
                                                     <div class="text-xs text-zinc-500">Water used: {{ \App\Support\Decimal::quantity((string) $revision->before['consumption']) }} → {{ \App\Support\Decimal::quantity((string) $revision->after['consumption']) }} m³</div>
                                                 </div>
                                             @empty

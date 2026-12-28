@@ -559,7 +559,7 @@ new class extends Component
                 ]);
             @endphp
             <div class="mt-4 max-w-md">
-                <x-ui.stat label="Account balance" :hint="$parts === [] ? null : ucfirst(implode(' · ', $parts))"><x-ui.money :amount="$summary['account_balance']" balance /></x-ui.stat>
+                <x-ui.stat label="Account balance" :hint="$parts === [] ? null : \App\Support\MaskedMoney::html(ucfirst(implode(' · ', $parts)))"><x-ui.money :amount="$summary['account_balance']" balance /></x-ui.stat>
             </div>
         </section>
 

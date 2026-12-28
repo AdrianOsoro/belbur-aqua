@@ -98,7 +98,7 @@ final class CustomerNotifications
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
             // One waiting corrected text per bill: a second correction updates it instead of adding another.
             // (Also one that failed: tried again later, it and a new one both went out with the same figures.)
-            $waiting = SmsMessage::query()->where('kind', 'bill_issued')->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
+            $waiting = SmsMessage::query()->where('kind', 'bill_issued')->where('subject_type', 'bill_correction')->where('subject_id', $bill->id)
                 ->whereIn('status', [SmsMessage::HELD, SmsMessage::PAUSED, SmsMessage::FAILED])->orderByDesc('id')->first();
             if ($waiting !== null) {
                 $failed = $waiting->status === SmsMessage::FAILED;

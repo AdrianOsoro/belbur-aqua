@@ -825,11 +825,11 @@ final class Messenger
                 return 'Not sent: the customer never received this bill\'s text. Send the bill text itself (Messages, Try again, or "Send logged bill texts" on Bill texts): it shows the corrected figures.';
             }
             // Replaced by a later correction that already went out (a "Try again" on an old one sent a duplicate).
-            if ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {
+            if ((clone $texts)->where('subject_type', 'bill_correction')->where('subject_id', $bill->id)->where('id', '>', $message->id)->whereIn('status', $reached)->exists()) {
                 return 'Not sent: a later correction of this bill was already sent.';
             }
             // An earlier correction tried again after this one was made went out with today's figures too.
-            if ($message->created_at !== null && (clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')->where('id', '!=', $message->id)->whereIn('status', $reached)
+            if ($message->created_at !== null && (clone $texts)->where('subject_type', 'bill_correction')->where('subject_id', $bill->id)->where('id', '!=', $message->id)->whereIn('status', $reached)
                 ->whereNotNull('sent_at')->where('sent_at', '>=', $message->created_at)->exists()) {
                 return 'Not sent: another correction of this bill already went out with these figures.';
             }
@@ -838,7 +838,7 @@ final class Messenger
                 ->where('sent_at', '>=', $message->created_at)->exists()) {
                 return 'Not sent: the bill text that went out already shows the corrected figures.';
             }
-        } elseif ((clone $texts)->where('subject', 'like', 'bill:'.$bill->id.':corrected:%')
+        } elseif ((clone $texts)->where('subject_type', 'bill_correction')->where('subject_id', $bill->id)
             // Only one that really went out: a correction still waiting in the queue alongside this bill text made
             // both skip each other, and the customer got nothing.
             ->whereIn('status', array_values(array_diff($reached, [SmsMessage::QUEUED])))->exists()) {

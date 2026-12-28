@@ -864,6 +864,8 @@ new class extends Component
         const box = $el.querySelector('[data-reading-input]');
         (box?.matches('input') ? box : box?.querySelector('input'))?.focus({ preventScroll: true });
     })">
+    {{-- On a phone the card above scrolls away when the reading box opens: whose meter this is stays in view. --}}
+    <p class="sticky top-0 z-10 -mx-1 truncate rounded-b-lg bg-white/95 px-1 py-2 text-sm sm:hidden" data-reading-for><span class="font-semibold text-zinc-900">{{ $selectedConnection->customer->name }}</span> <span class="text-zinc-600">Meter {{ $activeInstallation->meter?->meter_number }}</span></p>
     @if ($lastEstimate?->is_estimated)
         <div role="status" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
             <strong>The last bill ({{ $lastEstimate->billing_period->format('F Y') }}) was ESTIMATED</strong> at {{ $lastEstimate->reading_value }} ({{ $lastEstimate->estimate_basis }}).
