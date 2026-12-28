@@ -81,6 +81,34 @@ final class EarlyPaymentDiscounts
         }
     }
 
+    /**
+     * After a corrected reading changed a bill whose discount was already earned (owner's choice, 28 Dec 2026): the
+     * customer paid the first bill on time, so the discount stays, worked out again on the corrected water charge.
+     * The old one is taken back and the new one credited, so the statement shows both.
+     */
+    public function followCorrection(Bill $bill, User $actor): void
+    {
+        $old = $this->live($bill->id);
+        $amount = (string) ($bill->early_discount_amount ?? '0');
+        if ($old === null || Decimal::compare((string) $old->amount, $amount) === 0) {
+            return;
+        }
+        $shared = ['customer_id' => $old->customer_id, 'connection_id' => $old->connection_id, 'adjustment_date' => BusinessDate::today()->toDateString(),
+            'created_by' => $actor->id, 'bill_id' => $bill->id, 'earned_by_payment_id' => $old->earned_by_payment_id];
+        AccountAdjustment::query()->create([...$shared,
+            'type' => AdjustmentType::DebitAdjustment->value, 'category' => AccountAdjustment::EARLY_DISCOUNT_BACK, 'amount' => (string) $old->amount,
+            'reference' => 'DISCOUNT-BACK-'.$bill->bill_number,
+            'reason' => 'Early payment discount worked out again: '.$bill->bill_number.' was corrected.',
+        ])->forceFill(['undoes_adjustment_id' => $old->id])->save();
+        if (Decimal::compare($amount, '0') > 0) {
+            AccountAdjustment::query()->create([...$shared,
+                'type' => AdjustmentType::CreditAdjustment->value, 'category' => AccountAdjustment::EARLY_DISCOUNT, 'amount' => $amount,
+                'reference' => 'DISCOUNT-'.$bill->bill_number,
+                'reason' => 'Early payment discount on the corrected bill '.$bill->bill_number.': the first bill was paid on time.',
+            ]);
+        }
+    }
+
     /** The bill's discount still in force: credited and not taken back. */
     private function live(int $billId): ?AccountAdjustment
     {

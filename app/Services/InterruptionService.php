@@ -103,6 +103,31 @@ class InterruptionService
         return $interruption;
     }
 
+    /** Planned work that will not happen: closed with no hours without water, and those already told are told so. */
+    public function callOff(ServiceInterruption $interruption, User $actor): ServiceInterruption
+    {
+        $interruption = DB::transaction(function () use ($interruption, $actor) {
+            $actor = Staff::admin($actor);
+            $interruption = ServiceInterruption::query()->lockForUpdate()->findOrFail($interruption->id);
+            if ($interruption->ended_at !== null) {
+                throw ValidationException::withMessages(['callOff' => 'This interruption has already ended.']);
+            }
+            if ($interruption->hasStarted()) {
+                throw ValidationException::withMessages(['callOff' => 'This interruption has already started. Use Supply restored instead.']);
+            }
+            // (notify_restored: a lost job is queued again by sms:recover.)
+            $interruption->update(['ended_at' => $interruption->starts_at, 'called_off_at' => now(), 'ended_by' => $actor->id, 'notify_restored' => $interruption->notify]);
+            ActivityLog::record('called off', $interruption, [], 'Planned interruption for '.$interruption->zonesLabel().' called off');
+
+            return $interruption;
+        });
+        if ($interruption->notify) {
+            SendInterruptionNotice::dispatch($interruption->id, 'called_off')->afterCommit();
+        }
+
+        return $interruption;
+    }
+
     /** @return Collection<int, ServiceInterruption> current and upcoming, soonest first */
     public function unresolved(): Collection
     {

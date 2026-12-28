@@ -118,7 +118,7 @@ new class extends Component
         $nrw === null => null,
         // Below zero means more was billed than pumped: wrong readings, not a good month.
         $nrw < 0 => ['label' => 'Check readings', 'color' => 'red', 'icon' => 'exclamation-triangle'],
-        $nrw <= 25 => ['label' => 'Good', 'color' => 'green', 'icon' => 'check-circle'],
+        $nrw < 20 => ['label' => 'Good', 'color' => 'green', 'icon' => 'check-circle'],
         $nrw <= 40 => ['label' => 'Needs attention', 'color' => 'amber', 'icon' => 'exclamation-triangle'],
         default => ['label' => 'High', 'color' => 'red', 'icon' => 'exclamation-triangle'],
     };
@@ -382,7 +382,7 @@ new class extends Component
             {{-- Emphasis, not alarm: the chosen month in the loss colour, the others grey. A bar's height already says
                  how bad a month was; every bar in red said "bad" even at 6%. The line is the "Good" mark on the tile. --}}
             <x-chart.columns :labels="$monthLabels" :titles="$monthTitles" unit="pct" compare :partial="$soFar" caption="Non-revenue water by month (%)" :highlight="count($history) - 1" cap-value
-                :target="['value' => 25, 'label' => 'Good: 25% or less']"
+                :target="['value' => 20, 'label' => 'Good: below 20%']"
                 :series="[['name' => 'Non-revenue water', 'color' => $colors['transmission'], 'values' => collect($history)->map(fn ($m) => $m['nrw'])->all(),
                     'colors' => collect($history)->keys()->map(fn ($i) => $i === count($history) - 1 ? $colors['transmission'] : $colors['context'])->all()]]" />
         </section>

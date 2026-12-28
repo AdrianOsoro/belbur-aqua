@@ -948,10 +948,10 @@ Artisan::command('sms:recover', function () {
             });
         // ... and "supply restored" notices, when staff chose to send one (kept on ending), within 12 hours.
         ServiceInterruption::query()->where('notify_restored', true)->whereNull('restored_sent_at')->whereNotNull('ended_at')
-            ->where('updated_at', '<', now()->subMinutes(20))->where('ended_at', '>', now()->subHours(12))
+            ->where('updated_at', '<', now()->subMinutes(20))->whereRaw('COALESCE(called_off_at, ended_at) > ?', [now()->subHours(12)->format('Y-m-d H:i:sP')])
             ->pluck('id')->each(function ($id) use (&$notices) {
                 if (Cache::add('restored-requeued:'.$id, true, now()->addHours(12))) {
-                    SendInterruptionNotice::dispatch((int) $id, 'restored');
+                    SendInterruptionNotice::dispatch((int) $id, ServiceInterruption::query()->whereKey($id)->whereNotNull('called_off_at')->exists() ? 'called_off' : 'restored');
                     $notices++;
                 }
             });

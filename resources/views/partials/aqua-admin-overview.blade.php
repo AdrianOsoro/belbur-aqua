@@ -141,7 +141,7 @@
             @if ($readingsExpected > 0)
                 <p class="flex items-baseline gap-2 text-zinc-600"><span class="text-2xl leading-none font-semibold text-ink">{{ number_format($readingsDone) }}</span>of {{ number_format($readingsExpected) }}<span class="ms-auto font-semibold text-accent-strong">{{ $readPercent }}%</span></p>
                 <flux:progress :value="$readPercent" class="mt-3 h-3 bg-accent-soft" aria-labelledby="read-heading" />
-                <p class="mt-2.5 text-sm text-zinc-600">{{ $toRead === 0 ? 'All read' : number_format($toRead).' still to read' }}</p>
+                <p class="mt-2.5 text-sm text-zinc-600">{{ $toRead === 0 ? 'All read' : number_format($toRead).' still to read' }}@if ($metersOff > 0). {{ $metersOff === 1 ? '1 disconnected meter is' : number_format($metersOff).' disconnected meters are' }} not counted.@endif</p>
             @else
                 <p class="text-zinc-600">No meters to read yet.</p>
             @endif

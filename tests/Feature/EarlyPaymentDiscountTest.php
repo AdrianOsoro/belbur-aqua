@@ -7,8 +7,10 @@ use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\User;
+use App\Queries\CashUp;
 use App\Queries\FinancialReports;
 use App\Services\AccountService;
+use App\Services\MeterReadingCorrectionService;
 use App\Services\PaymentReversalService;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
@@ -130,3 +132,21 @@ it('sets an early payment discount on the Tariffs page', function () {
         ->set('earlyDiscountPercent', '2')->set('earlyDiscountDays', '7')
         ->call('createTariff')->assertHasNoErrors()->assertSee('2% off if paid within 7 days');
 });
+
+it('works the discount out again when a bill paid on time is corrected', function (string $corrected, string $discount, string $balance) {
+    ($this->tariff)();
+    $bill = ($this->bill)();
+    ($this->pay)('1200', '2026-10-30 10:00:00', 'DSC-COR'); // on time: 20.00 back
+    app(MeterReadingCorrectionService::class)->correct($bill->meterReading, $corrected, $this->admin, 'Misread');
+
+    $live = ($this->discounts)()->filter(fn ($d) => ! AccountAdjustment::query()->where('undoes_adjustment_id', $d->id)->exists());
+    expect($live)->toHaveCount(1)
+        ->and((string) $live->first()->amount)->toBe($discount)
+        ->and((string) ($this->discounts)(AccountAdjustment::EARLY_DISCOUNT_BACK)->sole()->amount)->toBe('20.00')
+        ->and(app(AccountService::class)->accountBalance($this->customer))->toBe($balance);
+    $kinds = array_column(app(CashUp::class)->monthJournal(Carbon::parse('2026-10-01')), 'kind');
+    expect($kinds)->toContain('Early payment discounts')->toContain('Early payment discounts taken back')->not->toContain('');
+})->with([
+    'raised to 15 m³' => ['115', '30.00', '470.00'],   // 1,700 − 1,200 paid − 30
+    'lowered to 5 m³' => ['105', '10.00', '-510.00'],  // 700 − 1,200 paid − 10
+]);

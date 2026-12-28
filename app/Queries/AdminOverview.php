@@ -30,6 +30,7 @@ final class AdminOverview
      *     disconnected: int,
      *     overdue: int,
      *     overdueLong: int,
+     *     metersOff: int,
      *     readingsDone: int,
      *     readingsExpected: int,
      *     history: list<array{month: CarbonImmutable, billed: string, paid: string, share: float|null, due: bool}>,
@@ -81,6 +82,8 @@ final class AdminOverview
             ...$this->overdue($today),
             'readingsDone' => $run['billed_connections'],
             'readingsExpected' => $run['billed_connections'] + $run['missing_readings'],
+            'metersOff' => DB::table('meter_installations')->join('connections', 'connections.id', '=', 'meter_installations.connection_id')
+                ->whereNull('meter_installations.removed_at')->where('connections.status', 'DISCONNECTED')->count(),
             'history' => array_slice($history, -self::BILL_MONTHS),
             'checklist' => $checklist,
             // About as many as the tasks beside them, so neither box is left half empty.

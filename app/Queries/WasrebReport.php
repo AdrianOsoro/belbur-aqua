@@ -351,7 +351,7 @@ final class WasrebReport
         $start = CarbonImmutable::parse($first->toDateString(), $tz);
         $end = CarbonImmutable::parse($last->addMonth()->toDateString(), $tz);
         $hoursInPeriod = $start->diffInMinutes($end) / 60;
-        $interruptions = ServiceInterruption::query()->where('starts_at', '<', BusinessDate::instant($end))->where('starts_at', '<=', BusinessDate::instant(BusinessDate::now()))
+        $interruptions = ServiceInterruption::query()->whereNull('called_off_at')->where('starts_at', '<', BusinessDate::instant($end))->where('starts_at', '<=', BusinessDate::instant(BusinessDate::now()))
             ->where(fn ($q) => $q->whereNull('ended_at')->orWhere('ended_at', '>', BusinessDate::instant($start)))->orderBy('starts_at')->get();
 
         $weighted = 0.0;

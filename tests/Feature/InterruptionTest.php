@@ -110,3 +110,28 @@ it('sends a supply-restored notice whose job was lost, only when staff chose to 
     expect(SmsMessage::query()->where('kind', 'supply_restored')->count())->toBe(2) // both North customers
         ->and($interruption->fresh()->restored_sent_at)->not->toBeNull();
 });
+
+it('calls off planned work before it starts, and tells only those who were told about it', function () {
+    $planned = $this->service->announce('PLANNED', 'valve work', ['North'], CarbonImmutable::now()->addDay(), CarbonImmutable::now()->addDay()->addHours(5), true, $this->admin);
+    // The first customer's notice never went out.
+    $first = SmsMessage::query()->where('kind', 'interruption_notice')->orderBy('id')->firstOrFail();
+    $first->update(['status' => SmsMessage::FAILED]);
+
+    Livewire::test('admin.service-management.interruptions')
+        ->assertSee('Call off')->assertDontSee('Supply restored')
+        ->call('reviewCallOff', $planned->id)->assertDispatched('modal-show', name: 'confirm-call-off')
+        ->call('callOff')->assertHasNoErrors()->assertSee('No interruptions right now')->assertSee('Called off');
+
+    $texts = SmsMessage::query()->where('kind', 'interruption_called_off')->get();
+    expect($texts)->toHaveCount(1)
+        ->and($texts[0]->customer_id)->not->toBe($first->customer_id)
+        ->and($texts[0]->body)->toContain('the planned water interruption will not go ahead')
+        ->and(SmsMessage::query()->where('kind', 'supply_restored')->count())->toBe(0)
+        ->and($planned->fresh()->hours())->toBe(0.0);
+    expect(fn () => $this->service->callOff($planned, $this->admin))->toThrow(ValidationException::class, 'already ended');
+});
+
+it('does not call off work that has already started', function () {
+    $burst = $this->service->announce('UNPLANNED', 'a burst', ['North'], CarbonImmutable::now(), null, true, $this->admin);
+    expect(fn () => $this->service->callOff($burst, $this->admin))->toThrow(ValidationException::class, 'already started');
+});

@@ -99,6 +99,23 @@ new #[Title('Interruptions')] class extends Component
         $this->endedAt = now(BusinessDate::timezone())->format('Y-m-d\TH:i');
     }
 
+    public ?int $callingOffId = null;
+
+    public function reviewCallOff(int $id): void
+    {
+        $this->resetValidation();
+        $this->callingOffId = $id;
+        Flux::modal('confirm-call-off')->show();
+    }
+
+    public function callOff(InterruptionService $service): void
+    {
+        $interruption = $service->callOff(ServiceInterruption::query()->findOrFail($this->callingOffId), Auth::user());
+        Flux::modal('confirm-call-off')->close();
+        $this->callingOffId = null;
+        $this->dispatch('toast', message: 'Planned work called off.'.($interruption->notify ? ' Customers who were told are being texted.' : ''), type: 'success');
+    }
+
     /** Customers the restored notice will text, counted when the restore is reviewed. */
     public int $restoreRecipients = 0;
 
@@ -127,7 +144,7 @@ new #[Title('Interruptions')] class extends Component
         $past = \App\Support\Paging::within($this, fn () => ServiceInterruption::query()->whereNotNull('ended_at')->latest('starts_at')->paginate(15));
         // Hours without water in the last twelve months, by zone (whole-network outages count for every zone).
         $hours = [];
-        foreach (ServiceInterruption::query()->where('starts_at', '>=', \App\Support\BusinessDate::instant($since))->get() as $interruption) {
+        foreach (ServiceInterruption::query()->whereNull('called_off_at')->where('starts_at', '>=', \App\Support\BusinessDate::instant($since))->get() as $interruption) {
             foreach ($interruption->zones === [] ? ['Whole network'] : $interruption->zones as $zone) {
                 $hours[$zone] = ($hours[$zone] ?? 0) + $interruption->hours();
             }
@@ -218,7 +235,11 @@ new #[Title('Interruptions')] class extends Component
                             @endif
                         </x-ui.confirm>
                     @else
-                        <flux:button size="sm" wire:click="startEnd({{ $interruption->id }})">Supply restored</flux:button>
+                        @if ($interruption->hasStarted())
+                            <flux:button size="sm" wire:click="startEnd({{ $interruption->id }})">Supply restored</flux:button>
+                        @else
+                            <flux:button size="sm" wire:click="reviewCallOff({{ $interruption->id }})">Call off</flux:button>
+                        @endif
                     @endif
                 </x-slot:actions>
             </x-ui.notice>
@@ -226,6 +247,10 @@ new #[Title('Interruptions')] class extends Component
             <x-ui.empty title="No interruptions right now">Use Log interruption when a zone loses water or maintenance is planned.</x-ui.empty>
         @endforelse
     </section>
+
+    <x-ui.confirm name="confirm-call-off" title="Call off this planned work?" action="callOff" confirmLabel="Call off">
+        <p>The water stays on. Customers who were told about it get this text: "The planned water interruption will not go ahead."</p>
+    </x-ui.confirm>
 
     @if ($hours !== [])
         <section class="space-y-2" aria-labelledby="hours-heading">
@@ -254,7 +279,7 @@ new #[Title('Interruptions')] class extends Component
                             <td data-label="When">{{ $interruption->starts_at->timezone($tz)->format('j M Y, H:i') }}</td>
                             <td data-label="Zones">{{ $interruption->zonesLabel() }}</td>
                             <td data-label="Cause">{{ $interruption->kind === 'PLANNED' ? 'Planned: ' : '' }}{{ $interruption->cause }}</td>
-                            <td data-label="Hours" class="text-right tabular-nums">{{ number_format($interruption->hours(), 1) }}</td>
+                            <td data-label="Hours" class="text-right tabular-nums">{{ $interruption->called_off_at ? 'Called off' : number_format($interruption->hours(), 1) }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="4"><x-ui.empty title="No past interruptions">Interruptions appear here once supply is restored.</x-ui.empty></td></tr>
