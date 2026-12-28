@@ -209,9 +209,9 @@ new class extends CustomerEditingComponent
                 @php
                     $payTo = 'Paybill '.$way['paybill'].', Account '.$way['account'];
                 @endphp
-                <div class="inline-flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-3 py-1.5 text-sm text-accent-strong"
+                <div class="inline-flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-1.5 text-sm text-accent-strong"
                     x-data="{ copied: false }">
-                    <flux:icon name="device-phone-mobile" variant="micro" class="size-4" />
+                    <flux:icon name="device-phone-mobile" variant="micro" class="size-4 shrink-0" />
                     <span>{{ $loop->first ? 'Pays to' : 'or to' }} <strong class="font-semibold wrap-anywhere">{{ $payTo }}</strong></span>
                     <button type="button" class="ba-tap text-xs font-medium underline"
                         x-on:click="navigator.clipboard?.writeText(@js($payTo)); copied = true; setTimeout(() => copied = false, 1500)"
@@ -341,7 +341,7 @@ new class extends CustomerEditingComponent
     @if ($flags !== [] || $pinned->isNotEmpty())
         <ul class="grid gap-2 md:grid-cols-2" aria-label="Needs attention">
             @foreach ($flags as [$tone, $icon, $text])
-                <li class="flex flex-wrap items-start gap-2 rounded-lg border px-3 py-2 text-sm {{ $flagTones[$tone] }}"><flux:icon :name="$icon" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span>{{ \App\Support\MaskedMoney::html($text) }}</span>
+                <li class="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm {{ $flagTones[$tone] }}"><flux:icon :name="$icon" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span class="min-w-0 flex-1">{{ \App\Support\MaskedMoney::html($text) }}</span>
                     @if ($icon === 'link-slash')
                         <a href="{{ route('admin.billing.accounts.show', ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection']) }}" wire:navigate class="ba-touch-link ml-auto font-semibold text-accent underline-offset-2 hover:underline">Add connection and meter</a>
                     @endif
@@ -379,12 +379,12 @@ new class extends CustomerEditingComponent
                     x-bind:aria-selected="tab === '{{ $key }}'"
                     x-bind:tabindex="tab === '{{ $key }}' ? 0 : -1"
                     x-bind:class="tab === '{{ $key }}' ? 'border-accent text-accent' : 'border-transparent text-zinc-600 hover:text-zinc-900'"
-                    @class(['-mb-px min-h-11 whitespace-nowrap border-b-2 px-2.5 py-2 text-sm font-medium transition md:px-3', 'max-md:hidden' => ! in_array($key, $phoneTabs, true)])>@if ($key === 'connections')<span class="md:hidden">Meters</span><span class="max-md:hidden">{{ $label }}</span>@else{{ $label }}@endif</button>
+                    @class(['-mb-px min-h-11 whitespace-nowrap border-b-2 px-2 py-2 text-sm font-medium transition md:px-3', 'max-md:hidden' => ! in_array($key, $phoneTabs, true)])>@if ($key === 'connections')<span class="md:hidden">Meters</span><span class="max-md:hidden">{{ $label }}</span>@else{{ $label }}@endif</button>
             @endforeach
         </div>
             {{-- Phones: the other tabs, named in the button once one of them is open. --}}
             <div class="relative ml-auto shrink-0 md:hidden" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape="open = false">
-                <button type="button" class="-mb-px inline-flex min-h-11 items-center gap-1 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium"
+                <button type="button" class="-mb-px inline-flex min-h-11 items-center gap-1 whitespace-nowrap border-b-2 px-2 py-2 text-sm font-medium"
                     x-bind:class="@js(array_keys($moreTabs)).includes(tab) ? 'border-accent text-accent' : 'border-transparent text-zinc-600'"
                     x-on:click="open = ! open" x-bind:aria-expanded="open" aria-haspopup="true">
                     <span x-text="({{ Js::from($moreTabs) }})[tab] ?? 'More'">More</span>

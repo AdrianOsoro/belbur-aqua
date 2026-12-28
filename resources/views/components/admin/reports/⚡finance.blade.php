@@ -14,6 +14,8 @@ new #[Title('Financial reports')] class extends Component
 {
     use WithPagination;
 
+    private const TABS = ['aged' => 'Who owes', 'collections' => 'Billing', 'cashup' => 'Cash-up', 'bank' => 'Bank'];
+
     #[Url]
     public string $tab = 'aged';
 
@@ -28,6 +30,10 @@ new #[Title('Financial reports')] class extends Component
     public function boot(): void
     {
         abort_unless(Gate::allows('manage'), 403);
+        // An old or mistyped link opened a page with no tab chosen and nothing on it.
+        if (! isset(self::TABS[$this->tab])) {
+            $this->tab = 'aged';
+        }
     }
 
     public function updated(): void
@@ -101,7 +107,7 @@ new #[Title('Financial reports')] class extends Component
 <div class="space-y-8">
     <x-ui.page-header title="Financial reports" description="Who owes what and for how long, and how much of each month's billing is being collected." />
 
-    @php($financeTabs = ['aged' => 'Who owes', 'collections' => 'Billing', 'cashup' => 'Cash-up', 'bank' => 'Bank'])
+    @php($financeTabs = self::TABS)
     {{-- Arrow keys, Home and End move between the tabs (the selected one is the only Tab stop). --}}
     <div class="flex gap-x-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Financial reports" x-data x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')]; const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
         @foreach ($financeTabs as $key => $label)
@@ -123,14 +129,14 @@ new #[Title('Financial reports')] class extends Component
 
     @if ($tab === 'aged')
         <flux:text>Unpaid charges by how long they are overdue. Bills count from their due date, fees and adjustments from the day charged.</flux:text>
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6">
             @foreach ($bands as $key => [$label])
                 <x-ui.stat :label="$label" :tone="$key === 'days_90_plus' && \App\Support\Decimal::compare((string) $totals[$key], '0') > 0 ? 'danger' : null"><x-ui.money :amount="$totals[$key]" /></x-ui.stat>
             @endforeach
             <x-ui.stat label="Total owed" :hint="number_format((int) $totals['customers']).' '.\Illuminate\Support\Str::plural('customer', (int) $totals['customers'])"><x-ui.money :amount="$totals['total']" /></x-ui.stat>
         </div>
         <div class="flex flex-wrap items-end gap-3">
-            <flux:input wire:model.live.debounce.300ms="search" label="Customer" placeholder="Name or number" class="w-56" />
+            <flux:input wire:model.live.debounce.300ms="search" label="Customer" icon="magnifying-glass" placeholder="Name or number" class="w-56" />
             <flux:select wire:model.live="sort" label="Order" class="w-48">
                 <flux:select.option value="total">Largest debt first</flux:select.option>
                 <flux:select.option value="oldest">Oldest debt first</flux:select.option>
@@ -147,7 +153,7 @@ new #[Title('Financial reports')] class extends Component
                 <tbody>
                     @forelse ($aged as $row)
                         <tr wire:key="aged-{{ $row->id }}">
-                            <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
+                            <td data-label="Customer"><a class="ba-name" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-xs text-zinc-500 max-sm:block max-sm:font-normal">{{ $row->customer_number }}@if ($row->status !== 'ACTIVE') · {{ strtolower($row->status) }}@endif</span></td>
                             <td data-label="Total owed" class="ba-stack-key text-right font-semibold"><x-ui.money :amount="(string) $row->total" /></td>
                             @foreach ($bands as $band => [$label])
                                 @php($bandSign = \App\Support\Decimal::compare((string) ($row->{$band} ?? '0'), '0'))

@@ -32,7 +32,7 @@ beforeEach(function () {
         'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id]);
     app(ReadingService::class)->record($installation, Carbon::parse('2026-10-01'), Carbon::parse('2026-10-25'), '10', $this->admin);
     $this->text = SmsMessage::query()->where('kind', 'bill_issued')->sole();
-    $this->entries = fn () => DB::table('activity_log')->where('subject_type', 'SmsMessage')->where('subject_id', (string) $this->text->id)->get();
+    $this->entries = fn () => DB::table('activity_log')->where('subject_type', 'SmsMessage')->where('subject_id', (string) $this->text->id)->orderBy('id')->get();
 });
 
 it('records who pressed "Try again" on a text recorded in test mode', function () {

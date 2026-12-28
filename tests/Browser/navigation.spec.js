@@ -24,7 +24,7 @@ test('critical admin workspaces and customer account navigation keep the same Li
         `/admin/customers?search=${encodeURIComponent(fixtures.customers.owing.number)}`, 'Customers');
 
     for (const [label, pathname, heading] of [
-        ['Record reading', '/readings', 'Record meter reading'],
+        ['Record reading', '/readings', 'Record reading'],
         ['Billing run', '/admin/billing/run', 'Billing run'],
         ['Payments', '/admin/payments', 'Record payment'],
         ['New connections', '/admin/service-management/new-service-fees', 'New connections'],

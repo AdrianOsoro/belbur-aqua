@@ -473,18 +473,18 @@ new class extends Component
         <div>
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <flux:heading level="2" id="due-heading" size="lg">Due for disconnection · {{ number_format($due->total()) }}</flux:heading>
-                <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Show">
-                    <button type="button" wire:click="$set('dueFilter', 'all')" aria-pressed="{{ $dueFilter !== 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-accent text-white' => $dueFilter !== 'unsent', 'text-zinc-600 hover:bg-surface-muted' => $dueFilter === 'unsent'])>All due</button>
-                    <button type="button" wire:click="$set('dueFilter', 'unsent')" aria-pressed="{{ $dueFilter === 'unsent' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 text-sm font-medium', 'bg-accent text-white' => $dueFilter === 'unsent', 'text-zinc-600 hover:bg-surface-muted' => $dueFilter !== 'unsent'])>Not on field list yet <span class="opacity-75">{{ $dueUnsent }}</span></button>
-                </div>
+                <x-ui.segments>
+                    <x-ui.segment :on="$dueFilter !== 'unsent'" wire:click="$set('dueFilter', 'all')">All due</x-ui.segment>
+                    <x-ui.segment :on="$dueFilter === 'unsent'" :count="$dueUnsent" wire:click="$set('dueFilter', 'unsent')">Not on field list yet</x-ui.segment>
+                </x-ui.segments>
             </div>
             @if ($hasPriorities)
                 <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
                     <span class="text-zinc-600">Order:</span>
-                    <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Order the list">
-                        <button type="button" wire:click="$set('dueOrder', 'amount')" aria-pressed="{{ $dueOrder !== 'priority' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 font-medium', 'bg-accent text-white' => $dueOrder !== 'priority', 'text-zinc-600 hover:bg-surface-muted' => $dueOrder === 'priority'])>Largest amount first</button>
-                        <button type="button" wire:click="$set('dueOrder', 'priority')" aria-pressed="{{ $dueOrder === 'priority' ? 'true' : 'false' }}" @class(['rounded-md px-3 py-1 font-medium', 'bg-accent text-white' => $dueOrder === 'priority', 'text-zinc-600 hover:bg-surface-muted' => $dueOrder !== 'priority'])>Who to call first</button>
-                    </div>
+                    <x-ui.segments label="Order the list">
+                        <x-ui.segment :on="$dueOrder !== 'priority'" wire:click="$set('dueOrder', 'amount')">Largest amount first</x-ui.segment>
+                        <x-ui.segment :on="$dueOrder === 'priority'" wire:click="$set('dueOrder', 'priority')">Who to call first</x-ui.segment>
+                    </x-ui.segments>
                     @if ($dueOrder === 'priority')
                         <span class="text-zinc-600">From how each customer has paid this year, with the reasons. The same people as by amount.</span>
                     @endif
@@ -519,7 +519,7 @@ new class extends Component
             {{-- Work through the list: one by one in the review window, or tick and act on many at once. --}}
             <div class="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-subtle p-2">
                 <flux:button size="sm" variant="primary" icon="play" wire:click="startQueue">Start with the most overdue</flux:button>
-                <span class="mx-1 h-6 w-px bg-zinc-300" aria-hidden="true"></span>
+                <span class="mx-1 h-6 w-px bg-zinc-300 max-sm:hidden" aria-hidden="true"></span>
                 @if (count($selected) > 0)
                     <span class="text-sm font-medium">{{ count($selected) }} ticked</span>
                     <flux:button size="sm" wire:click="sendSelectedToField">Send ticked to field</flux:button>
@@ -534,16 +534,16 @@ new class extends Component
             <div class="ba-tablewrap rounded-lg border">
                 <table class="ba-table ba-table-stack">
                     <caption class="sr-only">Customers due for disconnection</caption>
-                    <thead><tr><th scope="col">Customer</th><th scope="col" class="w-12"><span class="sr-only">Tick</span></th><th scope="col">Overdue</th><th scope="col">Since</th><th scope="col">Warned</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                    <thead><tr><th scope="col" class="w-12"><span class="sr-only">Tick</span></th><th scope="col">Customer</th><th scope="col">Overdue</th><th scope="col">Since</th><th scope="col">Warned</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
                     <tbody>
                         @foreach ($due as $row)
                             <tr wire:key="due-{{ $row->id }}">
-                                <td data-label="Customer"><a class="ba-tap font-semibold text-ink underline hover:text-accent" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="text-zinc-500">· {{ $row->customer_number }}</span>
+                                <td data-label="Tick to disconnect">@if ($row->connection_id)<label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}"></label>@endif</td>
+                                <td data-label="Customer"><a class="ba-name" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }}</a> <span class="whitespace-nowrap text-zinc-500 max-sm:block max-sm:text-xs max-sm:font-normal">{{ $row->customer_number }}</span>
                                     @if ($dueOrder === 'priority' && isset($row->priority_reasons))
                                         <ul class="mt-1 space-y-0.5 text-xs text-zinc-600">@foreach (json_decode((string) $row->priority_reasons, true) ?: [] as $reason)<li>{{ $reason }}</li>@endforeach</ul>
                                     @endif
                                 </td>
-                                <td data-label="Tick to disconnect">@if ($row->connection_id)<label class="-m-2 inline-flex size-11 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-zinc-300" wire:model.live="selected" value="{{ $row->connection_id }}" aria-label="Tick {{ $row->name }}"></label>@endif</td>
                                 <td data-label="Overdue" class="ba-stack-key"><x-ui.money :amount="(string) $row->overdue" /></td>
                                 <td data-label="Since" class="whitespace-nowrap">{{ \Carbon\CarbonImmutable::parse($row->since)->format('j M Y') }}</td>
                                 <td data-label="Warned" class="whitespace-nowrap">{{ $row->warned_at ? \Carbon\CarbonImmutable::parse($row->warned_at)->timezone(\App\Support\BusinessDate::timezone())->format('j M Y') : ($row->unreachable_at ? 'Not yet: text not delivered' : 'Not yet') }}</td>
@@ -568,7 +568,7 @@ new class extends Component
                 <ul class="mt-2 divide-y rounded-lg border">
                     @foreach ($protected as $row)
                         <li class="flex flex-wrap justify-between gap-2 px-3 py-2">
-                            <a class="ba-tap underline" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }} · {{ $row->customer_number }}</a>
+                            <a class="ba-name" href="{{ route('admin.billing.accounts.show', $row->id) }}" wire:navigate>{{ $row->name }} · {{ $row->customer_number }}</a>
                             <span class="text-zinc-600">
                                 @if ($row->plan_id) Payment plan, <x-ui.money :amount="(string) $row->plan_total" /> @endif
                                 @if ($row->hold_until) Paused until {{ \Carbon\CarbonImmutable::parse($row->hold_until)->format('j M Y') }}: {{ $row->hold_reason }} @endif
@@ -647,7 +647,7 @@ new class extends Component
             @endif
                     @if ($queuePosition !== false)
                         {{-- Working through the list without going back to it. --}}
-                        <div class="mb-4 flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
+                        <div class="mb-4 mr-8 flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
                             <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$queuePosition === 0">Previous</flux:button>
                             <span class="font-medium">{{ $queuePosition + 1 }} of {{ count($queueIds) }} {{ $dueFilter === 'unsent' ? 'not on the field list' : 'due' }}</span>
                             <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$queuePosition >= count($queueIds) - 1">Next</flux:button>

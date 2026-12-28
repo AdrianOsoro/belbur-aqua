@@ -400,14 +400,16 @@ new #[Title('Bill texts to approve')] class extends Component
         @endif
         {{-- Worked in groups: what a second reading says decides what to do next. ("Check these first" was every
              text once only flagged ones were held.) --}}
-        <div class="flex flex-wrap gap-1 rounded-lg border border-zinc-200 bg-white p-1" role="group" aria-label="Show">
-            <button type="button" wire:click="$set('show', '')" aria-pressed="{{ $show === '' ? 'true' : 'false' }}" @class(['ba-tap rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === '', 'text-zinc-600 hover:bg-surface-muted' => $show !== ''])>All <span class="opacity-75">{{ $inView }}</span></button>
+        @if (array_sum($groups) > 0 || $show !== '')
+        <x-ui.segments>
+            <x-ui.segment :on="$show === ''" :count="$inView" wire:click="$set('show', '')">All</x-ui.segment>
             @foreach ($groupLabels as $key => $label)
                 @if ($groups[$key] > 0 || $show === $key)
-                    <button type="button" wire:click="$set('show', '{{ $key }}')" aria-pressed="{{ $show === $key ? 'true' : 'false' }}" @class(['ba-tap rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === $key, 'text-zinc-600 hover:bg-surface-muted' => $show !== $key])>{{ $label }} <span class="opacity-75">{{ $groups[$key] }}</span></button>
+                    <x-ui.segment :on="$show === $key" :count="$groups[$key]" wire:click="$set('show', '{{ $key }}')">{{ $label }}</x-ui.segment>
                 @endif
             @endforeach
-        </div>
+        </x-ui.segments>
+        @endif
     </div>
 
     @if ($marked > 0)
@@ -460,7 +462,7 @@ new #[Title('Bill texts to approve')] class extends Component
                             {{-- (Customer and reading wrap too: with them on one line each, Send and the menu were off-screen at 1440px.) --}}
                             {{-- Each cell's lines are one block: on a phone the stacked card set them side by side in narrow columns. --}}
                             <td data-label="Customer" class="min-w-40 !whitespace-normal"><div>
-                                <a class="font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $text->customer_id) }}" wire:navigate>{{ $text->customer_name }}</a>
+                                <a class="ba-name" href="{{ route('admin.billing.accounts.show', $text->customer_id) }}" wire:navigate>{{ $text->customer_name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $text->customer_number }} · {{ $text->connection_number }}@if ($text->zone) · {{ $text->zone }}@endif</span>
                             </div></td>
                             <td data-label="Reading" class="min-w-36 !whitespace-normal"><div>

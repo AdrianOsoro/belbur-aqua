@@ -112,6 +112,12 @@ it('gives cards and rows no entrance animation (motion answers an action)', func
     expect($hits)->toBe([], designRuleMessage('Drop the decorative animation; spin and pulse are kept for loading states.', $hits));
 });
 
+it('filters lists with x-ui.segments, one style on every page', function () {
+    $hits = designRuleHits('/aria-pressed=.*bg-accent text-white/',
+        fn (string $path): bool => $path !== 'components/ui/segment.blade.php');
+    expect($hits)->toBe([], designRuleMessage('Use <x-ui.segments> with <x-ui.segment :on="…" :count="…">.', $hits));
+});
+
 it('builds empty states with x-ui.empty', function () {
     $hits = designRuleHits('/class="[^"]*\bba-empty\b/');
     expect($hits)->toBe([], designRuleMessage('Use <x-ui.empty title="…">hint</x-ui.empty>.', $hits));

@@ -407,7 +407,7 @@ new class extends Component
 
 <div class="space-y-8">
 
-    <x-ui.page-header title="Meter reading corrections" description="Correct a submitted meter reading, or reverse one that should not have been recorded. The original and every change are kept." />
+    <x-ui.page-header title="Reading corrections" description="Correct a submitted meter reading, or reverse one that should not have been recorded. The original and every change are kept." />
 
 
     @if ($successMessage)
@@ -441,7 +441,7 @@ new class extends Component
             $monthClosed = $isBillingReading && in_array($selectedReading->billing_period->format('Y-m'), $closedMonths, true);
             $usedNow = $previousValue !== null ? \App\Support\Decimal::subtract((string) $selectedReading->reading_value, $previousValue, 4) : null;
         @endphp
-        <div id="correct-reading" class="scroll-mt-4 rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
+        <div id="correct-reading" class="scroll-mt-20 rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <flux:heading level="2" size="lg">Correct reading</flux:heading>
@@ -698,20 +698,20 @@ new class extends Component
                     Select a submitted reading to inspect and correct it. Newest recorded first.
                 </flux:text>
 
-                <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    <flux:input wire:model.live.debounce.300ms="search" label="Search readings" placeholder="Customer, meter or #reading" type="search" />
+                <div class="mt-4 grid grid-cols-2 gap-x-3 gap-y-4 max-md:[&>:first-child]:col-span-2 max-sm:[&>:has(input[type=date])]:col-span-2 xl:grid-cols-3">
+                    <flux:input wire:model.live.debounce.300ms="search" label="Search readings" icon="magnifying-glass" placeholder="Customer, meter or #reading" type="search" />
                     <flux:select wire:model.live="purposeFilter" label="Reading purpose">
                         <flux:select.option value="">All purposes</flux:select.option>
                         <flux:select.option value="BILLING">Monthly bill</flux:select.option>
                         <flux:select.option value="MONITORING">Check only (no bill)</flux:select.option>
                     </flux:select>
-                    <flux:select wire:model.live="perPage" label="Readings per page">
+                    <flux:select wire:model.live="perPage" label="Per page">
                         <flux:select.option value="25">25</flux:select.option>
                         <flux:select.option value="50">50</flux:select.option>
                         <flux:select.option value="100">100</flux:select.option>
                     </flux:select>
-                    <flux:input wire:model.live="readingDateFrom" type="date" label="Reading date from" />
-                    <flux:input wire:model.live="readingDateTo" type="date" label="Reading date to" />
+                    <flux:input wire:model.live="readingDateFrom" type="date" label="Read from" />
+                    <flux:input wire:model.live="readingDateTo" type="date" label="Read until" />
                     <div class="flex items-end">
                         <flux:button type="button" wire:click="clearFilters">Clear filters</flux:button>
                     </div>
@@ -744,7 +744,7 @@ new class extends Component
                             <tr wire:key="reading-{{ $reading->id }}">
                                 <td data-label="Reading date">
                                     <span class="font-medium text-zinc-900">{{ $reading->reading_date->format('j M Y') }}</span>
-                                    <small>recorded {{ $reading->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'unknown' }}</small>
+                                    <small>Recorded {{ $reading->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') ?? 'unknown' }}</small>
                                 </td>
                                 <td data-label="Customer" class="!whitespace-normal">
                                     <span class="font-medium text-zinc-900">{{ $connection->customer->name }}</span>

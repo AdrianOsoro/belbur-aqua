@@ -181,5 +181,5 @@ it('reads the customer page top to bottom: who, where the account and water stan
         ->assertSee('max-md:hidden', false)->assertSee('aria-haspopup="true"', false);
 
     // The customer list folds its filters behind one button below laptop width.
-    $this->get(route('admin.customers.index'))->assertOk()->assertSee('Filters and sort')->assertSee('aria-controls="customer-filters"', false);
+    $this->get(route('admin.customers.index'))->assertOk()->assertSeeText('Filters and sort')->assertSee('aria-controls="customer-filters"', false);
 });

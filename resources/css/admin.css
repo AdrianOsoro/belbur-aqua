@@ -569,10 +569,6 @@
 ============================================================ */
 
 /* A box with a colour of its own (a warning, an error, a result) keeps it: this turned them all white. */
-.ba-main :is(div, section, form):is(.rounded-lg, .rounded-xl).border {
-    border-radius: 10px;
-}
-
 .ba-main :is(div, section, form):is(.rounded-lg, .rounded-xl).border:not([class^="bg-"], [class*=" bg-"]) {
     background: var(--ba-card);
 }
@@ -619,9 +615,65 @@
     opacity: 1;
 }
 
+/* Plain browser fields (the calculators, worked in the page itself) look and measure like the Flux ones. */
+.ba-admin .ba-field {
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--color-zinc-400);
+    border-radius: 8px;
+    background-color: var(--color-white);
+    color: var(--color-zinc-700);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ba-admin select.ba-field {
+    appearance: none;
+    padding-right: 32px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2371717a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6 3.5-3 3.5 3M4.5 10l3.5 3 3.5-3'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    background-size: 16px;
+}
+
 /* ============================================================
    LINKS INSIDE MAIN CONTENT
 ============================================================ */
+
+/* The name a row is about: dark and semibold on every list. Other links in a row are teal. */
+.ba-name {
+    position: relative;
+    font-weight: 600;
+    color: var(--color-ink);
+    text-underline-offset: 2px;
+}
+
+.ba-name:hover {
+    color: var(--color-accent);
+    text-decoration: underline;
+}
+
+/* What can be done with a row (Edit, Print bill, History): teal words, as everywhere else. */
+.ba-table-actions .underline {
+    font-weight: 500;
+    text-decoration: none;
+    text-underline-offset: 2px;
+}
+
+.ba-table-actions .underline:not([class*="text-red-"]) {
+    color: var(--color-accent);
+}
+
+.ba-table-actions .underline:hover {
+    text-decoration: underline;
+}
+
+/* An empty message inside a card or a table is already framed. */
+.ba-main :is(td, .rounded-xl.border, .rounded-lg.border, .ba-card) [data-empty] {
+    border: 0;
+    background: transparent;
+    padding-block: 28px;
+}
 
 /* ============================================================
    ACCESSIBILITY
@@ -1395,6 +1447,21 @@
         text-align: left;
     }
 
+    /* The one list that stays a table on a phone (customers: name and balance) fits without a sideways scroll. */
+    .ba-admin .ba-table:not(.ba-table-stack) :is(td, th) {
+        padding-inline: 8px;
+    }
+
+    /* A second line under a value (when it was recorded, what it is for) stays under it. */
+    .ba-admin .ba-table-stack td:has(> small) {
+        flex-wrap: wrap;
+        row-gap: 0;
+    }
+
+    .ba-admin .ba-table-stack td > small {
+        flex-basis: 100%;
+    }
+
     /* Secondary details: label and value side by side, flowing on one line where they fit. */
     .ba-admin .ba-table-stack td {
         order: 3;
@@ -1425,6 +1492,7 @@
     }
 
     .ba-table-stack td[data-label="Customer"]::before,
+    .ba-admin .ba-table-stack td.ba-stack-title::before,
     .ba-table-stack tr:has(td.ba-stack-key):not(:has(td.ba-stack-title, td[data-label="Customer"])) td:first-child::before,
     .ba-table-stack td.ba-stack-key::before {
         content: none;
@@ -1595,6 +1663,34 @@
         position: relative;
     }
 
+    /* Filters fill the width, two short ones to a row, not a ragged left edge. */
+    .ba-main .flex.flex-wrap.items-end > [data-flux-field]:has(select, input:not([type="checkbox"], [type="radio"])),
+    .ba-main .flex.flex-wrap.items-end > [data-flux-select-native] {
+        flex: 1 1 9.5rem;
+        width: auto;
+        min-width: 0;
+    }
+
+    .ba-main .flex.flex-wrap.items-end > [data-flux-field] :is(select, input:not([type="checkbox"], [type="radio"])) {
+        width: 100%;
+        min-width: 0;
+    }
+
+    /* A search box has a row to itself, so its hint can be read. */
+    .ba-main .flex.flex-wrap.items-end > [data-flux-field]:has([data-flux-input] svg):not(:has(input[type="date"])) {
+        flex-basis: 100%;
+    }
+
+    .ba-admin .ba-table-stack td .ba-field {
+        width: 11rem;
+    }
+
+    .ba-admin .ba-field {
+        height: 44px;
+        font-size: 16px;
+    }
+
+    .ba-name::after,
     .ba-tap::after {
         content: "";
         position: absolute;

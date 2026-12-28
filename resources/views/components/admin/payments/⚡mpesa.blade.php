@@ -824,7 +824,7 @@ new #[Title('M-Pesa payments')] class extends Component
                             <tr wire:key="prompt-{{ $prompt->id }}" class="align-top">
                                 <td data-label="Sent" class="ba-stack-title tabular-nums">{{ $prompt->created_at->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}
                                     <span class="block text-xs font-normal text-zinc-500">{{ $prompt->requester?->name ?? 'Customer' }} · to {{ $prompt->phoneForDisplay() }}</span></td>
-                                <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $prompt->customer_id) }}" wire:navigate>{{ $prompt->customer?->name }}</a>
+                                <td data-label="Customer"><a class="ba-name" href="{{ route('admin.billing.accounts.show', $prompt->customer_id) }}" wire:navigate>{{ $prompt->customer?->name }}</a>
                                     <span class="block text-xs text-zinc-500">{{ $prompt->customer?->customer_number }}</span></td>
                                 <td data-label="Amount" class="ba-stack-key text-right"><x-ui.money :amount="(string) $prompt->amount" /></td>
                                 <td data-label="Status"><flux:badge size="sm" :color="$promptColor">{{ $promptLabel }}</flux:badge></td>
@@ -859,7 +859,7 @@ new #[Title('M-Pesa payments')] class extends Component
                             @if ($row->payment && \App\Support\Decimal::compare((string) $row->payment->amount, (string) $row->amount) !== 0)
                                 <x-ui.money :amount="(string) $row->payment->amount" /> of it (the rest recorded separately)
                             @endif
-                            recorded for <a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $row->customer_id) }}" wire:navigate>{{ $row->customer?->name }}</a> as {{ $row->payment?->payment_number }}
+                            recorded for <a class="ba-name" href="{{ route('admin.billing.accounts.show', $row->customer_id) }}" wire:navigate>{{ $row->customer?->name }}</a> as {{ $row->payment?->payment_number }}
                         @else
                             not a customer payment: {{ $row->note }}
                         @endif

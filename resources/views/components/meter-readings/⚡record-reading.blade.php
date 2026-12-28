@@ -522,7 +522,7 @@ new class extends Component
 
 <div class="space-y-8">
 
-    <x-ui.page-header title="Record meter reading" description="Pick the next meter on the list below, or search for a customer, connection or meter." />
+    <x-ui.page-header title="Record reading" description="Pick the next meter on the list below, or search for a customer, connection or meter." />
 
     {{-- No signal: carry on from the round kept on this phone, and send the readings when the signal is back
          (resources/js/offline-readings.js, OfflineReadingService). wire:ignore: Livewire never redraws it. --}}
@@ -544,10 +544,10 @@ new class extends Component
                 <p x-show="signInNeeded" x-cloak class="font-medium text-red-800" role="alert">Sign in again to send the readings kept on this phone. They stay on the phone until then.</p>
             </div>
             <div class="flex flex-wrap gap-2">
-                <button type="button" x-show="waiting.length && online" x-cloak x-on:click="sync()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 font-medium">Send now</button>
-                <button type="button" x-show="queue.length" x-cloak x-on:click="showQueue = !showQueue" class="ba-tap-button rounded-lg border border-zinc-300 px-3 font-medium" x-text="showQueue ? 'Hide sent readings' : 'Readings from this phone'"></button>
-                <button type="button" x-show="!active && round" x-cloak x-on:click="start()" class="ba-tap-button rounded-lg border border-amber-300 bg-amber-50 px-3 font-medium text-amber-900">No signal? Read on this phone</button>
-                <button type="button" x-show="active" x-cloak x-on:click="stop()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 font-medium">Back to the normal screen</button>
+                <button type="button" x-show="waiting.length && online" x-cloak x-on:click="sync()" class="ba-tap-button min-h-9 rounded-lg border border-zinc-300 bg-white px-3 font-medium">Send now</button>
+                <button type="button" x-show="queue.length" x-cloak x-on:click="showQueue = !showQueue" class="ba-tap-button min-h-9 rounded-lg border border-zinc-300 bg-white px-3 font-medium" x-text="showQueue ? 'Hide sent readings' : 'Readings from this phone'"></button>
+                <button type="button" x-show="!active && round" x-cloak x-on:click="start()" class="ba-tap-button min-h-9 rounded-lg border border-amber-300 bg-amber-50 px-3 font-medium text-amber-900">No signal? Read on this phone</button>
+                <button type="button" x-show="active" x-cloak x-on:click="stop()" class="ba-tap-button min-h-9 rounded-lg border border-zinc-300 bg-white px-3 font-medium">Back to the normal screen</button>
             </div>
         </div>
 
@@ -662,6 +662,7 @@ new class extends Component
         <flux:input
             wire:model.live.debounce.300ms="search"
             label="Search"
+            icon="magnifying-glass"
             placeholder="Name, number or meter"
         />
         {{-- On a slow field connection the old results stayed tappable with no sign a new search was running. --}}

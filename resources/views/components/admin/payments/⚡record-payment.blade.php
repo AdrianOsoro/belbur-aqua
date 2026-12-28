@@ -520,14 +520,14 @@ new class extends Component
             @else
                 <ul class="divide-y divide-zinc-100">
                     @foreach ($today as $todayPayment)
-                        <li class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm" wire:key="today-{{ $todayPayment->id }}">
+                        <li class="flex items-center justify-between gap-3 px-5 py-3 text-sm" wire:key="today-{{ $todayPayment->id }}">
                             <span class="min-w-0">
-                                <a class="ba-touch-link font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $todayPayment->customer_id) }}" wire:navigate>{{ $todayPayment->customer?->name }}</a>
+                                <a class="ba-name" href="{{ route('admin.billing.accounts.show', $todayPayment->customer_id) }}" wire:navigate>{{ $todayPayment->customer?->name }}</a>
                                 <span class="block text-xs text-zinc-500">{{ $todayPayment->paid_at->setTimezone(\App\Support\BusinessDate::timezone())->format('H:i') }} · {{ \App\Models\Payment::methodLabel($todayPayment->method) }}@if ($todayPayment->transaction_reference) · {{ $todayPayment->transaction_reference }}@endif</span>
                             </span>
-                            <span class="flex items-center gap-3">
+                            <span class="flex shrink-0 items-center gap-1 sm:gap-3">
                                 <x-ui.money :amount="(string) $todayPayment->amount" class="font-semibold" />
-                                <flux:button size="sm" variant="ghost" icon="printer" :href="route('admin.payments.receipt', $todayPayment)" target="_blank">Receipt</flux:button>
+                                <flux:button size="sm" variant="ghost" icon="printer" :href="route('admin.payments.receipt', $todayPayment)" target="_blank"><span class="max-sm:sr-only">Receipt</span></flux:button>
                             </span>
                         </li>
                     @endforeach

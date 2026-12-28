@@ -117,7 +117,7 @@ new #[Title('System health')] class extends Component
                 <tbody>
                     @foreach ($rustTools as $tool)
                         <tr wire:key="rust-{{ $tool['tool'] }}">
-                            <td data-label="Tool"><span class="font-medium">{{ $tool['tool'] }}</span><div class="text-xs text-zinc-600">{{ $tool['purpose'] }}</div></td>
+                            <td data-label="Tool" class="ba-stack-title !whitespace-normal"><span class="font-medium">{{ $tool['tool'] }}</span><div class="text-xs font-normal text-zinc-600">{{ $tool['purpose'] }}</div></td>
                             <td data-label="Installed">
                                 @if (! $tool['installed'])
                                     <span class="text-zinc-600">Not installed</span>
@@ -128,11 +128,11 @@ new #[Title('System health')] class extends Component
                                     @endif
                                 @endif
                             </td>
-                            <td data-label="Mode">{{ $tool['mode'] ?? ($tool['by_hand'] ? 'Run by hand' : 'Runs on its own') }}</td>
+                            <td data-label="Mode">{{ ['php' => 'Off', 'compare' => 'Comparing', 'rust' => 'On'][$tool['mode'] ?? ''] ?? $tool['mode'] ?? ($tool['by_hand'] ? 'Run by hand' : 'Runs on its own') }}</td>
                             <td data-label="Last run or comparisons" class="!whitespace-normal">
                                 @if ($tool['agreed'] !== null)
                                     @if ($tool['agreed'] + $tool['disagreed'] === 0)
-                                        <span class="text-zinc-600">No comparisons in the last 30 days{{ $tool['mode'] === 'compare' ? '' : ' (set compare mode to see whether it agrees with PHP)' }}.</span>
+                                        <span class="text-zinc-600">Nothing compared in the last 30 days.</span>
                                     @else
                                         {{ $tool['agreed'] }} agreed, <span @class(['font-medium text-red-700' => $tool['disagreed'] > 0])>{{ $tool['disagreed'] }} disagreed</span> with PHP in the last 30 days.
                                         @if ($tool['disagreed'] === 0 && $tool['agreed'] >= 10 && $tool['mode'] === 'compare')

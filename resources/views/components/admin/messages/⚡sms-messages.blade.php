@@ -239,6 +239,8 @@ new #[Title('Messages')] class extends Component
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             @foreach (['SENT' => 'Sent', 'DELIVERED' => 'Delivered', 'UNCONFIRMED' => 'Not confirmed', 'FAILED' => 'Failed', 'HELD' => 'Waiting for approval', 'QUEUED' => 'Waiting', 'PAUSED' => 'Paused', 'LOGGED' => 'Logged (not sent)', 'SKIPPED' => 'Skipped'] as $key => $label)
                 @php($n = (int) ($counts[$key] ?? 0))
+                {{-- Sent, delivered and failed always; the others only when there is something in them. --}}
+                @continue($n === 0 && $status !== $key && ! in_array($key, ['SENT', 'DELIVERED', 'FAILED'], true))
                 @if ($key === 'HELD')
                     <x-ui.stat :label="$label" hint="On Bill texts to approve" :href="route('admin.messages.bills')" wire:navigate>{{ number_format($n) }}</x-ui.stat>
                 @else
@@ -249,7 +251,7 @@ new #[Title('Messages')] class extends Component
     </section>
 
     <div class="flex flex-wrap items-end gap-4">
-        <flux:input wire:model.live.debounce.300ms="search" label="Customer" placeholder="Name or number" class="w-56" />
+        <flux:input wire:model.live.debounce.300ms="search" label="Customer" icon="magnifying-glass" placeholder="Name or number" class="w-56" />
         <flux:select wire:model.live="kind" label="Type" class="w-56">
             <flux:select.option value="">All</flux:select.option>
             @foreach (\App\Models\SmsMessage::KINDS as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
@@ -274,7 +276,7 @@ new #[Title('Messages')] class extends Component
                     <tr wire:key="sms-{{ $message->id }}" class="align-top">
                         <td data-label="Customer" class="!whitespace-normal">
                             @if ($message->customer)
-                                <a class="ba-touch-link font-medium text-zinc-900 hover:underline" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
+                                <a class="ba-name" href="{{ route('admin.billing.accounts.show', $message->customer_id) }}" wire:navigate>{{ $message->customer->name }}</a>
                                 <div class="text-xs text-zinc-500">{{ $message->customer->customer_number }} · {{ $message->phone ?? 'no mobile' }}@if ($message->copy_of_id) (second phone)@endif</div>
                             @elseif ($message->kind === 'system_alert')
                                 Staff alert<div class="text-xs text-zinc-500">{{ $message->phone }}</div>

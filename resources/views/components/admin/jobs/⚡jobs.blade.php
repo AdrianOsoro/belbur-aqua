@@ -438,24 +438,24 @@ new #[Title('Jobs')] class extends Component
     </div>
 
     <div class="flex flex-wrap items-end gap-3">
-        <flux:select wire:model.live="show" label="Show" size="sm" class="w-40">
+        <flux:select wire:model.live="show" label="Show" class="w-40">
             <flux:select.option value="open">Open</flux:select.option>
             <flux:select.option value="overdue">Past their date</flux:select.option>
             <flux:select.option value="urgent">Urgent or late</flux:select.option>
             <flux:select.option value="closed">Closed</flux:select.option>
             <flux:select.option value="all">All</flux:select.option>
         </flux:select>
-        <flux:select wire:model.live="type" label="Type" size="sm" class="w-56">
+        <flux:select wire:model.live="type" label="Type" class="w-56">
             <flux:select.option value="">All types</flux:select.option>
             @foreach (WorkOrder::TYPES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
         </flux:select>
         @if ($zones !== [])
-            <flux:select wire:model.live="zone" label="Zone" size="sm" class="w-44">
+            <flux:select wire:model.live="zone" label="Zone" class="w-44">
                 <flux:select.option value="">All zones</flux:select.option>
                 @foreach ($zones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
             </flux:select>
         @endif
-        <div class="min-w-48 flex-1"><flux:input wire:model.live.debounce.300ms="search" label="Search" size="sm" icon="magnifying-glass" placeholder="Job, customer or who" /></div>
+        <div class="flex-1 max-sm:basis-full sm:min-w-48"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Job, customer or who" /></div>
     </div>
 
     <div>
@@ -470,7 +470,7 @@ new #[Title('Jobs')] class extends Component
                                 <button type="button" class="ba-touch-link text-left font-medium text-zinc-900 hover:underline" wire:click.stop="open({{ $order->id }})">{{ $order->title }}</button>
                                 <span class="block text-xs text-zinc-500">{{ $order->number() }} · {{ $order->typeLabel() }}@if ($order->zone) · {{ $order->zone }}@endif</span>
                             </td>
-                            <td data-label="Customer">{{ $order->customer?->name ?? '—' }}@if ($order->connection)<span class="block text-xs text-zinc-500">{{ $order->connection->connection_number }}</span>@endif</td>
+                            <td data-label="Customer">{{ $order->customer?->name ?? 'No customer' }}@if ($order->connection)<span class="block text-xs text-zinc-500">{{ $order->connection->connection_number }}</span>@endif</td>
                             <td data-label="Who">{{ $order->assignee ?? 'Not assigned' }}</td>
                             <td data-label="By" @class(['whitespace-nowrap', 'font-medium text-red-700' => $order->isOpen() && $order->due_on && $order->due_on->toDateString() < $today])>{{ $order->due_on?->format('j M') ?? '—' }}</td>
                             <td data-label="Status" class="ba-stack-key">
@@ -493,7 +493,7 @@ new #[Title('Jobs')] class extends Component
                 @endif
             @php($jobPosition = array_search($selected->id, $jobQueue, true))
             @if ($jobPosition !== false)
-                <div class="mb-4 flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
+                <div class="mb-4 mr-8 flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
                     <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$jobPosition === 0">Previous</flux:button>
                     <span class="font-medium">{{ $jobPosition + 1 }} of {{ count($jobQueue) }}</span>
                     <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$jobPosition >= count($jobQueue) - 1">Next</flux:button>

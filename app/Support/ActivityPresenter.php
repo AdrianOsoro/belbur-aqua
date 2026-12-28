@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Payment;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
@@ -15,6 +16,13 @@ final class ActivityPresenter
 {
     /** Fields recorded by older entries that mean nothing to staff. */
     public const HIDDEN = ['email_verified_at', 'two_factor_secret', 'two_factor_recovery_codes', 'two_factor_confirmed_at'];
+
+    /** In a new record: an empty field, or another record's internal number, tells staff nothing. */
+    public static function noise(string $field, mixed $value): bool
+    {
+        return $value === null || $value === '' || $value === []
+            || (is_numeric($value) && preg_match('/(_id|\A(recorded|created|updated)_by)\z/', $field) === 1);
+    }
 
     public static function field(string $field): string
     {
@@ -30,7 +38,7 @@ final class ActivityPresenter
     {
         $text = self::value($field, $value);
         if (preg_match('/(\A|_)(amount|balance|fee|charge|charges|total|price|cost|credit)\z/', $field) === 1 && is_numeric($text)) {
-            return new HtmlString('<span data-money-value>'.e($text).'</span><span data-money-mask="KES"></span>');
+            return new HtmlString('<span data-money-value>'.e(Decimal::format($text)).'</span><span data-money-mask="KES"></span>');
         }
 
         return MaskedMoney::html($text);
@@ -48,6 +56,10 @@ final class ActivityPresenter
             return implode(', ', array_map(fn ($item) => is_scalar($item) ? (string) $item : (string) json_encode($item), $value)) ?: '—';
         }
         $text = is_scalar($value) ? (string) $value : (string) json_encode($value);
+
+        if (in_array($field, ['paid_by', 'method', 'payment_method'], true)) {
+            return Payment::methodLabel($text);
+        }
 
         // Codes such as METER_AGENT or DISCONNECTED, only in fields that hold codes (never a meter or
         // customer number such as MTR004).

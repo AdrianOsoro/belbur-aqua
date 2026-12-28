@@ -19,19 +19,19 @@ new #[Title('Try a tariff change')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Try a tariff change" description="See what the last {{ \App\Queries\TariffSimulation::MONTHS }} months' bills would have been on other rates. Nothing is saved: to change a tariff, use the Tariffs page.">
         <x-slot:actions>
-            <flux:button href="{{ route('admin.billing.tariffs') }}" wire:navigate variant="ghost">Back to Tariffs</flux:button>
+            <flux:button href="{{ route('admin.billing.tariffs') }}" wire:navigate icon="arrow-left">Tariffs</flux:button>
         </x-slot:actions>
     </x-ui.page-header>
 
     <div wire:ignore x-data="belburTariffSimulator(@js(['category' => 'DOMESTIC', 'categories' => TariffSchedule::CATEGORIES, 'dataUrl' => route('admin.billing.tariffs.try.data')]))" class="space-y-6">
         <div class="grid gap-6 lg:grid-cols-2">
-            <section aria-labelledby="proposal-heading" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
-                <h2 id="proposal-heading" class="text-lg font-semibold">The proposal</h2>
+            <section aria-labelledby="proposal-heading" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5">
+                <flux:heading level="2" size="lg" id="proposal-heading">The proposal</flux:heading>
                 <label class="block text-sm font-medium" for="sim-category">Customer category</label>
-                <select id="sim-category" x-model="category" x-on:change="load()" class="w-full rounded-lg border border-zinc-300 px-3 py-2">
+                <select id="sim-category" x-model="category" x-on:change="load()" class="w-full ba-field">
                     <template x-for="(label, key) in categories" :key="key"><option :value="key" x-text="label"></option></template>
                 </select>
                 <p class="text-sm text-zinc-600" x-show="tariffName" x-text="'Starting from the tariff in force: ' + tariffName"></p>
@@ -43,46 +43,46 @@ new #[Title('Try a tariff change')] class extends Component
                     <tbody>
                         <template x-for="(band, index) in bands" :key="index">
                             <tr>
-                                <td data-label="From m³" class="py-1 pr-2"><input x-model="band.min" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' from'" class="w-full rounded border border-zinc-300 px-2 py-1 tabular-nums" /></td>
-                                <td data-label="To m³" class="py-1 pr-2"><input x-model="band.max" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' to'" class="w-full rounded border border-zinc-300 px-2 py-1 tabular-nums" /></td>
-                                <td data-label="KES a m³" class="py-1 pr-2"><input x-model="band.rate" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' rate'" class="w-full rounded border border-zinc-300 px-2 py-1 tabular-nums" /></td>
-                                <td data-label="" class="py-1"><button type="button" x-on:click="removeBand(index)" x-show="bands.length > 1" class="ba-tap-button rounded px-2 text-red-700" :aria-label="'Remove band ' + (index + 1)">×</button></td>
+                                <td data-label="From m³" class="py-1 pr-2"><input x-model="band.min" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' from'" class="w-full ba-field" /></td>
+                                <td data-label="To m³" class="py-1 pr-2"><input x-model="band.max" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' to'" class="w-full ba-field" /></td>
+                                <td data-label="KES a m³" class="py-1 pr-2"><input x-model="band.rate" inputmode="decimal" :aria-label="'Band ' + (index + 1) + ' rate'" class="w-full ba-field" /></td>
+                                <td data-label="" class="py-1"><flux:button size="sm" variant="ghost" icon="x-mark" x-on:click="removeBand(index)" x-show="bands.length > 1" x-bind:aria-label="'Remove band ' + (index + 1)" /></td>
                             </tr>
                         </template>
                     </tbody>
                 </table>
-                <button type="button" x-on:click="addBand()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 text-sm font-medium">Add a band</button>
+                <flux:button size="sm" icon="plus" x-on:click="addBand()">Add a band</flux:button>
                 <div>
                     <label class="block text-sm font-medium" for="sim-fee">Standing fee a month (KES)</label>
-                    <input id="sim-fee" x-model="standingFee" inputmode="decimal" class="mt-1 w-40 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
+                    <input id="sim-fee" x-model="standingFee" inputmode="decimal" class="mt-1 w-40 ba-field" />
                 </div>
                 {{-- The billing engine (owner's choice, 3 Dec 2026): how the bands charge, and a minimum a month. --}}
                 <div>
                     <label class="block text-sm font-medium" for="sim-mode">How the bands charge</label>
-                    <select id="sim-mode" x-model="bandMode" class="mt-1 w-full max-w-md rounded-lg border border-zinc-300 px-3 py-2">
+                    <select id="sim-mode" x-model="bandMode" class="mt-1 w-full max-w-md ba-field">
                         <option value="WHOLE">All the water at the rate of the band it reaches</option>
                         <option value="STEPPED">Step by step: each band charges its own part</option>
                     </select>
                 </div>
                 <div>
                     <label class="block text-sm font-medium" for="sim-minimum">Minimum charge a month (KES, optional)</label>
-                    <input id="sim-minimum" x-model="minimumCharge" inputmode="decimal" class="mt-1 w-40 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
+                    <input id="sim-minimum" x-model="minimumCharge" inputmode="decimal" class="mt-1 w-40 ba-field" />
                 </div>
                 <div class="space-y-2">
                     <p class="text-sm font-medium">Levies: a percentage of the water charge, each its own line</p>
                     <template x-for="(levy, index) in levies" :key="index">
                         <div class="flex flex-wrap items-end gap-2">
-                            <label class="text-sm">Name <input x-model="levy.name" class="mt-1 block w-48 rounded-lg border border-zinc-300 px-3 py-2" /></label>
-                            <label class="text-sm">% of water <input x-model="levy.percent" inputmode="decimal" class="mt-1 block w-28 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" /></label>
-                            <button type="button" x-on:click="removeLevy(index)" class="ba-tap-button rounded-lg border border-zinc-300 px-3 text-sm">Remove</button>
+                            <label class="text-sm">Name <input x-model="levy.name" class="mt-1 block w-48 ba-field" /></label>
+                            <label class="text-sm">% of water <input x-model="levy.percent" inputmode="decimal" class="mt-1 block w-28 ba-field" /></label>
+                            <flux:button variant="ghost" icon="x-mark" x-on:click="removeLevy(index)">Remove</flux:button>
                         </div>
                     </template>
-                    <button type="button" x-show="levies.length < 5" x-on:click="addLevy()" class="ba-tap-button rounded-lg border border-zinc-300 px-3 text-sm font-medium">Add a levy</button>
+                    <flux:button size="sm" icon="plus" x-show="levies.length < 5" x-on:click="addLevy()">Add a levy</flux:button>
                 </div>
             </section>
 
-            <section aria-labelledby="effect-heading" aria-live="polite" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
-                <h2 id="effect-heading" class="text-lg font-semibold">Its effect on real bills</h2>
+            <section aria-labelledby="effect-heading" aria-live="polite" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5">
+                <flux:heading level="2" size="lg" id="effect-heading">Its effect on real bills</flux:heading>
                 <p x-show="loading" class="text-sm text-zinc-600">Loading the bills…</p>
                 <p x-show="problem" x-cloak class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" x-text="problem"></p>
                 <template x-if="outcome && !loading">
