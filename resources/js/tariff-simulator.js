@@ -103,7 +103,10 @@ window.belburTariffSimulator = (config) => ({
     },
 
     month(period) {
-        return new Date(period + 'T00:00:00').toLocaleDateString('en-KE', { month: 'short', year: 'numeric' });
+        // (The browser's own short month is "Sept"; every other page says "Sep".)
+        const [year, month] = period.split('-');
+
+        return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(month) - 1] + ' ' + year;
     },
 });
 

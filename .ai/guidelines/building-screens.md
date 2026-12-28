@@ -13,6 +13,9 @@ kept coming back. See ADR-0001.
 | An amount | `<x-ui.money :amount="…" />` (add `balance` for owed or credit, `whole` for whole shillings in headlines and sentences) | `number_format((float) …)`, a hand-written `'KES '.` |
 | A status | `<x-ui.status-badge :status="…" />`; add new codes to its map | your own coloured pill |
 | A number tile, or a filter tile | `<x-ui.stat label="…" hint="…" tone="danger" :pressed="…" wire:click="…">42</x-ui.stat>` | a hand-made `rounded-xl border p-4` box |
+| Filter a list by a few choices | `<x-ui.segments>` with `<x-ui.segment :on="…" :count="…" wire:click="…">` | your own pills (`flux:radio.group variant="segmented"` is for a question in a form) |
+| The name a row is about, linked | `class="ba-name"` (dark, semibold, thumb-sized on phones). Other links in a row are `text-accent hover:underline` | an underlined or teal name |
+| A plain `<input>` or `<select>` worked by Alpine (admin) | `class="ba-field"` with a width | your own border and padding |
 | Nothing to show | `<x-ui.empty title="…">One line on what to do.</x-ui.empty>` | a bare line of grey text |
 | Page title and its buttons | `<x-ui.page-header>` with the buttons in `<x-slot:actions>` | a flex row wrapped around the header |
 | A list of rows (admin screens) | `<table class="ba-table ba-table-stack">` with `data-label` on every `<td>`, and row buttons inside `<td class="ba-table-actions">` | a plain table that scrolls sideways on a phone |

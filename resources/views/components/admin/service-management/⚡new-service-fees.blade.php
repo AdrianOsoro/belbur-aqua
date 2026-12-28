@@ -385,14 +385,11 @@ new class extends Component
                         <flux:text class="mt-1">
                             Fees still owed, and connections that have no fee recorded yet.
                         </flux:text>
-                        <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Show">
+                        <x-ui.segments class="mt-3">
                             @foreach (['owed' => 'Fee still owed', 'unset' => 'No fee set yet', 'all' => 'Both'] as $view => $label)
-                                <button type="button" wire:click="showAttention('{{ $view }}')" aria-pressed="{{ $attentionView === $view ? 'true' : 'false' }}"
-                                    @class(['rounded-full border px-3 py-1 text-xs font-medium transition', 'border-accent bg-accent text-white' => $attentionView === $view, 'border-line bg-white text-zinc-700 hover:border-zinc-400' => $attentionView !== $view])>
-                                    {{ $label }} <span class="tabular-nums opacity-80">{{ number_format($view === 'all' ? $attentionCounts['owed'] + $attentionCounts['unset'] : $attentionCounts[$view]) }}</span>
-                                </button>
+                                <x-ui.segment :on="$attentionView === $view" :count="$view === 'all' ? $attentionCounts['owed'] + $attentionCounts['unset'] : $attentionCounts[$view]" wire:click="showAttention('{{ $view }}')">{{ $label }}</x-ui.segment>
                             @endforeach
-                        </div>
+                        </x-ui.segments>
                     </div>
 
                     @if ($serviceFeeAttention->isEmpty())

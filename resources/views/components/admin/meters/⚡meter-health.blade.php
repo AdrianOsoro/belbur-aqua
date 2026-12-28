@@ -166,7 +166,7 @@ new #[Title('Meter health')] class extends Component
                     @foreach ($faulty->take(6) as $m)
                         <li class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" wire:key="fault-{{ $m->installation_id }}">
                             <p class="flex flex-wrap items-baseline justify-between gap-x-3">
-                                <a class="font-semibold text-accent-strong hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $m->customer_id]) }}" wire:navigate>{{ $m->customer_name }}</a>
+                                <a class="ba-name" href="{{ route('admin.billing.accounts.show', ['customer' => $m->customer_id]) }}" wire:navigate>{{ $m->customer_name }}</a>
                                 <span class="text-xs text-zinc-600">{{ $m->meter_number }}@if ($m->zone) · {{ $m->zone }}@endif</span>
                             </p>
                             @foreach ($m->signs as $sign)<p class="mt-1 text-zinc-700">{{ $sign }}</p>@endforeach

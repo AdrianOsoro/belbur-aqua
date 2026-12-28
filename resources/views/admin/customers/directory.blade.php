@@ -21,19 +21,19 @@
                 <flux:input wire:model.live.debounce.300ms="search" label="Search customers" icon="magnifying-glass"
                     placeholder="Name, number, phone or meter" clearable />
             </div>
-            <button type="button" class="ba-tap inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-sm font-medium text-zinc-700 lg:hidden"
+            <button type="button" class="ba-tap-button inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-sm font-medium text-zinc-700 lg:hidden"
                 x-on:click="filtersOpen = ! filtersOpen" x-bind:aria-expanded="filtersOpen" aria-controls="customer-filters">
                 <flux:icon name="adjustments-horizontal" variant="mini" class="size-4" aria-hidden="true" />
-                Filters and sort @if ($activeFilters > 0)<span class="rounded-full bg-accent px-1.5 text-xs font-semibold text-white">{{ $activeFilters }}</span>@endif
+                <span>Filters<span class="max-sm:sr-only"> and sort</span></span> @if ($activeFilters > 0)<span class="rounded-full bg-accent px-1.5 text-xs font-semibold text-white">{{ $activeFilters }}</span>@endif
             </button>
         </div>
         <div id="customer-filters" class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:flex lg:flex-none" x-bind:class="filtersOpen ? '' : 'max-lg:hidden'">
-            <flux:select wire:model.live="customerStatusFilter" label="Customers" size="sm">
+            <flux:select wire:model.live="customerStatusFilter" label="Customers">
                 <flux:select.option value="ACTIVE">Active</flux:select.option>
                 <flux:select.option value="INACTIVE">Inactive</flux:select.option>
                 <flux:select.option value="ALL">All</flux:select.option>
             </flux:select>
-            <flux:select wire:model.live="balanceFilter" label="Balance" size="sm">
+            <flux:select wire:model.live="balanceFilter" label="Balance">
                 <flux:select.option value="ALL">Any balance</flux:select.option>
                 <flux:select.option value="OWING">Owing</flux:select.option>
                 <flux:select.option value="HIGH_BALANCE">Owing 10,000+</flux:select.option>
@@ -41,19 +41,19 @@
                 <flux:select.option value="CLEAR">Settled</flux:select.option>
             </flux:select>
             {{-- "Water" alone read as an amount of water used; this is whether the supply is on. --}}
-            <flux:select wire:model.live="connectionFilter" label="Water supply" size="sm">
+            <flux:select wire:model.live="connectionFilter" label="Water supply">
                 <flux:select.option value="ALL">On or off</flux:select.option>
                 <flux:select.option value="ACTIVE">On (connected)</flux:select.option>
                 <flux:select.option value="DISCONNECTED">Off (disconnected)</flux:select.option>
                 <flux:select.option value="PENDING">Waiting to be connected</flux:select.option>
             </flux:select>
             @if ($zoneOptions !== [])
-                <flux:select wire:model.live="zone" label="Zone" size="sm">
+                <flux:select wire:model.live="zone" label="Zone">
                     <flux:select.option value="">All zones</flux:select.option>
                     @foreach ($zoneOptions as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
                 </flux:select>
             @endif
-            <flux:select wire:model.live="sort" label="Sort" size="sm">
+            <flux:select wire:model.live="sort" label="Sort">
                 <flux:select.option value="NAME">Name A–Z</flux:select.option>
                 <flux:select.option value="BALANCE_HIGH">Owes most</flux:select.option>
                 <flux:select.option value="BALANCE_LOW">Most credit</flux:select.option>
@@ -130,7 +130,7 @@
                             <div class="flex items-center gap-3">
                                 <span class="hidden size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-strong sm:flex" aria-hidden="true">{{ $initials }}</span>
                                 <div class="min-w-0">
-                                    <a href="{{ $url }}" wire:navigate data-open class="font-semibold text-ink hover:text-accent hover:underline">{{ $customer->name }}</a>
+                                    <a href="{{ $url }}" wire:navigate data-open class="ba-name">{{ $customer->name }}</a>
                                     <small class="block text-zinc-500">{{ $customer->customer_number }}</small>
                                     {{-- (md:hidden! : admin.css's ".ba-table small { display: block }" beat md:hidden, so desktop showed the phone twice.) --}}
                                     @if ($customer->phone)<small class="block text-zinc-500 md:hidden!">{{ $customer->phone }}</small>@endif

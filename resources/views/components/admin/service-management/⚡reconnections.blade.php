@@ -374,12 +374,11 @@ new class extends Component
         <div class="min-w-64 flex-1">
             <flux:input wire:model.live.debounce.300ms="search" label="Search disconnected connections" icon="magnifying-glass" placeholder="Name, number, phone or zone" />
         </div>
-        <div class="flex gap-1 rounded-lg border border-line bg-white p-1" role="group" aria-label="Show">
+        <x-ui.segments>
             @foreach (['all' => 'All disconnected', 'ready' => 'Paid up, ready', 'started' => 'Reconnection started'] as $value => $label)
-                <button type="button" wire:click="$set('show', '{{ $value }}')" aria-pressed="{{ $show === $value ? 'true' : 'false' }}"
-                    @class(['rounded-md px-3 py-1.5 text-sm font-medium', 'bg-accent text-white' => $show === $value, 'text-zinc-600 hover:bg-surface-muted' => $show !== $value])>{{ $label }} <span class="opacity-75">{{ $counts[$value] }}</span></button>
+                <x-ui.segment :on="$show === $value" :count="$counts[$value]" wire:click="$set('show', '{{ $value }}')">{{ $label }}</x-ui.segment>
             @endforeach
-        </div>
+        </x-ui.segments>
     </div>
 
     @if ($counts['all'] >= 5000)
@@ -426,7 +425,7 @@ new class extends Component
             @endif
             @php($queuePosition = $selectedConnection ? $connections->search(fn ($c) => $c->id === $selectedConnection->id) : false)
             @if ($queuePosition !== false)
-                <div class="flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
+                <div class="mr-8 flex items-center justify-between gap-2 rounded-lg bg-surface-subtle px-3 py-2 text-sm">
                     <flux:button size="sm" variant="ghost" icon="chevron-left" wire:click="step(-1)" :disabled="$queuePosition === 0">Previous</flux:button>
                     <span class="font-medium">{{ $queuePosition + 1 }} of {{ $connections->count() }}</span>
                     <flux:button size="sm" variant="ghost" icon:trailing="chevron-right" wire:click="step(1)" :disabled="$queuePosition >= $connections->count() - 1">Next</flux:button>

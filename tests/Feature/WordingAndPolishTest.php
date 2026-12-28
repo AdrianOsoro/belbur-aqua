@@ -109,3 +109,23 @@ it('says why a single meter could not be estimated where the admin is looking', 
         ->assertHasErrors('estimate')
         ->assertDispatched('toast', type: 'error', message: 'Not estimated: No bill from an actual reading yet, so there is nothing to base an estimate on.');
 });
+
+it('leaves empty fields and internal numbers out of what a new record says in the activity log', function () {
+    expect(ActivityPresenter::noise('notes', null))->toBeTrue()
+        ->and(ActivityPresenter::noise('expense_category_id', 8))->toBeTrue()
+        ->and(ActivityPresenter::noise('recorded_by', 1))->toBeTrue()
+        ->and(ActivityPresenter::noise('amount', '0.00'))->toBeFalse()
+        ->and(ActivityPresenter::noise('paid_by', 'MPESA'))->toBeFalse()
+        ->and(ActivityPresenter::value('paid_by', 'MPESA'))->toBe('M-Pesa');
+});
+
+it('opens Who owes when a Financial reports link names a tab that does not exist', function () {
+    Livewire::withQueryParams(['tab' => 'billing'])->test('admin.reports.finance')
+        ->assertSet('tab', 'aged')->assertSee('Unpaid charges by how long they are overdue');
+});
+
+it('shows the message tiles that matter, and the others only when they hold something', function () {
+    Livewire::test('admin.messages.sms-messages')
+        ->assertSeeHtml('$set(\'status\', \'SENT\')')->assertSeeHtml('$set(\'status\', \'FAILED\')')
+        ->assertDontSeeHtml('$set(\'status\', \'PAUSED\')');
+});

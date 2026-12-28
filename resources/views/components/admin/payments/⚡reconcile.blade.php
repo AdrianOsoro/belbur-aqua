@@ -46,16 +46,16 @@ new #[Title('Check a statement')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Check a statement" description="Compare a bank or M-Pesa statement with the payments recorded, to find any missing on either side. Nothing is changed here." />
 
-    <form wire:submit="check" class="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-4">
+    <form wire:submit="check" class="grid gap-4 rounded-xl border border-zinc-200 bg-white p-5 md:grid-cols-2">
         <x-ui.paybill-choice />
         <flux:input type="file" wire:model="statement" label="Statement (CSV, as for M-Pesa payments)" accept=".csv,.txt" />
         <flux:input type="file" wire:model="secondStatement" :label="\App\Mpesa\Paybills::two() ? 'Second statement (optional, same Paybill)' : 'Second statement (optional)'" accept=".csv,.txt" />
-        <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="statement,secondStatement,check">Check it</flux:button>
-        @error('secondStatement') <p class="w-full text-sm text-red-700">{{ $message }}</p> @enderror
-        @error('statement') <p class="w-full text-sm text-red-700">{{ $message }}</p> @enderror
+        <flux:button type="submit" variant="primary" class="justify-self-start md:col-span-2" wire:loading.attr="disabled" wire:target="statement,secondStatement,check">Check statement</flux:button>
+        @error('secondStatement') <p class="md:col-span-2 text-sm text-red-700">{{ $message }}</p> @enderror
+        @error('statement') <p class="md:col-span-2 text-sm text-red-700">{{ $message }}</p> @enderror
     </form>
 
     @if ($report)
@@ -128,7 +128,7 @@ new #[Title('Check a statement')] class extends Component
                         @foreach ($report[$key] as $item)
                             <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                                 @if (isset($item['payment_id']))
-                                    <a class="font-medium underline" href="{{ route('admin.billing.accounts.show', $item['customer_id']) }}" wire:navigate>{{ $item['payment_number'] }}</a>
+                                    <a class="ba-name" href="{{ route('admin.billing.accounts.show', $item['customer_id']) }}" wire:navigate>{{ $item['payment_number'] }}</a>
                                     <span>{{ $item['reference'] ?? '' }} · {{ $item['paid_at'] }}</span>
                                     <span class="tabular-nums"><x-ui.money :amount="$item['amount']" /></span>
                                 @elseif ($key === 'not_recorded')

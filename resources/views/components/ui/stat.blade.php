@@ -26,7 +26,7 @@
         default => 'border-line bg-white',
     } : 'border-line bg-white';
     $large = $size === 'lg';
-    $classes = 'block w-full min-w-0 rounded-xl border text-left shadow-sm '.($large ? 'p-5 ' : 'p-4 ').$tint;
+    $classes = 'flex w-full min-w-0 flex-col rounded-xl border text-left shadow-sm '.($large ? 'p-5 ' : 'p-4 ').$tint;
     if ($interactive) {
         $classes .= ' min-h-11 transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
     }

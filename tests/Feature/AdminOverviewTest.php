@@ -219,7 +219,7 @@ it('lists unusual bills while their texts wait, and not once they are sent', fun
 });
 
 it('hides amounts written into message texts and the activity log with the eye button', function () {
-    expect((string) ActivityPresenter::html('amount', '1500.00'))->toBe('<span data-money-value>1500.00</span><span data-money-mask="KES"></span>')
+    expect((string) ActivityPresenter::html('amount', '1500.00'))->toBe('<span data-money-value>1,500.00</span><span data-money-mask="KES"></span>')
         ->and((string) ActivityPresenter::html('meter_number', '24080402'))->toBe('24080402')
         ->and((string) ActivityPresenter::html('reason', '<b>Wrong</b> KES 50.00'))->toContain('&lt;b&gt;Wrong&lt;/b&gt;')->toContain('data-money-value>KES 50.00<');
 });

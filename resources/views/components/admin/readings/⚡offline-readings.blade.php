@@ -82,14 +82,14 @@ new #[Title('Readings from phones')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Readings from phones" description="Readings taken with no signal that could not be saved on arrival. Each says why. Check it, then save it or set it aside." />
 
-    <flux:radio.group wire:model.live="show" variant="segmented" label="Show">
-        <flux:radio value="HELD" label="Waiting ({{ $heldCount }})" />
-        <flux:radio value="SAVED" label="Saved" />
-        <flux:radio value="DISCARDED" label="Set aside" />
-    </flux:radio.group>
+    <x-ui.segments>
+        <x-ui.segment :on="$show === 'HELD'" :count="$heldCount" wire:click="$set('show', 'HELD')">Waiting</x-ui.segment>
+        <x-ui.segment :on="$show === 'SAVED'" wire:click="$set('show', 'SAVED')">Saved</x-ui.segment>
+        <x-ui.segment :on="$show === 'DISCARDED'" wire:click="$set('show', 'DISCARDED')">Set aside</x-ui.segment>
+    </x-ui.segments>
 
     <div class="space-y-4">
         @forelse ($readings as $reading)

@@ -33,10 +33,10 @@ new #[Title('Bill calculator')] class extends Component
 };
 ?>
 
-<div class="space-y-6">
+<div class="space-y-8">
     <x-ui.page-header title="Bill calculator" description="See what a bill would be for any amount of water, on the current tariff. Nothing is saved.">
         <x-slot:actions>
-            <flux:button href="{{ route('admin.billing.tariffs') }}" wire:navigate variant="ghost">Tariffs</flux:button>
+            <flux:button href="{{ route('admin.billing.tariffs') }}" wire:navigate icon="arrow-left">Tariffs</flux:button>
         </x-slot:actions>
     </x-ui.page-header>
 
@@ -44,36 +44,37 @@ new #[Title('Bill calculator')] class extends Component
         <x-ui.notice variant="warning">No tariff is in force yet: add one on the Tariffs page.</x-ui.notice>
     @else
     <div wire:ignore x-data="belburBillCalculator(@js(['tariffs' => $tariffs]))" class="grid gap-6 lg:grid-cols-2">
-        <section aria-labelledby="calc-heading" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
-            <h2 id="calc-heading" class="text-lg font-semibold">The water</h2>
+        <section aria-labelledby="calc-heading" class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5">
+            <flux:heading level="2" size="lg" id="calc-heading">The water</flux:heading>
             <div>
                 <label class="block text-sm font-medium" for="calc-category">Customer category</label>
-                <select id="calc-category" x-model="category" class="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2">
+                <select id="calc-category" x-model="category" class="mt-1 w-full ba-field">
                     <template x-for="(tariff, key) in tariffs" :key="key"><option :value="key" x-text="tariff.label + ' (' + tariff.name + ')'"></option></template>
                 </select>
             </div>
             <fieldset class="space-y-2">
                 <legend class="text-sm font-medium">Work it out from</legend>
-                <label class="mr-4 inline-flex items-center gap-2 text-sm"><input type="radio" value="water" x-model="from" /> water used</label>
-                <label class="inline-flex items-center gap-2 text-sm"><input type="radio" value="readings" x-model="from" /> two readings</label>
+                <label class="mr-4 inline-flex items-center gap-2 text-sm"><input type="radio" value="water" x-model="from" /> Water used</label>
+                <label class="inline-flex items-center gap-2 text-sm"><input type="radio" value="readings" x-model="from" /> Two readings</label>
             </fieldset>
             <div x-show="from === 'water'">
                 <label class="block text-sm font-medium" for="calc-water">Water used (m³)</label>
-                <input id="calc-water" x-model="water" inputmode="decimal" class="mt-1 w-40 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
+                <input id="calc-water" x-model="water" inputmode="decimal" class="mt-1 w-40 ba-field" />
             </div>
             <div x-show="from === 'readings'" x-cloak class="flex flex-wrap gap-3">
-                <label class="text-sm font-medium">Previous reading <input x-model="previous" inputmode="decimal" class="mt-1 block w-36 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" /></label>
-                <label class="text-sm font-medium">Current reading <input x-model="current" inputmode="decimal" class="mt-1 block w-36 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" /></label>
+                <label class="text-sm font-medium">Previous reading <input x-model="previous" inputmode="decimal" class="mt-1 block w-36 ba-field" /></label>
+                <label class="text-sm font-medium">Current reading <input x-model="current" inputmode="decimal" class="mt-1 block w-36 ba-field" /></label>
             </div>
             <div>
                 <label class="block text-sm font-medium" for="calc-months">Months the bill covers</label>
-                <input id="calc-months" x-model="months" inputmode="numeric" class="mt-1 w-24 rounded-lg border border-zinc-300 px-3 py-2 tabular-nums" />
+                <input id="calc-months" x-model="months" inputmode="numeric" class="mt-1 w-24 ba-field" />
                 <p class="mt-1 text-xs text-zinc-600">1, unless readings were missed: each month adds a standing fee and widens the bands.</p>
             </div>
         </section>
 
-        <section aria-labelledby="bill-heading" aria-live="polite" class="space-y-3 rounded-xl border border-zinc-200 bg-white p-4">
-            <h2 id="bill-heading" class="text-lg font-semibold">The bill</h2>
+        <section aria-labelledby="bill-heading" aria-live="polite" class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5">
+            <flux:heading level="2" size="lg" id="bill-heading">The bill</flux:heading>
+            <p x-show="! quote && ! problem" class="text-sm text-zinc-500">Enter the water used and the bill shows here, line by line.</p>
             <p x-show="problem" x-text="problem" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert"></p>
             <template x-if="quote && !problem">
                 <div class="space-y-3">

@@ -496,7 +496,7 @@ new class extends Component
                                 @foreach ($review['findings'] as $finding)
                                     <tr wire:key="review-{{ $finding->bill_id }}">
                                         <td data-label="#" class="tabular-nums">{{ $finding->rank }}</td>
-                                        <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $finding->customer_id) }}" wire:navigate>{{ $finding->customer_name }}</a><span class="block text-xs text-zinc-500">{{ $finding->connection_number }}</span></td>
+                                        <td data-label="Customer"><a class="ba-name" href="{{ route('admin.billing.accounts.show', $finding->customer_id) }}" wire:navigate>{{ $finding->customer_name }}</a><span class="block text-xs text-zinc-500">{{ $finding->connection_number }}</span></td>
                                         <td data-label="Bill" class="tabular-nums">{{ $finding->bill_number }}<span class="block text-xs text-zinc-500">{{ \App\Support\Decimal::quantity((string) $finding->consumption) }} m³ · <x-ui.money :amount="(string) $finding->total_charges" /></span></td>
                                         <td data-label="At stake" class="text-right tabular-nums"><x-ui.money :amount="(string) $finding->at_stake" whole /></td>
                                         <td data-label="Why check" class="min-w-64 !whitespace-normal"><ul class="space-y-1">
@@ -531,7 +531,7 @@ new class extends Component
                     <tbody>
                         @foreach ($estimatedBills as $bill)
                             <tr wire:key="estimated-{{ $bill->id }}">
-                                <td data-label="Customer"><a class="font-medium text-accent underline-offset-2 hover:underline" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
+                                <td data-label="Customer"><a class="ba-name" href="{{ route('admin.billing.accounts.show', $bill->customer_id) }}" wire:navigate>{{ $bill->customer_name }}</a></td>
                                 <td data-label="Bill"><flux:badge size="sm" color="amber">Estimated</flux:badge> {{ $bill->bill_number }}</td>
                                 <td data-label="Connection" class="tabular-nums">{{ $bill->connection_number }}</td>
                                 <td data-label="Estimated use" class="tabular-nums">{{ \App\Support\Decimal::quantity((string) $bill->consumption) }} m³ · <x-ui.money :amount="(string) $bill->total_charges" /></td>
