@@ -9,8 +9,12 @@
         content="width=device-width, initial-scale=1"
     >
 
+    {{-- A customer's page carries their name, so several open tabs can be told apart. --}}
+    @php
+        $tabCustomer = request()->routeIs('admin.billing.accounts.show') ? \App\Models\Customer::query()->whereKey(request()->route()->originalParameter('customer'))->value('name') : null;
+    @endphp
     <title>
-        {{ \App\Support\AdminNavigation::current()['label'] ?? ($title ?? 'Administration') }} · Belbur Aqua
+        {{ $tabCustomer ?? \App\Support\AdminNavigation::current()['label'] ?? ($title ?? 'Administration') }} · Belbur Aqua
     </title>
 
     @vite([
@@ -174,6 +178,10 @@
             <div class="ba-header-right">
 
                 {{-- Hide or show money amounts on screen, like the hidden balance in the M-Pesa app. Saved per person. --}}
+                <button type="button" class="ba-eye ba-find" data-find-open aria-label="Find a customer or page" aria-haspopup="dialog">
+                    <flux:icon.magnifying-glass variant="mini" class="size-5" aria-hidden="true" />
+                </button>
+
                 <button type="button" class="ba-eye" data-amounts-toggle>
                     <flux:icon.eye-slash variant="mini" class="ba-eye-hidden size-5" aria-hidden="true" />
                     <flux:icon.eye variant="mini" class="ba-eye-shown size-5" aria-hidden="true" />
@@ -309,7 +317,8 @@
                         credentials: 'same-origin',
                         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content ?? '' },
                         body: JSON.stringify({ hidden }),
-                    }).catch(() => {});
+                    }).then((response) => { if (! response.ok) throw new Error(); })
+                        .catch(() => window.baToast?.('Your choice was not saved. It lasts until the page is loaded again.', 'warning'));
                 });
             }
             function applyBelburAmounts() {
@@ -347,7 +356,7 @@
     </div>
 
     {{-- Command palette --}}
-    <div id="ba-command-palette" class="ba-command-palette" hidden>
+    <div id="ba-command-palette" class="ba-command-palette" role="dialog" aria-modal="true" aria-label="Find a customer or page" hidden>
         <div class="ba-command-palette__backdrop"></div>
         <div class="ba-command-palette__panel">
             <input
@@ -413,7 +422,7 @@
                 return li;
             }
 
-            function render(filter, customers, recent) {
+            function render(filter, customers, recent, failed = false) {
                 const list = el('ba-command-list');
                 const q = (filter || '').toLowerCase().trim();
                 list.innerHTML = '';
@@ -426,7 +435,8 @@
                     list.appendChild(heading('Pages'));
                     pages.forEach(c => list.appendChild(item(c.label, '', c.url)));
                 }
-                if (!list.children.length) list.appendChild(heading('Nothing matches'));
+                if (failed) list.appendChild(heading('Customers could not be searched. Check the connection and try again.'));
+                else if (!list.children.length) list.appendChild(heading('Nothing matches'));
             }
 
             async function search(term) {
@@ -434,13 +444,17 @@
                 render(term, [], false);
                 try {
                     const response = await fetch(lookupUrl + '?q=' + encodeURIComponent(term), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-                    if (!response.ok || mine !== request) return;
+                    if (mine !== request) return;
+                    if (!response.ok) throw new Error();
                     const data = await response.json();
                     if (mine === request) render(term, data.customers || [], data.recent);
-                } catch (_) { /* offline: pages still listed */ }
+                } catch (_) { if (mine === request) render(term, [], false, true); /* the pages are still listed */ }
             }
 
+            let openedFrom = null;
+
             function openPalette() {
+                openedFrom = document.activeElement;
                 el('ba-command-palette').hidden = false;
                 el('ba-command-input').value = '';
                 search('');
@@ -449,7 +463,9 @@
 
             function closePalette() {
                 const palette = el('ba-command-palette');
-                if (palette) palette.hidden = true;
+                if (!palette || palette.hidden) return;
+                palette.hidden = true;
+                if (openedFrom?.isConnected) openedFrom.focus();
             }
 
             document.addEventListener('keydown', (e) => {
@@ -461,7 +477,13 @@
                 } else if (e.key === 'Escape') {
                     closePalette();
                 } else if (!palette.hidden) {
-                    if (e.key === 'Enter' && e.target.id === 'ba-command-input') {
+                    if (e.key === 'Tab') {
+                        // Tab stays in the search window, not in the page behind it.
+                        const stops = [el('ba-command-input'), ...el('ba-command-list').querySelectorAll('button')];
+                        const at = stops.indexOf(document.activeElement);
+                        e.preventDefault();
+                        stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+                    } else if (e.key === 'Enter' && e.target.id === 'ba-command-input') {
                         e.preventDefault();
                         el('ba-command-list').querySelector('button')?.click();
                     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -491,7 +513,8 @@
                 timer = setTimeout(() => search(e.target.value), 200);
             });
             document.addEventListener('click', (e) => {
-                if (e.target.classList?.contains('ba-command-palette__backdrop')) closePalette();
+                if (e.target.closest?.('[data-find-open]')) openPalette();
+                else if (e.target.classList?.contains('ba-command-palette__backdrop')) closePalette();
             });
         })();
     </script>

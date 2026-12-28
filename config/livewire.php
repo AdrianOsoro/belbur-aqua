@@ -8,6 +8,9 @@ return [
     // What a lazy component shows while it loads (the customer page's tabs load the first time they open).
     'component_placeholder' => 'partials.lazy-placeholder',
 
+    // The thin bar while a page opens, in the app's teal (--color-accent) instead of Livewire's blue.
+    'navigate' => ['show_progress_bar' => true, 'progress_bar_color' => '#0f766e'],
+
     'temporary_file_upload' => [
         'disk' => 'livewire-tmp',
         'rules' => ['required', 'file', 'extensions:csv,xlsx,jpg,jpeg,png,webp', 'max:8192'],

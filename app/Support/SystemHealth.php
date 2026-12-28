@@ -6,6 +6,7 @@ use App\Kcb\KcbSignature;
 use App\Models\ErrorReport;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,7 +29,7 @@ final class SystemHealth
             // A page request has a route; anything else is background work (queue, scheduler, commands).
             $request = request();
             $where = $request->route() !== null
-                ? $request->method().' /'.ltrim($request->path(), '/')
+                ? $request->method().' /'.self::pathWithoutSecret($request)
                 : 'Background: '.Str::limit(implode(' ', array_slice((array) ($_SERVER['argv'] ?? []), 1)), 200);
             $now = now();
             self::connection()->statement(
@@ -43,6 +44,16 @@ final class SystemHealth
         } catch (Throwable) {
             // The database itself may be what failed; the error is still in the log file.
         }
+    }
+
+    /** The path, with the secret of a private link or callback left out: administrators and backups see these. */
+    private static function pathWithoutSecret(Request $request): string
+    {
+        $token = $request->route()?->originalParameter('token');
+
+        return is_string($token) && $token !== ''
+            ? str_replace([$token, rawurlencode($token)], '{token}', ltrim($request->path(), '/'))
+            : ltrim($request->path(), '/');
     }
 
     /** The queue worker or scheduler showing it is alive. */

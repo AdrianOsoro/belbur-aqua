@@ -64,6 +64,13 @@ it('records errors thrown while handling a page', function () {
     expect(ErrorReport::query()->where('message', 'Page exploded')->value('url'))->toBe('GET /__boom');
 });
 
+it('leaves the secret of a private link out of a recorded error', function () {
+    Route::get('/__boom/{token}/pdf', fn () => throw new LogicException('Link exploded'))->middleware('web');
+    $this->get('/__boom/s3cret-value/pdf')->assertServerError();
+
+    expect(ErrorReport::query()->where('message', 'Link exploded')->value('url'))->toBe('GET /__boom/{token}/pdf');
+});
+
 it('reports failed background tasks, and a stopped queue worker or scheduler on the server', function () {
     ($this->failJob)();
     expect(SystemHealth::problems())->toHaveKey('failed-jobs')->not->toHaveKey('queue');
