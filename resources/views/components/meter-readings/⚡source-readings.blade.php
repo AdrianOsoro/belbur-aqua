@@ -302,7 +302,7 @@ new class extends Component
                     </div>
                     @if ($row['existing'])
                         <div class="rounded-md bg-surface-subtle px-3 py-2 text-sm">
-                            Recorded for {{ $periodLabel }}: <x-ui.meter-register size="sm" :value="$row['existing']->reading_value" />
+                            Recorded for {{ $periodLabel }}: <x-ui.meter-register size="sm" decimals="1" :value="$row['existing']->reading_value" />
                         </div>
                     @elseif ($row['notYetInstalled'])
                         <div class="rounded-md bg-surface-subtle px-3 py-2 text-sm text-zinc-500">Installed {{ $meter->installed_on->format('F Y') }}; no reading for {{ $periodLabel }}.</div>
@@ -312,11 +312,11 @@ new class extends Component
                         {{-- The last reading and the typed one drawn like the meter's window, the same width, so each digit can be checked against the dial. --}}
                         <div class="flex items-center justify-between gap-3">
                             <span class="text-xs text-zinc-500">{{ $row['baselineLabel'] }}</span>
-                            <x-ui.meter-register size="sm" :live="\Illuminate\Support\Js::from((string) $row['baseline'])" live-align-with="value" />
+                            <x-ui.meter-register size="sm" decimals="1" :live="\Illuminate\Support\Js::from((string) $row['baseline'])" live-align-with="value" />
                         </div>
                         <div x-show="value !== ''" x-cloak class="flex items-center justify-between gap-3">
                             <span class="text-xs font-medium text-zinc-900">This reading</span>
-                            <x-ui.meter-register size="sm" live="value" :live-align-with="\Illuminate\Support\Js::from((string) $row['baseline'])" />
+                            <x-ui.meter-register size="sm" decimals="1" live="value" :live-align-with="\Illuminate\Support\Js::from((string) $row['baseline'])" />
                         </div>
                         <div x-show="used !== null" x-cloak aria-live="polite" class="space-y-2 text-sm">
                             <span x-show="used >= 0" class="block text-zinc-700">Used this month: <strong class="tabular-nums" x-text="(used ?? 0).toLocaleString() + ' m³'"></strong></span>
@@ -372,7 +372,7 @@ new class extends Component
             @foreach ($rows as $row)
                 @if (trim((string) ($values[$row['meter']->code] ?? '')) !== '' && is_numeric($values[$row['meter']->code]))
                     <dt class="text-zinc-500">{{ $row['meter']->name }}</dt>
-                    <dd class="tabular-nums">{{ Decimal::quantity((string) $values[$row['meter']->code]) }}
+                    <dd class="tabular-nums"><x-ui.meter-register size="sm" decimals="1" :value="$values[$row['meter']->code]" />
                         <span class="text-zinc-500">· used {{ Decimal::quantity(Decimal::subtract(Decimal::normalize((string) $values[$row['meter']->code], 4), Decimal::normalize((string) $row['baseline'], 4), 4)) }} m³@if ($photos[$row['meter']->code] ?? null) · photo @endif</span></dd>
                 @elseif (! $row['existing'] && ! $row['notYetInstalled'])
                     {{-- A meter left blank is said, so it is a choice: it was skipped without a word. --}}
@@ -396,8 +396,9 @@ new class extends Component
                 </div>
             @endif
         </div>
-        {{-- Phones: one block per month (the meter columns scrolled sideways). Plain Tailwind: the meter agent's layout has no admin.css. --}}
-        <ul class="mt-3 divide-y divide-zinc-100 border-t border-zinc-100 sm:hidden">
+        <p class="px-5 text-xs text-zinc-500">The water used, then the number on the meter. Blue: whole m³. Red: decimals.</p>
+        {{-- Phones and tablets: one block per month (the meter columns scrolled sideways). Plain Tailwind: the meter agent's layout has no admin.css. --}}
+        <ul class="mt-3 divide-y divide-zinc-100 border-t border-zinc-100 xl:hidden">
             @foreach ($months as $m)
                 <li wire:key="month-phone-{{ $m->format('Y-m') }}" class="px-5 py-3">
                     <div class="text-sm font-semibold text-zinc-900">{{ $m->format('M Y') }}</div>
@@ -409,7 +410,8 @@ new class extends Component
                                 <dd class="text-right">
                                     @if ($cell)
                                         <span class="block font-medium tabular-nums text-zinc-900">{{ $cell['volume'] !== null ? Decimal::quantity($cell['volume']).' m³' : 'Starting point' }}</span>
-                                        <span class="block text-xs tabular-nums text-zinc-500">reads {{ Decimal::quantity((string) $cell['reading']->reading_value) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
+                                        <span class="my-1 block"><x-ui.meter-register size="sm" decimals="1" :value="$cell['reading']->reading_value" /></span>
+                                        @if ($cell['reading']->corrected_at)<span class="block text-xs text-zinc-500">Corrected</span>@endif
                                         @if ($cell['reading']->photo_path)
                                             <a href="{{ route('readings.source.photo', $cell['reading']) }}" target="_blank" rel="noopener" class="ba-tap-button text-xs font-medium text-accent underline">Photo</a>
                                         @endif
@@ -426,7 +428,7 @@ new class extends Component
                 </li>
             @endforeach
         </ul>
-        <div class="mt-3 hidden overflow-x-auto sm:block">
+        <div class="mt-3 hidden overflow-x-auto xl:block">
             <table class="w-full text-sm [&_td]:px-4 [&_td]:py-2.5 [&_th]:px-4 [&_th]:py-2.5">
                 <caption class="sr-only">Source meter readings and the volume each measured, by month</caption>
                 <thead class="border-y border-zinc-100 bg-surface-subtle text-left text-xs font-medium text-zinc-500">
@@ -446,7 +448,8 @@ new class extends Component
                                 <td class="text-right align-top">
                                     @if ($cell)
                                         <span class="block whitespace-nowrap font-medium tabular-nums text-zinc-900">{{ $cell['volume'] !== null ? Decimal::quantity($cell['volume']).' m³' : 'Starting point' }}</span>
-                                        <span class="block whitespace-nowrap text-xs tabular-nums text-zinc-500">reads {{ Decimal::quantity((string) $cell['reading']->reading_value) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
+                                        <span class="my-1 block whitespace-nowrap"><x-ui.meter-register size="sm" decimals="1" :value="$cell['reading']->reading_value" /></span>
+                                        @if ($cell['reading']->corrected_at)<span class="block text-xs text-zinc-500">Corrected</span>@endif
                                         @if ($cell['reading']->photo_path)
                                             <a href="{{ route('readings.source.photo', $cell['reading']) }}" target="_blank" rel="noopener" class="ba-tap-button text-xs font-medium text-accent underline">Photo</a>
                                         @endif
@@ -470,7 +473,7 @@ new class extends Component
             <form wire:submit="saveCorrection" class="space-y-4">
                 <flux:heading level="2" size="lg">Correct {{ $correcting?->meter->name }} reading</flux:heading>
                 @if ($correcting)
-                    <flux:text>{{ $correcting->period->format('F Y') }} · currently {{ Decimal::quantity((string) $correcting->reading_value) }}@if ($correcting->original_value) · first recorded as {{ Decimal::quantity((string) $correcting->original_value) }}@endif</flux:text>
+                    <flux:text>{{ $correcting->period->format('F Y') }} · currently <x-ui.meter-register size="sm" decimals="1" :value="$correcting->reading_value" />@if ($correcting->original_value) · first recorded as {{ Decimal::quantity((string) $correcting->original_value) }}@endif</flux:text>
                 @endif
                 <div>
                     <flux:input wire:model="correctValue" type="number" inputmode="decimal" step="0.0001" min="0" label="Corrected reading (m³)" />

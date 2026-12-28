@@ -7,9 +7,11 @@
     Aligned: :align-with="$other" pads both to the same width, so two registers line up digit for digit.
     Live:    live="value" draws an Alpine expression from the surrounding x-data as it changes; align-with
              still applies, or live-align-with="otherExpression" to line up with another live value. Needs window.belburRegister (resources/js/app.js), which follows cells() below.
+    Decimals: :decimals="1" always draws at least that many red rollers, so a whole number is seen to be one
+             (24154 on the borehole was taken for 241.54).
     Sizes:   sm, md (default), lg.
 --}}
-@props(['value' => null, 'alignWith' => null, 'live' => null, 'liveAlignWith' => null, 'size' => 'md'])
+@props(['value' => null, 'alignWith' => null, 'live' => null, 'liveAlignWith' => null, 'size' => 'md', 'decimals' => 0])
 
 @php
     // Digits of a reading: [whole, fraction], with trailing zeros of the fraction dropped (as Decimal::quantity).
@@ -24,13 +26,13 @@
     $mine = $split($value);
     $other = $split($alignWith);
     $wholeWidth = max(5, strlen($mine[0] ?? ''), strlen($other[0] ?? ''));
-    $fractionWidth = max(strlen($mine[1] ?? ''), strlen($other[1] ?? ''));
+    $fractionWidth = max((int) $decimals, strlen($mine[1] ?? ''), strlen($other[1] ?? ''));
     $sizeClass = ['sm' => 'meter-register--sm', 'lg' => 'meter-register--lg'][$size] ?? '';
 @endphp
 
 @if ($live !== null)
     <span {{ $attributes->class("meter-register $sizeClass") }}
-        x-data="{ get register() { return window.belburRegister({{ $live }}, {{ $liveAlignWith ?? \Illuminate\Support\Js::from($alignWith !== null ? (string) $alignWith : null) }}) } }"
+        x-data="{ get register() { return window.belburRegister({{ $live }}, {{ $liveAlignWith ?? \Illuminate\Support\Js::from($alignWith !== null ? (string) $alignWith : null) }}, {{ (int) $decimals }}) } }"
         x-show="register.cells.length > 0">
         <template x-for="(cell, index) in register.cells" :key="index">
             <span x-bind:class="cell.point ? 'meter-register__point' : ['meter-register__cell', cell.fraction ? 'meter-register__cell--fraction' : '', cell.pad ? 'meter-register__cell--pad' : '']" x-text="cell.point ? '.' : cell.digit" aria-hidden="true"></span>

@@ -112,7 +112,7 @@ document.addEventListener('livewire:navigated', () => belburPendingForms.forEach
  * stretched to match alignWith, so two registers line up digit for digit. Anything that is not a plain
  * number gives no cells.
  */
-window.belburRegister = function (value, alignWith = null) {
+window.belburRegister = function (value, alignWith = null, decimals = 0) {
     const split = (reading) => {
         const text = String(reading ?? '').replace(/,/g, '').trim();
         if (!/^\d*\.?\d*$/.test(text) || text === '' || text === '.') return null;
@@ -123,7 +123,7 @@ window.belburRegister = function (value, alignWith = null) {
     if (mine === null) return { cells: [], text: '' };
     const other = split(alignWith);
     const wholeWidth = Math.max(5, mine[0].length, other ? other[0].length : 0);
-    const fractionWidth = Math.max(mine[1].length, other ? other[1].length : 0);
+    const fractionWidth = Math.max(decimals, mine[1].length, other ? other[1].length : 0);
     const padding = wholeWidth - mine[0].length;
     const cells = mine[0].padStart(wholeWidth, '0').split('').map((digit, index) => ({ digit, pad: index < padding }));
     if (fractionWidth > 0) {
