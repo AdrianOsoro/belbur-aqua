@@ -3,9 +3,10 @@
     the accent (dataviz stat-tile contract). Months without data break the line. It decorates a figure already
     printed beside it, so screen readers get one sentence instead of the shape.
 
-    values: list<float|null>, oldest first; summary: the sentence read out
+    values: list<float|null>, oldest first; summary: the sentence read out; titles (optional, one per value): pointing
+    at a month then shows its name and figure
 --}}
-@props(['values', 'summary', 'color' => 'var(--color-accent)'])
+@props(['values', 'summary', 'color' => 'var(--color-accent)', 'titles' => null, 'unit' => 'm3'])
 
 @php
     $points = collect($values)->values();
@@ -35,12 +36,19 @@
 @endphp
 
 @if ($known->count() >= 2)
-    <span {{ $attributes->class('relative block h-7 w-full') }}>
+    <span {{ $attributes->class('relative block h-7 w-full') }} x-data="{ tip: null }">
         <svg class="absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
             <path d="{{ trim($d) }}" fill="none" stroke="var(--color-zinc-400)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" />
         </svg>
         @if ($lastKnown)
             <span class="absolute size-2 -translate-x-1/2 translate-y-1/2 rounded-full ring-2 ring-white" style="left: {{ $x($last) }}%; bottom: {{ 100 - $y($points[$last]) }}%; background: {{ $color }}" aria-hidden="true"></span>
+        @endif
+        @if ($titles)
+            @foreach ($points as $i => $v)
+                <span class="absolute inset-y-0 -translate-x-1/2" style="left: {{ $x($i) }}%; width: {{ round(100 / $count, 3) }}%" x-on:mouseenter="tip = {{ $i }}" x-on:mouseleave="tip = null" aria-hidden="true">
+                    <span x-show="tip === {{ $i }}" x-effect="tip === {{ $i }} && window.keepTipOnScreen?.($el)" x-cloak class="pointer-events-none absolute bottom-full z-20 mb-1 w-max rounded-lg border border-line bg-white px-2 py-1 text-xs text-zinc-600 shadow-lg" style="{{ $i < $count / 2 ? 'left: 0' : 'right: 0' }}">{{ $titles[$i] }} <span class="font-semibold tabular-nums text-zinc-900">{{ \App\Support\ChartScale::html($v, $unit) }}</span></span>
+                </span>
+            @endforeach
         @endif
         <span class="sr-only">{{ $summary }}</span>
     </span>

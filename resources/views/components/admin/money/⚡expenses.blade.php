@@ -249,10 +249,12 @@ new #[Title('Expenses')] class extends Component
             <ul class="ba-card divide-y divide-zinc-100" aria-label="Spent by category">
                 @foreach ($byCategory as $row)
                     @php $share = (float) $total > 0 ? (float) $row['amount'] / (float) $total * 100 : 0; @endphp
-                    <li class="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-sm">
+                    {{-- The amounts take a fixed width, so every bar is drawn on the same length; on a phone the bar has its own line. --}}
+                    <li class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_11rem]">
                         <span class="min-w-0 truncate font-medium text-zinc-900">{{ $row['name'] }}</span>
-                        <span class="h-2.5 overflow-hidden rounded-full bg-surface-muted" role="img" aria-label="{{ number_format($share, 0) }}% of the month's spending">
-                            <span class="block h-full rounded-full bg-accent" style="width: {{ round($share, 1) }}%"></span>
+                        <span class="order-last col-span-2 h-2.5 overflow-hidden rounded-full bg-surface-muted sm:order-none sm:col-span-1" role="img" aria-label="{{ number_format($share, 0) }}% of the month's spending">
+                            {{-- Money going out has one colour on every page (ChartColours). --}}
+                            <span class="block h-full rounded-full" style="width: {{ round($share, 1) }}%; background: {{ \App\Support\ChartColours::MONEY_OUT }}"></span>
                         </span>
                         <span class="text-right tabular-nums"><x-ui.money :amount="$row['amount']" /> <span class="text-xs text-zinc-500">{{ number_format($share, 0) }}%</span></span>
                     </li>

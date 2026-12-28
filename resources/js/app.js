@@ -181,3 +181,12 @@ document.addEventListener('keydown', (event) => {
         toggle.focus();
     }
 });
+
+// A chart's tooltip opens beside its month; near the edge of a phone it ran off the screen. Once shown, it is
+// moved sideways by just as much as it overhangs.
+window.keepTipOnScreen = (tip) => requestAnimationFrame(() => {
+    tip.style.transform = '';
+    const { left, right } = tip.getBoundingClientRect();
+    const overhang = Math.max(0, right - (document.documentElement.clientWidth - 8)) || Math.min(0, left - 8);
+    if (overhang) tip.style.transform = `translateX(${-overhang}px)`;
+});

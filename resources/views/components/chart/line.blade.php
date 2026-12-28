@@ -8,8 +8,10 @@
     gap:    ['name' => string, 'color' => css colour, 'values' => list<float|null>|null] shades the area between the
             first two series (a 14% wash, named in the legend). Its tooltip and table read 'values' when given, so the
             figure matches the page's own definition (otherwise first series minus second).
+    compare: the tooltip also says how each figure differs from the month before.
+    partial: the last month is still running: its tooltip says "so far", and it is not compared with a finished month.
 --}}
-@props(['labels', 'series', 'unit' => 'm3', 'height' => 220, 'caption', 'titles' => null, 'gap' => null])
+@props(['labels', 'series', 'unit' => 'm3', 'height' => 220, 'caption', 'titles' => null, 'gap' => null, 'compare' => false, 'partial' => false])
 
 @php
     use App\Support\ChartScale;
@@ -53,9 +55,9 @@
             }
         }
     }
-    // End labels only when they will not collide; otherwise the legend and tooltip carry them.
+    // End labels only when they will not collide (28px apart: a label and its dot); otherwise the legend and tooltip carry them.
     $ends = $paths->filter(fn ($p) => $p['last'] !== null)->map(fn ($p) => $y($p['values'][$p['last']]))->sort()->values();
-    $endLabels = $ends->count() < 2 || $ends->sliding(2)->every(fn ($pair) => abs($pair->last() - $pair->first()) >= 9);
+    $endLabels = $ends->count() < 2 || $ends->sliding(2)->every(fn ($pair) => abs($pair->last() - $pair->first()) / 100 * $height >= 28);
 @endphp
 
 <figure {{ $attributes->class('space-y-3') }} x-data="{ tip: null }">
@@ -126,14 +128,17 @@
                                         <span class="pointer-events-none absolute size-2.5 -translate-x-1/2 translate-y-1/2 rounded-full ring-2 ring-white" style="left: {{ ($x($i) - $left) / max($right - $left, 0.0001) * 100 }}%; bottom: {{ $y($s['values'][$i]) }}%; background: {{ $s['color'] }}"></span>
                                     @endif
                                 @endforeach
-                                <div class="pointer-events-none absolute top-0 z-20 w-max max-w-[16rem] rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs shadow-lg"
+                                <div x-init="window.keepTipOnScreen?.($el)" class="pointer-events-none absolute top-0 z-20 w-max max-w-[16rem] rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs shadow-lg"
                                      style="{{ $i < $count / 2 ? 'left: calc('.(($x($i) - $left) / max($right - $left, 0.0001) * 100).'% + 10px)' : 'right: calc('.(100 - ($x($i) - $left) / max($right - $left, 0.0001) * 100).'% + 10px)' }}">
-                                    <div class="mb-1 text-zinc-600">{{ $titles[$i] }}</div>
+                                    <div class="mb-1 text-zinc-600">{{ $titles[$i] }}{{ $partial && $i === $count - 1 ? ' so far' : '' }}</div>
                                     @foreach ($series as $s)
                                         <div class="flex items-center justify-between gap-4">
                                             <span class="flex items-center gap-1.5 text-zinc-600"><span class="h-0.5 w-3 rounded-full" style="background: {{ $s['color'] }}"></span>{{ $s['name'] }}</span>
                                             <span class="font-semibold tabular-nums text-zinc-900">{{ ChartScale::html($s['values'][$i], $unit) }}</span>
                                         </div>
+                                        @if ($compare && $i > 0 && ! ($partial && $i === $count - 1) && ($change = ChartScale::change($s['values'][$i], $s['values'][$i - 1], $unit, $labels[$i - 1])) !== null)
+                                            <div class="text-right text-zinc-600">{{ $change }}</div>
+                                        @endif
                                     @endforeach
                                     @if ($gapPaths !== [] && $gapValue($i) !== null)
                                         <div class="mt-1 flex items-center justify-between gap-4 border-t border-zinc-100 pt-1">

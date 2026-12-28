@@ -48,6 +48,8 @@ final class ChartScale
 
         return match ($unit) {
             'kes' => 'KES '.self::number($value, $compact, 0),
+            // A price for one cubic metre, where cents matter.
+            'kes_each' => 'KES '.number_format($value, 2),
             'pct' => number_format($value, 1).'%',
             'm3' => self::number($value, $compact, $compact ? 0 : 1).' m³',
             default => self::number($value, $compact, 0),
@@ -61,7 +63,7 @@ final class ChartScale
     public static function html(?float $value, string $unit, bool $tick = false): HtmlString
     {
         $text = $tick && $value !== null ? self::tick($value, $unit) : self::format($value, $unit);
-        if ($unit !== 'kes' || $value === null) {
+        if (! in_array($unit, ['kes', 'kes_each'], true) || $value === null) {
             return new HtmlString(e($text));
         }
 
@@ -76,6 +78,24 @@ final class ChartScale
         $text = abs($value) >= 10000 ? self::number($value, true, 0) : number_format($value, $value == floor($value) ? 0 : 1);
 
         return $unit === 'pct' ? $text.'%' : $text;
+    }
+
+    /**
+     * How a figure differs from the one before it, for a tooltip: "12% more than Oct", or in points when the figure is
+     * itself a percentage. Null when either is unknown or there is nothing to compare with.
+     */
+    public static function change(?float $now, ?float $before, string $unit, string $beforeName): ?string
+    {
+        if ($now === null || $before === null || ($unit !== 'pct' && $before <= 0.0)) {
+            return null;
+        }
+        $points = $unit === 'pct';
+        $diff = $points ? round($now - $before, 1) : round(($now - $before) / $before * 100);
+        if ($diff == 0) {
+            return 'Same as '.$beforeName;
+        }
+
+        return ($points ? abs($diff).' points' : number_format(abs($diff)).'%').($diff > 0 ? ' more' : ' less').' than '.$beforeName;
     }
 
     private static function number(float $value, bool $compact, int $decimals): string

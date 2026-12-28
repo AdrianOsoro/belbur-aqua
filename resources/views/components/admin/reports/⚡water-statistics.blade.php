@@ -90,11 +90,12 @@ new class extends Component
     use App\Support\Decimal;
 
     // Chart colours, validated for colour-blind separation on white (dataviz validator):
-    // water in = blue, billed/collected = teal, domestic = violet, losses = yellow and red.
+    // water in = blue, billed/collected = teal, domestic = grey-blue, losses = yellow and red.
     $colors = [
         'extracted' => '#2a78d6',
         'billed' => '#0d9488',
-        'domestic' => '#6250d6',
+        // Grey-blue, not violet: beside the blue for pumped water the two were hard to tell apart (dataviz validator).
+        'domestic' => '#64748b',
         'distribution' => '#eda100',
         'transmission' => '#e34948',
         // Money has its own pair, so "billed" is not teal in one chart and blue in the next.
@@ -199,20 +200,28 @@ new class extends Component
     $billingTotals = collect($billing)->reduce(fn (array $t, array $m) => [$t[0] + (float) $m['billed'], $t[1] + (float) $m['paid']], [0.0, 0.0]);
     $paidShare = $billingTotals[0] > 0 ? round($billingTotals[1] / $billingTotals[0] * 100) : null;
     $topZone = collect($zones)->sortByDesc(fn ($z) => (float) $z['m3'])->first();
+    $bandBills = (int) collect($bands)->sum('bills');
     $topBand = collect($bands)->sortByDesc(fn ($b) => (int) $b['bills'])->first();
 
-    // Where the extracted water went. Without a bulk meter reading the loss cannot be split.
-    // Text inside a segment is white or near-black, whichever passes WCAG 2 AA (4.5:1) on that fill: white on the
-    // teal was 3.74:1 (axe); near-black is 5.26:1 there and 4.98:1 on the red, white 5.77:1 on the violet.
-    $parts = [['label' => 'Billed to households', 'value' => (float) $s['billed'], 'color' => $colors['billed'], 'ink' => '#0b0b0b']];
-    if ($s['domestic'] !== null) {
-        $parts[] = ['label' => 'Domestic homestead', 'value' => (float) $s['domestic'], 'color' => $colors['domestic'], 'ink' => '#ffffff'];
-    }
-    if ($s['distributionLoss'] !== null && $s['transmissionLoss'] !== null) {
-        $parts[] = ['label' => 'Distribution loss', 'value' => max(0, (float) $s['distributionLoss']), 'color' => $colors['distribution'], 'ink' => '#0b0b0b'];
-        $parts[] = ['label' => 'Transmission loss', 'value' => max(0, (float) $s['transmissionLoss']), 'color' => $colors['transmission'], 'ink' => '#0b0b0b'];
-    } elseif ($s['totalLoss'] !== null) {
-        $parts[] = ['label' => 'Water lost', 'value' => max(0, (float) $s['totalLoss']), 'color' => $colors['transmission'], 'ink' => '#0b0b0b'];
+    // Where the extracted water went, as a sum: what was pumped, each use or loss taken away, what reached a bill.
+    // Without a bulk meter reading the loss cannot be split. Only when the loss is known, or the sum would not add up.
+    $steps = [];
+    if ($s['complete'] && $extractedNow > 0 && $s['totalLoss'] !== null) {
+        $ofPumped = fn (string $m3): string => round((float) $m3 / $extractedNow * 100).'%';
+        $step = fn (string $label, string $kind, string $m3, string $color, ?string $note = null): array => ['label' => $label, 'kind' => $kind,
+            'value' => (float) $m3, 'color' => $color, 'share' => $kind === 'total' || (float) $m3 < 0 ? null : $ofPumped($m3), 'note' => (float) $m3 < 0 ? 'Below zero: check the readings' : $note];
+        $steps[] = $step('Pumped from the borehole', 'total', $s['extracted'], $colors['extracted']);
+        if ($s['domestic'] !== null) {
+            $steps[] = $step('Domestic homestead', 'minus', $s['domestic'], $colors['domestic'], 'Used on purpose');
+        }
+        if ($s['bulk'] !== null && $s['distributionLoss'] !== null && $s['transmissionLoss'] !== null) {
+            $steps[] = $step('Transmission loss', 'minus', $s['transmissionLoss'], $colors['transmission'], 'Between borehole and tanks');
+            $steps[] = $step('Left the storage tanks', 'subtotal', $s['bulk'], $colors['extracted'], 'Bulk supply out');
+            $steps[] = $step('Distribution loss', 'minus', $s['distributionLoss'], $colors['distribution'], 'Between tanks and customers');
+        } else {
+            $steps[] = $step('Water lost', 'minus', $s['totalLoss'], $colors['transmission'], 'Pumped but not billed');
+        }
+        $steps[] = $step('Billed to households', 'left', $s['billed'], $colors['billed']);
     }
 @endphp
 
@@ -256,13 +265,13 @@ new class extends Component
         <x-ui.stat size="lg" hint="Pumped from the borehole" :delta="$extractedDelta['text']" :delta-tone="$extractedDelta['tone']" :delta-up="$extractedDelta['up']">
             <x-slot:label><span class="inline-block size-2.5 rounded-sm align-middle" style="background: {{ $colors['extracted'] }}" aria-hidden="true"></span> Water extracted</x-slot:label>
             {{ ChartScale::format($n($s['extracted']), 'm3') }}
-            <x-slot:footer><x-chart.sparkline :values="$spark('extracted')" :color="$colors['extracted']" :summary="'Water extracted over the last '.count($history).' months'" /></x-slot:footer>
+            <x-slot:footer><x-chart.sparkline :values="$spark('extracted')" :color="$colors['extracted']" :titles="$monthTitles" :summary="'Water extracted over the last '.count($history).' months'" /></x-slot:footer>
         </x-ui.stat>
         <x-ui.stat size="lg" :delta="$billedDelta['text']" :delta-tone="$billedDelta['tone']" :delta-up="$billedDelta['up']">
             <x-slot:label><span class="inline-block size-2.5 rounded-sm align-middle" style="background: {{ $colors['billed'] }}" aria-hidden="true"></span> Billed to households</x-slot:label>
             {{ ChartScale::format((float) $s['billed'], 'm3') }}
             <x-slot:hint>{{ number_format($s['connectionsBilled']).($s['connectionsExpected'] ? ' of '.number_format($s['connectionsExpected']) : '') }} connections billed{{ $s['coverage'] !== null ? ' ('.ChartScale::format($s['coverage'], 'pct').')' : '' }} · {{ ChartScale::format((float) $s['billedEstimated'], 'm3') }} estimated</x-slot:hint>
-            <x-slot:footer><x-chart.sparkline :values="collect($history)->map(fn ($m) => $m['hasBills'] ? (float) $m['billed'] : null)->all()" :color="$colors['billed']" :summary="'Water billed over the last '.count($history).' months'" /></x-slot:footer>
+            <x-slot:footer><x-chart.sparkline :values="collect($history)->map(fn ($m) => $m['hasBills'] ? (float) $m['billed'] : null)->all()" :color="$colors['billed']" :titles="$monthTitles" :summary="'Water billed over the last '.count($history).' months'" /></x-slot:footer>
         </x-ui.stat>
         <x-ui.stat size="lg" :delta="$nrwDelta['text']" :delta-tone="$nrwDelta['tone']" :delta-up="$nrwDelta['up']">
             <x-slot:label><span class="inline-block size-2.5 rounded-sm align-middle" style="background: {{ $colors['transmission'] }}" aria-hidden="true"></span> Non-revenue water</x-slot:label>
@@ -273,7 +282,7 @@ new class extends Component
             <x-slot:hint>{{ ChartScale::format($n($s['totalLoss']), 'm3') }} pumped but not billed{{ $soFar ? ' so far' : '' }}{{ $lostKes !== null ? ', about' : '' }} @if ($lostKes !== null)<strong class="font-semibold text-zinc-900"><x-ui.money :amount="(string) $lostKes" whole /></strong> of water at this month's average of <x-ui.money :amount="(string) $rate" whole /> per m³ @endif</x-slot:hint>
             <x-slot:footer>
                 @if ($s['nrw3'] !== null)<span class="mb-1 block text-zinc-600">Last 3 months: {{ ChartScale::format($s['nrw3'], 'pct') }}</span>@endif
-                <x-chart.sparkline :values="$spark('nrw')" :color="$colors['transmission']" :summary="'Non-revenue water over the last '.count($history).' months'" />
+                <x-chart.sparkline :values="$spark('nrw')" :color="$colors['transmission']" :titles="$monthTitles" unit="pct" :summary="'Non-revenue water over the last '.count($history).' months'" />
             </x-slot:footer>
         </x-ui.stat>
         @if ($collected)
@@ -302,12 +311,10 @@ new class extends Component
         </x-ui.takeaway>
             <flux:text class="mt-1">From the borehole, through storage and the bulk supply meters, to customers' taps.</flux:text>
         </div>
-        <x-chart.water-flow :balance="$s" :colors="$colors" />
-        @if ($s['complete'] && (float) $s['extracted'] > 0)
-            <div class="space-y-2">
-                <div class="text-sm font-medium text-zinc-700">Share of the {{ ChartScale::format($n($s['extracted']), 'm3') }} extracted</div>
-                <x-chart.segmented :parts="$parts" :total="(float) $s['extracted']" caption="Share of water extracted in {{ $period->format('F Y') }}" />
-            </div>
+        @if ($steps !== [])
+            <x-chart.waterfall :rows="$steps" unit="m3" share-of="of pumped" :caption="'Water pumped in '.$period->format('F Y').', each use and loss taken away from it, and what was billed.'" />
+        @else
+            <x-chart.water-flow :balance="$s" :colors="$colors" />
         @endif
         @if ($lostKes !== null)
             <p class="text-sm text-zinc-700">
@@ -356,7 +363,7 @@ new class extends Component
             </x-ui.takeaway>
                 <flux:text class="mt-1">The shaded gap between the lines is water that earned nothing (the homestead's own small use sits inside it).</flux:text>
             </div>
-            <x-chart.line :labels="$monthLabels" :titles="$monthTitles" unit="m3" caption="Water extracted and billed by month (m³)"
+            <x-chart.line :labels="$monthLabels" :titles="$monthTitles" unit="m3" compare :partial="$soFar" caption="Water extracted and billed by month (m³)"
                 :gap="['name' => 'Not billed (the gap)', 'color' => $colors['transmission'], 'values' => collect($history)->map(fn ($m) => $m['totalLoss'] === null ? null : (float) $m['totalLoss'])->all()]"
                 :series="[
                     ['name' => 'Extracted', 'color' => $colors['extracted'], 'values' => collect($history)->map(fn ($m) => $n($m['extracted']))->all()],
@@ -374,7 +381,7 @@ new class extends Component
             </div>
             {{-- Emphasis, not alarm: the chosen month in the loss colour, the others grey. A bar's height already says
                  how bad a month was; every bar in red said "bad" even at 6%. The line is the "Good" mark on the tile. --}}
-            <x-chart.columns :labels="$monthLabels" :titles="$monthTitles" unit="pct" caption="Non-revenue water by month (%)" :highlight="count($history) - 1" cap-value
+            <x-chart.columns :labels="$monthLabels" :titles="$monthTitles" unit="pct" compare :partial="$soFar" caption="Non-revenue water by month (%)" :highlight="count($history) - 1" cap-value
                 :target="['value' => 25, 'label' => 'Good: 25% or less']"
                 :series="[['name' => 'Non-revenue water', 'color' => $colors['transmission'], 'values' => collect($history)->map(fn ($m) => $m['nrw'])->all(),
                     'colors' => collect($history)->keys()->map(fn ($i) => $i === count($history) - 1 ? $colors['transmission'] : $colors['context'])->all()]]" />
@@ -395,7 +402,7 @@ new class extends Component
             @if (collect($lostCost)->filter(fn ($v) => $v !== null)->isEmpty())
                 <x-ui.empty title="No month to cost yet">A month is costed once its borehole reading and its bills are both in.</x-ui.empty>
             @else
-                <x-chart.columns :labels="$monthLabels" :titles="$monthTitles" unit="kes" caption="Value of water lost by month (KES)" :highlight="count($history) - 1" cap-value
+                <x-chart.columns :labels="$monthLabels" :titles="$monthTitles" unit="kes" compare :partial="$soFar" caption="Value of water lost by month (KES)" :highlight="count($history) - 1" cap-value
                     :series="[['name' => 'Water lost (KES)', 'color' => $colors['transmission'], 'values' => $lostCost,
                         'colors' => collect($history)->keys()->map(fn ($i) => $i === count($history) - 1 ? $colors['transmission'] : $colors['context'])->all()]]" />
             @endif
@@ -412,7 +419,7 @@ new class extends Component
             @if ($lastDue === null)
                 <x-ui.empty title="No month is fully due yet">A month appears once all its bills are past their due date.</x-ui.empty>
             @else
-                <x-chart.columns :labels="$monthLabels" :titles="$monthTitles" unit="pct" caption="Share of bills paid by bill month (%)" :highlight="$lastDue" cap-value
+                <x-chart.columns :labels="$monthLabels" :titles="$monthTitles" unit="pct" compare caption="Share of bills paid by bill month (%)" :highlight="$lastDue" cap-value
                     :series="[['name' => 'Paid', 'color' => $colors['moneyPaid'], 'values' => $dueRate]]" />
             @endif
         </section>
@@ -437,6 +444,9 @@ new class extends Component
             :series="[
                 ['name' => 'Billed', 'color' => $colors['moneyBilled'], 'values' => collect($billing)->map(fn ($m) => (float) $m['billed'])->all()],
                 ['name' => 'Paid', 'color' => $colors['moneyPaid'], 'values' => collect($billing)->map(fn ($m) => (float) $m['paid'])->all()],
+            ]" :extra="[
+                ['name' => 'Still owed', 'unit' => 'kes', 'values' => collect($billing)->map(fn ($m) => (float) $m['outstanding'])->all()],
+                ['name' => 'Share paid', 'unit' => 'pct', 'values' => collect($billing)->map($collectRate)->all()],
             ]" />
     </section>
 
@@ -457,13 +467,14 @@ new class extends Component
             <div>
                 <flux:heading level="2" id="usage-heading" size="lg">How much households used, {{ $period->format('F Y') }}</flux:heading>
             <x-ui.takeaway :period="$period->format('F Y')" unit="bills">
-                @if ($topBand && (int) $topBand['bills'] > 0)Most households ({{ number_format((int) $topBand['bills']) }} bills) used {{ $topBand['label'] }} m³.@else No bills for {{ $monthName }} yet. @endif
+                @if ($topBand && (int) $topBand['bills'] > 0)The most common use was {{ $topBand['label'] }} m³: {{ number_format((int) $topBand['bills']) }} of {{ number_format($bandBills) }} bills.@else No bills for {{ $monthName }} yet. @endif
             </x-ui.takeaway>
                 <flux:text class="mt-1">Number of bills in each tariff band (m³ used), so also how many households paid each rate.</flux:text>
             </div>
             <x-chart.columns :labels="collect($bands)->pluck('label')->all()" :titles="collect($bands)->pluck('title')->all()" unit="count" label-heading="Water used (m³)" caption="Bills by water used in {{ $period->format('F Y') }}"
                 :series="[['name' => 'Bills', 'color' => $colors['billed'], 'values' => collect($bands)->map(fn ($b) => (float) $b['bills'])->all(),
-                    'colors' => collect($bands)->keys()->map(fn ($i) => $colors['ordinal'][min($i, count($colors['ordinal']) - 1)])->all()]]" />
+                    'colors' => collect($bands)->keys()->map(fn ($i) => $colors['ordinal'][min($i, count($colors['ordinal']) - 1)])->all()]]"
+                all-values :extra="[['name' => 'Share of bills', 'unit' => 'pct', 'values' => collect($bands)->map(fn ($b) => $bandBills > 0 ? $b['bills'] / $bandBills * 100 : null)->all()]]" />
         </section>
     </div>
 </div>

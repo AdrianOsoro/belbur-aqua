@@ -140,7 +140,7 @@
                 <span class="text-sm font-medium text-zinc-600">Bills and how much is paid, last 6 months</span>
                 <flux:icon name="arrow-up-right" variant="micro" class="size-4 text-zinc-400 transition group-hover:text-accent" aria-hidden="true" />
             </span>
-            <x-chart.mini-columns class="mt-4" :labels="$historyLabels" :first="array_map(fn ($row) => (float) $row['billed'], $history)" :second="array_map(fn ($row) => (float) $row['paid'], $history)"
+            <x-chart.mini-columns class="mt-4" :labels="$historyLabels" :titles="array_map(fn ($row) => $row['month']->format('F Y').' bills', $history)" :first="array_map(fn ($row) => (float) $row['billed'], $history)" :second="array_map(fn ($row) => (float) $row['paid'], $history)"
                 :partial="$partialIndexes" first-name="Billed" second-name="Paid so far (% of that month's bills)" :first-color="\App\Support\ChartColours::BILLED" :second-color="\App\Support\ChartColours::MONEY_IN"
                 :notes="array_map(fn ($row) => $row['share'] !== null ? number_format($row['share'], 0).'%' : null, $history)"
                 :summary="'Share of each month\'s bills paid: '.collect($history)->map(fn ($row) => $row['month']->format('F').' '.($row['share'] !== null ? number_format($row['share'], 0).'%'.($row['due'] ? '' : ' so far') : 'no bills'))->implode(', ')" />
