@@ -20,11 +20,11 @@ final class DoneToday
     {
         $since = BusinessDate::instant(BusinessDate::today());
         $done = [];
-        $add = function (Builder $rows, string $column, string $one, string $many, string $count = 'COUNT(*)') use (&$done, $since): void {
-            $row = $rows->where($column, '>=', $since)->selectRaw("{$count} AS n, MAX({$column}) AS at")->first();
-            $n = (int) ($row->n ?? 0);
+        $add = function (Builder $rows, string $column, string $one, string $many, ?string $sum = null) use (&$done, $since): void {
+            $rows->where($column, '>=', $since);
+            $n = $sum === null ? $rows->count() : (int) $rows->sum($sum);
             if ($n > 0) {
-                $done[] = ['text' => number_format($n).' '.($n === 1 ? $one : $many), 'at' => CarbonImmutable::parse((string) $row->at, 'UTC')];
+                $done[] = ['text' => number_format($n).' '.($n === 1 ? $one : $many), 'at' => CarbonImmutable::parse((string) $rows->max($column), 'UTC')];
             }
         };
 
@@ -33,7 +33,7 @@ final class DoneToday
         $add($payments()->where('method', 'MPESA'), 'created_at', 'M-Pesa payment recorded', 'M-Pesa payments recorded');
         $add($payments()->where('method', '<>', 'MPESA'), 'created_at', 'cash or bank payment recorded', 'cash or bank payments recorded');
         $add(DB::table('meter_readings')->where('is_estimated', false), 'created_at', 'meter read', 'meters read');
-        $add(DB::table('bill_reviews'), 'reviewed_at', 'bill checked', 'bills checked', 'SUM(bills_reviewed)');
+        $add(DB::table('bill_reviews'), 'reviewed_at', 'bill checked', 'bills checked', 'bills_reviewed');
 
         $texts = fn () => DB::table('sms_messages')->whereNotNull('customer_id');
         $sent = [SmsMessage::SENT, SmsMessage::DELIVERED];

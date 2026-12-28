@@ -203,6 +203,7 @@ it('lists unusual bills while their texts wait, and not once they are sent', fun
     config(['billing.bill_review_binary' => '/bin/true']);
     $unusual = fn () => collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'unusual-bills');
 
+    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toContain('1 bill checked');
     expect($unusual())->toMatchArray(['count' => 1, 'short' => 'Bill that looks unusual', 'verb' => 'Check'])->and($unusual()['url'])->toContain('month=2026-11');
     $text->update(['status' => SmsMessage::SENT]);
     expect($unusual())->toBeNull();
