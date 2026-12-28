@@ -4,9 +4,9 @@ use App\Models\SmsMessage;
 use App\Queries\PossibleLeaks;
 use App\Sms\HeldBillTexts;
 use App\Sms\Messenger;
-use App\Support\Staff;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Component;
@@ -38,7 +38,7 @@ new #[Title('Possible leaks')] class extends Component
 
     public function boot(): void
     {
-        Staff::admin(Auth::user());
+        abort_unless(Gate::allows('manage'), 403);
     }
 
     public function confirmSend(int $id): void
