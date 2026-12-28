@@ -344,7 +344,7 @@ new class extends Component
     /**
      * Payments recorded since midnight (Nairobi), for the desk to check against the till.
      *
-     * @return array{today: \Illuminate\Support\Collection<int, \App\Models\Payment>, todayTotals: object, todayByMethod: \Illuminate\Support\Collection<string, string>}
+     * @return array{today: \Illuminate\Support\Collection<int, \App\Models\Payment>, todayTotals: object, todayByMethod: \Illuminate\Support\Collection<string, numeric-string>}
      */
     private function today(): array
     {
