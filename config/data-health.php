@@ -41,6 +41,6 @@ return [
     'ledger_seal_binary' => env('LEDGER_SEAL_BINARY', base_path('bin/ledger-seal')),
 
     // meter-health (belbur-aqua-rust): a score for every installed meter and the ones to replace first, run
-    // nightly (meters:health) for Water network → Meters to replace first. Optional: without it, nothing is scored.
+    // nightly (meters:health). Water network → Meter health shows the signs of a fault it finds. Optional.
     'meter_health_binary' => env('METER_HEALTH_BINARY', base_path('bin/meter-health')),
 ];

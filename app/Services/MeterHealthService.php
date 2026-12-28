@@ -10,7 +10,7 @@ use RuntimeException;
 
 /**
  * Scores every installed meter with meter-health (belbur-aqua-rust): 0–100, higher means replace sooner, with the
- * reasons, for Water network → Meters to replace first and the yearly meter budget. Keeps the scores in
+ * reasons. Water network → Meter health shows its signs of a fault, never the score or the age. Keeps them in
  * meter_health_scores. Only reads the rest of the data.
  *
  * Optional: without the binary (config data-health.meter_health_binary) it does nothing and says so.

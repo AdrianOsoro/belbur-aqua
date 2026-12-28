@@ -11,7 +11,7 @@ const pages = [
     '/admin/expenses',
     '/admin/messages/bill-texts',
     '/admin/messages/new',
-    '/admin/meters/replace-first',
+    '/admin/meters/health',
     '/admin/payments',
     '/admin/payments/mpesa',
     '/admin/payments/mpesa/check',

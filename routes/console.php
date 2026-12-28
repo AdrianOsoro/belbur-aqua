@@ -497,7 +497,7 @@ Artisan::command('meters:health', function (MeterHealthService $health) {
     });
 
     return 0;
-})->purpose('Score every installed meter for replacement (meter-health), for Meters to replace first');
+})->purpose('Look for signs of a fault in every installed meter (meter-health), for Meter health');
 
 Artisan::command('meters:export-health {--output= : File to write (default: standard output)}', function (MeterHealthExport $export) {
     $path = $this->option('output');

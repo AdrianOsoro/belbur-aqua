@@ -7,6 +7,7 @@ use App\Models\MeterInstallation;
 use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Models\Zone;
+use App\Queries\MeterHealth;
 use App\Queries\MeterHealthExport;
 use App\Services\EstimationService;
 use App\Services\MeterHealthService;
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 /*
- * Meters to replace first: what the app knows about each meter's health, exported for meter-health
+ * Meter health: what the app knows about each meter's health, exported for meter-health
  * (belbur-aqua-rust), the scores kept, and the page. With METER_HEALTH_BINARY set to a built meter-health, the
  * whole run is tested on readings, missed readings, jobs and bills made through the app's own services.
  */
@@ -129,47 +130,102 @@ it('keeps the scores, replacing the last run, and keeps the old ones when a repo
     expect(DB::table('meter_health_scores')->count())->toBe(1);
 });
 
-it('does nothing, and says so, while meter-health is not installed: no menu item, the page says why', function () {
+it('does nothing, and says so, while meter-health is not installed: the page works without it', function () {
     config(['data-health.meter_health_binary' => '/nonexistent/meter-health']);
+    ($this->meter)([10, 11]);
 
     $this->artisan('meters:health')->expectsOutputToContain('meter-health is not installed')->assertSuccessful();
     expect(app(MeterHealthService::class)->run())->toBeNull()
         ->and(collect(AdminNavigation::groups())->flatMap(fn ($g) => $g['items'])->flatMap(fn ($i) => array_column($i['tabs'] ?? [], 'route'))->all())
-        ->not->toContain('admin.meters.health');
-    Livewire::test('admin.meters.meter-health')->assertSee('meter-health is not installed, so no meters are scored.');
+        ->toContain('admin.meters.health');
+    Livewire::test('admin.meters.meter-health')->assertSee('MH-M-1')->assertSee('No signs found');
 });
 
-it('shows the list to administrators only, with the reasons, the count by zone and how much history there is', function () {
-    $broken = ($this->meter)([10, 11, 9]);
-    $fine = ($this->meter)([10, 11, 9], 'Zone B');
-    $short = ($this->meter)([10], 'Zone B');
-    app(MeterHealthService::class)->keep([
-        ['months_of_bills' => 3] + healthRow($broken, 1, 50, 'replace_first', [['kind' => 'reported_faulty', 'points' => 50, 'detail' => 'Reported broken or stopped on the walk list in November 2026.']]),
-        ['zone' => 'Zone B', 'months_of_bills' => 3] + healthRow($fine, 2, 0, 'none'),
-        ['zone' => 'Zone B', 'months_of_bills' => 1] + healthRow($short, 3, 0, 'none'),
-    ]);
+it('shows age, place and water use, to administrators only, and never calls a meter faulty for its age', function () {
+    $old = ($this->meter)([10, 12, 11], 'Zone A', '2015-01-15');
+    ($this->meter)([40, 42, 44], 'Zone B', '2026-06-20');
+    ($this->meter)([3, 2, 1], 'Zone B', '2025-01-15');
+    // Scored for its age alone: not a sign of a fault.
+    app(MeterHealthService::class)->keep([healthRow($old, 1, 20, 'watch', [['kind' => 'age', 'points' => 20, 'detail' => 'In service since January 2015.']])]);
 
-    $page = Livewire::test('admin.meters.meter-health')
-        ->assertSeeText('+50 Reported broken or stopped on the walk list in November 2026.')
-        ->assertSee('They rest on 3 months of bills for the typical meter')
-        ->assertSee('1 meter has fewer than 3 months')
-        ->assertSeeInOrder(['MH-M-1', 'MH-M-2', 'MH-M-3']);
-    // By zone: Zone A has the one to replace first.
-    expect($page->viewData('zones')->map(fn ($z) => [$z->zone, (int) $z->meters, (int) $z->replace_first])->all())->toBe([['Zone A', 1, 1], ['Zone B', 2, 0]]);
-    $page->set('band', 'replace_first')->assertSee('MH-M-1')->assertDontSee('MH-M-2');
-    $page->set('band', '')->set('zone', 'Zone B')->assertSee('MH-M-2')->assertDontSee('MH-M-1');
+    $page = Livewire::test('admin.meters.meter-health')->assertSee('No signs found')->assertDontSee('In service since January 2015.')->assertDontSee('Replace first');
+    expect($page->viewData('ages'))->toBe(['Under 6 months' => 1, '6–12 months' => 0, '1–2 years' => 1, '2–3 years' => 0, '3–5 years' => 0, '5–10 years' => 0, 'Over 10 years' => 1])
+        ->and($page->viewData('zones')->map(fn ($z) => [$z['name'], $z['meters']])->all())->toBe([['Zone B', 2], ['Zone A', 1]])
+        ->and(collect($page->viewData('cards'))->map(fn ($card) => $card['rows']->pluck('meter_number')->all())->all())
+        ->toBe([['MH-M-1', 'MH-M-3', 'MH-M-2'], ['MH-M-2', 'MH-M-1', 'MH-M-3'], ['MH-M-3', 'MH-M-1', 'MH-M-2']]);
+    $busy = $page->viewData('all')->firstWhere('meter_number', 'MH-M-2');
+    expect($busy->average)->toBe(42.0)->and($busy->measured)->toBe(1126.0)->and($busy->use)->toBe([null, null, null, 40.0, 42.0, 44.0]);
 
-    // The spreadsheet: every meter (as filtered), no names.
-    $page->set('zone', '')->call('download')->assertFileDownloaded('meters-to-replace-first-2026-12-03.csv');
+    $page->call('seeAll', 'least')->assertSet('order', 'least');
+    expect(collect($page->viewData('meters')->items())->pluck('meter_number')->all())->toBe(['MH-M-3', 'MH-M-1', 'MH-M-2']);
+    $page->set('zone', 'Zone A');
+    expect(collect($page->viewData('meters')->items())->pluck('meter_number')->all())->toBe(['MH-M-1']);
+    $page->set('zone', '')->set('search', 'customer 2');
+    expect(collect($page->viewData('meters')->items())->pluck('meter_number')->all())->toBe(['MH-M-2']);
+
+    // The spreadsheet: as filtered, no names.
+    $page->call('download')->assertFileDownloaded('meter-health-2026-12-03.csv');
     ob_start();
-    $page->instance()->download()->sendContent();
+    $page->instance()->download(app(MeterHealth::class))->sendContent();
     $csv = (string) ob_get_clean();
-    expect(explode("\n", trim($csv)))->toHaveCount(4)
-        ->and($csv)->toContain('1,MH-M-1,MH-CON-1,"Zone A",50,"Replace first",2026-01-15')
-        ->and($csv)->not->toContain('Customer 1');
+    expect(explode("\n", trim($csv)))->toHaveCount(2)->and($csv)->toContain('MH-M-2,MH-CON-2,"Zone B",2026-06-20,0.5,1126.0,42.0,3,')->not->toContain('Customer 2');
 
+    $this->get('/admin/meters/replace-first')->assertRedirect('/admin/meters/health');
     $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($agent)->get(route('admin.meters.health'))->assertForbidden();
+});
+
+it('lists the meters that may have a fault, with why, until the fault is gone', function () {
+    ($this->meter)([10, 0, 9, 0]);
+    $dry = ($this->meter)([10, 9, 0, 0]);
+    $fogged = ($this->meter)([10, 9]);
+    app(MissedReadingService::class)->report($fogged, Carbon::parse('2026-09-01'), 'DIAL_UNREADABLE', $this->admin);
+    $job = app(WorkOrderService::class)->raiseMeterFault(($this->meter)([10, 9])->connection_id, ['title' => 'Faulty'], $this->admin);
+    $signs = fn () => Livewire::test('admin.meters.meter-health')->viewData('faulty')->mapWithKeys(fn ($m) => [$m->meter_number => $m->signs])->all();
+
+    // One month without water is not a sign.
+    expect($signs())->toBe([
+        'MH-M-2' => ['No water measured since September 2026. Stopped meter, or nobody using water?'],
+        'MH-M-3' => ['Dial dirty, fogged or unreadable (September 2026).'],
+        'MH-M-4' => ['Open job: meter fault ('.$job->number().').'],
+    ]);
+
+    app(ReadingService::class)->record($fogged, Carbon::parse('2026-10-01'), Carbon::parse('2026-10-28'), '1030', $this->admin);
+    DB::table('work_orders')->where('id', $job->id)->update(['status' => 'DONE', 'completed_at' => now()]);
+    $dry->connection->update(['status' => 'DISCONNECTED']);
+    expect($signs())->toBe([]);
+});
+
+it('dates a meter changed before the app from the change, and leaves the old meter its use', function () {
+    $meter = ($this->meter)([], 'Zone A', '2025-01-15');
+    $customer = $meter->connection->customer_id;
+    DB::table('sheet_events')->insert(['customer_id' => $customer, 'kind' => 'meter', 'happened_on' => '2026-09-05', 'detail' => 'New meter']);
+    foreach (['2026-08-01' => 90, '2026-09-01' => 5, '2026-10-01' => 7] as $month => $m3) {
+        DB::table('sheet_bills')->insert(['customer_id' => $customer, 'connection_id' => $meter->connection_id, 'billing_period' => $month, 'billed_on' => $month,
+            'consumption' => $m3, 'consumption_charge' => 0, 'total_charges' => 0, 'unpaid' => 0, 'created_at' => now()]);
+    }
+
+    $shown = app(MeterHealth::class)->meters()->sole();
+    expect($shown->since->toDateString())->toBe('2026-09-05')->and($shown->average)->toBe(6.0)->and($shown->months)->toBe(2);
+
+    // The Meters page says the same, and orders by it.
+    ($this->meter)([], 'Zone A', '2026-03-10');
+    $listed = Livewire::test('admin.meters.meters')->set('sort', 'oldest')->assertSee('Sep 2026')->assertDontSee('Jan 2025')->viewData('meters');
+    expect(collect($listed->items())->pluck('meter_number')->all())->toBe(['MH-M-2', 'MH-M-1']);
+
+    // Changed again in the app: the new meter counts from its own first day.
+    $meter->update(['removed_at' => '2026-11-10']);
+    MeterInstallation::create(['connection_id' => $meter->connection_id, 'meter_id' => Meter::create(['meter_number' => 'MH-NEW', 'status' => 'INSTALLED'])->id,
+        'installed_at' => '2026-11-10', 'initial_reading' => '0', 'created_by' => $this->admin->id]);
+    expect(app(MeterHealth::class)->meters()->firstWhere('meter_number', 'MH-NEW')->since->toDateString())->toBe('2026-11-10');
+});
+
+it('works out every meter in a few queries', function () {
+    for ($i = 0; $i < 8; $i++) {
+        ($this->meter)([10, 11]);
+    }
+    DB::enableQueryLog();
+    expect(app(MeterHealth::class)->meters())->toHaveCount(8)->and(count(DB::getQueryLog()))->toBeLessThanOrEqual(8);
 });
 
 it('ranks meters on readings, walk-list reports, jobs and bills made by the app (with the real meter-health)', function () {
