@@ -22,6 +22,11 @@ new class extends Component {
      */
     public function regenerateRecoveryCodes(GenerateNewRecoveryCodes $generateNewRecoveryCodes): void
     {
+        if (! \App\Support\FreshPassword::confirmed()) {
+            $this->redirectRoute('password.confirm');
+
+            return;
+        }
         $generateNewRecoveryCodes(auth()->user());
 
         $this->loadRecoveryCodes();

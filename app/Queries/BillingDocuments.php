@@ -152,6 +152,21 @@ final class BillingDocuments
     }
 
     /**
+     * The same bills one at a time, read printPart() at a time: a whole month held at once ran out of memory. The
+     * caller keeps only what it prints.
+     *
+     * @return \Generator<int, array{bill: Bill, paid: string, outstanding: string, accountBalance: string}>
+     */
+    public function eachBillForMonth(CarbonInterface $month, ?string $zone = null): \Generator
+    {
+        for ($part = 1; ($bills = $this->billsForMonth($month, $zone, $part)) !== []; $part++) {
+            foreach ($bills as $document) {
+                yield $document;
+            }
+        }
+    }
+
+    /**
      * The customers billed in a month (optionally one zone), each once, in the order their bills are delivered
      * (as billsForMonth): for their statements to go out with the bills.
      *

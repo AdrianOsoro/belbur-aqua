@@ -87,3 +87,11 @@ it('prints both ways to pay when a second Paybill is offered, in the browser and
         $this->actingAs($this->admin)->get(route('admin.billing.run.bills.pdf', ['month' => '2026-11']))->assertOk();
     }
 });
+
+it('reads the month a part at a time and still has every bill once, in order', function () {
+    config(['billing.print_part' => 2]);
+    expect(array_column(app(BillsPdf::class)->data(CarbonImmutable::parse('2026-11-01'), null)['bills'], 'customer_name'))
+        ->toBe(['Akinyi Achieng', 'Otieno Odhiambo', 'Wanjiku Kamau']);
+    config(['billing.print_part' => 3]); // exactly full: the next part is empty
+    expect(app(BillsPdf::class)->data(CarbonImmutable::parse('2026-11-01'), null)['bills'])->toHaveCount(3);
+});

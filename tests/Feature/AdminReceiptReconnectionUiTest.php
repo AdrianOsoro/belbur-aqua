@@ -184,8 +184,10 @@ it('hides database failures and preserves the locked payment retry key', functio
 });
 
 it('rejects inactive administrators at action boundaries', function (string $component, string $action) {
+    // The page was open when the account was switched off.
+    $page = Livewire::test($component);
     $this->admin->update(['active' => false]);
-    Livewire::test($component)->call($action)->assertForbidden();
+    $page->call($action)->assertForbidden();
 })->with([
     ['admin.service-management.reconnections', 'requestFee'],
 ]);
@@ -197,12 +199,14 @@ it('refuses the payment desk to an inactive administrator as soon as it opens', 
 });
 
 it('rejects non administrators from targeted receipts and reconnection approval', function () {
+    $open = Livewire::test('admin.service-management.reconnections')->call('selectConnection', $this->connection->id)
+        ->set('allowWaterArrears', true)->set('allowUnpaidFee', true)->set('approvalReason', 'Unauthorised exception');
     $this->admin->update(['role' => 'METER_AGENT']);
-    // The payment desk refuses a non-administrator as soon as it opens, before any receipt can be targeted.
+    // Both refuse a non-administrator as soon as they open, before any receipt or request can be targeted,
     Livewire::test('admin.payments.record-payment')->assertForbidden();
-    Livewire::test('admin.service-management.reconnections')->call('selectConnection', $this->connection->id)
-        ->set('allowWaterArrears', true)->set('allowUnpaidFee', true)->set('approvalReason', 'Unauthorised exception')
-        ->call('approve')->assertForbidden();
+    Livewire::test('admin.service-management.reconnections')->assertForbidden();
+    // and a page left open from before.
+    $open->call('approve')->assertForbidden();
     expect(Payment::count())->toBe(0)->and($this->request->fresh()->status)->toBe('PENDING');
 });
 

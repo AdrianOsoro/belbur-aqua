@@ -129,7 +129,7 @@ new class extends Component
 
         return \App\Support\Csv::download('bills-'.$period->format('Y-m').($zone !== null ? '-'.Str::slug($zone) : '').'.csv', function ($out) use ($documents, $period, $zone): void {
             \App\Support\Csv::row($out, ['bill_number', 'customer_number', 'customer', 'phone', 'connection', 'zone', 'month', 'previous_reading', 'current_reading', 'consumption_m3', 'estimated', 'total_charges', 'paid', 'outstanding', 'due_date', 'status', 'account_balance'], ',', '"', '');
-            foreach ($documents->billsForMonth($period, $zone) as $doc) {
+            foreach ($documents->eachBillForMonth($period, $zone) as $doc) {
                 $bill = $doc['bill'];
                 \App\Support\Csv::row($out, [
                     $bill->bill_number, $bill->connection->customer->customer_number, $bill->connection->customer->name, $bill->connection->customer->phone,

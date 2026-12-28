@@ -41,6 +41,9 @@ final class OfflineReadingService
     /** A phone clock this far ahead of the server is wrong, not early: its time cannot date a reading. */
     private const CLOCK_SKEW_MINUTES = 10;
 
+    /** A reading older than this was not taken on the round it arrives with, or the phone's date is wrong. */
+    private const OLDEST_DAYS = 14;
+
     /** More meters than one round will ever have (it stopped at 500 without saying so). */
     private const ROUND_LIMIT = 5000;
 
@@ -156,7 +159,7 @@ final class OfflineReadingService
                     'photo_path' => $photoPath, 'confirmed_high_use' => $input['confirmed_high_use'],
                     'status' => OfflineReading::HELD, 'held_reason' => 'Not saved yet.',
                 ]);
-                $this->decide($offline, $agent, confirmHighUse: $offline->confirmed_high_use, confirmSameDay: false);
+                $this->decide($offline, $agent, confirmHighUse: $offline->confirmed_high_use, confirmSameDay: false, confirmOld: false);
 
                 return $offline;
             });
@@ -194,7 +197,7 @@ final class OfflineReadingService
             // Recorded as the agent who read the meter, while they still can; otherwise as the administrator.
             $agent = User::query()->find($offline->user_id);
             $recorder = Staff::permits($agent, 'record-readings') ? $agent : $admin;
-            $this->decide($offline, $recorder, $confirmHighUse, $confirmSameDay);
+            $this->decide($offline, $recorder, $confirmHighUse, $confirmSameDay, confirmOld: true); // (the office sees its date)
             if ($offline->status === OfflineReading::HELD) {
                 throw ValidationException::withMessages(['offline' => (string) $offline->held_reason]);
             }
@@ -231,7 +234,7 @@ final class OfflineReadingService
      * Save the reading if every rule allows it; otherwise leave it HELD with the reason. Runs inside the
      * caller's transaction (ReadingService's own transaction becomes a savepoint, undone on refusal).
      */
-    private function decide(OfflineReading $offline, User $recorder, bool $confirmHighUse, bool $confirmSameDay): void
+    private function decide(OfflineReading $offline, User $recorder, bool $confirmHighUse, bool $confirmSameDay, bool $confirmOld): void
     {
         $hold = function (string $why) use ($offline): void {
             $offline->update(['status' => OfflineReading::HELD, 'held_reason' => $why]);
@@ -239,6 +242,11 @@ final class OfflineReadingService
         $readAt = $offline->read_at->setTimezone(BusinessDate::timezone());
         if ($readAt->greaterThan(BusinessDate::now()->addMinutes(self::CLOCK_SKEW_MINUTES))) {
             $hold('The phone\'s clock said '.$readAt->format('j M Y H:i').', which has not happened yet: check the date on the phone, then the day the meter was really read.');
+
+            return;
+        }
+        if (! $confirmOld && $readAt->lessThan(BusinessDate::now()->subDays(self::OLDEST_DAYS))) {
+            $hold('The phone says this was read on '.$readAt->format('j M Y').', more than '.self::OLDEST_DAYS.' days ago: check the day it was really read.');
 
             return;
         }

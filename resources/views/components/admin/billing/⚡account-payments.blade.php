@@ -15,6 +15,11 @@ use Livewire\WithPagination;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     use WithPagination;
 
     #[Locked]

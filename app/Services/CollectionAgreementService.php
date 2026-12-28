@@ -316,6 +316,8 @@ class CollectionAgreementService
     public function review(PaymentArrangement $plan, ?CarbonInterface $on = null): ?string
     {
         return DB::transaction(function () use ($plan, $on) {
+            // The customer first, as payments do: one being saved now is counted, not missed.
+            Customer::query()->whereKey($plan->customer_id)->lockForUpdate()->firstOrFail();
             $plan = PaymentArrangement::query()->lockForUpdate()->findOrFail($plan->id);
             if ($plan->status !== PaymentArrangement::ACTIVE) {
                 return null;

@@ -313,7 +313,16 @@ class ReconnectionService
                         || Decimal::compare($this->accounts->overdueWaterArrears($customer->fresh()), '0') > 0) {
                         continue;
                     }
-                    $request = $this->request($connection, $system, 'Requested automatically: the customer paid the overdue water bills.', $event->id, (string) Str::uuid());
+                    $request = DB::transaction(function () use ($customer, $connection, $system, $event): ?ReconnectionRequest {
+                        // Asked again under the customer's lock: a payment reversed meanwhile leaves the arrears, and no fee is charged.
+                        $locked = Customer::query()->lockForUpdate()->findOrFail($customer->id);
+
+                        return Decimal::compare($this->accounts->overdueWaterArrears($locked), '0') > 0 ? null
+                            : $this->request($connection, $system, 'Requested automatically: the customer paid the overdue water bills.', $event->id, (string) Str::uuid());
+                    });
+                    if ($request === null) {
+                        continue;
+                    }
                     ActivityLog::record('requested automatically', $request, [], 'Reconnection requested automatically for '.$connection->connection_number.': overdue water paid. KES '.Decimal::format((string) $request->fee_amount).' fee charged.');
                     $done['requested']++;
                 }

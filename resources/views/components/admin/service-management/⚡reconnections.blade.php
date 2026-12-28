@@ -18,6 +18,11 @@ use Livewire\Component;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(\Illuminate\Support\Facades\Gate::allows('manage'), 403);
+    }
+
     /** Most disconnected connections listed at once; a notice shows if there are ever more. */
     private const LIST_LIMIT = 5000;
 

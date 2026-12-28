@@ -46,10 +46,6 @@ class CashDepositService
         if (BusinessDate::isLongAgo($date)) {
             throw ValidationException::withMessages(['depositDate' => 'The deposit date '.BusinessDate::LONG_AGO_MESSAGE]);
         }
-        // Not into a closed month: its cash-up and journal (cash banked) changed after it went to the accountant.
-        if (app(BillingPeriodService::class)->isClosed($date)) {
-            throw ValidationException::withMessages(['depositDate' => $date->format('F Y').' is closed: date the deposit in an open month, or reopen the month.']);
-        }
 
         return DB::transaction(function () use ($date, $amount, $reference, $actor, $notes, $moreThanOnHand) {
             $actor = Staff::admin($actor);
@@ -65,6 +61,10 @@ class CashDepositService
                     return (int) $same->id;
                 }
                 throw ValidationException::withMessages(['depositReference' => 'Slip '.trim($reference).' is already recorded (KES '.Decimal::format((string) $same->amount).' on '.CarbonImmutable::parse((string) $same->deposited_on)->format('j M Y').').']);
+            }
+            // Not into a closed month: its cash-up and journal (cash banked) changed after it went to the accountant.
+            if (app(BillingPeriodService::class)->isClosed($date)) {
+                throw ValidationException::withMessages(['depositDate' => $date->format('F Y').' is closed: date the deposit in an open month, or reopen the month.']);
             }
             // The least cash on hand from that day to now, over every cash movement: a back-dated deposit lowers
             // every later day, including one where a refund already took cash out.

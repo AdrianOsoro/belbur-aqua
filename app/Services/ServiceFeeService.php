@@ -46,9 +46,6 @@ class ServiceFeeService
         if (BusinessDate::isLongAgo($assessedAt)) {
             throw ValidationException::withMessages(['assessedAt' => 'The assessment date '.BusinessDate::LONG_AGO_MESSAGE]);
         }
-        if (app(BillingPeriodService::class)->isClosed($assessedAt)) {
-            throw ValidationException::withMessages(['assessedAt' => $assessedAt->format('F Y').' is closed: date the fee in an open month (today, usually).']);
-        }
 
         return DB::transaction(function () use (
             $connection,
@@ -64,6 +61,10 @@ class ServiceFeeService
             $createdBy = Staff::admin($createdBy);
             if ($connection->customer_id !== $customer->id) {
                 throw ValidationException::withMessages(['connection' => 'Connection ownership changed while assessing the fee. Please retry.']);
+            }
+            // Inside the transaction: the month cannot be closed between this answer and the fee.
+            if (app(BillingPeriodService::class)->isClosed($assessedAt)) {
+                throw ValidationException::withMessages(['assessedAt' => $assessedAt->format('F Y').' is closed: date the fee in an open month (today, usually).']);
             }
             // Not on an inactive (closed) account: the debt could not be paid there, and no list shows it.
             if ($customer->status !== 'ACTIVE') {
