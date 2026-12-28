@@ -284,16 +284,24 @@ class EstimationService
      * Estimate every connection still missing a billing reading for the month. Each is its own
      * transaction; one that cannot be estimated is reported and left for a real reading.
      *
-     * @return array{estimated: list<string>, skipped: array<string, string>}
+     * With $seconds it stops after that long, at least one connection further on; 'more' then says some are left.
+     * $except: connection numbers not to try again (an earlier part could not estimate them).
+     *
+     * @param  list<string>  $except
+     * @return array{estimated: list<string>, skipped: array<string, string>, more: bool}
      */
-    public function estimateMissing(CarbonInterface $month, User $actor): array
+    public function estimateMissing(CarbonInterface $month, User $actor, ?int $seconds = null, array $except = []): array
     {
         Staff::admin($actor);
         ReadingRound::assertDone($month, 'estimating all missing readings for');
         $estimated = [];
         $skipped = [];
-        $connections = Connection::query()->whereIn('id', $this->run->missingConnectionIds($month))->orderBy('connection_number')->get();
+        $connections = Connection::query()->whereIn('id', $this->run->missingConnectionIds($month))->whereNotIn('connection_number', $except)->orderBy('connection_number')->get();
+        $started = hrtime(true);
         foreach ($connections as $connection) {
+            if ($seconds !== null && $estimated + $skipped !== [] && hrtime(true) - $started >= $seconds * 1_000_000_000) {
+                return ['estimated' => $estimated, 'skipped' => $skipped, 'more' => true];
+            }
             try {
                 DB::transaction(fn () => $this->estimate($connection, $month, $actor));
                 $estimated[] = $connection->connection_number;
@@ -302,6 +310,6 @@ class EstimationService
             }
         }
 
-        return ['estimated' => $estimated, 'skipped' => $skipped];
+        return ['estimated' => $estimated, 'skipped' => $skipped, 'more' => false];
     }
 }

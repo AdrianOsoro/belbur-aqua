@@ -164,3 +164,35 @@ it('estimates all in the background, shows the run while it goes, and the result
     $page->call('showEstimateResult')->assertSee('1 bill issued on ESTIMATED readings')->assertDontSee('Estimating the missing readings in the background');
     expect(Bill::query()->whereDate('billing_period', '2026-09-01')->count())->toBe(1);
 });
+
+it('estimates a large round in parts, letting other jobs through between them', function () {
+    $this->travelTo(Carbon::parse('2026-10-26 09:00:00', 'Africa/Nairobi'));
+    config(['billing.estimation.part_seconds' => 0]); // one meter a part
+    // 2002 has no bill to base an estimate on. All digits, as real connection numbers are.
+    foreach (['2001' => true, '2002' => false, '2003' => true] as $number => $billed) {
+        $connection = Connection::create(['connection_number' => (string) $number, 'customer_id' => $this->customer->id, 'status' => 'ACTIVE', 'connected_at' => '2026-01-01']);
+        $installation = MeterInstallation::create([
+            'connection_id' => $connection->id, 'meter_id' => Meter::create(['meter_number' => 'M-'.$number, 'status' => 'INSTALLED'])->id,
+            'installed_at' => '2026-01-01', 'initial_reading' => '0.0000', 'created_by' => $this->admin->id,
+        ]);
+        if ($billed) {
+            app(ReadingService::class)->record($installation, Carbon::parse('2026-08-01'), Carbon::parse('2026-08-26'), '9', $this->admin);
+        }
+    }
+    Queue::fake();
+    EstimateMissingReadings::start('2026-09-01', $this->admin);
+
+    $parts = 0;
+    while ($job = Queue::pushed(EstimateMissingReadings::class)->get($parts)) {
+        expect(EstimateMissingReadings::state('2026-09-01')['status'])->toBe('running');
+        $job->handle($this->estimates);
+        expect(++$parts)->toBeLessThan(10);
+    }
+
+    $state = EstimateMissingReadings::state('2026-09-01');
+    expect($parts)->toBe(4)
+        ->and($state['status'])->toBe('finished')
+        ->and($state['result']['estimated'])->toBe(['2001', '2003', 'EST-CON-1'])
+        ->and(array_map(strval(...), array_keys($state['result']['skipped'])))->toBe(['2002'])
+        ->and(Bill::query()->whereDate('billing_period', '2026-09-01')->count())->toBe(3);
+});

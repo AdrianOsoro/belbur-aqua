@@ -16,6 +16,9 @@ use Throwable;
  * page may (nginx stops waiting at 310 s), and the administrator lost the result. Each meter is its own
  * transaction, so a run that stops part way leaves whole bills, and running it again estimates only what is
  * still missing. The page reads the state from the cache (state()).
+ *
+ * It works for a minute at a time and then goes to the back of the queue with its result so far: a round of any
+ * size stays under the time limit, and receipts and texts that wait behind it (there is one worker) go out between.
  */
 class EstimateMissingReadings implements ShouldQueue
 {
@@ -26,11 +29,24 @@ class EstimateMissingReadings implements ShouldQueue
     /** Seconds; below the queue connection's retry_after (config/queue.php). */
     public int $timeout = 900;
 
-    public function __construct(public string $month, public int $actorId) {}
+    /**
+     * @param  list<string>  $estimated  connection numbers done by the earlier parts
+     * @param  array<string, string>  $skipped  those that could not be estimated, and why
+     */
+    public function __construct(public string $month, public int $actorId, public array $estimated = [], public array $skipped = []) {}
 
     public function handle(EstimationService $estimates): void
     {
-        $result = $estimates->estimateMissing(CarbonImmutable::parse($this->month), User::query()->findOrFail($this->actorId));
+        $part = $estimates->estimateMissing(CarbonImmutable::parse($this->month), User::query()->findOrFail($this->actorId),
+            (int) config('billing.estimation.part_seconds', 60), array_map(strval(...), array_keys($this->skipped)));
+        // Not array_merge for the skipped: it would renumber connection numbers that are all digits.
+        $result = ['estimated' => [...$this->estimated, ...$part['estimated']], 'skipped' => $this->skipped + $part['skipped']];
+        if ($part['more']) {
+            Cache::put(self::key($this->month), ['status' => 'running', 'at' => now()->getTimestamp()], now()->addDay());
+            self::dispatch($this->month, $this->actorId, $result['estimated'], $result['skipped']);
+
+            return;
+        }
         // The bills just made are ranked now (bill-review, when installed), not at tomorrow morning's run: their texts
         // may be approved today. Only an ordering: a failure is reported, and the estimates stand.
         try {
