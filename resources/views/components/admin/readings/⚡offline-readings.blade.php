@@ -119,12 +119,25 @@ new #[Title('Readings from phones')] class extends Component
                 @endif
 
                 @if ($reading->status === 'HELD')
+                    @php($ask = app(OfflineReadingService::class)->questions($reading))
+                    @if ($ask)
+                        <dl class="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-sm">
+                            <div><dt class="text-zinc-500">Last reading</dt><dd class="font-medium tabular-nums">{{ Decimal::quantity($ask['previous']) }} m³</dd></div>
+                            <div><dt class="text-zinc-500">Water used since</dt><dd class="font-medium tabular-nums">{{ Decimal::quantity($ask['used']) }} m³</dd></div>
+                            @if ($ask['sameDay'] !== null)
+                                <div><dt class="text-zinc-500">Already saved that day</dt><dd class="font-medium tabular-nums">{{ Decimal::quantity($ask['sameDay']) }} m³</dd></div>
+                            @endif
+                        </dl>
+                    @endif
                     <div class="mt-4 space-y-3 border-t border-zinc-100 pt-4">
                         @error('offline.'.$reading->id) <x-ui.notice variant="error">{{ $message }}</x-ui.notice> @enderror
-                        <div class="flex flex-wrap gap-x-6 gap-y-2">
-                            <flux:checkbox wire:model="confirmHighUse.{{ $reading->id }}" label="The dial was checked: the reading is right" />
-                            <flux:checkbox wire:model="confirmSameDay.{{ $reading->id }}" label="Save it beside the other reading that day" />
-                        </div>
+                        {{-- Only the ticks this reading needs: both used to show whatever the reason. --}}
+                        @if ($ask && ($ask['highUse'] || $ask['sameDay'] !== null))
+                            <div class="flex flex-wrap gap-x-6 gap-y-2">
+                                @if ($ask['highUse'])<flux:checkbox wire:model="confirmHighUse.{{ $reading->id }}" label="The dial was checked: the reading is right" />@endif
+                                @if ($ask['sameDay'] !== null)<flux:checkbox wire:model="confirmSameDay.{{ $reading->id }}" label="Save it beside the other reading that day" />@endif
+                            </div>
+                        @endif
                         <div class="flex flex-wrap items-end gap-3">
                             <flux:button wire:click="save({{ $reading->id }})" variant="primary">Save reading</flux:button>
                             <div class="flex flex-wrap items-end gap-2">

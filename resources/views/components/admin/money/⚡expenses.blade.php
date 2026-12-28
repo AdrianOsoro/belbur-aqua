@@ -21,6 +21,10 @@ new #[Title('Expenses')] class extends Component
     #[Url]
     public string $month = '';
 
+    /** Show only this category's expenses: a cost chosen on Money flow, or in the month's list here. */
+    #[Url(except: '')]
+    public string $only = '';
+
     public string $spentOn = '';
 
     public string $categoryId = '';
@@ -93,6 +97,7 @@ new #[Title('Expenses')] class extends Component
         Flux::modal('expense-record')->close();
         $this->reset('amount', 'payee', 'reference', 'notes', 'similarIds');
         $this->month = $expense->spent_on->format('Y-m');
+        $this->only = '';
         $this->dispatch('toast', type: 'success', message: 'Recorded the '.$expense->category->name.' expense for '.$expense->spent_on->format('j M Y').'.');
     }
 
@@ -160,6 +165,7 @@ new #[Title('Expenses')] class extends Component
             ->orderByDesc('spent_on')->orderByDesc('id')->get();
         $standing = $expenses->whereNull('cancelled_at');
         $byCategory = $standing->groupBy('expense_category_id')->map(fn ($rows) => [
+            'id' => (string) $rows->first()->expense_category_id,
             'name' => $rows->first()->category->name,
             'amount' => $rows->reduce(fn (string $sum, Expense $e) => Decimal::add($sum, (string) $e->amount), '0.00'),
             'count' => $rows->count(),
@@ -171,7 +177,9 @@ new #[Title('Expenses')] class extends Component
         return [
             'period' => $period,
             'isCurrent' => $period->isSameMonth(BusinessDate::today()),
-            'expenses' => $expenses,
+            // (The month's total and its bars stay whole; only the list is narrowed.)
+            'expenses' => $this->only === '' ? $expenses : $expenses->where('expense_category_id', (int) $this->only)->values(),
+            'onlyName' => $this->only === '' ? null : ExpenseCategory::query()->whereKey((int) $this->only)->value('name'),
             'byCategory' => $byCategory,
             'total' => $total,
             'categories' => ExpenseCategory::query()->orderByDesc('active')->orderBy('name')->get(),
@@ -240,7 +248,7 @@ new #[Title('Expenses')] class extends Component
 
     <section class="space-y-3" aria-labelledby="month-heading">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
-            <flux:heading level="2" id="month-heading" size="lg">{{ $period->format('F Y') }}</flux:heading>
+            <flux:heading level="2" id="month-heading" size="lg" class="scroll-mt-28">{{ $period->format('F Y') }}</flux:heading>
             <span class="text-sm text-zinc-600">Spent <x-ui.money :amount="$total" class="font-semibold text-zinc-900" /></span>
         </div>
 
@@ -251,7 +259,8 @@ new #[Title('Expenses')] class extends Component
                     @php $share = (float) $total > 0 ? (float) $row['amount'] / (float) $total * 100 : 0; @endphp
                     {{-- The amounts take a fixed width, so every bar is drawn on the same length; on a phone the bar has its own line. --}}
                     <li class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_11rem]">
-                        <span class="min-w-0 truncate font-medium text-zinc-900">{{ $row['name'] }}</span>
+                        <button type="button" class="ba-touch-link min-w-0 truncate text-left font-medium text-zinc-900 underline-offset-2 hover:underline" aria-pressed="{{ $only === $row['id'] ? 'true' : 'false' }}"
+                            wire:click="$set('only', '{{ $only === $row['id'] ? '' : $row['id'] }}')">{{ $row['name'] }}</button>
                         <span class="order-last col-span-2 h-2.5 overflow-hidden rounded-full bg-surface-muted sm:order-none sm:col-span-1" role="img" aria-label="{{ number_format($share, 0) }}% of the month's spending">
                             {{-- Money going out has one colour on every page (ChartColours). --}}
                             <span class="block h-full rounded-full" style="width: {{ round($share, 1) }}%; background: {{ \App\Support\ChartColours::MONEY_OUT }}"></span>
@@ -262,7 +271,15 @@ new #[Title('Expenses')] class extends Component
             </ul>
         @endif
 
-        @if ($expenses->isEmpty())
+        @if ($onlyName !== null)
+            <div class="flex flex-wrap items-center gap-3 text-sm" role="status">
+                <span>Showing <strong>{{ $onlyName }}</strong> only.</span>
+                <flux:button size="sm" wire:click="$set('only', '')">Show all</flux:button>
+            </div>
+        @endif
+        @if ($expenses->isEmpty() && $onlyName !== null)
+            <x-ui.empty title="Nothing spent on {{ $onlyName }} in {{ $period->format('F Y') }}.">Choose another month, or show all.</x-ui.empty>
+        @elseif ($expenses->isEmpty())
             <x-ui.empty title="No expenses recorded for {{ $period->format('F Y') }}.">Record one above, or log a running cost in the plant log.</x-ui.empty>
         @else
             <div class="overflow-x-auto rounded-xl border border-line bg-white">

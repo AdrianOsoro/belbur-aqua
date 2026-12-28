@@ -215,3 +215,12 @@ it('keeps a reading the phone dates weeks ago for the office, which can still sa
     expect($held->held_reason)->toContain('read on 28 Oct 2026, more than 14 days ago')
         ->and(app(OfflineReadingService::class)->save($held, $this->admin, false, false)->status)->toBe('SAVED');
 });
+
+it('shows the office the last reading, the water used and only the ticks that apply', function () {
+    ($this->send)(['reading' => '90'])->assertOk()->assertJson(['status' => 'HELD']);
+
+    $this->actingAs($this->admin);
+    Livewire::test('admin.readings.offline-readings')
+        ->assertSeeInOrder(['Last reading', '20', 'Water used since', '70'])
+        ->assertSee('The dial was checked')->assertDontSee('Save it beside the other reading');
+});

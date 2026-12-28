@@ -208,6 +208,33 @@ final class OfflineReadingService
         });
     }
 
+    /**
+     * What the office needs to decide a held reading: the reading it is measured from, the water used since, and
+     * which of the two ticks apply (the same checks as decide()).
+     *
+     * @return array{previous: string, used: string, highUse: bool, sameDay: ?string}|null null once the meter is gone
+     */
+    public function questions(OfflineReading $offline): ?array
+    {
+        $installation = MeterInstallation::query()->with('connection')->find($offline->meter_installation_id);
+        if ($installation === null || $installation->removed_at !== null) {
+            return null;
+        }
+        $readDate = CarbonImmutable::parse($offline->read_at->setTimezone(BusinessDate::timezone())->toDateString());
+        $period = $this->readings->agentBillingMonth($installation, ReadingRound::monthFor($readDate));
+        $value = (string) $offline->reading_value;
+        $previous = $this->consumption->previousReading($installation, $period);
+        $sameDay = MeterReading::query()->where('meter_installation_id', $installation->id)
+            ->whereDate('reading_date', $readDate->toDateString())->orderByDesc('id')->value('reading_value');
+
+        return [
+            'previous' => $previous,
+            'used' => Decimal::subtract($value, $previous, 4),
+            'highUse' => $this->consumption->billingReading($installation, $value, $period) !== null,
+            'sameDay' => $sameDay !== null ? (string) $sameDay : null,
+        ];
+    }
+
     public function discard(OfflineReading $offline, User $admin, string $reason): OfflineReading
     {
         $admin = Staff::admin($admin);
