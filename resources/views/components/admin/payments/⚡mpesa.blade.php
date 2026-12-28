@@ -472,36 +472,13 @@ new #[Title('M-Pesa payments')] class extends Component
 <div class="space-y-8">
     <x-ui.page-header title="M-Pesa payments" description="Record Paybill payments in bulk from the M-Pesa statement, and deal with any that do not match a customer." />
 
-    <x-ui.notice variant="info">
-        @if ($senders !== [])
-            {{ implode(' and ', $senders) }} {{ count($senders) > 1 ? 'send' : 'sends' }} each payment here as it happens. {{ $autoRecord ? 'Payments that match a customer are recorded straight away.' : 'Matched payments wait below for you to record.' }}
-        @else
-            Payments arrive by statement upload for now. Your system administrator can switch on automatic payments once KCB (or Safaricom, for a Paybill of your own) has approved them.
-        @endif
-    </x-ui.notice>
+    {{-- Payments waiting for someone come before the upload; with none waiting, or a statement open, it is first. --}}
+    @php($workFirst = ! $import && $queue->total() > 0)
+    @unless ($workFirst)
+        @include('partials.mpesa-arrivals')
+    @endunless
 
-    @if ($paybills !== [])
-        <section class="space-y-3" aria-labelledby="paybills-heading">
-            <flux:heading level="2" id="paybills-heading" size="lg">Recorded by Paybill, last 30 days</flux:heading>
-            <div class="grid gap-4 sm:grid-cols-2">
-                @foreach ($paybills as $number => $got)
-                    <x-ui.stat :label="'Paybill '.Paybills::label((string) $number)" :hint="number_format($got['payments']).' '.Str::plural('payment', $got['payments']).' from '.number_format($got['customers']).' '.Str::plural('customer', $got['customers'])"><x-ui.money :amount="$got['total']" /></x-ui.stat>
-                @endforeach
-            </div>
-        </section>
-    @endif
-
-    {{-- 1. Upload --}}
-    @if (! $import)
-        <form wire:submit="readStatement" class="space-y-3 rounded-xl border p-5">
-            <flux:heading level="2" size="lg">Upload a Paybill statement</flux:heading>
-            <flux:text>Download the statement from KCB or the M-Pesa portal and save it as <strong>CSV</strong> (in Excel: File → Save As → CSV). Payments are matched to customers and ones already recorded are skipped. Nothing is recorded until you confirm.</flux:text>
-            <x-ui.paybill-choice />
-            <flux:input type="file" wire:model="statement" accept=".csv,text/csv" label="Statement (CSV)" />
-            <flux:button type="submit" variant="primary" icon="arrow-up-tray">Read statement</flux:button>
-            <p wire:loading wire:target="statement,readStatement" class="text-sm text-zinc-500">Reading…</p>
-        </form>
-    @else
+    @if ($import)
         {{-- 2. Preview and record --}}
         <section class="space-y-4 rounded-xl border p-5" aria-labelledby="statement-heading">
             <div class="flex flex-wrap items-start justify-between gap-3">
@@ -775,6 +752,10 @@ new #[Title('M-Pesa payments')] class extends Component
         </div>
         {{ $queue->links() }}
     </section>
+
+    @if ($workFirst)
+        @include('partials.mpesa-arrivals')
+    @endif
 
     @php($pendingRow = $pendingTransactionId ? \App\Models\MpesaTransaction::query()->find($pendingTransactionId) : null)
     @php($pendingCustomer = $pendingCustomerId ? \App\Models\Customer::query()->find($pendingCustomerId, ['id', 'name', 'customer_number']) : null)

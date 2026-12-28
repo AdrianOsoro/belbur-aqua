@@ -145,7 +145,9 @@ it('runs the whole flow from the M-Pesa page', function () {
         ->call('recordStatement')->assertDispatched('toast')
         ->assertSee('Needs attention · 2')
         ->call('startAssign', $bobRow->id)->call('assign')->assertHasNoErrors()
-        ->assertSee('Needs attention · 1');
+        ->assertSee('Needs attention · 1')
+        // With the statement closed, the payment still waiting comes before the next upload.
+        ->call('closeStatement')->assertSeeInOrder(['queue-heading', 'Upload a Paybill statement'], false);
 
     expect($bobRow->fresh()->status)->toBe('RECORDED');
     $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);

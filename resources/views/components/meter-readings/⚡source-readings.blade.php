@@ -278,7 +278,12 @@ new class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Source meters" description="Read these meters once a month. They show how much water was pumped and how much was lost." />
+    <x-ui.page-header title="Source meters" description="Read these meters once a month. They show how much water was pumped and how much was lost.">
+        {{-- Their graphs come first for an administrator: this leads past them to the form. --}}
+        @if ($canManage)
+            <x-slot:actions><flux:button href="#source-form" variant="primary" icon="clipboard-document-check">Enter readings</flux:button></x-slot:actions>
+        @endif
+    </x-ui.page-header>
 
     @if ($successMessage)
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
@@ -290,7 +295,7 @@ new class extends Component
     @endif
 
     <form wire:submit="review" class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="source-form">
-        <flux:heading level="2" id="source-form" size="lg">Enter readings</flux:heading>
+        <flux:heading level="2" id="source-form" size="lg" class="scroll-mt-28">Enter readings</flux:heading>
         <div class="flex flex-wrap items-end gap-4">
             {{-- (Labelled inputs show their own errors; "period" is the service's check of the month.) --}}
             <div class="w-44"><x-ui.month-select wire:model.live="month" :selected="$month" /><flux:error name="period" /></div>
