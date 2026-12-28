@@ -67,8 +67,8 @@ it('says in the confirmation which meters are not being read this month', functi
 
 it('shows a meter\'s first reading as its starting point, and volumes without a trailing .0', function () {
     Livewire::test('meter-readings.source-readings')
-        ->assertSeeInOrder(['Oct 2026', '2,001 m³', 'reads 22,107'])
-        ->assertSeeInOrder(['Jun 2026', 'Starting point', 'reads 14,544'])
+        ->assertSeeInOrder(['Oct 2026', '2,001 m³', '22,107 cubic metres'])
+        ->assertSeeInOrder(['Jun 2026', 'Starting point', '14,544 cubic metres'])
         ->assertDontSee('14,544.0 m³')->assertDontSee('2,001.0 m³');
 });
 
@@ -89,4 +89,12 @@ it('keeps an optional photo with each reading, served to staff', function () {
     Storage::disk('reading-photos')->assertExists($reading->photo_path);
     $this->get(route('readings.source.photo', $reading))->assertOk();
     Livewire::test('meter-readings.source-readings')->assertSee(route('readings.source.photo', $reading), false);
+});
+
+it('draws whole readings with a red box after the point, so 22,107 is not taken for 221.07', function () {
+    $whole = $this->blade('<x-ui.meter-register value="22107.0000" decimals="1" />')->__toString();
+    expect(substr_count($whole, 'meter-register__cell--fraction'))->toBe(1)->and($whole)->toContain('22,107 cubic metres');
+    // Every decimal recorded is still shown, and customer meters are drawn as before.
+    expect(substr_count($this->blade('<x-ui.meter-register value="6.1234" decimals="1" />')->__toString(), 'meter-register__cell--fraction'))->toBe(4)
+        ->and($this->blade('<x-ui.meter-register value="22107.0000" />')->__toString())->not->toContain('meter-register__cell--fraction');
 });
