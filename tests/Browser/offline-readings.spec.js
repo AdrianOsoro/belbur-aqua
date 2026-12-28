@@ -66,8 +66,11 @@ const keep = (page, connectionId, reading, checked = false) => page.evaluate(asy
     const o = window.offline;
     o.choose(o.round.meters.find((m) => m.connection_id === id));
     o.reading = value;
-    o.checked = tick;
     await o.keep();
+    if (tick) { // the box is only there once it has asked
+        o.checked = true;
+        await o.keep();
+    }
     return { problem: o.problem, highUse: o.highUse, queued: o.queue.length };
 }, [connectionId, reading, checked]);
 
@@ -83,6 +86,19 @@ test('asks about a reading far above usual use with the server\'s own words (the
     expect((await keep(page, 11, '19')).problem).toBe('That is lower than the previous reading (20). Check the dial.');
     expect((await keep(page, 11, '12.34567')).problem).toBe('Type the reading as a number, with at most four decimals.');
     expect((await keep(page, 11, '50')).highUse).toBeNull(); // exactly three times: kept
+    // Ticked for 70, then changed to 700: asked again, not kept.
+    const changed = await page.evaluate(async () => {
+        const o = window.offline;
+        o.choose(o.round.meters.find((m) => m.connection_id === 12));
+        o.reading = '70';
+        await o.keep();
+        o.checked = true;
+        o.reading = '700';
+        await o.keep();
+        return { highUse: o.highUse, checked: o.checked, queued: o.queue.length };
+    });
+    expect(changed.highUse).toContain('That is 695.00 m³');
+    expect([changed.checked, changed.queued]).toEqual([false, 2]);
     expect((await keep(page, 12, '70', true)).queued).toBe(3);
 });
 
