@@ -121,7 +121,7 @@
 
         <section class="{{ $card }} @2xl:col-span-6" aria-labelledby="overdue-heading">
             @include('partials.overview-card', ['id' => 'overdue-heading', 'title' => 'Customers overdue', 'icon' => 'clock', 'tile' => 'bg-red-100 text-red-800', 'whole' => true, 'url' => route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH'])])
-            <p class="flex flex-wrap items-baseline gap-x-2 text-zinc-600"><span class="text-3xl leading-none font-semibold text-ink">{{ number_format($overdue) }}</span>{{ Str::plural('customer', $overdue) }}<span class="ms-auto text-sm whitespace-nowrap">{{ number_format($disconnected) }} disconnected</span></p>
+            <p class="flex flex-wrap items-baseline gap-x-2 text-zinc-600"><span class="text-2xl leading-none font-semibold text-ink">{{ number_format($overdue) }}</span>{{ Str::plural('customer', $overdue) }}<span class="ms-auto text-sm whitespace-nowrap">{{ number_format($disconnected) }} disconnected</span></p>
             @if ($overdue > 0)
                 <div class="mt-3 flex h-3 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
                     @if ($recent > 0)<span class="bg-amber-400" style="flex: {{ $recent }} 1 0%"></span>@endif
@@ -139,7 +139,7 @@
         <section class="{{ $card }} @2xl:col-span-6" aria-labelledby="read-heading">
             @include('partials.overview-card', ['id' => 'read-heading', 'title' => 'Meters read', 'icon' => 'clipboard-document-check', 'tile' => 'bg-sky-100 text-sky-800', 'note' => $month->format('F'), 'whole' => true, 'url' => route('admin.billing.run')])
             @if ($readingsExpected > 0)
-                <p class="flex items-baseline gap-2 text-zinc-600"><span class="text-3xl leading-none font-semibold text-ink">{{ number_format($readingsDone) }}</span>of {{ number_format($readingsExpected) }}<span class="ms-auto font-semibold text-accent-strong">{{ $readPercent }}%</span></p>
+                <p class="flex items-baseline gap-2 text-zinc-600"><span class="text-2xl leading-none font-semibold text-ink">{{ number_format($readingsDone) }}</span>of {{ number_format($readingsExpected) }}<span class="ms-auto font-semibold text-accent-strong">{{ $readPercent }}%</span></p>
                 <flux:progress :value="$readPercent" class="mt-3 h-3 bg-accent-soft" aria-labelledby="read-heading" />
                 <p class="mt-2.5 text-sm text-zinc-600">{{ $toRead === 0 ? 'All read' : number_format($toRead).' still to read' }}</p>
             @else

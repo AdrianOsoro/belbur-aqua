@@ -96,6 +96,12 @@ it('keeps text at 12px or larger', function () {
     expect($hits)->toBe([], designRuleMessage('Use text-xs (12px) at the smallest.', $hits));
 });
 
+it('keeps text to the shared sizes, none larger than a headline figure', function () {
+    $hits = designRuleHits('/(?<![\w-])(?:[@a-z0-9\[\]-]+:)*text-(?:[3-9]xl|\[[0-9.]+(?:px|rem|em)\])/');
+    expect($hits)->toBe([], designRuleMessage('Use text-sm for text, text-xs for details, size="lg" for a section heading, text-xl or text-2xl for a figure.', $hits));
+    expect(file_get_contents(dirname(__DIR__, 2).'/resources/css/admin.css'))->toMatch('/\.ba-main \{[^}]*font-size: 14px;/');
+});
+
 it('labels in sentence case, not tracked-out capitals', function () {
     $hits = designRuleHits('/class="[^"]*\\b(?:uppercase|tracking-(?:wide|wider|widest))\\b/');
     expect($hits)->toBe([], designRuleMessage('Write the label in sentence case; use font-semibold or size for emphasis.', $hits));

@@ -235,7 +235,7 @@ new #[Title('Messages')] class extends Component
     @endif
 
     <section aria-labelledby="sms-last-30" class="space-y-2">
-        <flux:heading level="2" size="sm" id="sms-last-30">Last 30 days</flux:heading>
+        <flux:heading level="2" size="lg" id="sms-last-30">Last 30 days</flux:heading>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             @foreach (['SENT' => 'Sent', 'DELIVERED' => 'Delivered', 'UNCONFIRMED' => 'Not confirmed', 'FAILED' => 'Failed', 'HELD' => 'Waiting for approval', 'QUEUED' => 'Waiting', 'PAUSED' => 'Paused', 'LOGGED' => 'Logged (not sent)', 'SKIPPED' => 'Skipped'] as $key => $label)
                 @php($n = (int) ($counts[$key] ?? 0))
