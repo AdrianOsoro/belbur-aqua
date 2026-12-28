@@ -90,7 +90,7 @@ new #[Title('Money flow')] class extends Component
         $sign = Decimal::compare($difference, '0');
         $steps[] = [
             'label' => $row['label'], 'kind' => 'minus', 'value' => (float) $row['amount'], 'amount' => $row['amount'], 'color' => ChartColours::MONEY_OUT,
-            'share' => MoneyFlow::share($row['amount'], $totalIn), 'href' => route('admin.expenses.index', ['month' => $period->format('Y-m')]),
+            'share' => MoneyFlow::share($row['amount'], $totalIn), 'href' => route('admin.expenses.index', ['month' => $period->format('Y-m'), 'only' => Str::after($row['key'], 'category-')]).'#month-heading',
             'note' => $was === null ? null : ($sign === 0 ? 'Same as '.$beforeName : (Decimal::compare($was, '0') === 0 ? 'None in '.$beforeName : null)),
             'change' => $was !== null && $sign !== 0 && Decimal::compare($was, '0') > 0 ? ['amount' => ltrim($difference, '-'), 'word' => $sign > 0 ? 'more' : 'less', 'than' => $beforeName] : null,
         ];
