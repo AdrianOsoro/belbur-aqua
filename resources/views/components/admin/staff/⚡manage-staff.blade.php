@@ -123,7 +123,10 @@ new #[Title('Staff')] class extends Component
     </x-ui.page-header>
 
     @if ($editingId !== null || $resettingId !== null)
-        <form wire:submit="{{ $resettingId !== null ? 'resetPassword' : 'save' }}" class="space-y-4 rounded-xl border p-5">
+        <form wire:submit="{{ $resettingId !== null ? 'resetPassword' : 'save' }}" class="space-y-4 rounded-xl border p-5"
+            {{-- It opens above the list: bring it into view and start typing there. --}}
+            wire:key="staff-form-{{ $editingId ?? 'none' }}-{{ $resettingId ?? 'none' }}"
+            x-init="$nextTick(() => { $el.scrollIntoView({ block: 'nearest' }); $el.querySelector('input')?.focus({ preventScroll: true }) })">
             @if ($resettingId !== null)
                 <flux:heading level="2" size="lg">Reset password for {{ $staff->firstWhere('id', $resettingId)?->name }}</flux:heading>
                 <flux:text>Give them this temporary password; they can change it under Settings → Security. They are signed out everywhere.</flux:text>

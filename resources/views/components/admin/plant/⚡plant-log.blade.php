@@ -140,7 +140,7 @@ new #[Title('Plant log')] class extends Component
                 </flux:select.group>
             @endforeach
         </flux:select>
-        <flux:input wire:model="value" type="number" step="0.0001" min="0" label="Value" class="w-32" />
+        <flux:input wire:model="value" type="number" step="0.0001" min="0" :label="(PlantLogEntry::MEASURES[$this->measure]['unit'] ?? '') !== '' ? 'Value ('.PlantLogEntry::MEASURES[$this->measure]['unit'].')' : 'Value'" class="w-40" />
         @if ($sources->isNotEmpty())
             <flux:select wire:model="sourceMeterId" label="Where (optional)" class="w-48">
                 <flux:select.option value="">Whole scheme</flux:select.option>
