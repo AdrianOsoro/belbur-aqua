@@ -105,7 +105,8 @@ class SmsMessage extends Model
 
     /**
      * What a subject is about, for joins on ids: "bill:12" is [bill, 12], "bill:12:corrected:5" is
-     * [bill_correction, 12] (bill 12's corrected text), "plan:3" is [plan, 3]; [null, null] without a subject.
+     * [bill_correction, 12] (bill 12's corrected text), "leak:bill:12" is [leak, 12] (about bill 12's use), "plan:3" is
+     * [plan, 3]; [null, null] without a subject.
      *
      * @return array{0: string|null, 1: int|null}
      */
@@ -115,6 +116,9 @@ class SmsMessage extends Model
             return [null, null];
         }
         $parts = explode(':', $subject);
+        if ($parts[0] === 'leak' && ($parts[1] ?? null) === 'bill' && ctype_digit($parts[2] ?? '')) {
+            return ['leak', (int) $parts[2]];
+        }
         $id = isset($parts[1]) && ctype_digit($parts[1]) ? (int) $parts[1] : null;
 
         return [($parts[0] === 'bill' && ($parts[2] ?? null) === 'corrected') ? 'bill_correction' : mb_substr($parts[0], 0, 30), $id];

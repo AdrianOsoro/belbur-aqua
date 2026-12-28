@@ -10,6 +10,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Queries\BillTextInbox;
+use App\Queries\TodayChecklist;
 use App\Services\MeterReadingCorrectionService;
 use App\Services\ReadingService;
 use App\Sms\Messenger;
@@ -88,17 +89,80 @@ it('says when the second look shows the bill reading was too high', function () 
     expect(WorkOrder::query()->where('source', 'like', 'reread:bill:%')->first()->outcome)->toContain('looks too high');
 });
 
-it('texts a possible-leak alert when an approved high bill goes out, and drops the re-read', function () {
-    ($this->meter)('3', 70);
+it('tells administrators of a possible leak and holds its text until one of them approves it', function () {
+    ($this->meter)('3', 70);   // 40 m³ against a usual 10
     ($this->meter)('4', 40);   // normal: 10 m³
+    $leaks = fn () => SmsMessage::query()->where('kind', 'leak_alert')->get();
+
+    // Prepared as soon as the bill is made, and told to the administrator before the customer.
+    expect($leaks())->toHaveCount(1)
+        ->and($leaks()->first()->status)->toBe('HELD')
+        ->and($leaks()->first()->body)->toContain('40')->toContain('usual 10')
+        ->and(collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'leaks')['count'] ?? null)->toBe(1);
+
+    // Approving the bill text sends the bill only.
+    $this->actingAs($this->admin);
+    app(Messenger::class)->release(SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')->get());
+    expect($leaks())->toHaveCount(1)->and($leaks()->first()->status)->toBe('HELD')
+        ->and(WorkOrder::query()->open()->where('source', 'like', 'reread:bill:%')->count())->toBe(0);
+
+    $id = $leaks()->first()->id;
+    $page = Livewire::test('admin.messages.possible-leaks')->assertSee('Reread 3')->assertDontSee('Reread 4')
+        ->call('confirmSend', $id);
+    expect($leaks()->first()->status)->toBe('HELD');   // opening the question sends nothing
+    $page->call('send')->assertSee('No possible leaks');
+    expect($leaks()->first()->status)->not->toBe('HELD')->not->toBe('SKIPPED')
+        ->and(collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'leaks'))->toBeNull();
+});
+
+it('lets only an administrator open possible leaks, edit a text or leave it unsent', function () {
+    ($this->meter)('3', 70);
+    $this->actingAs($this->agent)->get(route('admin.messages.leaks'))->assertForbidden();
+
+    $this->actingAs($this->admin)->get(route('admin.messages.leaks'))->assertOk()->assertSee('Approve and send');
+    $text = SmsMessage::query()->where('kind', 'leak_alert')->sole();
+    Livewire::test('admin.messages.possible-leaks')
+        ->call('edit', $text->id)->set('editBody', '')->call('saveEdit')->assertHasErrors('editBody')
+        ->set('editBody', 'Please check your tank.')->call('saveEdit')->assertHasNoErrors();
+    expect($text->fresh())->body->toBe('Please check your tank.')->status->toBe('HELD');
+
+    Livewire::test('admin.messages.possible-leaks')->call('confirmSkip', $text->id)->call('skip');
+    expect($text->fresh())->status->toBe('SKIPPED')->error->toContain($this->admin->name);
+});
+
+it('does not send wording the administrator was not shown', function () {
+    ($this->meter)('3', 70);
+    $this->actingAs($this->admin);
+    $text = SmsMessage::query()->where('kind', 'leak_alert')->sole();
+    $page = Livewire::test('admin.messages.possible-leaks')->call('confirmSend', $text->id);
+    $text->update(['body' => 'Changed meanwhile']);
+
+    $page->call('send');
+
+    expect($text->fresh()->status)->toBe('HELD');
+});
+
+it('still tells the administrator when the customer has no phone, but cannot send', function () {
+    $installation = ($this->meter)('3', 40);
+    $installation->connection->customer->update(['phone' => null]);
+    $month = Carbon::parse('2026-11-01');
+    $this->travelTo($month->copy()->addDays(5));
+    app(ReadingService::class)->record($installation, $month, $month->copy()->addDays(4), '90', $this->agent, photoPath: 'readings/dial.jpg');
     $this->actingAs($this->admin);
 
-    app(Messenger::class)->release(SmsMessage::query()->where('status', 'HELD')->get());
+    $text = SmsMessage::query()->where('kind', 'leak_alert')->sole();
+    expect($text->status)->toBe('HELD');
+    Livewire::test('admin.messages.possible-leaks')->assertSee('No working phone number')->call('confirmSend', $text->id)->call('send');
+    expect($text->fresh()->status)->toBe('SKIPPED');
+});
 
-    $leaks = SmsMessage::query()->where('kind', 'leak_alert')->get();
-    expect($leaks)->toHaveCount(1)
-        ->and($leaks->first()->body)->toContain('40')->toContain('usual 10')
-        ->and(WorkOrder::query()->open()->where('source', 'like', 'reread:bill:%')->count())->toBe(0);
+it('drops an old possible leak when a later bill is made', function () {
+    $installation = ($this->meter)('3', 70);
+    $month = Carbon::parse('2026-11-01');
+    $this->travelTo($month->copy()->addDays(5));
+    app(ReadingService::class)->record($installation, $month, $month->copy()->addDays(4), '82', $this->agent, photoPath: 'readings/dial.jpg');
+
+    expect(SmsMessage::query()->where('kind', 'leak_alert')->sole())->status->toBe('SKIPPED')->error->toContain('a later bill');
 });
 
 it('sends no leak alert once a corrected reading is no longer high', function () {
@@ -109,7 +173,7 @@ it('sends no leak alert once a corrected reading is no longer high', function ()
 
     app(Messenger::class)->release(SmsMessage::query()->where('status', 'HELD')->get());
 
-    expect(SmsMessage::query()->where('kind', 'leak_alert')->count())->toBe(0);
+    expect(SmsMessage::query()->where('kind', 'leak_alert')->sole())->status->toBe('SKIPPED')->error->toContain('no longer unusually high');
 });
 
 it('leaves re-reads to the admin when switched off', function () {
@@ -119,21 +183,12 @@ it('leaves re-reads to the admin when switched off', function () {
     expect(WorkOrder::query()->where('source', 'like', 'reread:bill:%')->count())->toBe(0);
 });
 
-it('leaves leaks to staff by default: the high bill is held for them, and the customer gets no leak text', function () {
-    // The owner's default (Dec 2026): staff decide first; the customer text is opt-in in Settings.
-    expect((require base_path('config/sms.php'))['send']['leak_alert'])->toBeFalse();
+it('prepares no leak text when that is switched off in Settings', function () {
     config(['sms.send.leak_alert' => false]);
-    ($this->meter)('7', 70);   // 40 m³ against a usual 10
-    $this->actingAs($this->admin);
+    ($this->meter)('7', 70);
 
-    $held = SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')->get();
-    expect($held)->toHaveCount(1);
-    $row = collect(app(BillTextInbox::class)->paginate()->items())->first();
-    expect($row)->not->toBeNull();
-
-    app(Messenger::class)->release($held);
-
-    expect(SmsMessage::query()->where('kind', 'leak_alert')->count())->toBe(0);
+    expect(SmsMessage::query()->where('kind', 'leak_alert')->count())->toBe(0)
+        ->and(SmsMessage::query()->where('kind', 'bill_issued')->where('status', 'HELD')->count())->toBe(1);
 });
 
 it('goes back to the monthly bill for the meter after one read again, saved or not', function (bool $saved) {

@@ -254,6 +254,9 @@ class MeterReadingCorrectionService
             // The customer lock taken above keeps this inside the customer-first locking protocol.
             $this->payments->applyCustomerCredit($customer);
             $this->textCorrection($nextBill !== null ? [$bill, $nextBill] : [$bill], $correction);
+            foreach ($nextBill !== null ? [$bill, $nextBill] : [$bill] as $corrected) {
+                app(CustomerNotifications::class)->leakCorrected($corrected);
+            }
             if ($installation->removed_at !== null && ! $nextReading) {
                 $installation->update(['final_reading' => $newValue]);
                 $successor?->update(['initial_reading' => $newValue]);

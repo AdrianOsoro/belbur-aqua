@@ -275,6 +275,7 @@ Route::middleware([
     Route::post('/messages/{message}/dismiss', DismissFailedTextController::class)->name('messages.dismiss')->whereNumber('message');
     Route::livewire('/messages/new', 'admin.messages.compose')->name('messages.compose');
     Route::livewire('/messages/bill-texts', 'admin.messages.bill-texts')->name('messages.bills');
+    Route::livewire('/messages/leaks', 'admin.messages.possible-leaks')->name('messages.leaks');
 
 });
 

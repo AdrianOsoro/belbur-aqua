@@ -65,6 +65,7 @@ final class TodayChecklist
         'mpesa' => ['M-Pesa payment to match', 'M-Pesa payments to match', 'Match'],
         'mpesa-matched' => ['M-Pesa payment to record', 'M-Pesa payments to record', 'Record'],
         'held' => ['Bill text to approve', 'Bill texts to approve', 'Approve'],
+        'leaks' => ['Possible leak', 'Possible leaks', 'Check'],
         'reconnect' => ['Customer to reconnect', 'Customers to reconnect', 'Open'],
         'reconnect-paid' => ['Reconnection to approve', 'Reconnections to approve', 'Approve'],
         'approved' => ['Reconnection to finish', 'Reconnections to finish', 'Open'],
@@ -216,6 +217,10 @@ final class TodayChecklist
         $held = SmsMessage::query()->where('status', SmsMessage::HELD)->where(fn ($q) => $q->where('subject_type', 'bill_correction')
             ->orWhere(fn ($q) => $q->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->where('due_date', '>=', $today->toDateString())->select('id'))))->count();
         $add('held', $held > 0, 'amber', 'chat-bubble-left-right', $held.' bill '.($held > 1 ? 'texts are' : 'text is').' waiting for you to approve. Check the readings, then send.', 'Approve texts', route('admin.messages.bills'), count: $held);
+
+        // Use far above the meter's usual: the administrator hears of it first, and decides whether the customer is texted.
+        $leaks = PossibleLeaks::waiting()->count();
+        $add('leaks', $leaks > 0, 'amber', 'exclamation-triangle', $leaks.' '.($leaks > 1 ? 'customers' : 'customer').' may have a leak: far more water than usual. Check, then decide whether to text them.', 'See them', route('admin.messages.leaks'), count: $leaks);
 
         $ready = $this->readyToReconnect()->count();
         $add('reconnect', $ready > 0, 'green', 'arrow-path', $ready.' disconnected '.($ready > 1 ? 'customers have' : 'customer has').' paid up and can be reconnected.', 'Work through the list', route('admin.reconnections.index', ['show' => 'ready', 'start' => 1]),

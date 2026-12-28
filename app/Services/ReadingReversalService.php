@@ -207,7 +207,7 @@ final class ReadingReversalService
     /** @return Builder<SmsMessage> every text about the bill: its own, a corrected one, reminders */
     private function texts(Bill $bill): Builder
     {
-        return SmsMessage::query()->whereIn('subject_type', ['bill', 'bill_correction'])->where('subject_id', $bill->id);
+        return SmsMessage::query()->whereIn('subject_type', ['bill', 'bill_correction', 'leak'])->where('subject_id', $bill->id);
     }
 
     /** @return numeric-string */

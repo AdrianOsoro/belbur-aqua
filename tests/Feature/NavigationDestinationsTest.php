@@ -22,7 +22,7 @@ it('opens a menu item on the page that has something waiting, so its count leads
     expect(AdminNavigation::destinations()['admin.messages.index'])->toBe('admin.messages.bills');
     $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()
         ->assertSee('href="'.route('admin.messages.bills').'"', false)
-        ->assertSee('title="All messages, Bill texts to approve, New message"', false);
+        ->assertSee('title="All messages, Bill texts to approve, Possible leaks, New message"', false);
 });
 
 it('keeps Record payment in the same order on screen and for the keyboard', function () {

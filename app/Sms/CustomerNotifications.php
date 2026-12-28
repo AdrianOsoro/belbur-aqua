@@ -50,42 +50,73 @@ final class CustomerNotifications
             if ($hold && app(BillTextInbox::class)->rereadAtOnce($bill) && ($actor = Auth::user()) instanceof User) {
                 app(MeterRereadService::class)->raise($bill, 'Held: '.app(BillTextInbox::class)->reviewText($bill), $actor);
             }
-            // Sent straight away with high use (texts not held for review): the leak alert goes with it.
-            if (! $hold && $reason === 'high') {
-                $this->leakAlert($bill);
-            }
         });
+        $this->leakAlert($bill);
     }
 
     /**
-     * A bill whose use was far above the meter's usual: tell the customer, who may have a leak they cannot see.
-     * Sent once per bill, when its (reviewed) bill text goes out.
+     * Use this many times the meter's usual, and at least LEAK_MIN m³ more, may be a leak. Higher than what marks a bill
+     * to check (BillTextInbox::SPIKE_FACTOR): the text says "far more than your usual".
+     */
+    public const LEAK_FACTOR = 2;
+
+    public const LEAK_MIN = 5;
+
+    /**
+     * A bill whose use was far above the meter's usual: the customer may have a leak they cannot see. The text is only
+     * prepared (once per bill) and waits on Possible leaks, where an administrator is told of it first. Never sent
+     * without one approving it (owner, 28 Dec 2026).
      */
     public function leakAlert(Bill $bill): void
     {
         $this->safely('leak_alert', function () use ($bill) {
             $bill = $bill->fresh() ?? $bill;
-            $inbox = app(BillTextInbox::class);
-            // Checked again now: a corrected reading may no longer be high.
-            if ($inbox->reviewReason($bill) !== 'high' || ($usual = $inbox->usualUse($bill)) === null) {
+            // A newer bill for the connection: what an older one suggested is no longer news.
+            $older = Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '<', $bill->billing_period)->select('id');
+            SmsMessage::query()->where('kind', 'leak_alert')->where('status', SmsMessage::HELD)->where('subject_type', 'leak')->whereIn('subject_id', $older)
+                ->update(SmsMessage::skipped('Not sent: out of date, a later bill has been issued.') + ['updated_at' => now()]);
+            if (($body = $this->leakBody($bill)) === null) {
                 return;
             }
             $customer = $bill->connection()->firstOrFail()->customer()->firstOrFail();
-            $body = $this->render('leak_alert', $customer, [
-                '{used}' => Decimal::format((string) $bill->consumption, 1),
-                '{usual}' => Decimal::format(number_format($usual, 4, '.', ''), 1),
-                '{month}' => $bill->billing_period->format('F Y'),
-            ]);
-            $this->messenger->queue($customer, 'leak_alert', $body, 'leak:bill:'.$bill->id);
+            $message = $this->messenger->queue($customer, 'leak_alert', $body, 'leak:bill:'.$bill->id, hold: true);
+            // No phone to text: still shown to the administrator, who can visit or correct the number.
+            if ($message?->skip_reason === SkipReason::NoPhone->value) {
+                $message->update(['status' => SmsMessage::HELD, 'error' => null]);
+            }
         });
     }
 
-    /** The leak alert for a bill text that has just gone out after review (subject "bill:N"). */
-    public function leakAlertForSubject(?string $subject): void
+    /** The possible-leak text for a bill, or null when its use is not far above the meter's usual. */
+    public function leakBody(Bill $bill): ?string
     {
-        if (preg_match('/\Abill:(\d+)\z/', (string) $subject, $match) === 1 && ($bill = Bill::query()->find((int) $match[1])) !== null) {
-            $this->leakAlert($bill);
+        $inbox = app(BillTextInbox::class);
+        $usual = $inbox->usualUse($bill);
+        $used = (float) $bill->consumption;
+        if ($usual === null || $used < $usual * self::LEAK_FACTOR || $used - $usual < self::LEAK_MIN || $inbox->reviewReason($bill) !== 'high') {
+            return null;
         }
+
+        return $this->render('leak_alert', $bill->connection()->firstOrFail()->customer()->firstOrFail(), [
+            '{used}' => Decimal::format((string) $bill->consumption, 1),
+            '{usual}' => Decimal::format(number_format($usual, 4, '.', ''), 1),
+            '{month}' => $bill->billing_period->format('F Y'),
+        ]);
+    }
+
+    /** After a bill is corrected: its waiting leak text shows the new figures, or goes when its use is no longer high. */
+    public function leakCorrected(Bill $bill): void
+    {
+        $this->safely('leak_alert', function () use ($bill) {
+            $bill = $bill->fresh() ?? $bill;
+            $waiting = SmsMessage::query()->where('kind', 'leak_alert')->where('subject', 'leak:bill:'.$bill->id)->where('status', SmsMessage::HELD);
+            $body = $this->leakBody($bill);
+            if ($body === null) {
+                $waiting->update(SmsMessage::skipped(Messenger::LEAK_OVER) + ['updated_at' => now()]);
+            } elseif ($waiting->update(['body' => Messenger::plain($body), 'edited_at' => null, 'updated_at' => now()]) === 0) {
+                $this->leakAlert($bill);
+            }
+        });
     }
 
     /**
