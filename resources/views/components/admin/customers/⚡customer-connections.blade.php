@@ -322,7 +322,7 @@ new class extends Component
 
             <div class="border-t pt-5">
                 <flux:heading level="4" size="sm">Meter installation</flux:heading>
-                <div class="mt-4 grid gap-4 md:grid-cols-2">
+                <div class="mt-4 grid items-start gap-4 md:grid-cols-2">
                     {{-- Each input shows its own error underneath. --}}
                     <flux:input wire:model="meterNumber" label="Meter number" placeholder="e.g. MTR-002" />
                     <flux:input wire:model="initialReading" label="Starting reading" type="number" min="0" step="0.0001" placeholder="Number on the dial today" description:trailing="0 only if the dial shows 0." />

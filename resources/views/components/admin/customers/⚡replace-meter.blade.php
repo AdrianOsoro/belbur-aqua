@@ -384,7 +384,7 @@ new class extends Component
 
 
                 <div
-                    class="mt-4 grid gap-4 md:grid-cols-2"
+                    class="mt-4 grid items-start gap-4 md:grid-cols-2"
                 >
 
                     <flux:input
