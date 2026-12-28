@@ -127,8 +127,20 @@ new #[Title('WASREB report')] class extends Component
 };
 ?>
 
-<div class="space-y-8">
-    <x-ui.page-header title="WASREB report" description="WASREB's yearly indicators for a financial year (1 July to 30 June), ready to copy into the return.">
+<div
+    class="space-y-5"
+    x-data="{
+        allOpen: false,
+        opened: [],
+        workings() { return [...this.$root.querySelectorAll('details[data-working]')] },
+        toggleAll() { this.allOpen = ! this.allOpen; this.workings().forEach((row) => row.open = this.allOpen) },
+        show(fold) { fold.open = true; this.$nextTick(() => { fold.scrollIntoView({ block: 'start' }); fold.querySelector('summary').focus({ preventScroll: true }) }) },
+    }"
+    {{-- A printed report has every working, whatever is folded on screen. --}}
+    x-on:beforeprint.window="opened = workings().filter((row) => ! row.open); opened.forEach((row) => row.open = true)"
+    x-on:afterprint.window="opened.forEach((row) => row.open = false); opened = []"
+>
+    <x-ui.page-header title="WASREB report" description="How the year scores against WASREB's limits.">
         <x-slot:actions>
             <flux:button icon="arrow-down-tray" wire:click="exportCsv">Export CSV</flux:button>
             @if (\App\Support\ReportXlsx::installed())
@@ -137,8 +149,9 @@ new #[Title('WASREB report')] class extends Component
         </x-slot:actions>
     </x-ui.page-header>
 
-    <div class="flex flex-wrap items-end gap-3">
-        <flux:select wire:model.live="year" label="Financial year" class="w-56">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <label for="wasreb-year" class="text-sm font-medium text-zinc-900">Financial year</label>
+        <flux:select id="wasreb-year" wire:model.live="year" class="w-full sm:w-80">
             @foreach ($years as $option)
                 <flux:select.option :value="$option">{{ \App\Queries\WasrebReport::label($option) }} (July {{ $option }} to June {{ $option + 1 }})</flux:select.option>
             @endforeach
@@ -148,124 +161,157 @@ new #[Title('WASREB report')] class extends Component
 
     @if ($report['notes'] !== [])
         <x-ui.notice variant="warning">
-            <ul class="list-disc space-y-1 pl-5">
-                @foreach ($report['notes'] as $note)
-                    <li>{{ $note }}</li>
-                @endforeach
-            </ul>
+            {{ implode(' ', $report['notes']) }}
         </x-ui.notice>
     @endif
 
-    <section class="space-y-3" aria-labelledby="indicators-heading">
-        <flux:heading level="2" id="indicators-heading" size="lg">Indicators</flux:heading>
-        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
-            <table class="ba-table ba-table-stack w-full text-sm">
-                <caption class="sr-only">WASREB indicators for {{ $report['label'] }}</caption>
-                <thead><tr><th scope="col">Indicator</th><th scope="col" class="text-right">Value</th><th scope="col">WASREB band</th><th scope="col">How it was worked out</th></tr></thead>
-                <tbody>
-                    @foreach ($report['indicators'] as $indicator)
-                        <tr wire:key="indicator-{{ $indicator['key'] }}">
-                            <td data-label="Indicator" class="ba-stack-title align-top">
-                                <span class="font-medium text-zinc-900">{{ $indicator['name'] }}</span>
-                                <span class="block text-xs text-zinc-500">{{ $indicator['cluster'] }}</span>
-                            </td>
-                            <td data-label="Value" class="ba-stack-key whitespace-nowrap text-right align-top font-semibold tabular-nums">
-                                @if ($indicator['value'] !== null)
-                                    {{ $indicator['value'] }}{{ $indicator['unit'] === '%' ? '%' : ' '.$indicator['unit'] }}
-                                @else
-                                    <span class="font-normal text-zinc-500">Not worked out</span>
+    @php
+        $bandColours = ['Good' => 'green', 'Satisfactory' => 'amber', 'Poor' => 'red'];
+        $counts = collect($report['indicators'])->countBy(fn (array $i): string => $i['value'] === null ? 'Not worked out' : ($i['band'] ?? 'No band'));
+        $entered = count($report['figures']);
+        $toEnter = count(\App\Models\WasrebFigure::FIGURES) - $entered;
+    @endphp
+
+    {{-- One row an indicator, so the year reads on one screen with no sideways scroll; its working opens under it. --}}
+    <section class="@container space-y-3" aria-labelledby="indicators-heading">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <flux:heading level="2" id="indicators-heading" size="lg">Indicators</flux:heading>
+            <ul class="flex flex-wrap gap-2" aria-label="How many have each rating">
+                @foreach (['Good', 'Satisfactory', 'Poor', 'No band', 'Not worked out'] as $band)
+                    @if ($counts->has($band))
+                        <li><flux:badge size="sm" :color="$bandColours[$band] ?? 'zinc'">{{ $counts[$band] }} {{ strtolower($band === 'No band' ? 'not ranked' : $band) }}</flux:badge></li>
+                    @endif
+                @endforeach
+            </ul>
+            <div class="flex flex-wrap gap-2 sm:ml-auto">
+                @if ($toEnter > 0)
+                    <flux:button size="sm" icon="pencil-square" x-on:click="show($refs.figures)">Enter {{ $toEnter }} missing {{ $toEnter === 1 ? 'figure' : 'figures' }}</flux:button>
+                @endif
+                <flux:button size="sm" x-on:click="toggleAll()"><span x-text="allOpen ? 'Hide all details' : 'Show all details'">Show all details</span></flux:button>
+            </div>
+        </div>
+        <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+            <div aria-hidden="true" class="hidden grid-cols-[1rem_minmax(0,1.3fr)_10.5rem_7.5rem_minmax(0,1fr)] gap-x-4 border-b border-zinc-200 bg-surface-subtle px-4 py-2 text-xs font-semibold text-zinc-600 @2xl:grid">
+                <span></span><span>Indicator</span><span class="text-right">Value</span><span>Rating</span><span>WASREB's limits</span>
+            </div>
+            @foreach ($report['indicators'] as $indicator)
+                <details wire:key="indicator-{{ $indicator['key'] }}" wire:ignore.self data-working class="group border-b border-zinc-100 last:border-b-0">
+                    <summary class="grid min-h-11 cursor-pointer list-none grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-1.5 hover:bg-surface-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-teal-ink @2xl:grid-cols-[1rem_minmax(0,1.3fr)_10.5rem_7.5rem_minmax(0,1fr)] @2xl:gap-x-4 [&::-webkit-details-marker]:hidden">
+                        <flux:icon name="chevron-right" variant="micro" class="size-4 text-zinc-500 transition-transform group-open:rotate-90" />
+                        <span class="min-w-0">
+                            <span class="block text-sm font-medium text-zinc-900">{{ $indicator['name'] }}</span>
+                        </span>
+                        <span class="text-right">
+                            @if ($indicator['value'] !== null)
+                                <span class="block font-semibold tabular-nums text-zinc-900">{{ $indicator['value'] }}{{ $indicator['unit'] === '%' ? '%' : '' }}</span>
+                                @if ($indicator['unit'] !== '%')
+                                    <span class="block text-xs text-zinc-500">{{ $indicator['unit'] }}</span>
                                 @endif
-                            </td>
-                            <td data-label="WASREB band" class="align-top">
-                                @if ($indicator['band'] !== null)
-                                    <flux:badge size="sm" :color="['Good' => 'green', 'Satisfactory' => 'amber', 'Poor' => 'red'][$indicator['band']]" :icon="$indicator['band'] === 'Good' ? 'check-circle' : 'exclamation-triangle'">{{ $indicator['band'] }}</flux:badge>
-                                @endif
-                                <span class="mt-1 block text-xs text-zinc-500">{{ $indicator['bands'] }}</span>
-                            </td>
-                            <td data-label="How it was worked out" class="whitespace-normal align-top">
-                                <p class="text-zinc-900">{{ $indicator['formula'] }}</p>
-                                <p class="mt-1 text-xs text-zinc-600">From: {{ $indicator['source'] }}</p>
+                            @else
+                                <span class="text-sm text-zinc-500">Not worked out</span>
+                            @endif
+                        </span>
+                        <span class="col-span-2 col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 @2xl:contents">
+                            <span class="empty:hidden @2xl:empty:block">@if ($indicator['band'] !== null)<flux:badge size="sm" :color="$bandColours[$indicator['band']]" :icon="$indicator['band'] === 'Good' ? 'check-circle' : 'exclamation-triangle'">{{ $indicator['band'] }}</flux:badge>@endif</span>
+                            <span class="min-w-0 text-xs text-zinc-600">
                                 @foreach ($indicator['missing'] as $missing)
-                                    <p class="mt-1 text-xs font-medium text-amber-800">{{ $missing }}</p>
+                                    <span class="block font-medium text-amber-800">{{ $missing }}</span>
                                 @endforeach
-                                @foreach ($indicator['notes'] as $note)
-                                    <p class="mt-1 text-xs text-zinc-600">{{ $note }}</p>
-                                @endforeach
-                            </td>
-                        </tr>
-                    @endforeach
-                </tbody>
-            </table>
-        </div>
-    </section>
-
-    <section class="ba-card space-y-4 p-5" aria-labelledby="figures-heading">
-        <div>
-            <flux:heading level="2" id="figures-heading" size="lg">Figures the app does not hold, for {{ $report['label'] }}</flux:heading>
-            <flux:text class="mt-1">Enter them from your records; nothing is guessed. Each change is kept in the activity log. Leave a figure empty and save to remove it.</flux:text>
-        </div>
-        <div class="divide-y divide-zinc-100">
-            @foreach (\App\Models\WasrebFigure::FIGURES as $key => $definition)
-                @php($saved = $report['figures'][$key] ?? null)
-                <form wire:submit="saveFigure('{{ $key }}')" wire:key="figure-{{ $key }}" class="grid grid-cols-[minmax(0,1fr)] gap-3 py-4 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_auto] sm:items-end">
-                    <flux:input wire:model="values.{{ $key }}" :label="$definition['label'].' ('.$definition['unit'].')'" inputmode="decimal" :description="$definition['help']" />
-                    <flux:input wire:model="notes.{{ $key }}" label="Where it comes from (optional)" placeholder="e.g. 2019 census, sub-locations A and B" />
-                    <flux:button type="submit">Save<span class="sr-only"> {{ strtolower($definition['label']) }}</span></flux:button>
-                    <flux:error name="values.{{ $key }}" class="sm:col-span-3" />
-                    <p class="text-xs text-zinc-500 sm:col-span-3">
-                        @if ($saved)
-                            Recorded by {{ $saved->recorder?->name ?? 'a former member of staff' }} on {{ $saved->updated_at->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}.
-                        @else
-                            Not entered for {{ $report['label'] }}.
-                        @endif
-                    </p>
-                </form>
+                                <span class="block">{{ $indicator['bands'] }}</span>
+                            </span>
+                        </span>
+                    </summary>
+                    <div class="space-y-2 border-t border-zinc-100 bg-surface-subtle py-3 pl-11 pr-4 text-sm text-zinc-700 [overflow-wrap:anywhere]">
+                        <p class="text-zinc-900"><span class="font-medium">Worked out:</span> {{ $indicator['formula'] }}</p>
+                        <p><span class="font-medium">From:</span> {{ $indicator['source'] }}</p>
+                        @foreach ($indicator['notes'] as $note)
+                            <p><span class="font-medium">Note:</span> {{ $note }}</p>
+                        @endforeach
+                    </div>
+                </details>
             @endforeach
         </div>
     </section>
 
-    <section class="ba-card space-y-4 p-5" aria-labelledby="categories-heading">
-        <div>
-            <flux:heading level="2" id="categories-heading" size="lg">How each expense counts</flux:heading>
-            <flux:text class="mt-1">Mark which categories are staff costs, and which are not running costs (O&amp;M): assets bought, loan repayments, depreciation or provisions. Applies to every year.</flux:text>
-        </div>
-        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
-            <table class="ba-table ba-table-stack w-full text-sm">
-                <caption class="sr-only">Expense categories and how they count in O&amp;M costs</caption>
-                <thead><tr><th scope="col">Category</th><th scope="col" class="text-right">Spent in the months counted</th><th scope="col">Counts as</th></tr></thead>
-                <tbody>
-                    @forelse ($report['categories'] as $category)
-                        <tr wire:key="category-{{ $category['id'] }}">
-                            <td data-label="Category" class="ba-stack-title font-medium text-zinc-900">{{ $category['name'] }}</td>
-                            <td data-label="Spent in the months counted" class="text-right"><x-ui.money :amount="$category['amount']" /></td>
-                            <td data-label="Counts as">
-                                @if ($category['plant'])
-                                    Running cost (O&amp;M), from the plant log
+    <div class="ba-card divide-y divide-zinc-100">
+        <details x-ref="figures" wire:ignore.self class="group/fold scroll-mt-20" aria-labelledby="figures-heading">
+            <summary class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 [&::-webkit-details-marker]:hidden">
+                <flux:icon name="chevron-right" variant="micro" class="size-4 text-zinc-500 transition-transform group-open/fold:rotate-90" />
+                <flux:heading level="2" id="figures-heading">Figures to enter for {{ $report['label'] }}</flux:heading>
+                <flux:badge size="sm" :color="$toEnter > 0 ? 'amber' : 'green'">{{ $entered }} of {{ count(\App\Models\WasrebFigure::FIGURES) }} entered</flux:badge>
+            </summary>
+            <div class="space-y-4 border-t border-zinc-100 p-5">
+                <flux:text>From your own records. To remove a figure, clear it and save.</flux:text>
+                <div class="divide-y divide-zinc-100">
+                    @foreach (\App\Models\WasrebFigure::FIGURES as $key => $definition)
+                        @php($saved = $report['figures'][$key] ?? null)
+                        <form wire:submit="saveFigure('{{ $key }}')" wire:key="figure-{{ $key }}" class="grid grid-cols-[minmax(0,1fr)] gap-3 py-4 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_auto] sm:items-end">
+                            <flux:input wire:model="values.{{ $key }}" :label="$definition['label'].' ('.$definition['unit'].')'" inputmode="decimal" :description="$definition['help']" />
+                            <flux:input wire:model="notes.{{ $key }}" label="Source (optional)" placeholder="e.g. 2019 census" />
+                            <flux:button type="submit">Save<span class="sr-only"> {{ strtolower($definition['label']) }}</span></flux:button>
+                            <flux:error name="values.{{ $key }}" class="sm:col-span-3" />
+                            <p class="text-xs text-zinc-500 sm:col-span-3">
+                                @if ($saved)
+                                    Recorded by {{ $saved->recorder?->name ?? 'a former member of staff' }} on {{ $saved->updated_at->setTimezone(\App\Support\BusinessDate::timezone())->format('j M Y, H:i') }}.
                                 @else
-                                    <flux:select size="sm" class="w-72 max-w-full" aria-label="How {{ $category['name'] }} counts" wire:model.live="classes.{{ $category['id'] }}">
-                                        <flux:select.option value="">Running cost (O&amp;M)</flux:select.option>
-                                        @foreach (\App\Models\ExpenseCategory::WASREB_CLASSES as $value => $label)
-                                            <flux:select.option :value="$value">{{ $label }}</flux:select.option>
-                                        @endforeach
-                                    </flux:select>
+                                    Not entered for {{ $report['label'] }}.
                                 @endif
-                            </td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="3" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="No expense categories">Add them on Expenses.</x-ui.empty></td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-    </section>
-
-    <section class="space-y-2" aria-labelledby="sources-heading">
-        <flux:heading level="2" id="sources-heading" size="lg">Sources</flux:heading>
-        <flux:text>Definitions, formulas and bands are from WASREB's IMPACT reports, for a provider with under 5,000 connections. Where WASREB's wording is unclear, the indicator says so.</flux:text>
-        <ul class="list-disc space-y-1 pl-5 text-sm text-zinc-700">
-            @foreach (\App\Queries\WasrebReport::SOURCES as $source)
-                <li class="break-words">{{ $source }}</li>
-            @endforeach
-        </ul>
-    </section>
+                            </p>
+                        </form>
+                    @endforeach
+                </div>
+            </div>
+        </details>
+        <details x-ref="categories" wire:ignore.self class="group/fold scroll-mt-20" aria-labelledby="categories-heading">
+            <summary class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 [&::-webkit-details-marker]:hidden">
+                <flux:icon name="chevron-right" variant="micro" class="size-4 text-zinc-500 transition-transform group-open/fold:rotate-90" />
+                <flux:heading level="2" id="categories-heading">Staff and running costs</flux:heading>
+            </summary>
+            <div class="space-y-4 border-t border-zinc-100 p-5">
+                <flux:text>Choose how each expense counts, for every year. Not running costs: assets bought, loans, depreciation and provisions.</flux:text>
+                <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                    <table class="ba-table ba-table-stack w-full text-sm">
+                        <caption class="sr-only">Expense categories and how they count in O&amp;M costs</caption>
+                        <thead><tr><th scope="col">Category</th><th scope="col" class="text-right">Spent</th><th scope="col">Counts as</th></tr></thead>
+                        <tbody>
+                            @forelse ($report['categories'] as $category)
+                                <tr wire:key="category-{{ $category['id'] }}">
+                                    <td class="ba-stack-title font-medium text-zinc-900">{{ $category['name'] }}</td>
+                                    <td data-label="Spent" class="ba-stack-key text-right"><x-ui.money :amount="$category['amount']" /></td>
+                                    <td data-label="Counts as">
+                                        @if ($category['plant'])
+                                            Running cost (O&amp;M)
+                                        @else
+                                            <flux:select size="sm" class="w-full sm:w-52" aria-label="How {{ $category['name'] }} counts" wire:model.live="classes.{{ $category['id'] }}">
+                                                <flux:select.option value="">Running cost (O&amp;M)</flux:select.option>
+                                                @foreach (\App\Models\ExpenseCategory::WASREB_CLASSES as $value => $label)
+                                                    <flux:select.option :value="$value">{{ $label }}</flux:select.option>
+                                                @endforeach
+                                            </flux:select>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="3" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="No expense categories">Add them on Expenses.</x-ui.empty></td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </details>
+        <details x-ref="sources" wire:ignore.self class="group/fold scroll-mt-20" aria-labelledby="sources-heading">
+            <summary class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 [&::-webkit-details-marker]:hidden">
+                <flux:icon name="chevron-right" variant="micro" class="size-4 text-zinc-500 transition-transform group-open/fold:rotate-90" />
+                <flux:heading level="2" id="sources-heading">Sources</flux:heading>
+            </summary>
+            <div class="space-y-4 border-t border-zinc-100 p-5">
+                <flux:text>Formulas and limits are from WASREB's reports, for a provider with under 5,000 connections.</flux:text>
+                <ul class="list-disc space-y-1 pl-5 text-sm text-zinc-700">
+                    @foreach (\App\Queries\WasrebReport::SOURCES as $source)
+                        <li><a href="{{ \Illuminate\Support\Str::after($source, ': ') }}" target="_blank" rel="noopener" class="underline">{{ \Illuminate\Support\Str::before($source, ': ') }}</a></li>
+                    @endforeach
+                </ul>
+            </div>
+        </details>
+    </div>
 </div>
