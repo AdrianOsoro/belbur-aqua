@@ -67,12 +67,14 @@ it('says in the confirmation which meters are not being read this month', functi
 
 it('shows a meter\'s first reading as its starting point, and volumes without a trailing .0', function () {
     $page = Livewire::test('meter-readings.source-readings')
-        ->assertSeeInOrder(['Oct 2026', '2,001 m³', '22,107 cubic metres'])
-        ->assertSeeInOrder(['Jun 2026', 'Starting point', '14,544 cubic metres'])
+        ->assertSeeInOrder(['Oct 2026', '2,001 m³', 'Reading 22,107'])
+        ->assertSeeInOrder(['Jun 2026', 'Starting point', 'Reading 14,544'])
         // Nowhere is the starting point given as water used.
         ->assertDontSee('14,544.0 m³')->assertDontSee('14,544 m³');
     // (The graphs' own tables print every figure to one decimal.)
-    expect(explode('id="source-history"', $page->html())[1])->toContain('2,001 m³')->not->toContain('2,001.0 m³');
+    expect(explode('id="source-history"', $page->html())[1])->toContain('2,001 m³')->not->toContain('2,001.0 m³')
+        // Plain writing in the list: the meter's boxes are for entering a reading.
+        ->not->toContain('meter-register');
 });
 
 it('keeps an optional photo with each reading, served to staff', function () {
