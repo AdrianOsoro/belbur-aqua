@@ -5,7 +5,8 @@
 --}}
 @props(['name', 'title', 'action', 'confirmLabel' => 'Confirm', 'danger' => false])
 
-<flux:modal :name="$name" class="w-full max-w-lg">
+{{-- While it saves, neither Escape nor "Go back" closes it: a refusal would go unseen. --}}
+<flux:modal :name="$name" class="w-full max-w-lg" x-on:cancel="$el.querySelector('[data-confirm-action]')?.disabled && $event.preventDefault()">
     <div class="space-y-5">
         <flux:heading level="2" size="lg">{{ $title }}</flux:heading>
         <div class="space-y-3 text-sm text-zinc-700">{{ $slot }}</div>
@@ -17,9 +18,9 @@
         @endif
         <div class="flex justify-end gap-2">
             <flux:modal.close>
-                <flux:button variant="ghost">Go back</flux:button>
+                <flux:button variant="ghost" wire:loading.attr="disabled" wire:target="{{ $action }}">Go back</flux:button>
             </flux:modal.close>
-            <flux:button :variant="$danger ? 'danger' : 'primary'" wire:click="{{ $action }}" wire:loading.attr="disabled" wire:target="{{ $action }}">
+            <flux:button data-confirm-action :variant="$danger ? 'danger' : 'primary'" wire:click="{{ $action }}" wire:loading.attr="disabled" wire:target="{{ $action }}">
                 {{ $confirmLabel }}
             </flux:button>
         </div>

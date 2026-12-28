@@ -1946,6 +1946,9 @@
     font-weight: 600;
     cursor: pointer;
 }
+/* Computers have Ctrl+K and "/"; phones and tablets need something to press. */
+@media (min-width: 1024px) { .ba-find { display: none; } }
+.ba-amounts-hidden .ba-eye.ba-find { background: var(--color-white); border-color: var(--color-line); color: var(--color-ink); }
 .ba-eye:hover { border-color: var(--color-accent-line); }
 .ba-eye:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .ba-amounts-hidden .ba-eye { background: var(--color-accent-soft); border-color: var(--color-accent-line); color: var(--color-accent-strong); }

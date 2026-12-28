@@ -176,9 +176,9 @@ Sign in as the administrator and add the rest of the staff under **Administratio
 `/etc/nginx/sites-available/belbur-aqua`:
 
 ```nginx
-# The callback URLs carry their secret token in the path: keep them out of the access log.
+# Callbacks, customers' statement links and password links carry a secret in the path: keep them out of the access log.
 map $request_uri $belbur_loggable {
-    ~^/(mpesa|kcb|sms|backups/report)/  0;
+    ~^/(mpesa|kcb|sms|backups/report|s|reset-password)/  0;
     default                         1;
 }
 
@@ -478,7 +478,7 @@ Every notification must carry KCB's signature (`Signature` header, SHA256withRSA
 
 *One payment, two names.* KCB names a payment by its own reference (`FT…`); the statement and the customer's message name it by its M-Pesa code. When the notification carries the code, it is used. When it does not, the statement links the two by its *Bank Reference* column. When nothing links them, a payment of the same amount on about the same day is **held for an administrator, never recorded by itself** (`App\Kcb\SamePayment`). Logic changes here need `tests/Feature/KcbNotificationsTest.php`.
 
-nginx must keep the address out of its access log, as it does for the others: `~^/(mpesa|kcb|sms|backups/report)/  0;` (§5).
+nginx must keep the address out of its access log, as it does for the others: `~^/(mpesa|kcb|sms|backups/report|s|reset-password)/  0;` (§5).
 
 **Through Safaricom (Daraja).** With a Paybill of Belbur's own, the set-up below applies and customers can pay with their customer number as the account:
 
