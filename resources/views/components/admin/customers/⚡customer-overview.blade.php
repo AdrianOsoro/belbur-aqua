@@ -54,6 +54,8 @@ new class extends Component
 };
 ?>
 
+@php $hatched = 'repeating-linear-gradient(45deg, var(--color-amber-400) 0 4px, var(--color-amber-200) 4px 7px)'; @endphp
+
 <div class="space-y-5">
     {{-- Twelve months of water use: estimated months are hatched so they are never mistaken for a real reading. --}}
     <section class="ba-card p-4" aria-labelledby="use-heading">
@@ -62,18 +64,25 @@ new class extends Component
             <p class="text-xs text-zinc-500">
                 @if ($average > 0)Average {{ number_format($average, 1) }} m³ a billed month @else No bills in this period @endif
                 <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm bg-accent"></span> Read</span>
-                <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm bg-amber-400"></span> Estimated</span>
+                <span class="ml-2 inline-flex items-center gap-1"><span class="inline-block size-2.5 rounded-sm" style="background: {{ $hatched }}"></span> Estimated</span>
             </p>
         </div>
-        <ol class="mt-4 grid h-36 grid-cols-12 items-end gap-1.5" aria-label="Cubic metres billed each month">
+        <ol class="mt-4 grid h-36 grid-cols-12 items-end gap-1.5" aria-label="Cubic metres billed each month" x-data="{ tip: null }">
             @foreach ($use as $month)
-                @php $height = $month['consumption'] > 0 ? max(4, round($month['consumption'] / $peak * 100)) : 0; @endphp
+                @php $height = $month['consumption'] > 0 ? round($month['consumption'] / $peak * 100, 2) : 0; @endphp
+                {{-- Every bar is a share of the same height, the room under the number: the tallest used to be squeezed by its own
+                     number, so a month of heavy use looked closer to an ordinary one than it was. --}}
                 {{-- A month with no bill (before the first one, or not read) says so: it showed as "0.0 m³", as if no water was used. --}}
                 @php $useText = $month['billed'] ? \App\Support\Decimal::quantity((string) $month['consumption']).' m³'.($month['estimated'] ? ' (estimated)' : '') : 'no bill'; @endphp
-                <li class="flex h-full flex-col items-center justify-end gap-1" title="{{ $month['month']->format('F Y') }}: {{ $useText }}">
+                <li class="relative flex h-full flex-col items-center justify-end gap-1 rounded-sm hover:bg-surface-muted/80" x-on:mouseenter="tip = {{ $loop->index }}" x-on:mouseleave="tip = null">
+                    <span x-show="tip === {{ $loop->index }}" x-effect="tip === {{ $loop->index }} && window.keepTipOnScreen?.($el)" x-cloak class="pointer-events-none absolute bottom-full z-20 mb-1 w-max rounded-lg border border-line bg-white px-3 py-2 text-xs shadow-lg" style="{{ $loop->index < 6 ? 'left: 0' : 'right: 0' }}" aria-hidden="true">
+                        <span class="block text-zinc-600">{{ $month['month']->format('F Y') }}</span>
+                        <span class="block font-semibold tabular-nums text-zinc-900">{{ $useText }}</span>
+                        @if ($month['billed'] && $average > 0)<span class="block text-zinc-600">{{ str_replace(' than average', ' than the average', \App\Support\ChartScale::change((float) $month['consumption'], (float) $average, 'm3', 'average') ?? '') }}</span>@endif
+                    </span>
                     <span class="text-xs tabular-nums text-zinc-600">{{ $month['consumption'] > 0 ? rtrim(rtrim(number_format($month['consumption'], 1), '0'), '.') : '' }}</span>
-                    <span @class(['w-full rounded-t', 'bg-accent' => $month['billed'] && ! $month['estimated'], 'bg-amber-400' => $month['estimated'], 'bg-surface-muted' => $height === 0, 'opacity-0' => ! $month['billed']])
-                        style="height: {{ $height === 0 ? 2 : $height }}%"></span>
+                    <span @class(['w-full shrink-0 rounded-t', 'bg-accent' => $month['billed'] && ! $month['estimated'], 'bg-surface-muted' => $height === 0, 'opacity-0' => ! $month['billed']])
+                        style="height: max(2px, calc((100% - 1.25rem) * {{ $height / 100 }}));{{ $month['estimated'] ? ' background: '.$hatched : '' }}"></span>
                     <span class="sr-only">{{ $month['month']->format('F Y') }}: {{ $month['billed'] ? \App\Support\Decimal::quantity((string) $month['consumption']).' cubic metres'.($month['estimated'] ? ', estimated' : '') : 'no bill' }}</span>
                 </li>
             @endforeach

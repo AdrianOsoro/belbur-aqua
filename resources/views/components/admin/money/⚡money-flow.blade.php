@@ -3,6 +3,7 @@
 use App\Queries\MoneyFlow;
 use App\Services\PlantLogService;
 use App\Support\BusinessDate;
+use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Title;
@@ -46,19 +47,66 @@ new #[Title('Money flow')] class extends Component
     public function with(MoneyFlow $flow, PlantLogService $plant): array
     {
         $period = $this->period();
-        $running = collect($plant->monthlyCosts(12))->first(fn (array $row): bool => $row['period']->isSameMonth($period));
+        // A year, from its first month with money in or out: empty months before go-live would read as no business.
+        $history = $flow->history($period, 12);
+        $start = 0;
+        while ($start < count($history) - 1 && Decimal::compare($history[$start]['in'], '0') === 0 && Decimal::compare($history[$start]['out'], '0') === 0) {
+            $start++;
+        }
+        $history = array_slice($history, $start);
+        $costs = array_values(array_filter($plant->monthlyCosts(12), fn (array $row): bool => $row['period']->lte($period)));
 
         return array_diff_key($flow->month($period), ['month' => true]) + [
             'period' => $period,
-            'history' => $flow->history($period),
-            'running' => $running,
+            'history' => $history,
+            'spending' => $flow->spendingByKind($period, count($history)),
+            'unitCosts' => $costs,
+            'running' => collect($costs)->first(fn (array $row): bool => $row['period']->isSameMonth($period)),
             'isCurrent' => $period->isSameMonth(BusinessDate::today()),
         ];
     }
 };
 ?>
 
-@php use App\Support\Decimal; @endphp
+@php
+    use App\Support\ChartColours;
+
+    $monthName = $period->format('F');
+    $before = count($history) >= 2 ? $history[count($history) - 2] : null;
+    $beforeName = $before ? $before['month']->format('F') : null;
+    $keptSign = Decimal::compare($kept, '0');
+
+    // The month as a sum: money in, each kind of spending taken away (largest first), what was kept.
+    $spentBefore = collect($spending)->mapWithKeys(fn ($kind) => [$kind['key'] => count($kind['amounts']) >= 2 ? $kind['amounts'][count($kind['amounts']) - 2] : null]);
+    $steps = [[
+        'label' => 'Money in', 'kind' => 'total', 'value' => (float) $totalIn, 'amount' => $totalIn, 'color' => ChartColours::MONEY_IN,
+        'note' => collect($in)->map(fn ($row) => $row['label'].($row['share'] !== null ? ' '.$row['share'] : ''))->implode(' · '),
+        'parts' => array_map(fn ($row) => ['label' => $row['label'].($row['share'] !== null ? ' '.$row['share'] : ''), 'value' => (float) $row['amount']], $in),
+    ]];
+    foreach ($out as $row) {
+        // Against last month only once this one is over: half a month always looks cheaper than a whole one.
+        $was = $isCurrent ? null : ($spentBefore[$row['key']] ?? null);
+        $difference = $was !== null ? Decimal::subtract($row['amount'], $was) : '0';
+        $sign = Decimal::compare($difference, '0');
+        $steps[] = [
+            'label' => $row['label'], 'kind' => 'minus', 'value' => (float) $row['amount'], 'amount' => $row['amount'], 'color' => ChartColours::MONEY_OUT,
+            'share' => MoneyFlow::share($row['amount'], $totalIn), 'href' => route('admin.expenses.index', ['month' => $period->format('Y-m')]),
+            'note' => $was === null ? null : ($sign === 0 ? 'Same as '.$beforeName : (Decimal::compare($was, '0') === 0 ? 'None in '.$beforeName : null)),
+            'change' => $was !== null && $sign !== 0 && Decimal::compare($was, '0') > 0 ? ['amount' => ltrim($difference, '-'), 'word' => $sign > 0 ? 'more' : 'less', 'than' => $beforeName] : null,
+        ];
+    }
+    $steps[] = ['label' => $keptSign < 0 ? 'Short by' : 'Kept', 'kind' => 'left', 'value' => (float) $kept, 'amount' => ltrim($kept, '-'),
+        'color' => $keptSign < 0 ? 'var(--color-danger)' : ChartColours::KEPT, 'share' => $keptShare];
+    // Spent and kept as whole percentages that add up to 100.
+    $keptPercent = $keptShare !== null ? (int) $keptShare : null;
+
+    $labels = array_map(fn ($row) => $row['month']->format('M'), $history);
+    $titles = array_map(fn ($row) => $row['month']->format('F Y'), $history);
+    $keptByMonth = array_map(fn ($row) => Decimal::subtract($row['in'], $row['out']), $history);
+    $monthsShort = count(array_filter($keptByMonth, fn ($amount) => Decimal::compare($amount, '0') < 0));
+    $lastN = count($history) > 1 ? 'last '.count($history).' months' : $period->format('F Y');
+    $unitCosts = array_slice($unitCosts, (int) collect($unitCosts)->search(fn ($row) => $row['perExtracted'] !== null || $row['perBilled'] !== null));
+@endphp
 
 <div class="space-y-8">
     <x-ui.page-header title="Money flow" description="Payments received (less any reversed), what was spent, and what was kept.">
@@ -77,7 +125,6 @@ new #[Title('Money flow')] class extends Component
     <section class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-3" aria-label="{{ $period->format('F Y') }} in short">
         <x-ui.stat size="lg" label="Money in" tone="success" :hint="$isCurrent ? 'This month so far' : $period->format('F Y')"><x-ui.money :amount="$totalIn" whole /></x-ui.stat>
         <x-ui.stat size="lg" label="Money out" :hint="count($out).' '.Str::plural('kind', count($out)).' of spending'"><x-ui.money :amount="$totalOut" whole /></x-ui.stat>
-        @php $keptSign = Decimal::compare($kept, '0'); @endphp
         <x-ui.stat size="lg" :label="$keptSign < 0 ? 'Spent more than came in' : 'Kept'" :tone="$keptSign < 0 ? 'danger' : ($keptSign > 0 ? 'success' : null)"
             :hint="$keptShare !== null ? $keptShare.' of the money in' : null">
             <x-ui.money :amount="ltrim($kept, '-')" whole />
@@ -86,7 +133,13 @@ new #[Title('Money flow')] class extends Component
 
     <section class="rounded-xl border border-line bg-white p-5" aria-labelledby="flow-heading">
         <flux:heading level="2" id="flow-heading" size="lg">Where the money went</flux:heading>
-        <flux:text class="mt-1">Ribbon thickness is the amount; each share is of the money that came in.</flux:text>
+        @if ($out !== [])
+            <x-ui.takeaway :period="$period->format('F Y').($isCurrent ? ' so far' : '')" unit="KES">
+                @if ($keptPercent !== null){{ 100 - $keptPercent }}% of the money that came in was spent and {{ $keptPercent }}% was kept.@else Spending was <x-ui.money :amount="ltrim($kept, '-')" whole /> more than the money that came in.@endif
+                {{ $out[0]['label'] }} cost the most.
+            </x-ui.takeaway>
+            <flux:text class="mt-1">Start at the top with the money that came in; each cost takes its piece away, largest first. Choose a cost to see its expenses.</flux:text>
+        @endif
         @if ($in === [] && $out === [])
             <x-ui.empty class="mt-4" title="Nothing came in or went out in {{ $period->format('F Y') }}.">Payments appear as they are recorded; record money spent on the Expenses page.</x-ui.empty>
         @else
@@ -97,10 +150,17 @@ new #[Title('Money flow')] class extends Component
                     <x-slot:actions><flux:button size="sm" icon="plus" :href="route('admin.expenses.index')" wire:navigate>Record expense</flux:button></x-slot:actions>
                 </x-ui.empty>
             @else
-                <x-chart.money-flow class="mt-4" :in="$in" :out="$out" :kept="$kept" />
+                <x-chart.waterfall class="mt-4" :rows="$steps" share-of="of money in"
+                    :caption="'Money in for '.$period->format('F Y').', each kind of spending taken away from it, and what was '.($keptSign < 0 ? 'missing' : 'kept').'.'" />
             @endif
 
-            <div class="mt-6 grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-2">
+            {{-- The exact amounts, to the cent. Open when there is no graph above to say it. --}}
+            <details class="group mt-4 text-sm" @if ($out === []) open @endif>
+                <summary class="ba-touch-link inline-flex min-h-11 cursor-pointer list-none items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 [&::-webkit-details-marker]:hidden">
+                    <flux:icon name="chevron-right" variant="micro" class="size-4 transition-transform group-open:rotate-90" />
+                    Show as a table
+                </summary>
+            <div class="mt-2 grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-2">
                 <table class="ba-table ba-table-stack w-full text-sm">
                     <caption class="pb-2 text-left font-semibold text-zinc-900">Money in, by how it was paid</caption>
                     <thead><tr><th scope="col">Paid by</th><th scope="col" class="text-right">Amount</th><th scope="col" class="text-right">Share of money in</th></tr></thead>
@@ -124,16 +184,53 @@ new #[Title('Money flow')] class extends Component
                     </tbody>
                 </table>
             </div>
+            </details>
         @endif
     </section>
 
-    <div class="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+    {{-- Month by month: in beside out, and what each month left, over the same months. --}}
+    <div class="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
         <section class="rounded-xl border border-line bg-white p-5" aria-labelledby="history-heading">
-            <flux:heading level="2" id="history-heading" size="lg">In and out, last 6 months</flux:heading>
+            <flux:heading level="2" id="history-heading" size="lg">In and out, {{ $lastN }}</flux:heading>
             <x-ui.from-sheet class="mt-1" :from="$history[0]['month'] ?? null" />
-            <x-chart.mini-columns class="mt-4" :labels="array_map(fn ($row) => $row['month']->format('M'), $history)" :first="array_map(fn ($row) => (float) $row['in'], $history)" :second="array_map(fn ($row) => (float) $row['out'], $history)"
-                :summary="collect($history)->map(fn ($row) => $row['month']->format('F').': '.(Decimal::compare($row['in'], $row['out']) >= 0 ? 'more came in than went out' : 'more went out than came in'))->implode('; ')" first-name="Money in" second-name="Money out" :first-color="\App\Support\ChartColours::MONEY_IN" :second-color="\App\Support\ChartColours::MONEY_OUT" />
+            <x-chart.columns class="mt-4" :labels="$labels" :titles="$titles" unit="kes" compare :partial="$isCurrent" caption="Money in and out by month (KES)" :highlight="count($history) - 1"
+                :series="[
+                    ['name' => 'Money in', 'color' => ChartColours::MONEY_IN, 'values' => array_map(fn ($row) => (float) $row['in'], $history)],
+                    ['name' => 'Money out', 'color' => ChartColours::MONEY_OUT, 'values' => array_map(fn ($row) => (float) $row['out'], $history)],
+                ]" :extra="[['name' => 'Kept', 'unit' => 'kes', 'values' => array_map(fn ($amount) => (float) $amount, $keptByMonth)]]" />
         </section>
+
+        <section class="rounded-xl border border-line bg-white p-5" aria-labelledby="kept-heading">
+            <flux:heading level="2" id="kept-heading" size="lg">What each month left, {{ $lastN }}</flux:heading>
+            <x-ui.takeaway :period="count($history) > 1 ? 'To '.$period->format('F Y') : $period->format('F Y')" unit="KES">
+                @if ($monthsShort === 0)More came in than went out every month.@else Spending was higher than the money in for {{ $monthsShort }} of {{ count($history) }} {{ Str::plural('month', count($history)) }}.@endif
+            </x-ui.takeaway>
+            <x-chart.columns class="mt-4" :labels="$labels" :titles="$titles" unit="kes" :partial="$isCurrent" caption="Money kept by month (KES)" :highlight="count($history) - 1" cap-value
+                :series="[['name' => 'Kept', 'color' => ChartColours::KEPT, 'values' => array_map(fn ($amount) => (float) $amount, $keptByMonth),
+                    'colors' => array_map(fn ($amount) => Decimal::compare($amount, '0') < 0 ? 'var(--color-danger)' : ChartColours::KEPT, $keptByMonth)]]" />
+        </section>
+    </div>
+
+    @if ($spending !== [] && count($history) >= 2)
+        <section class="rounded-xl border border-line bg-white p-5" aria-labelledby="kinds-heading">
+            <flux:heading level="2" id="kinds-heading" size="lg">What each cost usually is, {{ $lastN }}</flux:heading>
+            <flux:text class="mt-1">{{ $period->format('F Y') }}{{ $isCurrent ? ' so far' : '' }} is the last, darker column; the dashed line is the average of the months before it. Each cost has its own scale, so compare a cost with itself, not with its neighbour.</flux:text>
+            <div class="mt-5 grid grid-cols-2 gap-x-6 gap-y-6 lg:grid-cols-3 xl:grid-cols-4">
+                @foreach ($spending as $kind)
+                    @php
+                        $earlier = array_slice($kind['amounts'], 0, -1);
+                        $usual = Decimal::normalize(bcdiv(array_reduce($earlier, fn ($total, $amount) => Decimal::add($total, $amount), '0.00'), (string) count($earlier), 2));
+                    @endphp
+                    <x-chart.trend :label="$kind['label']" :values="array_map(fn ($amount) => (float) $amount, $kind['amounts'])" :titles="$titles" :usual="(float) $usual" :color="ChartColours::MONEY_OUT" :partial="$isCurrent">
+                        <x-ui.money :amount="end($kind['amounts'])" whole />
+                        <x-slot:footer>Average <x-ui.money :amount="$usual" whole /> a month</x-slot:footer>
+                    </x-chart.trend>
+                @endforeach
+            </div>
+            <x-chart.table caption="Spending by kind and month (KES)" :labels="$titles" unit="kes"
+                :series="array_map(fn ($kind) => ['name' => $kind['label'], 'values' => array_map(fn ($amount) => (float) $amount, $kind['amounts'])], $spending)" />
+        </section>
+    @endif
 
         <section class="rounded-xl border border-line bg-white p-5" aria-labelledby="unit-heading">
             <flux:heading level="2" id="unit-heading" size="lg">What a cubic metre costs to run</flux:heading>
@@ -146,7 +243,15 @@ new #[Title('Money flow')] class extends Component
             @else
                 <p class="mt-4 text-sm text-zinc-600">Shows once running costs and the source meter readings for {{ $period->format('F') }} are in.</p>
             @endif
+            {{-- The months already known, even while this one waits for its readings. --}}
+            @if (count($unitCosts) >= 2)
+                <x-chart.line class="mt-4" :height="160" unit="kes_each" compare :partial="$isCurrent" :caption="'Running cost per cubic metre by month (KES)'"
+                    :labels="array_map(fn ($row) => $row['period']->format('M'), $unitCosts)" :titles="array_map(fn ($row) => $row['period']->format('F Y'), $unitCosts)"
+                    :series="[
+                        ['name' => 'Per m³ billed', 'color' => ChartColours::MONEY_OUT, 'values' => array_map(fn ($row) => $row['perBilled'] === null ? null : (float) $row['perBilled'], $unitCosts)],
+                        ['name' => 'Per m³ pumped', 'color' => ChartColours::PUMPED, 'values' => array_map(fn ($row) => $row['perExtracted'] === null ? null : (float) $row['perExtracted'], $unitCosts)],
+                    ]" />
+            @endif
             <a href="{{ route('admin.plant.index') }}" wire:navigate class="ba-touch-link mt-3 inline-flex text-sm font-medium text-accent hover:underline">Plant log, month by month</a>
         </section>
-    </div>
 </div>

@@ -21,4 +21,7 @@ final class ChartColours
 
     /** What was kept after expenses. */
     public const KEPT = '#0f766e';
+
+    /** Per cubic metre pumped: the blue that water from the borehole has on Water statistics. */
+    public const PUMPED = '#2a78d6';
 }

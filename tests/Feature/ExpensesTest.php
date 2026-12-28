@@ -139,7 +139,7 @@ it('sets money in by method against money out by category for a month', function
 
     $this->get(route('admin.money-flow', ['month' => '2026-11']))->assertOk()
         ->assertSeeInOrder(['Money in', 'KES 6,000', 'Money out', 'KES 2,500', 'Kept', 'KES 3,500'])
-        ->assertSee('This month');
+        ->assertSee('42% of the money that came in was spent and 58% was kept.');
     $this->get(route('admin.money-flow.print', '2026-11'))->assertOk()
         ->assertSeeInOrder(['Money flow', 'November 2026', 'M-Pesa', 'KES 5,000.00', 'Cash', 'KES 1,000.00', 'Total in', 'KES 6,000.00', 'Electricity', 'KES 2,500.00']);
     $this->get(route('admin.money-flow.print', '2026-13'))->assertNotFound();
@@ -151,13 +151,13 @@ it('says all the money was kept, instead of drawing the flow, when nothing was s
 
     $this->get(route('admin.money-flow', ['month' => '2026-11']))->assertOk()
         ->assertSee('No expenses recorded for November 2026, so all the money that came in was kept.')
-        ->assertDontSee('Money in by how it was paid, flowing out to')
+        ->assertDontSee('each kind of spending taken away from it')
         ->assertSeeInOrder(['Money in, by how it was paid', 'M-Pesa', 'KES 3,000.00']);
 
     // With spending, the flow is drawn again.
     $this->expenses->record(Carbon::parse('2026-11-18'), $this->electricity->id, '500', 'CASH', [], $this->admin);
     $this->get(route('admin.money-flow', ['month' => '2026-11']))->assertOk()
-        ->assertSee('Money in by how it was paid, flowing out to')
+        ->assertSee('Money in for November 2026, each kind of spending taken away from it, and what was kept.')
         ->assertDontSee('No expenses recorded for November 2026');
 });
 

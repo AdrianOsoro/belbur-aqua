@@ -123,4 +123,38 @@ final class MoneyFlow
 
         return $rows;
     }
+
+    /**
+     * What each kind of spending cost, month by month, for the $months months ending with $last: the kinds with
+     * spending in that time, the most expensive over the whole time first. A month without any is "0.00".
+     *
+     * @return list<array{key: string, label: string, amounts: list<string>}>
+     */
+    public function spendingByKind(CarbonImmutable $last, int $months = 12): array
+    {
+        $last = $last->startOfMonth();
+        $first = $last->subMonths($months - 1);
+        $rows = DB::table('expenses')->join('expense_categories', 'expense_categories.id', '=', 'expenses.expense_category_id')
+            ->whereNull('expenses.cancelled_at')
+            ->where('expenses.spent_on', '>=', $first->toDateString())->where('expenses.spent_on', '<', $last->addMonth()->toDateString())
+            ->groupBy('expense_categories.id', 'expense_categories.name')->groupByRaw("date_trunc('month', expenses.spent_on)::date")
+            ->selectRaw("expense_categories.id, expense_categories.name, date_trunc('month', expenses.spent_on)::date AS month, SUM(expenses.amount) AS amount")
+            ->orderBy('expense_categories.name')->get();
+
+        $kinds = [];
+        $totals = [];
+        foreach ($rows->groupBy('id') as $id => $spent) {
+            $byMonth = $spent->mapWithKeys(fn ($row): array => [CarbonImmutable::parse($row->month)->format('Y-m') => Decimal::normalize((string) $row->amount)]);
+            $amounts = [];
+            for ($slot = $first; $slot->lte($last); $slot = $slot->addMonth()) {
+                $amounts[] = $byMonth[$slot->format('Y-m')] ?? '0.00';
+            }
+            $key = 'category-'.$id;
+            $kinds[] = ['key' => $key, 'label' => (string) $spent->firstOrFail()->name, 'amounts' => $amounts];
+            $totals[$key] = array_reduce($amounts, fn (string $total, string $amount): string => Decimal::add($total, $amount), '0.00');
+        }
+        usort($kinds, fn (array $a, array $b): int => Decimal::compare($totals[$b['key']], $totals[$a['key']]));
+
+        return $kinds;
+    }
 }
