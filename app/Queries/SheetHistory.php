@@ -38,6 +38,16 @@ final class SheetHistory
         return self::bills()->whereNotNull('h.connection_id')->where('h.consumption', '>=', 0)->where('h.total_charges', '>=', 0);
     }
 
+    /**
+     * The readings behind the Sheet's bills, for the meter now on each connection (as i): not those of a meter it
+     * replaced. They are dated by the bill, a day or so after the reading.
+     */
+    public static function readings(): Builder
+    {
+        return self::bills()->join('meter_installations as i', 'i.connection_id', '=', 'h.connection_id')->whereNull('i.removed_at')
+            ->whereNotNull('h.current_reading')->whereRaw("h.billing_period >= DATE_TRUNC('month', ".MeterHealth::SINCE.'::timestamp)');
+    }
+
     /** Whether a chart starting in this month shows any of the Sheet's months. */
     public static function reaches(CarbonImmutable $from): bool
     {
