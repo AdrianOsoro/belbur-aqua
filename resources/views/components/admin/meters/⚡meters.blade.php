@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Meter;
+use App\Queries\MeterHealth;
 use App\Services\MeterStockService;
 use App\Services\WorkOrderService;
 use Flux\Flux;
@@ -122,7 +123,8 @@ new #[Title('Meters')] class extends Component
     {
         $current = DB::table('meter_installations as i')->whereNull('i.removed_at')
             ->join('connections as c', 'c.id', '=', 'i.connection_id')->join('customers as cu', 'cu.id', '=', 'c.customer_id')
-            ->select('i.meter_id', 'i.id as installation_id', 'i.installed_at', 'c.connection_number', 'c.zone', 'c.status as connection_status', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number');
+            ->select('i.meter_id', 'i.id as installation_id', 'i.installed_at', 'c.connection_number', 'c.zone', 'c.status as connection_status', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
+            ->selectRaw(MeterHealth::SINCE.' AS since');
         $lastReading = DB::table('meter_readings as r')->join('meter_installations as ri', 'ri.id', '=', 'r.meter_installation_id')
             ->selectRaw('DISTINCT ON (ri.meter_id) ri.meter_id, r.reading_value, r.reading_date, r.is_estimated')
             ->orderBy('ri.meter_id')->orderByDesc('r.reading_date')->orderByDesc('r.id');
@@ -139,8 +141,9 @@ new #[Title('Meters')] class extends Component
                     ->orWhere('cur.customer_number', 'ilike', $like)->orWhere('cur.connection_number', 'ilike', $like)->orWhere('cur.zone', 'ilike', $like));
             })
             ->select('m.id', 'm.meter_number', 'm.status', 'm.notes', 'cur.installation_id', 'cur.connection_number', 'cur.zone', 'cur.connection_status', 'cur.customer_id', 'cur.customer_name',
-                'lr.reading_value', 'lr.reading_date', 'lr.is_estimated', 'fu.first_installed', 'fu.installs')
-            ->when($this->sort === 'oldest', fn ($q) => $q->orderByRaw('fu.first_installed NULLS LAST'), fn ($q) => $q->orderBy($this->sort === 'zone' ? 'cur.zone' : 'm.meter_number'))
+                'lr.reading_value', 'lr.reading_date', 'lr.is_estimated', 'fu.installs')
+            ->selectRaw('COALESCE(cur.since, fu.first_installed) AS in_use_since')
+            ->when($this->sort === 'oldest', fn ($q) => $q->orderByRaw('COALESCE(cur.since, fu.first_installed) NULLS LAST'), fn ($q) => $q->orderBy($this->sort === 'zone' ? 'cur.zone' : 'm.meter_number'))
             ->orderBy('m.meter_number');
         $meters = \App\Support\Paging::within($this, fn () => (clone $meters)->paginate(25));
 
@@ -216,9 +219,9 @@ new #[Title('Meters')] class extends Component
                             @endif
                         </td>
                         <td data-label="In service since" class="sm:max-md:hidden">
-                            @if ($meter->first_installed)
-                                {{ \Carbon\CarbonImmutable::parse($meter->first_installed)->format('M Y') }}
-                                <span class="block text-xs text-zinc-500">{{ number_format(\Carbon\CarbonImmutable::parse($meter->first_installed)->floatDiffInYears($today), 1) }} years @if ($meter->installs > 1) · {{ $meter->installs }} installs @endif</span>
+                            @if ($meter->in_use_since)
+                                {{ \Carbon\CarbonImmutable::parse($meter->in_use_since)->format('M Y') }}
+                                <span class="block text-xs text-zinc-500">{{ number_format(\Carbon\CarbonImmutable::parse($meter->in_use_since)->floatDiffInYears($today), 1) }} years @if ($meter->installs > 1) · {{ $meter->installs }} installs @endif</span>
                             @else — @endif
                         </td>
                         <td data-label="Last reading">

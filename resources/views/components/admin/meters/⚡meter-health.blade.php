@@ -1,10 +1,12 @@
 <?php
 
-use App\Services\MeterHealthService;
+use App\Queries\MeterHealth;
 use App\Support\BusinessDate;
 use App\Support\Csv;
-use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
+use App\Support\MeterInUse;
+use App\Support\Paging;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -13,18 +15,27 @@ use Livewire\WithPagination;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /*
- * The meters to replace first, for the yearly meter budget: meter-health's score for every installed meter
- * (0–100, higher means replace sooner) with its reasons, refreshed nightly by meters:health. Reads only.
+ * How the meters are doing: their age and where they are, how much water each measures, and the ones that may
+ * have a fault. Age is shown, never a reason to replace one. Reads only (App\Queries\MeterHealth).
  */
-new #[Title('Meters to replace first')] class extends Component
+new #[Title('Meter health')] class extends Component
 {
     use WithPagination;
 
+    public const ORDERS = ['number' => 'Meter number', 'oldest' => 'Oldest first', 'most' => 'Most water a month', 'least' => 'Least water a month', 'total' => 'Most water in total'];
+
     #[Url]
-    public string $band = '';
+    public string $search = '';
 
     #[Url]
     public string $zone = '';
+
+    #[Url]
+    public string $order = 'oldest';
+
+    /** Only meters that may have a fault. */
+    #[Url]
+    public bool $faults = false;
 
     public function boot(): void
     {
@@ -33,180 +44,224 @@ new #[Title('Meters to replace first')] class extends Component
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['band', 'zone'], true)) {
+        if (in_array($property, ['search', 'zone', 'order', 'faults'], true)) {
             $this->resetPage();
         }
     }
 
-    /** @return \Illuminate\Database\Query\Builder the scores with each meter's number and connection, best first */
-    private function scores(): \Illuminate\Database\Query\Builder
+    /** "See all" on a card: the full list below, in that card's order. */
+    public function seeAll(string $order, bool $faults = false): void
     {
-        return DB::table('meter_health_scores as s')
-            ->join('meters as m', 'm.id', '=', 's.meter_id')
-            ->join('connections as c', 'c.id', '=', 's.connection_id')
-            ->join('meter_installations as i', 'i.id', '=', 's.meter_installation_id')
-            ->when(array_key_exists($this->band, MeterHealthService::BANDS), fn ($q) => $q->where('s.band', $this->band))
-            ->when($this->zone !== '', fn ($q) => $this->zone === '-' ? $q->whereNull('s.zone') : $q->where('s.zone', $this->zone))
-            ->select('s.*', 'm.meter_number', 'c.connection_number', 'c.customer_id')
-            ->selectRaw('(SELECT MIN(f.installed_at) FROM meter_installations f WHERE f.meter_id = s.meter_id) AS first_seen')
-            ->orderBy('s.rank');
+        $this->reset('search', 'zone');
+        $this->order = array_key_exists($order, self::ORDERS) ? $order : 'oldest';
+        $this->faults = $faults;
+        $this->resetPage();
     }
 
-    /** The whole list (as filtered) as a spreadsheet, for the budget. Meter and connection numbers, no names. */
-    public function download(): StreamedResponse
+    /**
+     * @param  Collection<int, MeterInUse>  $meters
+     * @return Collection<int, MeterInUse>
+     */
+    private static function ordered(Collection $meters, string $order): Collection
     {
-        $scores = $this->scores();
+        return match ($order) {
+            'number' => $meters->values(),
+            'most' => $meters->sortByDesc(fn (MeterInUse $m): float => $m->average ?? -1.0)->values(),
+            // No bills yet is not "uses nothing": those go last.
+            'least' => $meters->sortBy(fn (MeterInUse $m): float => $m->average ?? INF)->values(),
+            'total' => $meters->sortByDesc('measured')->values(),
+            default => $meters->sortBy(fn (MeterInUse $m): string => $m->since->toDateString())->values(),
+        };
+    }
 
-        return Csv::download('meters-to-replace-first-'.BusinessDate::today()->toDateString().'.csv', function ($out) use ($scores): void {
-            Csv::row($out, ['rank', 'meter', 'connection', 'zone', 'score', 'band', 'in_service_since', 'age_years', 'months_of_bills', 'reasons']);
-            foreach ($scores->lazy(500) as $row) {
-                /** @var \stdClass $row */
-                $reasons = json_decode((string) $row->reasons, true) ?: [];
-                Csv::row($out, [
-                    $row->rank, $row->meter_number, $row->connection_number, $row->zone ?? '', $row->score, MeterHealthService::BANDS[$row->band] ?? $row->band,
-                    $row->first_seen ? substr((string) $row->first_seen, 0, 10) : '', $row->age_years, $row->months_of_bills,
-                    implode(' | ', array_map(fn (array $r): string => '+'.$r['points'].' '.$r['detail'], $reasons)),
-                ]);
+    /**
+     * @param  Collection<int, MeterInUse>  $meters
+     * @return Collection<int, MeterInUse> the list as filtered and ordered on the page
+     */
+    private function listed(Collection $meters): Collection
+    {
+        $search = mb_strtolower(trim($this->search));
+
+        return self::ordered($meters
+            ->when($this->faults, fn (Collection $all) => $all->filter(fn (MeterInUse $m): bool => $m->signs !== []))
+            ->when($this->zone !== '', fn (Collection $all) => $all->filter(fn (MeterInUse $m): bool => ($m->zone ?? '-') === $this->zone))
+            ->when($search !== '', fn (Collection $all) => $all->filter(fn (MeterInUse $m): bool => str_contains(mb_strtolower($m->meter_number.' '.$m->customer_name.' '.$m->connection_number), $search))), $this->order);
+    }
+
+    /** The list as shown, as a spreadsheet. Meter and connection numbers, no names. */
+    public function download(MeterHealth $health): StreamedResponse
+    {
+        $meters = $this->listed($health->meters());
+
+        return Csv::download('meter-health-'.BusinessDate::today()->toDateString().'.csv', function ($out) use ($meters): void {
+            Csv::row($out, ['meter', 'connection', 'zone', 'in_use_since', 'age_years', 'm3_measured_in_total', 'm3_a_month', 'months_of_bills', 'signs_of_a_fault']);
+            foreach ($meters as $m) {
+                Csv::row($out, [$m->meter_number, $m->connection_number, $m->zone ?? '', $m->since->toDateString(), number_format($m->years, 1, '.', ''),
+                    number_format($m->measured, 1, '.', ''), $m->average === null ? '' : number_format($m->average, 1, '.', ''), $m->months, implode(' | ', $m->signs)]);
             }
         });
     }
 
     /** @return array<string, mixed> */
-    public function with(MeterHealthService $health): array
+    public function with(MeterHealth $health): array
     {
-        $all = DB::table('meter_health_scores');
-        $history = (clone $all)->selectRaw('COUNT(*) AS meters, MAX(assessed_at) AS assessed_at, MIN(history_from) AS first_month, MAX(history_to) AS latest_month,
-            PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY months_of_bills) AS median_months,
-            COUNT(*) FILTER (WHERE months_of_bills < 3) AS under_three, COUNT(*) FILTER (WHERE months_of_bills >= 6) AS six_or_more')->first();
-        $zones = (clone $all)->groupBy('zone')->orderByRaw('zone NULLS LAST')
-            ->selectRaw("zone, COUNT(*) AS meters, COUNT(*) FILTER (WHERE band = 'replace_first') AS replace_first,
-                COUNT(*) FILTER (WHERE band = 'plan') AS plan, COUNT(*) FILTER (WHERE band = 'watch') AS watch, ROUND(AVG(age_years), 1) AS average_age")->get();
+        $meters = $health->meters();
+        $used = $meters->filter(fn (MeterInUse $m): bool => $m->average !== null);
+        $active = $used->filter(fn (MeterInUse $m): bool => $m->active);
+        $listed = $this->listed($meters);
 
         return [
-            'installed' => $health->installed(),
-            'history' => $history,
-            'counts' => (clone $all)->groupBy('band')->selectRaw('band, COUNT(*) AS n')->pluck('n', 'band')->map(fn ($n) => (int) $n)->all(),
-            'zones' => $zones,
-            'meters' => \App\Support\Paging::within($this, fn () => $this->scores()->paginate(50)),
+            'all' => $meters,
+            'monthTitles' => array_map(fn ($month): string => $month->format('F Y'), $health->months()),
+            'ages' => MeterHealth::ages($meters),
+            'typicalAge' => (float) $meters->median('years'),
+            'typicalUse' => $active->isEmpty() ? null : (float) $active->median('average'),
+            'faulty' => $meters->filter(fn (MeterInUse $m): bool => $m->signs !== [])->values(),
+            'zones' => $meters->groupBy(fn (MeterInUse $m): string => $m->zone ?? '-')->map(fn (Collection $in, string $zone): array => [
+                'key' => $zone, 'name' => $zone === '-' ? 'No zone' : $zone, 'meters' => $in->count(), 'age' => (float) $in->avg('years'),
+                'use' => $in->avg('average'), 'faults' => $in->filter(fn (MeterInUse $m): bool => $m->signs !== [])->count(),
+            ])->sortByDesc('meters')->values(),
+            'cards' => [
+                ['order' => 'oldest', 'title' => 'Oldest meters', 'text' => 'Longest in use', 'rows' => self::ordered($meters, 'oldest')->take(5), 'value' => fn (MeterInUse $m): float => $m->years,
+                    'shown' => fn (MeterInUse $m): string => MeterHealth::age($m->years), 'note' => fn (MeterInUse $m): string => 'Since '.$m->since->format('M Y')],
+                ['order' => 'most', 'title' => 'Busiest meters', 'text' => 'Most water a month', 'rows' => self::ordered($active, 'most')->take(5), 'value' => fn (MeterInUse $m): float => $m->average,
+                    'shown' => fn (MeterInUse $m): string => number_format($m->average, 1).' m³', 'note' => fn (MeterInUse $m): string => number_format($m->measured).' m³ in total'],
+                ['order' => 'least', 'title' => 'Least used meters', 'text' => 'Least water a month. Full bar: typical use', 'rows' => self::ordered($active, 'least')->take(5), 'value' => fn (MeterInUse $m): float => $m->average,
+                    'shown' => fn (MeterInUse $m): string => number_format($m->average, 1).' m³', 'note' => fn (MeterInUse $m): string => number_format($m->measured).' m³ in total'],
+            ],
+            'meters' => Paging::within($this, fn () => new LengthAwarePaginator($listed->forPage($this->getPage(), 25)->values(), $listed->count(), 25, $this->getPage(), ['path' => route('admin.meters.health')])),
         ];
     }
 };
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Meters to replace first" description="Each meter scored from 0 to 100 on its age, faults and readings. Higher: replace sooner. Updated each night.">
-        @if ((int) ($history->meters ?? 0) > 0)
+    <x-ui.page-header title="Meter health" description="How old the meters are, where they are, how much water they measure, and which may have a fault.">
+        @if ($all->isNotEmpty())
             <x-slot:actions>
                 <flux:button size="sm" icon="arrow-down-tray" wire:click="download">Download CSV</flux:button>
             </x-slot:actions>
         @endif
     </x-ui.page-header>
 
-    @if ((int) ($history->meters ?? 0) === 0)
-        @if ($installed)
-            <x-ui.notice variant="info">No scores yet: they are worked out each night (or run <code>php artisan meters:health</code>).</x-ui.notice>
-        @else
-            <x-ui.notice variant="info">meter-health is not installed, so no meters are scored. See DEPLOYMENT.md, Rust tools.</x-ui.notice>
-        @endif
+    @if ($all->isEmpty())
+        <x-ui.empty title="No meters on connections yet">Add meters on the Meters page, then connect customers.</x-ui.empty>
     @else
-        @php
-            $firstMonth = $history->first_month ? CarbonImmutable::parse($history->first_month) : null;
-            $latestMonth = $history->latest_month ? CarbonImmutable::parse($history->latest_month) : null;
-            $median = (float) $history->median_months;
-        @endphp
-        <x-ui.notice variant="info">
-            Scores from {{ CarbonImmutable::parse($history->assessed_at)->setTimezone(BusinessDate::timezone())->format('j M Y, H:i') }}.
-            They rest on {{ rtrim(rtrim(number_format($median, 1), '0'), '.') }} {{ Str::plural('month', (int) ceil($median)) }} of bills for the typical meter
-            @if ($firstMonth && $latestMonth) ({{ $firstMonth->format('F Y') }} to {{ $latestMonth->format('F Y') }}) @endif;
-            {{ number_format((int) $history->under_three) }} {{ (int) $history->under_three === 1 ? 'meter has' : 'meters have' }} fewer than 3 months, too few to compare month with month.
-            Comparisons with the zone count fully from 6 months of readings ({{ number_format((int) $history->six_or_more) }} {{ (int) $history->six_or_more === 1 ? 'meter has' : 'meters have' }} that many), so expect scores to firm up as months are added.
-            Age counts from the earliest date the app has for a meter: for meters brought in at go-live that may be the connection's date.
-        </x-ui.notice>
+        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <x-ui.stat label="Meters in use">{{ number_format($all->count()) }}</x-ui.stat>
+            <x-ui.stat label="Typical age" hint="Half are older, half newer">{{ MeterHealth::age($typicalAge) }}</x-ui.stat>
+            <x-ui.stat label="Typical use" hint="A month, last {{ MeterHealth::MONTHS }} months">{{ $typicalUse === null ? '—' : number_format($typicalUse, 1).' m³' }}</x-ui.stat>
+            <x-ui.stat label="May have a fault" :tone="$faulty->isEmpty() ? 'success' : 'warning'" :highlight="$faulty->isNotEmpty()" :hint="$faulty->isEmpty() ? 'No signs found' : 'Worth a visit'">{{ number_format($faulty->count()) }}</x-ui.stat>
+        </div>
 
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            <x-ui.stat label="All meters scored" :pressed="$band === ''" wire:click="$set('band', '')">{{ number_format(array_sum($counts)) }}</x-ui.stat>
-            @foreach (MeterHealthService::BANDS as $value => $label)
-                <x-ui.stat :label="$label" :pressed="$band === $value" wire:click="$set('band', '{{ $value }}')"
-                    :tone="$value === 'replace_first' && ($counts[$value] ?? 0) > 0 ? 'danger' : ($value === 'plan' && ($counts[$value] ?? 0) > 0 ? 'warning' : null)">{{ number_format($counts[$value] ?? 0) }}</x-ui.stat>
+        @if ($faulty->isNotEmpty())
+            <section class="ba-card p-5" aria-labelledby="faults-heading">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 id="faults-heading" class="text-base font-semibold text-ink">May have a fault</h2>
+                    @if ($faulty->count() > 6)
+                        <flux:button size="sm" variant="ghost" wire:click="seeAll('oldest', true)" x-on:click="document.getElementById('all-meters').scrollIntoView({ behavior: 'smooth' })">See all {{ number_format($faulty->count()) }}</flux:button>
+                    @endif
+                </div>
+                <ul class="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    @foreach ($faulty->take(6) as $m)
+                        <li class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" wire:key="fault-{{ $m->installation_id }}">
+                            <p class="flex flex-wrap items-baseline justify-between gap-x-3">
+                                <a class="font-semibold text-accent-strong hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $m->customer_id]) }}" wire:navigate>{{ $m->customer_name }}</a>
+                                <span class="text-xs text-zinc-600">{{ $m->meter_number }}@if ($m->zone) · {{ $m->zone }}@endif</span>
+                            </p>
+                            @foreach ($m->signs as $sign)<p class="mt-1 text-zinc-700">{{ $sign }}</p>@endforeach
+                        </li>
+                    @endforeach
+                </ul>
+            </section>
+        @endif
+
+        <div class="grid gap-5 lg:grid-cols-2">
+            <section class="ba-card min-w-0 p-5" aria-labelledby="ages-heading">
+                <h2 id="ages-heading" class="mb-4 text-base font-semibold text-ink">Age of meters</h2>
+                <x-chart.columns :labels="array_map(fn ($age) => str_replace(['Under ', 'Over ', ' months', ' years'], ['<', '>', 'm', 'y'], $age), array_keys($ages))" :titles="array_keys($ages)" unit="count" label-heading="Age" caption="Meters by age" all-values
+                    :series="[['name' => 'Meters', 'color' => 'var(--color-accent)', 'values' => array_values($ages)]]" />
+            </section>
+
+            <section class="ba-card min-w-0 p-5" aria-labelledby="zones-heading">
+                <h2 id="zones-heading" class="mb-4 text-base font-semibold text-ink">Where they are</h2>
+                <x-chart.bars unit="count" color="var(--color-accent)" caption="Meters by zone" name="Meters" label-heading="Zone"
+                    :rows="$zones->map(fn ($z) => ['label' => $z['name'], 'value' => $z['meters'], 'note' => 'About '.mb_strtolower(MeterHealth::age($z['age'])).' old'.($z['use'] === null ? '' : ', '.number_format($z['use'], 1).' m³ a month')])->all()" />
+            </section>
+        </div>
+
+        <div class="grid gap-5 lg:grid-cols-3">
+            @foreach ($cards as $card)
+                {{-- The least used are drawn against typical use, or the smallest would look like full bars. --}}
+                @php($peak = max(0.0001, (float) $card['rows']->max($card['value']), $card['order'] === 'least' ? (float) $typicalUse : 0.0))
+                <section class="ba-card flex min-w-0 flex-col p-5" aria-labelledby="card-{{ $card['order'] }}" wire:key="card-{{ $card['order'] }}">
+                    <h2 id="card-{{ $card['order'] }}" class="text-base font-semibold text-ink">{{ $card['title'] }}</h2>
+                    <p class="text-xs text-zinc-500">{{ $card['text'] }}</p>
+                    @if ($card['rows']->isEmpty())
+                        <p class="mt-4 text-sm text-zinc-500">No bills yet.</p>
+                    @else
+                        <ol class="mt-4 flex-1 space-y-3">
+                            @foreach ($card['rows'] as $m)
+                                <li class="text-sm">
+                                    <div class="flex items-baseline justify-between gap-3">
+                                        <a class="min-w-0 truncate text-accent hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $m->customer_id]) }}" wire:navigate>{{ $m->customer_name }}</a>
+                                        <span class="shrink-0 font-semibold tabular-nums text-zinc-900">{{ $card['shown']($m) }}</span>
+                                    </div>
+                                    <div class="mt-1 h-1.5 rounded-full bg-surface-muted" aria-hidden="true"><div class="h-full rounded-full bg-accent" style="width: {{ round($card['value']($m) / $peak * 100, 1) }}%"></div></div>
+                                    <div class="mt-1 flex justify-between gap-3 text-xs text-zinc-500"><span class="min-w-0 truncate">{{ $m->meter_number }}@if ($m->zone) · {{ $m->zone }}@endif</span><span class="shrink-0">{{ $card['note']($m) }}</span></div>
+                                </li>
+                            @endforeach
+                        </ol>
+                        <div class="mt-4"><flux:button size="sm" wire:click="seeAll('{{ $card['order'] }}')" x-on:click="document.getElementById('all-meters').scrollIntoView({ behavior: 'smooth' })">See all <span class="sr-only">{{ mb_strtolower($card['title']) }}</span></flux:button></div>
+                    @endif
+                </section>
             @endforeach
         </div>
 
-        <section class="space-y-3">
-            <flux:heading size="lg" level="2">By zone</flux:heading>
-            <div class="ba-tablewrap rounded-xl border border-line bg-white">
-                <table class="ba-table ba-table-stack">
-                    <caption class="sr-only">Meters to replace by zone</caption>
-                    <thead><tr><th scope="col">Zone</th><th scope="col">Meters</th><th scope="col">Replace first</th><th scope="col">Plan to replace</th><th scope="col">Keep an eye on</th><th scope="col">Average age</th></tr></thead>
-                    <tbody>
-                        @foreach ($zones as $z)
-                            <tr wire:key="zone-{{ $z->zone ?? 'none' }}">
-                                <td data-label="Zone"><button type="button" class="text-accent hover:underline" wire:click="$set('zone', @js($z->zone ?? '-'))">{{ $z->zone ?? 'No zone' }}</button></td>
-                                <td data-label="Meters">{{ number_format((int) $z->meters) }}</td>
-                                <td data-label="Replace first">{{ number_format((int) $z->replace_first) }}</td>
-                                <td data-label="Plan to replace">{{ number_format((int) $z->plan) }}</td>
-                                <td data-label="Keep an eye on">{{ number_format((int) $z->watch) }}</td>
-                                <td data-label="Average age">{{ $z->average_age }} years</td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-        </section>
-
-        <section class="space-y-3">
-            <div class="flex flex-wrap items-end justify-between gap-3">
-                <flux:heading size="lg" level="2">Highest score first</flux:heading>
-                <flux:select wire:model.live="zone" label="Zone" size="sm" class="w-44">
+        <section id="all-meters" class="scroll-mt-24 space-y-3" aria-labelledby="list-heading">
+            <flux:heading size="lg" level="2" id="list-heading">All meters</flux:heading>
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_11rem_13rem_12rem]">
+                <flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Meter or customer" />
+                <flux:select wire:model.live="zone" label="Zone">
                     <flux:select.option value="">All zones</flux:select.option>
-                    @foreach ($zones as $z)
-                        <flux:select.option :value="$z->zone ?? '-'">{{ $z->zone ?? 'No zone' }}</flux:select.option>
-                    @endforeach
+                    @foreach ($zones as $z)<flux:select.option :value="$z['key']">{{ $z['name'] }}</flux:select.option>@endforeach
                 </flux:select>
+                <flux:select wire:model.live="order" label="Order">
+                    @foreach ($this::ORDERS as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
+                </flux:select>
+                <div class="flex items-end pb-2"><flux:checkbox wire:model.live="faults" label="May have a fault" /></div>
             </div>
             <div class="ba-tablewrap rounded-xl border border-line bg-white">
                 <table class="ba-table ba-table-stack">
-                    <caption class="sr-only">Meters, highest score first</caption>
-                    <thead><tr><th scope="col">Rank</th><th scope="col">Meter</th><th scope="col">Score</th><th scope="col">In service since</th><th scope="col">History</th><th scope="col">Why</th></tr></thead>
+                    <caption class="sr-only">Meters in use</caption>
+                    <thead><tr><th scope="col">Meter</th><th scope="col">Age</th><th scope="col">Water in total</th><th scope="col">A month</th><th scope="col">Last {{ MeterHealth::MONTHS }} months</th></tr></thead>
                     <tbody>
-                        @forelse ($meters as $meter)
-                            @php($reasons = json_decode((string) $meter->reasons, true) ?: [])
-                            <tr wire:key="health-{{ $meter->id }}">
-                                <td data-label="Rank">{{ $meter->rank }}</td>
-                                <td data-label="Meter" class="font-medium">
-                                    {{ $meter->meter_number }}
-                                    <span class="block text-xs font-normal text-zinc-500">
-                                        <a class="text-accent hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $meter->customer_id, 'tab' => 'connections']) }}" wire:navigate>{{ $meter->connection_number }}</a>
-                                        @if ($meter->zone) · {{ $meter->zone }} @endif
-                                    </span>
+                        @forelse ($meters as $m)
+                            <tr wire:key="meter-{{ $m->installation_id }}">
+                                <td data-label="Meter" class="ba-stack-title font-medium">
+                                    {{ $m->meter_number }}
+                                    <span class="block max-w-72 text-xs font-normal whitespace-normal text-zinc-500"><a class="text-accent hover:underline" href="{{ route('admin.billing.accounts.show', ['customer' => $m->customer_id]) }}" wire:navigate>{{ $m->customer_name }}</a>@if ($m->zone) · {{ $m->zone }}@endif</span>
+                                    @foreach ($m->signs as $sign)<span class="mt-1 block max-w-72 text-xs font-normal whitespace-normal text-amber-800">{{ $sign }}</span>@endforeach
                                 </td>
-                                <td data-label="Score">
-                                    <span class="font-semibold">{{ $meter->score }}</span>
-                                    <span class="block text-xs text-zinc-500">{{ MeterHealthService::BANDS[$meter->band] ?? $meter->band }}</span>
-                                </td>
-                                <td data-label="In service since">
-                                    @if ($meter->first_seen) {{ CarbonImmutable::parse($meter->first_seen)->format('M Y') }} @else — @endif
-                                    <span class="block text-xs text-zinc-500">{{ $meter->age_years }} years</span>
-                                </td>
-                                <td data-label="History">{{ $meter->months_of_bills }} {{ Str::plural('month', (int) $meter->months_of_bills) }} of bills</td>
-                                <td data-label="Why">
-                                    @if ($reasons === [])
-                                        <span class="text-zinc-500">Nothing found.</span>
+                                <td data-label="Age">{{ MeterHealth::age($m->years) }}<span class="block text-xs text-zinc-500">Since {{ $m->since->format('M Y') }}</span></td>
+                                <td data-label="Water in total" class="tabular-nums">{{ number_format($m->measured, 1) }} m³</td>
+                                <td data-label="A month" class="tabular-nums">{{ $m->average === null ? 'No bills yet' : number_format($m->average, 1).' m³' }}</td>
+                                <td data-label="Last {{ MeterHealth::MONTHS }} months">
+                                    @if ($m->months >= 2)
+                                        <x-chart.sparkline class="mr-2 w-32" :values="$m->use" :titles="$monthTitles" summary="Water use over the last {{ MeterHealth::MONTHS }} months, about {{ number_format($m->average, 1) }} m³ a month" />
                                     @else
-                                        <ul class="space-y-1 text-sm">
-                                            @foreach ($reasons as $reason)
-                                                <li><span class="font-medium tabular-nums">+{{ $reason['points'] }}</span> {{ $reason['detail'] }}</li>
-                                            @endforeach
-                                        </ul>
+                                        <span class="text-xs text-zinc-500">Too few bills</span>
                                     @endif
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="6"><x-ui.empty title="No meters match">Choose another band or zone.</x-ui.empty></td></tr>
+                            <tr><td colspan="5"><x-ui.empty title="No meters match">Change the search or the filters.</x-ui.empty></td></tr>
                         @endforelse
                     </tbody>
                 </table>
                 @if ($meters->hasPages())<div class="p-3">{{ $meters->links() }}</div>@endif
             </div>
+            <p class="text-xs text-zinc-500">Age counts from the earliest date the app has. Water in total is the last reading on the dial.</p>
         </section>
     @endif
 </div>
