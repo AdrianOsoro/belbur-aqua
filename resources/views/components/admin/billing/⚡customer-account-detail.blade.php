@@ -341,7 +341,7 @@ new class extends CustomerEditingComponent
     @if ($flags !== [] || $pinned->isNotEmpty())
         <ul class="grid gap-2 md:grid-cols-2" aria-label="Needs attention">
             @foreach ($flags as [$tone, $icon, $text])
-                <li class="flex flex-wrap items-start gap-2 rounded-lg border px-3 py-2 text-sm {{ $flagTones[$tone] }}"><flux:icon :name="$icon" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span>{{ $text }}</span>
+                <li class="flex flex-wrap items-start gap-2 rounded-lg border px-3 py-2 text-sm {{ $flagTones[$tone] }}"><flux:icon :name="$icon" variant="mini" class="mt-0.5 size-4 shrink-0" /> <span>{{ \App\Support\MaskedMoney::html($text) }}</span>
                     @if ($icon === 'link-slash')
                         <a href="{{ route('admin.billing.accounts.show', ['customer' => $customer->id, 'tab' => 'connections', 'add' => 'connection']) }}" wire:navigate class="ba-touch-link ml-auto font-semibold text-accent underline-offset-2 hover:underline">Add connection and meter</a>
                     @endif

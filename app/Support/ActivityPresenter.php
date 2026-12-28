@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -22,6 +23,17 @@ final class ActivityPresenter
         }
 
         return Str::ucfirst(strtolower(Str::headline(str_replace('.', ' ', $field))));
+    }
+
+    /** The value for the page: amounts of money follow the eye button, like <x-ui.money>. */
+    public static function html(string $field, mixed $value): HtmlString
+    {
+        $text = self::value($field, $value);
+        if (preg_match('/(\A|_)(amount|balance|fee|charge|charges|total|price|cost|credit)\z/', $field) === 1 && is_numeric($text)) {
+            return new HtmlString('<span data-money-value>'.e($text).'</span><span data-money-mask="KES"></span>');
+        }
+
+        return MaskedMoney::html($text);
     }
 
     public static function value(string $field, mixed $value): string

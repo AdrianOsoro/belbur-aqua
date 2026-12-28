@@ -17,6 +17,7 @@ use App\Queries\RecentlyDone;
 use App\Queries\TodayChecklist;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
+use App\Support\ActivityPresenter;
 use App\Support\MaskedMoney;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -215,4 +216,10 @@ it('lists unusual bills while their texts wait, and not once they are sent', fun
     expect($unusual())->toMatchArray(['count' => 1, 'short' => 'Bill that looks unusual', 'verb' => 'Check'])->and($unusual()['url'])->toContain('month=2026-11');
     $text->update(['status' => SmsMessage::SENT]);
     expect($unusual())->toBeNull();
+});
+
+it('hides amounts written into message texts and the activity log with the eye button', function () {
+    expect((string) ActivityPresenter::html('amount', '1500.00'))->toBe('<span data-money-value>1500.00</span><span data-money-mask="KES"></span>')
+        ->and((string) ActivityPresenter::html('meter_number', '24080402'))->toBe('24080402')
+        ->and((string) ActivityPresenter::html('reason', '<b>Wrong</b> KES 50.00'))->toContain('&lt;b&gt;Wrong&lt;/b&gt;')->toContain('data-money-value>KES 50.00<');
 });

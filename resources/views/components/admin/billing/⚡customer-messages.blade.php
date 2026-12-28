@@ -122,7 +122,7 @@ new class extends Component
                         @if ($message->phone)<span>· to {{ $message->phone }}@if ($message->copy_of_id) (second phone)@endif</span>@endif
                         <x-ui.status-badge :status="$message->status" />
                     </div>
-                    <div>{{ $message->body }}</div>
+                    <div>{{ \App\Support\MaskedMoney::html((string) $message->body) }}</div>
                     @if ($message->error)<div class="text-xs text-zinc-600">{{ $message->error }}</div>@endif
                 </li>
             @endforeach
@@ -138,7 +138,7 @@ new class extends Component
                 @foreach ($earlier as $message)
                     <li wire:key="earlier-text-{{ $message->id }}" class="space-y-1 p-4 text-sm">
                         <div class="text-xs text-zinc-500">{{ \Carbon\CarbonImmutable::parse($message->sent_at, 'UTC')->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }} · {{ ucfirst($message->kind) }}@if ($message->phone) · to {{ $message->phone }}@endif</div>
-                        <div class="whitespace-pre-line">{{ $message->body }}</div>
+                        <div class="whitespace-pre-line">{{ \App\Support\MaskedMoney::html((string) $message->body) }}</div>
                     </li>
                 @endforeach
             </ul>

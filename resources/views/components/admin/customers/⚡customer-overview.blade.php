@@ -123,14 +123,14 @@ new class extends Component
                     </span>
                     <div class="min-w-0 flex-1">
                         <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-                            <p class="text-sm font-medium text-zinc-900">{{ $event['title'] }}</p>
+                            <p class="text-sm font-medium text-zinc-900">{{ \App\Support\MaskedMoney::html((string) $event['title']) }}</p>
                             @if ($event['amount'] !== null)
                                 <span @class(['text-sm font-semibold tabular-nums', 'text-green-700' => $event['kind'] === 'payment', 'text-zinc-900' => $event['kind'] !== 'payment'])>
                                     {{ $event['kind'] === 'payment' ? '−' : '' }}<x-ui.money :amount="$event['amount']" />
                                 </span>
                             @endif
                         </div>
-                        @if ($event['detail'])<p class="mt-0.5 break-words text-sm text-zinc-600">{{ $event['detail'] }}</p>@endif
+                        @if ($event['detail'])<p class="mt-0.5 break-words text-sm text-zinc-600">{{ \App\Support\MaskedMoney::html((string) $event['detail']) }}</p>@endif
                         {{-- (The Google Sheet has only the day.) --}}
                         @unless (str_starts_with($event['key'], 'sheet-'))<p class="mt-0.5 text-xs text-zinc-500">{{ $event['at']->format('H:i') }}@if ($event['by']) · {{ $event['by'] }}@endif</p>@endunless
                     </div>

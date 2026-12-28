@@ -879,6 +879,11 @@
         border-bottom: 1px solid var(--color-line);
     }
 
+    /* Whose meter is being read (Record reading) stays just under that bar. */
+    .ba-admin [data-reading-for] { top: 66px; }
+
+    .ba-admin form[data-offline-connection] { scroll-margin-top: 66px; }
+
     .ba-admin .ba-header {
         position: relative;
         z-index: 20;

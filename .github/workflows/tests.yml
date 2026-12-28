@@ -94,6 +94,12 @@ jobs:
       - name: Build frontend assets
         run: npm run build
 
+      # Real races between two processes over the same money (skipped by the ordinary suite): their own PostgreSQL.
+      - name: Run the money race tests
+        run: |
+          PATH="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1):$PATH" \
+            python3 -B tests/Support/isolated_postgres.py --timeout 300 --fail-on-skipped tests/Unit/DiscoveryMoneyConcurrencyTest.php
+
       # The project's own Python tooling: the disposable-PostgreSQL test runner and the developer bridge.
       - name: Run Python tooling tests
         run: |

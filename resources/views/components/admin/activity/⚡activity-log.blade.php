@@ -119,8 +119,8 @@ new #[Title('Activity log')] class extends Component
                                     @foreach ($entry->changes as $field => [$before, $after])
                                         @continue(in_array($field, \App\Support\ActivityPresenter::HIDDEN, true))
                                         <li><span class="text-zinc-500">{{ \App\Support\ActivityPresenter::field((string) $field) }}:</span>
-                                            @if ($entry->action !== 'created')<span class="text-zinc-600 line-through decoration-zinc-400">{{ \App\Support\ActivityPresenter::value((string) $field, $before) }}</span> → @endif
-                                            {{ \App\Support\ActivityPresenter::value((string) $field, $after) }}</li>
+                                            @if ($entry->action !== 'created')<span class="text-zinc-600 line-through decoration-zinc-400">{{ \App\Support\ActivityPresenter::html((string) $field, $before) }}</span> → @endif
+                                            {{ \App\Support\ActivityPresenter::html((string) $field, $after) }}</li>
                                     @endforeach
                                 </ul>
                             @endif

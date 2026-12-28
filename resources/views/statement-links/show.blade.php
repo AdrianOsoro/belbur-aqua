@@ -11,6 +11,8 @@
 
         return str_contains($plain, '.') ? rtrim(rtrim($plain, '0'), '.') : $plain;
     };
+    // When to pay: the earliest day a bill still open was due.
+    $firstDue = $sign > 0 ? collect($bills)->filter(fn ($bill) => \App\Support\Decimal::compare((string) $bill->total_charges, (string) ($bill->allocated_amount ?? '0')) > 0)->min('due_date') : null;
 @endphp
 <!DOCTYPE html>
 <html lang="en">
@@ -37,6 +39,9 @@
                     <x-ui.money :amount="ltrim($balance, '-')" /> {{ $sign > 0 ? 'to pay' : 'in credit' }}
                 @endif
             </div>
+            @if ($firstDue)
+                <p>{{ $firstDue->toDateString() < $asAt->toDateString() ? 'Please pay now. Some of it was due on '.$firstDue->format('j M Y').'.' : 'Please pay by '.$firstDue->format('j M Y').'.' }}</p>
+            @endif
         </section>
 
         @if ($ways !== [])
@@ -82,6 +87,8 @@
                                 <td data-label="Paid">
                                     @if (\App\Support\Decimal::compare($left, '0') <= 0)
                                         Paid
+                                    @elseif ($sign <= 0)
+                                        Covered by credit
                                     @elseif (\App\Support\Decimal::compare($paid, '0') > 0)
                                         Part paid
                                     @else

@@ -123,3 +123,8 @@ it('closes and reopens a month from the billing run page', function () {
 
     $this->get(route('admin.billing.run'))->assertOk();
 });
+
+it('has nothing to close in a month with no bills', function () {
+    Livewire::actingAs(User::factory()->create(['role' => 'ADMIN', 'active' => true]))->test('admin.billing.billing-run')->set('month', '2020-01')
+        ->assertSee('No bills were issued for this month, so there is nothing to close.')->assertDontSee('Every active connection has');
+});

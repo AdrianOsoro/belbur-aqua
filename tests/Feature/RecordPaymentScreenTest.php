@@ -44,7 +44,7 @@ it('counts an imported opening balance as water owed, not as a fee', function ()
         ->call('selectCustomer', $this->customer->id)
         ->assertViewHas('waterAdjustmentsTotal', '1500.00')
         ->assertViewHas('feesTotal', '0.00')
-        ->assertSee('Includes KES 1,500.00 brought forward or adjusted')
+        ->assertSeeText('Includes KES 1,500.00 brought forward or adjusted')
         ->assertSee('Opening balance (water)');
 });
 

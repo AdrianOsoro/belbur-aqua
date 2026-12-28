@@ -89,10 +89,10 @@ new #[Title('Try a tariff change')] class extends Component
                     <div class="space-y-4">
                         <p class="text-sm text-zinc-600" x-text="outcome.bills + ' bills from the last {{ \App\Queries\TariffSimulation::MONTHS }} months'"></p>
                         <dl class="grid grid-cols-2 gap-3">
-                            <div><dt class="text-sm text-zinc-600">Charged</dt><dd class="text-lg font-semibold tabular-nums" x-text="money(outcome.charged)"></dd></div>
-                            <div><dt class="text-sm text-zinc-600">With the proposal</dt><dd class="text-lg font-semibold tabular-nums" x-text="money(outcome.proposed)"></dd></div>
+                            <div><dt class="text-sm text-zinc-600">Charged</dt><dd class="text-lg font-semibold tabular-nums"><span data-money-value x-text="money(outcome.charged)"></span><span data-money-mask="KES"></span></dd></div>
+                            <div><dt class="text-sm text-zinc-600">With the proposal</dt><dd class="text-lg font-semibold tabular-nums"><span data-money-value x-text="money(outcome.proposed)"></span><span data-money-mask="KES"></span></dd></div>
                             <div class="col-span-2"><dt class="text-sm text-zinc-600">Difference</dt>
-                                <dd class="text-2xl font-semibold tabular-nums" :class="Number(outcome.difference) > 0 ? 'text-green-800' : (Number(outcome.difference) < 0 ? 'text-red-800' : '')" x-text="(Number(outcome.difference) > 0 ? '+' : '') + money(outcome.difference)"></dd></div>
+                                <dd class="text-2xl font-semibold tabular-nums" :class="Number(outcome.difference) > 0 ? 'text-green-800' : (Number(outcome.difference) < 0 ? 'text-red-800' : '')"><span data-money-value x-text="(Number(outcome.difference) > 0 ? '+' : '') + money(outcome.difference)"></span><span data-money-mask="KES"></span></dd></div>
                         </dl>
                         <p class="text-sm" x-text="outcome.more + ' bills would cost more, ' + outcome.less + ' less, ' + outcome.same + ' the same.'"></p>
                         <p x-show="outcome.uncovered" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" x-text="outcome.uncovered + ' bills fall in a gap between the bands: they are left out of the totals. Make each band start where the one before ends.'"></p>
@@ -102,7 +102,7 @@ new #[Title('Try a tariff change')] class extends Component
                             <thead><tr class="text-left text-zinc-600"><th class="font-medium">Month</th><th class="text-right font-medium">Charged</th><th class="text-right font-medium">Proposal</th></tr></thead>
                             <tbody>
                                 <template x-for="m in outcome.by_month" :key="m.period">
-                                    <tr><td data-label="Month" x-text="month(m.period)"></td><td data-label="Charged" class="text-right tabular-nums" x-text="money(m.charged)"></td><td data-label="Proposal" class="text-right tabular-nums" x-text="money(m.proposed)"></td></tr>
+                                    <tr><td data-label="Month" x-text="month(m.period)"></td><td data-label="Charged" class="text-right tabular-nums"><span data-money-value x-text="money(m.charged)"></span><span data-money-mask="KES"></span></td><td data-label="Proposal" class="text-right tabular-nums"><span data-money-value x-text="money(m.proposed)"></span><span data-money-mask="KES"></span></td></tr>
                                 </template>
                             </tbody>
                         </table>
@@ -114,7 +114,7 @@ new #[Title('Try a tariff change')] class extends Component
                                     <template x-for="c in list" :key="c.index">
                                         <li class="flex justify-between gap-3 py-1">
                                             <span x-text="bill(c.index).customer + ' · ' + bill(c.index).connection + ' · ' + month(bill(c.index).period)"></span>
-                                            <span class="tabular-nums" x-text="money(c.charged) + ' → ' + money(c.proposed)"></span>
+                                            <span class="tabular-nums"><span data-money-value x-text="money(c.charged) + ' → ' + money(c.proposed)"></span><span data-money-mask="KES"></span></span>
                                         </li>
                                     </template>
                                 </ul>
