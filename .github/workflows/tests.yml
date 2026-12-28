@@ -115,7 +115,10 @@ jobs:
 
       # The deploy and backup scripts run as root on the server; shellcheck is preinstalled on the runner.
       - name: Check shell scripts
-        run: shellcheck deploy/*.sh deploy/backup/*.sh
+        run: shellcheck deploy/*.sh deploy/backup/*.sh tests/Shell/*.sh
+
+      - name: Try the deploy and backup scripts against stand-ins
+        run: tests/Shell/scripts-test.sh
 
       - name: Check PHP formatting
         run: vendor/bin/pint --test

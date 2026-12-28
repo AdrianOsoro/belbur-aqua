@@ -4,13 +4,17 @@
 #   /var/www/belbur-aqua/deploy/deploy.sh            # the latest main
 #   /var/www/belbur-aqua/deploy/deploy.sh v1.4.0     # a tag or commit
 #
-# It stops at the first failure and leaves the site in maintenance mode, printing how to roll back.
+# It deploys only a release whose tests passed on GitHub (SKIP_TESTS_CHECK=1 when GitHub cannot be asked), and builds
+# it beside the running site first, so a build that fails changes nothing and the site is down only for the switch.
+# A failure after that leaves the site in maintenance mode, printing how to roll back.
 # The belbur user needs to stop and start the queue worker; add with `sudo visudo -f /etc/sudoers.d/belbur`:
 #   belbur ALL=(root) NOPASSWD: /usr/bin/supervisorctl stop belbur-queue, /usr/bin/supervisorctl start belbur-queue
 set -Eeuo pipefail
 
 APP_DIR=${APP_DIR:-/var/www/belbur-aqua}
 BACKUP_SCRIPT=${BACKUP_SCRIPT:-/opt/belbur-backup/belbur-backup.sh}
+# Not inside the app: the stylesheet build skips folders that a .gitignore above it names.
+BUILD_DIR=${BUILD_DIR:-$HOME/belbur-build}
 TARGET=${1:-origin/main}
 
 cd "$APP_DIR"
@@ -36,7 +40,29 @@ if [ "$RELEASE" = "$PREVIOUS" ] && [ "$(git rev-parse HEAD)" = "$RELEASE" ] && [
     echo "Already on $TARGET ($RELEASE). Nothing to deploy."
     exit 0
 fi
-echo "$PREVIOUS" > .previous-release
+
+say "Checking that the release passed its tests on GitHub"
+tests_passed() { # commit
+    curl -fsS --max-time 20 -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/$REPOSITORY/commits/$1/check-runs?check_name=ci" \
+        | jq -e '.check_runs | length > 0 and all(.conclusion == "success")' > /dev/null
+}
+if [ "${SKIP_TESTS_CHECK:-0}" = 1 ]; then
+    echo "Skipped (SKIP_TESTS_CHECK=1)."
+else
+    REPOSITORY=$(git remote get-url origin | sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##')
+    PASSED=0
+    # A merge whose files are exactly those of the branch it brought in was tested as that branch.
+    for commit in "$RELEASE" $(git rev-parse "$RELEASE^@"); do
+        [ "$(git rev-parse "$commit^{tree}")" = "$(git rev-parse "$RELEASE^{tree}")" ] || continue
+        if tests_passed "$commit"; then PASSED=1; break; fi
+    done
+    if [ "$PASSED" = 0 ]; then
+        echo "The tests of $RELEASE have not passed on GitHub (failed, still running, or GitHub did not answer). Nothing was changed." >&2
+        echo "To deploy it all the same: SKIP_TESTS_CHECK=1 $0 $TARGET" >&2
+        exit 1
+    fi
+fi
 
 DOWN=0
 WORKER_STOPPED=0
@@ -57,6 +83,24 @@ on_error() {
 }
 trap 'on_error $LINENO' ERR
 
+say "Building the release in $BUILD_DIR (the site stays up)"
+git worktree prune
+if [ -e "$BUILD_DIR/.git" ]; then
+    git -C "$BUILD_DIR" checkout --quiet --force --detach "$RELEASE"
+else
+    git worktree add --quiet --force --detach "$BUILD_DIR" "$RELEASE"
+fi
+(
+    cd "$BUILD_DIR"
+    rm -rf vendor public/build
+    # Without its scripts: they start the app, which has no settings here. They run after the switch.
+    composer install --no-dev --optimize-autoloader --no-interaction --no-scripts
+    npm ci
+    npm run build
+    [ -s vendor/autoload.php ] && [ -s public/build/manifest.json ]
+)
+
+echo "$PREVIOUS" > .previous-release
 say "Maintenance mode (callbacks get 503 and are retried by the provider)"
 php artisan down --retry=60
 DOWN=1
@@ -68,10 +112,18 @@ WORKER_STOPPED=1
 say "Checking out $TARGET ($RELEASE)"
 git checkout --quiet --detach "$RELEASE"
 
-say "Dependencies and assets"
-composer install --no-dev --optimize-autoloader --no-interaction
-npm ci
-npm run build
+say "Switching to the new dependencies and assets"
+swap() { # path
+    rm -rf "$1.old"
+    [ ! -e "$1" ] || mv "$1" "$1.old"
+    mv "$BUILD_DIR/$1" "$1"
+    rm -rf "$1.old"
+}
+swap vendor
+swap public/build
+# The old release's caches name classes the new one may not have.
+rm -f bootstrap/cache/{config,events,packages,routes-v7,services}.php
+composer run-script --no-dev post-autoload-dump
 
 # Captured first: if the database cannot be reached this fails the deploy instead of skipping migrations.
 PENDING=$(php artisan migrate:status --pending --no-ansi)

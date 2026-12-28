@@ -23,6 +23,8 @@ return [
     'reread_flagged' => (bool) env('BILLING_REREAD_FLAGGED', true),
 
     'estimation' => [
+        // Estimate all works this many seconds at a time, then lets other background jobs through.
+        'part_seconds' => 60,
         'history_bills' => (int) env('BILLING_ESTIMATE_HISTORY_BILLS', 3),
         'max_consecutive' => (int) env('BILLING_ESTIMATE_MAX_CONSECUTIVE', 2),
         // Bill the meters still unread this many days after the reading day on estimates, automatically

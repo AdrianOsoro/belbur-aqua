@@ -385,11 +385,12 @@ sudo -iu belbur /var/www/belbur-aqua/deploy/deploy.sh v1.4.0   # or a tag or com
 
 The script (`deploy/deploy.sh`) stops at the first failed step and prints how to go back to the previous release. It:
 
-1. puts the site in maintenance mode;
-2. stops the queue worker, which waits for a running import to finish instead of changing the database under it;
-3. checks out the release and installs dependencies and assets;
-4. **backs up the database** (§8) when the release has migrations, then migrates;
-5. rebuilds the caches, keeps `.env` and the cached config readable by the app only, starts the worker, leaves maintenance mode, and checks `/up`.
+1. asks GitHub whether the release passed its tests, and stops if not (`SKIP_TESTS_CHECK=1` before the command deploys anyway, for when GitHub is down);
+2. builds the dependencies and assets in `~/belbur-build`, beside the running site: a build that fails changes nothing;
+3. puts the site in maintenance mode and stops the queue worker, which waits for a running import to finish instead of changing the database under it;
+4. checks out the release and moves the finished build in;
+5. **backs up the database** (§8) when the release has migrations, then migrates;
+6. rebuilds the caches, keeps `.env` and the cached config readable by the app only, starts the worker, leaves maintenance mode, and checks `/up`.
 
 Once, as root, let `belbur` stop and start the worker (`sudo visudo -f /etc/sudoers.d/belbur`):
 
