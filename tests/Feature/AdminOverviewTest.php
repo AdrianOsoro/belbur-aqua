@@ -56,7 +56,7 @@ it('shows this month\'s progress and the work still to do', function () {
     app(PaymentService::class)->recordAndAllocate($read->connection->customer, null, '250.00', 'CASH', now(), $this->admin);
 
     $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()
-        ->assertSeeInOrder(['Overview', 'Wednesday 11 November', 'Needs you today', 'Done for you', 'Collections', 'How much of each bill is paid', 'Customers overdue', 'Meters read'])
+        ->assertSeeInOrder(['11 Nov 2026', 'Overview', 'Needs you today', 'Done for you', 'How much of each bill is paid', 'Collections', 'Customers overdue', 'Meters read'])
         ->assertSeeInOrder(['1', 'Customer over 30 days late', 'Review'])
         // What was saved today, whoever did it.
         ->assertSeeInOrder(['Done for you', '1 cash or bank payment recorded', 'Today', 'Collections'])->assertSee('2 meters read')

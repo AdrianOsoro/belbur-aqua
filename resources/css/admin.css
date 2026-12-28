@@ -320,16 +320,6 @@
     font-size: 13px;
 }
 
-/* The overview's own heading sits on the page itself, not in a bar above it. */
-.ba-header.is-plain {
-    background: transparent;
-    border-bottom: 0;
-}
-
-.ba-header.is-plain ~ .ba-main {
-    padding-top: 8px;
-}
-
 .ba-breadcrumb {
     min-width: 0;
 

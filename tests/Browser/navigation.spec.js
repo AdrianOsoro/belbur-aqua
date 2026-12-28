@@ -42,8 +42,7 @@ test('critical admin workspaces and customer account navigation keep the same Li
         ['Customers', '/admin/customers', 'Customers'],
     ]) {
         await navigateSidebar(page, label, pathname, heading);
-        // The overview has the date under its own heading.
-        await expect(page.locator(label === 'Overview' ? '.ba-header p' : '#ba-local-date')).not.toHaveText('');
+        await expect(page.locator('#ba-local-date')).not.toHaveText('');
     }
 });
 
