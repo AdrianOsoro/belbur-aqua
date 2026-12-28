@@ -241,7 +241,9 @@ new #[Title('Messages')] class extends Component
                 @php($n = (int) ($counts[$key] ?? 0))
                 {{-- Sent, delivered and failed always; the others only when there is something in them. --}}
                 @continue($n === 0 && $status !== $key && ! in_array($key, ['SENT', 'DELIVERED', 'FAILED'], true))
-                @if ($key === 'HELD')
+                @if ($key === 'HELD' && $n > 0 && $n === \App\Queries\PossibleLeaks::waiting()->count())
+                    <x-ui.stat :label="$label" hint="On Possible leaks" :href="route('admin.messages.leaks')" wire:navigate>{{ number_format($n) }}</x-ui.stat>
+                @elseif ($key === 'HELD')
                     <x-ui.stat :label="$label" hint="On Bill texts to approve" :href="route('admin.messages.bills')" wire:navigate>{{ number_format($n) }}</x-ui.stat>
                 @else
                     <x-ui.stat :label="$label" :tone="$key === 'FAILED' && $n > 0 ? 'danger' : null" :pressed="$status === $key" wire:click="$set('status', '{{ $status === $key ? '' : $key }}')">{{ number_format($n) }}</x-ui.stat>

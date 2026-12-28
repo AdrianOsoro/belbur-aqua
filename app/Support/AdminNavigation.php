@@ -8,6 +8,7 @@ use App\Models\SmsMessage;
 use App\Models\WorkOrder;
 use App\Queries\CollectionsWorklist;
 use App\Queries\DataHealthReport;
+use App\Queries\PossibleLeaks;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -38,6 +39,7 @@ final class AdminNavigation
                 self::hub('Messages', 'chat-bubble-left-right', [
                     ['admin.messages.index', 'All messages'],
                     ['admin.messages.bills', 'Bill texts to approve'],
+                    ['admin.messages.leaks', 'Possible leaks'],
                     ['admin.messages.compose', 'New message'],
                 ]),
             ]],
@@ -194,6 +196,7 @@ final class AdminNavigation
                 // Not texts for bills past their due date: they are skipped, not sent.
                 ->where(fn ($q) => $q->where('subject_type', 'bill_correction')
                     ->orWhere(fn ($q) => $q->where('subject_type', 'bill')->whereIn('subject_id', DB::table('bills')->where('due_date', '>=', BusinessDate::today()->toDateString())->select('id'))))->count(),
+            'admin.messages.leaks' => PossibleLeaks::waiting()->count(),
             'admin.reconnections.index' => DB::table('reconnection_requests')->where('status', 'PENDING')->count(),
             'admin.disconnections.index' => DB::query()->fromSub(app(CollectionsWorklist::class)->dueForDisconnection(), 'due')->count(),
             // The website's health, backups and data checks: kept off the overview's Today list, so counted here.

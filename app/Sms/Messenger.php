@@ -292,9 +292,7 @@ final class Messenger
         foreach ($messages as $message) {
             if ($message->status === SmsMessage::HELD && $this->sendWaiting($message, SmsMessage::HELD)) {
                 $sent++;
-                // An approved bill with high use: the customer is told it may be a leak.
                 if ($message->kind === 'bill_issued') {
-                    app(CustomerNotifications::class)->leakAlertForSubject($message->subject);
                     app(MeterRereadService::class)->withdrawForSubject($message->subject, 'Not needed: the bill text was approved and sent.');
                 }
             }
@@ -759,6 +757,7 @@ final class Messenger
             ?? $this->interruptionOver($message, $interruption)
             ?? $this->planTextOutOfDate($message, $customer, $from)
             ?? $this->missedReadingOutOfDate($message)
+            ?? $this->leakOutOfDate($message)
             ?? $this->tooOld($message, $from, $interruption)
             ?? $this->editedBeforeAccountChanged($message, $from)
             ?? $this->collectionsTextOutOfDate($message, $customer, $from);
@@ -924,6 +923,24 @@ final class Messenger
         }
 
         return null;
+    }
+
+    public const LEAK_OVER = 'Not sent: the reading was corrected, and the use is no longer unusually high.';
+
+    /** A possible-leak text once its bill is gone, corrected down, or followed by a later one. */
+    private function leakOutOfDate(SmsMessage $message): ?string
+    {
+        if ($message->kind !== 'leak_alert' || preg_match('/\Aleak:bill:(\d+)\z/', (string) $message->subject, $m) !== 1) {
+            return null;
+        }
+        $bill = Bill::query()->where('status', '!=', BillStatus::Void->value)->find((int) $m[1]);
+
+        return match (true) {
+            $bill === null => 'Not sent: the bill no longer exists.',
+            Bill::query()->where('connection_id', $bill->connection_id)->where('billing_period', '>', $bill->billing_period)->where('status', '!=', BillStatus::Void->value)->exists() => 'Not sent: out of date, a later bill has been issued.',
+            app(CustomerNotifications::class)->leakBody($bill) === null => self::LEAK_OVER,
+            default => null,
+        };
     }
 
     /** A text that waited longer than it stays news. */
