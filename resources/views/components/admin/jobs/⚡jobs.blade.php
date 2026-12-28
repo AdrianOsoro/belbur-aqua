@@ -437,7 +437,8 @@ new #[Title('Jobs')] class extends Component
         <x-ui.stat label="Urgent" hint="Shows urgent or late jobs" :tone="$counts['urgent'] > 0 ? 'warning' : null" :pressed="$show === 'urgent'" wire:click="$set('show', 'urgent')">{{ number_format($counts['urgent']) }}</x-ui.stat>
     </div>
 
-    <div class="flex flex-wrap items-end gap-3">
+    <x-ui.filter-bar id="job-filters" :active="(int) ($show !== 'open') + (int) ($type !== '') + (int) ($zone !== '')">
+        <x-slot:search><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Job, customer or who" /></x-slot:search>
         <flux:select wire:model.live="show" label="Show" class="w-40">
             <flux:select.option value="open">Open</flux:select.option>
             <flux:select.option value="overdue">Past their date</flux:select.option>
@@ -455,8 +456,7 @@ new #[Title('Jobs')] class extends Component
                 @foreach ($zones as $option)<flux:select.option :value="$option">{{ $option }}</flux:select.option>@endforeach
             </flux:select>
         @endif
-        <div class="flex-1 max-sm:basis-full sm:min-w-48"><flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Job, customer or who" /></div>
-    </div>
+    </x-ui.filter-bar>
 
     <div>
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">

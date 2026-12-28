@@ -698,8 +698,8 @@ new class extends Component
                     Select a submitted reading to inspect and correct it. Newest recorded first.
                 </flux:text>
 
-                <div class="mt-4 grid grid-cols-2 gap-x-3 gap-y-4 max-md:[&>:first-child]:col-span-2 max-sm:[&>:has(input[type=date])]:col-span-2 xl:grid-cols-3">
-                    <flux:input wire:model.live.debounce.300ms="search" label="Search readings" icon="magnifying-glass" placeholder="Customer, meter or #reading" type="search" />
+                <x-ui.filter-bar id="reading-filters" class="mt-4" :active="(int) ($purposeFilter !== '') + (int) filled($readingDateFrom) + (int) filled($readingDateTo)">
+                    <x-slot:search><flux:input wire:model.live.debounce.300ms="search" label="Search readings" icon="magnifying-glass" placeholder="Customer, meter or #reading" type="search" /></x-slot:search>
                     <flux:select wire:model.live="purposeFilter" label="Reading purpose">
                         <flux:select.option value="">All purposes</flux:select.option>
                         <flux:select.option value="BILLING">Monthly bill</flux:select.option>
@@ -715,7 +715,7 @@ new class extends Component
                     <div class="flex items-end">
                         <flux:button type="button" wire:click="clearFilters">Clear filters</flux:button>
                     </div>
-                </div>
+                </x-ui.filter-bar>
                 <flux:text class="mt-4" role="status" aria-live="polite">
                     @if ($readings->total() > 0) Showing {{ number_format($readings->firstItem()) }}–{{ number_format($readings->lastItem()) }} of {{ number_format($readings->total()) }} {{ \Illuminate\Support\Str::plural('reading', $readings->total()) }} @endif
                 </flux:text>

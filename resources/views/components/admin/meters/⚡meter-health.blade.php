@@ -139,7 +139,8 @@ new #[Title('Meter health')] class extends Component
     <x-ui.page-header title="Meter health" description="How old the meters are, where they are, how much water they measure, and which may have a fault.">
         @if ($all->isNotEmpty())
             <x-slot:actions>
-                <flux:button size="sm" icon="arrow-down-tray" wire:click="download">Download CSV</flux:button>
+                <flux:button icon="arrow-down-tray" wire:click="download">Download CSV</flux:button>
+                <flux:button href="#list-heading" icon="list-bullet">All meters</flux:button>
             </x-slot:actions>
         @endif
     </x-ui.page-header>
@@ -219,7 +220,7 @@ new #[Title('Meter health')] class extends Component
         </div>
 
         <section id="all-meters" class="scroll-mt-24 space-y-3" aria-labelledby="list-heading">
-            <flux:heading size="lg" level="2" id="list-heading">All meters</flux:heading>
+            <flux:heading size="lg" level="2" id="list-heading" class="scroll-mt-28">All meters</flux:heading>
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_11rem_13rem_12rem]">
                 <flux:input wire:model.live.debounce.300ms="search" label="Search" icon="magnifying-glass" placeholder="Meter or customer" />
                 <flux:select wire:model.live="zone" label="Zone">

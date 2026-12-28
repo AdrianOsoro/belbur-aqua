@@ -98,8 +98,8 @@ it('reads an M-Pesa statement through a method the browser can reach', function 
     // "upload" is Livewire's own browser helper ($wire.upload): a form calling it never reached the server.
     $page = Livewire::test('admin.payments.mpesa');
     expect(method_exists($page->instance(), 'upload'))->toBeFalse()
-        ->and(method_exists($page->instance(), 'readStatement'))->toBeTrue()
-        ->and(file_get_contents(resource_path('views/components/admin/payments/⚡mpesa.blade.php')))->toContain('wire:submit="readStatement"');
+        ->and(method_exists($page->instance(), 'readStatement'))->toBeTrue();
+    $page->assertSeeHtml('wire:submit="readStatement"');
 });
 
 it('skips held bill texts that are out of date instead of sending a backlog', function () {

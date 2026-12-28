@@ -250,8 +250,8 @@ new #[Title('Messages')] class extends Component
         </div>
     </section>
 
-    <div class="flex flex-wrap items-end gap-4">
-        <flux:input wire:model.live.debounce.300ms="search" label="Customer" icon="magnifying-glass" placeholder="Name or number" class="w-56" />
+    <x-ui.filter-bar id="message-filters" :active="(int) ($kind !== '') + (int) ($status !== '')">
+        <x-slot:search><flux:input wire:model.live.debounce.300ms="search" label="Customer" icon="magnifying-glass" placeholder="Name or number" /></x-slot:search>
         <flux:select wire:model.live="kind" label="Type" class="w-56">
             <flux:select.option value="">All</flux:select.option>
             @foreach (\App\Models\SmsMessage::KINDS as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
@@ -260,7 +260,7 @@ new #[Title('Messages')] class extends Component
             <flux:select.option value="">All</flux:select.option>
             @foreach (\App\Models\SmsMessage::STATUSES as $value => $label)<flux:select.option :value="$value">{{ $label }}</flux:select.option>@endforeach
         </flux:select>
-    </div>
+    </x-ui.filter-bar>
 
     @if ($status !== '')
         {{-- The tiles count 30 days, the list goes back to the start: 120 on a tile opened a list of 568. --}}
@@ -285,7 +285,10 @@ new #[Title('Messages')] class extends Component
                         <td data-label="When" class="whitespace-nowrap">{{ $message->created_at?->timezone(\App\Support\BusinessDate::timezone())->format('j M Y H:i') }}</td>
                         <td class="max-w-xl !whitespace-normal max-sm:!block max-sm:!text-left">
                             <div class="text-xs font-medium text-zinc-500">{{ \App\Models\SmsMessage::KINDS[$message->kind] ?? $message->kind }}</div>
-                            <div>{{ \App\Support\MaskedMoney::html((string) $message->body) }}</div>
+                            {{-- One line each, so more texts fit; pressing it shows the rest. --}}
+                            <button type="button" class="ba-touch-link block w-full text-left" x-data="{ whole: false }" x-on:click="whole = ! whole" x-bind:aria-expanded="whole">
+                                <span class="line-clamp-1" x-bind:class="whole && 'line-clamp-none!'">{{ \App\Support\MaskedMoney::html((string) $message->body) }}</span>
+                            </button>
                         </td>
                         <td data-label="Status" class="!whitespace-normal max-sm:!block max-sm:!text-left">
                             @php($maybeSent = $message->maybeSent())
