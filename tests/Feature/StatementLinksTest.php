@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\AccountAdjustment;
+use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
@@ -482,4 +484,19 @@ it('shows both ways to pay on the statement link when a second Paybill is offere
     $this->get($url)->assertOk()->assertSee('522533')->assertDontSee('Use either of these');
     config(['billing.business.mpesa_own_paybill' => '600123', 'billing.business.mpesa_own_first' => true]);
     $this->get($url)->assertOk()->assertSee('Use either of these')->assertSeeInOrder(['Recommended', '600123', (string) $mary->customer_number, 'Or', '522533', '8104670#'.$mary->customer_number]);
+});
+
+it('says when to pay, and that a credit covers a bill not paid on its own', function () {
+    config(['sms.statement_links.enabled' => true]);
+    $mary = ($this->customer)('1', 'Mary Wanjiku Kamau', [12, 25]);
+    $page = '/s/'.StatementLink::query()->where('customer_id', $mary->id)->sole()->token;
+    $firstDue = Bill::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $mary->id))->min('due_date');
+
+    $this->travelTo(Carbon::parse($firstDue)->subDays(2)->setTime(9, 0));
+    $this->get($page)->assertSee('Please pay by '.Carbon::parse($firstDue)->format('j M Y').'.');
+    $this->travelTo(Carbon::parse($firstDue)->addDays(2)->setTime(9, 0));
+    $this->get($page)->assertSee('Please pay now. Some of it was due on '.Carbon::parse($firstDue)->format('j M Y').'.');
+
+    AccountAdjustment::create(['customer_id' => $mary->id, 'type' => 'CREDIT_ADJUSTMENT', 'amount' => '2500.00', 'adjustment_date' => now(), 'reason' => 'Test', 'created_by' => $this->admin->id]);
+    $this->get($page)->assertSee('Fully paid')->assertSee('Covered by credit')->assertDontSee('Not yet')->assertDontSee('Please pay');
 });

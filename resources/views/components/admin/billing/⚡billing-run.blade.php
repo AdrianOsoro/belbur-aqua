@@ -385,7 +385,7 @@ new class extends Component
     <section class="space-y-3 rounded-xl border border-line bg-white p-5" aria-labelledby="missing-readings">
         <flux:heading level="2" id="missing-readings" size="lg">Missing billing readings · {{ $periodLabel }}</flux:heading>
         @if ($missing->total() === 0)
-            <flux:text>Every active connection has a billing reading or bill for this month.</flux:text>
+            <flux:text>{{ $summary['bills'] > 0 ? 'Every active connection has a billing reading or bill for this month.' : 'No connection was due a bill in this month, and none was issued.' }}</flux:text>
         @else
             <flux:text>Not read yet this month. Recording a reading issues the bill. A meter that cannot be read can be billed on an estimate, marked as estimated.</flux:text>
             @if ($summary['status'] !== 'CLOSED' && ! $roundDone)
@@ -557,6 +557,9 @@ new class extends Component
                 <p>New bills can be issued and readings corrected for {{ $periodLabel }} again, so its bills may change.</p>
                 <p>The reopening and your reason are kept in the month's history.</p>
             </x-ui.confirm>
+        @elseif ($summary['bills'] === 0 && $summary['missing_readings'] === 0)
+            <flux:heading level="2" id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
+            <flux:text>No bills were issued for this month, so there is nothing to close.</flux:text>
         @else
             <flux:heading level="2" id="month-close" size="lg">Close {{ $periodLabel }}</flux:heading>
             <flux:text>After closing, no bill for this month can be added or changed, nor its reading corrected. Later corrections are made as account adjustments.</flux:text>

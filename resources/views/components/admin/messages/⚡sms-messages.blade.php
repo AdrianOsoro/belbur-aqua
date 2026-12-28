@@ -260,6 +260,11 @@ new #[Title('Messages')] class extends Component
         </flux:select>
     </div>
 
+    @if ($status !== '')
+        {{-- The tiles count 30 days, the list goes back to the start: 120 on a tile opened a list of 568. --}}
+        <flux:text>{{ number_format($messages->total()) }} in all, from the first text to today.</flux:text>
+    @endif
+
     <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
         <table class="ba-table ba-table-stack w-full text-sm">
             <caption class="sr-only">Text messages, newest first</caption>
