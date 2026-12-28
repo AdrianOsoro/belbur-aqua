@@ -45,6 +45,9 @@
     .ba-toast--warning { background: #a16207; }
     .ba-toast--info { background: #1e40af; }
 
+    /* On a computer, out of the header: they covered "Show amounts". */
+    @media (min-width: 1024px) { .ba-toast-container { top: auto; bottom: 20px; } }
+
     @media (max-width: 640px) {
         .ba-toast-container { left: 16px; right: 16px; top: 12px; }
         .ba-toast { min-width: 0; max-width: none; }

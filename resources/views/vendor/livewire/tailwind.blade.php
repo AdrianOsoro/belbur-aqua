@@ -17,8 +17,10 @@
 
 <div>
     @if ($paginator->hasPages())
-        <nav aria-label="Pages" class="flex flex-wrap items-center justify-between gap-3">
-            <p class="text-sm text-zinc-600">
+        <nav aria-label="Pages" class="flex flex-wrap items-center justify-between gap-3" x-on:click="if ($event.target.closest('button')) window.baTurnedPage = '{{ $pageName }}'">
+            {{-- The button pressed is often gone once the page turns, which sent the keyboard back to the top: it comes here. --}}
+            <p class="text-sm text-zinc-600 outline-none" tabindex="-1" wire:key="paginator-{{ $pageName }}-showing-{{ $paginator->currentPage() }}"
+                x-init="if (window.baTurnedPage === '{{ $pageName }}') { window.baTurnedPage = null; $nextTick(() => $el.focus({ preventScroll: true })) }">
                 Showing <span class="font-medium text-ink">{{ number_format($paginator->firstItem()) }}</span>
                 to <span class="font-medium text-ink">{{ number_format($paginator->lastItem()) }}</span>
                 of <span class="font-medium text-ink">{{ number_format($paginator->total()) }}</span> results

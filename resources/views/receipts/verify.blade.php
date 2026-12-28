@@ -29,6 +29,7 @@
         .verdict.altered, .verdict.unreadable { border-color: var(--bad); background: var(--bad-bg); } .verdict.altered h2, .verdict.unreadable h2 { color: var(--bad); }
         .verdict.unknown_key, .verdict.broken { border-color: var(--warn); background: var(--warn-bg); } .verdict.unknown_key h2, .verdict.broken h2 { color: var(--warn); }
         dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 0; }
+        @media (max-width: 30rem) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 8px; } }
         dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
         label { display: block; font-weight: 600; margin-bottom: 6px; }
         textarea { width: 100%; min-height: 4.5rem; font: 14px ui-monospace, monospace; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); }

@@ -139,7 +139,16 @@ body:has(select[data-loading])::after {
     to { background-position: 170% 0; }
 }
 
+/* For every screen, the meter agents' too (they do not load admin.css). */
 @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+
     body:has(select[data-loading])::after {
         background: var(--color-accent);
         animation: none;

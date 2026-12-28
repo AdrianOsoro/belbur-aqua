@@ -188,7 +188,7 @@ new class extends Component
     /** The customer withdrew, or it was requested by mistake: the fee is dropped, anything paid becomes credit. */
     public function cancelRequest(ReconnectionService $service): void
     {
-        $this->validate(['notes' => ['required', 'string', 'max:500']], ['notes.required' => 'Write in Notes why the request is cancelled.']);
+        $this->validate(['notes' => ['required', 'string', 'max:500']], ['notes.required' => 'Write why the request is cancelled.']);
         $this->perform(function () use ($service) {
             $service->cancel($this->selectedRequest(), Auth::user(), $this->notes);
             Flux::modal('confirm-cancel-reconnection')->close();
@@ -561,7 +561,11 @@ new class extends Component
                         </div>
                         <x-ui.confirm name="confirm-cancel-reconnection" title="Cancel this reconnection request?" action="cancelRequest" confirmLabel="Cancel request" danger>
                             <p><strong>{{ $selectedConnection->customer->name }}</strong> · {{ $selectedConnection->connection_number }} stays disconnected. The <x-ui.money :amount="(string) $request->fee_amount" /> fee is dropped, and anything paid towards it becomes credit on the account.</p>
-                            <p>Reason (from Notes): {{ $notes ?: 'write it in Notes first' }}</p>
+                            {{-- (The box lists what was refused, so the field does not repeat it.) --}}
+                            <flux:field>
+                                <flux:label>Why is it cancelled?</flux:label>
+                                <flux:textarea wire:model="notes" rows="2" maxlength="500" />
+                            </flux:field>
                         </x-ui.confirm>
                     @endif
                 </div>
